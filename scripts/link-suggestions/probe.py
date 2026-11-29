@@ -79,11 +79,12 @@ TEXT_FIELDS = {
         'route_study',
     ),
 }
-# the documents whose texts are analysed: all but images, maps, profiles and outings (their
-# authors', not for the moderators)
-SOURCE_TYPES = ('r', 'w', 'c', 'b', 'a', 'x')
-# the texts which tell how a name is written (capitalized or not): the outings too, the most of them
-CAP_RATE_TYPES = SOURCE_TYPES + ('o',)
+# the documents whose texts are analysed: all but images, maps, profiles, outings and accident
+# reports (their authors', not for the moderators)
+SOURCE_TYPES = ('r', 'w', 'c', 'b', 'a')
+# the texts which tell how a name is written (capitalized or not): the outings and accident reports
+# too, the most of them
+CAP_RATE_TYPES = SOURCE_TYPES + ('o', 'x')
 LINK_TYPE_LETTERS = {
     'routes': 'r',
     'waypoints': 'w',
