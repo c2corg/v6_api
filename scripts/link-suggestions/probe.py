@@ -165,7 +165,8 @@ FEATURE_CLASSES = {
     'pont torrent ruisseau riu rio bisse foret bois cascade source plateau alpage alpe tsa creux '
     'granges grange chalets massif crete cresta arete arista aresta face cara parete couloir '
     'canal canale corredor vertiente versant versante lago grotte gouffre plan pierre rocher roc '
-    'chemin sentier route piste tunnel tunel boca hospital hospice vall glacionevato nevato',
+    'chemin sentier route piste tunnel tunel boca hospital hospice vall glacionevato nevato bergerie '
+             'camping ts telesiege telecabine telepherique teleski',
     'climbing': 'falaise pared secteur sector site paroi',
 }
 FEATURE_NOUNS = {w: c for c, words in FEATURE_CLASSES.items() for w in words.split()}
@@ -327,12 +328,16 @@ class Data:
                 if prefix:
                     result.append((name_key(f'{prefix} {title}'), 'prefixed'))
                 key = name_key(title)
-                first = key.split()[0] if key else ''
+                bare = re.sub(r'^(la|le|les|l|el|il|lo|els|die|der|das) ', '', key)
+                first = bare.split()[0] if bare else ''
+                # a route named as its waypoint: "Cap Canaille - Belvedere : Canaille"
+                in_prefix = bool(prefix) and f' {bare} ' in f' {name_key(prefix)} '
                 if (
                     key
                     and not GENERIC_ROUTE_TITLE_RE.match(key)
                     and not ROUTE_TITLE_PLACE_RE.match(key)
                     and not (first in FEATURE_NOUNS and first not in ROUTE_NOUNS)
+                    and not in_prefix
                 ):
                     result.append((key, 'route_title'))
             else:
@@ -370,6 +375,10 @@ class Data:
                 self.index[key][doc_id] = variant
             self.key_words[key] = len(words)
         self.max_words = max(self.key_words.values())
+        self.lang_keys = collections.defaultdict(dict)  # id -> {lang: key of its title}
+        for doc_id, titles in self.titles.items():
+            for lang, title in titles.items():
+                self.lang_keys[doc_id][lang] = name_key(title)
 
     def neighbours(self, doc_id, hops=2):
         """Return the documents associated with a document, with their distance in hops."""
@@ -478,7 +487,7 @@ def spans(data, masked):
 
 
 def match(
-    data, doc_id, text, linked, near_km, neighbours, points, cap_rate, min_cap_rate
+    data, doc_id, text, linked, near_km, neighbours, points, cap_rate, min_cap_rate, lang=None
 ):
     """Return the suggestions of a text: one dict per mention (all mentions, not deduplicated)."""
     masked = mask(text)
@@ -501,12 +510,22 @@ def match(
                 continue
             hop = neighbours.get(target)
             dist = distance_km(points, data.point.get(target))
+            # a document named so only in another language than the text's loses to one named so
+            # in it: "Aiguille du Midi" in a French text is the summit, not the cable car (whose
+            # English title is "Aiguille du Midi")
+            own = data.lang_keys.get(target, {}).get(lang)
+            other_lang = int(
+                bool(lang)
+                and own is not None
+                and key not in {own, re.sub(places._PREFIX, '', own), *key_variants(own)}
+                and not (variant == 'prefixed' or variant == 'route_title')
+            )
             if hop is not None:
-                mode, rank = 'assoc', (0, hop, dist or 0)
+                mode, rank = 'assoc', (other_lang, 0, hop, dist or 0)
             elif dist is not None and dist <= near_km:
-                mode, rank = 'near', (1, 0, dist)
+                mode, rank = 'near', (other_lang, 1, 0, dist)
             else:
-                mode, rank = 'far', (2, 0, dist if dist is not None else 1e9)
+                mode, rank = 'far', (other_lang, 2, 0, dist if dist is not None else 1e9)
             # a name right after the noun of another kind of feature names that feature
             noun_class = FEATURE_NOUNS.get(noun_before)
             if (
@@ -514,6 +533,9 @@ def match(
                 and data.doc_type[target] == 'w'
                 and noun_class != WAYPOINT_CLASS.get(data.waypoint_type.get(target))
             ):
+                continue
+            # a route title right after such a noun ("sentier d'Orjobet") names the place
+            if noun_class and variant == 'route_title' and noun_before not in ROUTE_NOUNS:
                 continue
             if mode == 'far' and dist is not None and dist > FAR_MAX_KM:
                 continue
@@ -704,6 +726,7 @@ def main():
                     points,
                     cap_rate,
                     args.min_cap_rate,
+                    lang,
                 ):
                     stats['mentions'] += 1
                     if s['already_linked']:
@@ -763,6 +786,7 @@ def main():
                             points,
                             cap_rate,
                             args.min_cap_rate,
+                            lang,
                         )
                         if m.start() <= s['start'] < m.start() + len(label)
                     ]
