@@ -123,6 +123,15 @@ class EmailService:
             body=self._(lang, f'{key}_body') % values,
         )
 
+    def send_outing_participant(self, address, lang, values, **ids):
+        """Tell a user that someone added them to an outing."""
+        # values: the %(name)s of the templates; ids: for the logs of the job
+        self._send_email(
+            address,
+            subject=self._(lang, 'outing_participant_subject') % values,
+            body=self._(lang, 'outing_participant_body') % values,
+        )
+
 
 def get_email_service(request):
     return get_email_service_from_settings(request.registry.settings)

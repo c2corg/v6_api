@@ -11,6 +11,9 @@ from c2corg_api.models.common.associations import valid_associations
 from c2corg_api.models.document import Document
 from c2corg_api.models.feed import update_feed_association_update
 from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.outing_participant_notification import (
+    schedule_participant_email,
+)
 from c2corg_api.models.route import ROUTE_TYPE, Route
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
@@ -97,6 +100,7 @@ def add_association(request):
 
     DBSession.add(association)
     DBSession.add(association.get_log(request.authenticated_userid))
+    schedule_participant_email(association, request.authenticated_userid)
 
     update_cache_version_associations(
         [
