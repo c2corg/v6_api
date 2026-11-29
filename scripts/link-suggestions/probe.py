@@ -79,8 +79,9 @@ TEXT_FIELDS = {
         'route_study',
     ),
 }
-# the documents whose texts are analysed: all but images, maps, profiles
-SOURCE_TYPES = ('r', 'w', 'o', 'c', 'b', 'a', 'x')
+# the documents whose texts are analysed: all but images, maps, profiles and outings (their
+# authors', not for the moderators)
+SOURCE_TYPES = ('r', 'w', 'c', 'b', 'a', 'x')
 LINK_TYPE_LETTERS = {
     'routes': 'r',
     'waypoints': 'w',
