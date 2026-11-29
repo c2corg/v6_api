@@ -117,19 +117,26 @@ A tab "Missing links" in `/moderation`, for the topoguide moderators, built as "
 1. API: package, tables (alembic migration), job, `GET`, `dismiss`; the job off in production.
 2. UI: the tab, read only and dismiss; run the job once on production, the moderators try it on their region.
 3. API and UI: apply, one and all.
-4. Depending on the answers below: the editor, the automatic links.
+4. The automatic links, once their group is validated (below).
+5. The editor (how: to be determined).
+
+## Decisions
+
+- **Apply from the list: yes.** A new version by the moderator, without going through the editor; the excerpt
+  shows the context, a wrong one is reverted from the history.
+- **Automatic links: yes, for a group of very high certainty, validated by the moderators on a sample of 50.** The
+  candidate group: a document **directly** associated, its **full name**, written **capitalized**: 56 000
+  suggestions (routes 52 300, waypoints 3 200, books 600, articles 200). The sample to validate:
+  `auto_sample.csv` (50 drawn at random: the document, the excerpt, the link to write, the target). Written by a bot
+  account, document by document, with a clear comment, at a few hundred a day so that the watch lists are not
+  flooded; reverted from the history like any edit.
+- **In the editor, for every contributor: yes, how to be determined.** A panel of the editor could show the
+  suggestions of the locale being edited, a click writes the link. It needs the suggestions of the locale at edit
+  time (the stored ones, at most 10 minutes old, or an endpoint that runs the matching on one text).
 
 ## Open questions
 
-- **Apply from the list, or only through the editor?** The draft applies from the list: a new version by the
-  moderator, which they don't review in the editor first. The excerpt shows the context; a wrong one is reverted
-  from the history.
-- **Automatic links for the most certain group?** "Associated document, full name" is 79 000 suggestions with
-  24/24 correct: a bot account could write them, document by document, with a clear comment, at a few hundred a day
-  so that the watch lists are not flooded. That is a decision for the community more than a technical one.
-- **In the editor, for every contributor?** The routes and waypoints are collaborative: a panel of the editor could
-  show the suggestions of the locale being edited, a click writes the link. It spreads the work beyond the moderators;
-  it needs the suggestions of the locale at edit time (the stored ones, at most 10 minutes old, or an endpoint that runs
-  the matching on one text).
-- **Only the first mention?** A long route text names the same hut in its approach and its descent; the draft
-  links the first only, as the guides of the site usually do.
+- **Only the first mention?** A document named several times in a locale is suggested once, at its first mention
+  (in the first text: summary, description, remarks...): a route text that names the same hut in its approach and
+  its descent gets one link, in the approach. The alternative: the first mention of each text, or of each section
+  (`## Approach`, `## Descent`).
