@@ -140,6 +140,9 @@ def main():
             for kind, spec in KINDS.items():
                 if (kind, lang) not in pats:
                     continue
+                # "jusqu'au sommet" in a route is its own summit, which its title already shows
+                if kind == 'summit' and doc_type == 'r':
+                    continue
                 targets = [n for n in assoc if wtype[n] in spec['types']]
                 if len(targets) != 1:
                     if len(targets) > 1:
