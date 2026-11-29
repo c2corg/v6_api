@@ -7,8 +7,8 @@ site and showing them to the moderators. Nothing of it is built yet.
 
 ## What there is to show
 
-On production, 158 000 suggestions in 55 000 documents (median 2 a document; 1 500 documents have 10 or more, one 713): routes 124 000,
-waypoints 26 000, articles 5 500, books 2 800. Decided with the moderators:
+On production, 158 000 suggestions in 55 000 documents (median 2 a document; 1 500 documents have 10 or more, one 713):
+routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the moderators:
 
 - not in the outings nor in the accident reports: they are their authors';
 - the villages and the access points are suggested, and so are the documents already associated;

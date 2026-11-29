@@ -53,13 +53,13 @@ Volume: 25 000 suggestions in 8 300 documents (median 2, at most 150 a document)
 
 ## Results on the production data
 
-On the guidebook tables of production (51 000 waypoints, 59 000 routes): 18 minutes. The suggestions are made in
-the texts of all the documents but the outings and the accident reports (their authors'), 146 000 locales; how a name is written
-(capitalized or not) is learnt from all the texts, outings included (496 000 locales, 375 M characters): without
+On the guidebook tables of production (51 000 waypoints, 59 000 routes): 18 minutes. The suggestions are made in the
+texts of all the documents but the outings and the accident reports (their authors'), 146 000 locales; how a name is
+written (capitalized or not) is learnt from all the texts, outings included (496 000 locales, 375 M characters): without
 them, everyday words such as `le plan` or `la roche` are taken for names.
 
-Decided with the moderators: no suggestion in the outings nor in the accident reports; the villages and the access points are suggested, and
-so are the documents already associated.
+Decided with the moderators: no suggestion in the outings nor in the accident reports; the villages and the access
+points are suggested, and so are the documents already associated.
 
 Precision by hand on 125 suggestions (25 per group, drawn when the outings were analysed too: their texts are
 alike), after the last rules:
