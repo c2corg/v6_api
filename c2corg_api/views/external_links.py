@@ -13,7 +13,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
 from c2corg_api.linkcheck import rel
-from c2corg_api.linkcheck.checker import RECHECK_AT
+from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -298,5 +298,10 @@ def recheck_external_link(request):
     check = DBSession.get(LinkCheck, request.validated['url'])
     # before the others, even the never checked ones (see linkcheck.checker)
     check.next_check_at = RECHECK_AT
+    host = DBSession.get(LinkHost, check.host)
+    if host is not None and host.inconclusive >= HOST_BACKOFF_AFTER:
+        # a host waiting after answers telling nothing: asked at the next run
+        # all the same (another inconclusive answer makes it wait again)
+        host.next_request_at = None
     DBSession.flush()
     return {'url': check.url, 'next_check_at': _iso(check.next_check_at)}

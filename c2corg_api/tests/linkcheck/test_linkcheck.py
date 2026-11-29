@@ -468,6 +468,79 @@ def test_an_error_does_not_stop_the_run(network, session, docs, monkeypatch):  #
     assert session.get(LinkCheck, 'http://other.example/o').status == OK
 
 
+@pytest.mark.parametrize(
+    ('url', 'local'),
+    [
+        ('http://file:///C:/Users/B%C3%A9/Downloads/Horaire.pdf', True),
+        ('https://file/topo.pdf', True),
+        ('http://C:/Users/topo.pdf', True),
+        ('http://example.com/file:///C:/topo.pdf', False),
+        ('http://files.example.com/topo.pdf', False),
+        ('http://x.example/', False),
+    ],
+)
+def test_is_local_file(url, local):
+    assert c.is_local_file(url) is local
+
+
+def test_local_file_dead_at_once(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    url = 'http://file:///C:/Users/me/Downloads/Horaire.pdf'
+    _write(session, docs.route1, f'[horaire]({url})')
+    # no request, not even robots.txt
+    assert checker.run_in(DBSession, 10, NOW) == 0
+    session.expire_all()
+    check = session.get(LinkCheck, url)
+    assert (check.status, check.error, check.http_status) == (DEAD, c.LOCAL_FILE, None)
+    assert check.next_check_at.astimezone(UTC) >= NOW + timedelta(days=72)
+
+
+def test_host_backoff():
+    host = LinkHost(host='gallica.example', inconclusive=0)
+
+    def wait(outcome):
+        return checker.host_backoff(host, outcome, NOW) - NOW
+
+    # a few answers telling nothing: the next minute
+    for _ in range(checker.HOST_BACKOFF_AFTER - 1):
+        assert wait(c.INCONCLUSIVE) == checker.HOST_INTERVAL
+    # then a day, two, four... a month at most (±20 %)
+    for days in (1, 2, 4, 8, 16, 30, 30, 30):
+        assert (
+            timedelta(days=days * 0.8)
+            <= wait(c.INCONCLUSIVE)
+            <= timedelta(days=days * 1.2)
+        )
+    assert host.inconclusive == checker.HOST_BACKOFF_AFTER + 7
+    # an answer (even a failure): back to the next minute
+    assert wait(c.FAILURE) == checker.HOST_INTERVAL
+    assert host.inconclusive == 0
+
+
+def test_host_refusing_robots_waits(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    count = checker.HOST_BACKOFF_AFTER + 2
+    links = ' '.join(f'[{i}](http://example.com/{i})' for i in range(count))
+    _write(session, docs.route1, links)
+    _robots(network, '')
+    for i in range(count):
+        network[f'http://example.com/{i}'] = FakeResponse(403)
+    now = NOW
+    for _ in range(checker.HOST_BACKOFF_AFTER):
+        assert checker.run_in(DBSession, 10, now) >= 1
+        now += timedelta(minutes=2)
+    # 5 answers telling nothing: the host waits a day, its other URLs with it
+    assert checker.run_in(DBSession, 10, now) == 0
+    assert checker.run_in(DBSession, 10, NOW + timedelta(hours=18)) == 0
+    assert checker.run_in(DBSession, 10, NOW + timedelta(hours=30)) == 1
+    session.expire_all()
+    host = session.get(LinkHost, 'example.com')
+    assert host.inconclusive == checker.HOST_BACKOFF_AFTER + 1
+    statuses = _statuses(session)
+    assert set(statuses.values()) == {UNCHECKED}
+
+
 def test_redirected_home_counts_as_a_failure():
     check = _check()
     answer = _answer(check.url + 'topo', final_url='https://a.example/')

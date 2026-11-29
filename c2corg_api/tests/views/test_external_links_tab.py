@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from c2corg_api.linkcheck.checker import RECHECK_AT
+from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.models import DBSession
 from c2corg_api.models.link_check import LinkCheck, LinkHost
 from c2corg_api.tests import auth_headers
@@ -169,6 +169,15 @@ def test_review_host_and_recheck(client, session, links):
     _post(client, 'recheck', {'url': 'http://dead.example/a'})
     session.expire_all()
     assert session.get(LinkCheck, 'http://dead.example/a').next_check_at == RECHECK_AT
+
+    # a host waiting after answers telling nothing: asked at the next run too
+    host = session.get(LinkHost, 'dead.example')
+    host.inconclusive = HOST_BACKOFF_AFTER
+    host.next_request_at = datetime(2099, 1, 1, tzinfo=UTC)
+    session.flush()
+    _post(client, 'recheck', {'url': 'http://dead.example/a'})
+    session.expire_all()
+    assert session.get(LinkHost, 'dead.example').next_request_at is None
 
 
 def test_review_refused(client, links):

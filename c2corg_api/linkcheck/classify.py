@@ -23,6 +23,9 @@ LOGIN = 'login'
 # no more (a WordPress site deleted...)
 CLOSED = 'closed'
 FAILURES = (FAILURE, HOME, LOGIN, CLOSED)
+# a link to a file of the computer of the writer (http://file:///C:/...,
+# http://c:/...): no page of the web, dead at once, without a request
+LOCAL_FILE = 'local_file'
 INCONCLUSIVE = 'inconclusive'
 BLOCKED = 'blocked'
 
@@ -111,6 +114,14 @@ _CLOSED_SITE_RE = re.compile(
     r'|^https?://(?:[\w-]+\.)*over-blog\.com/[\w/-]*(?:blog-ferme|closed)',
     re.IGNORECASE,
 )
+
+
+def is_local_file(url):
+    """Tell whether a URL points to a file of a computer, not to the web."""
+    # http://file:///C:/... (a file:// URL pasted after http://) or a drive
+    # letter as the host (http://c:/...)
+    host = urlsplit(url).hostname or ''
+    return host == 'file' or (len(host) == 1 and host.isalpha())
 
 
 def _segments(url):

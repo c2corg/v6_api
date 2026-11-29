@@ -38,6 +38,11 @@ class LinkHost(Base):
     # one request at a time per host, whichever process makes it
     next_request_at = Column(DateTime(timezone=True))
 
+    # consecutive answers telling nothing (403 to robots, 429, 5xx,
+    # timeouts...): a host that keeps refusing us is asked again later and
+    # later (see linkcheck.checker.HOST_BACKOFF_AFTER)
+    inconclusive = Column(SmallInteger, nullable=False, default=0, server_default='0')
+
     # as received (None: none, allows everything), and when
     robots_txt = Column(Text)
     robots_fetched_at = Column(DateTime(timezone=True))
@@ -68,7 +73,8 @@ class LinkCheck(Base):
     # the HTTP status of the last answer, or the kind of error (dns, tls,
     # refused, timeout, private, too_many_redirects..., or home / login /
     # closed: a page redirected to the home page, to a login page, to the page
-    # of a hosting platform saying the site is no more)
+    # of a hosting platform saying the site is no more; local_file: a file of
+    # the computer of the writer, http://file:///C:/...)
     http_status = Column(SmallInteger)
     error = Column(String(30))
 
