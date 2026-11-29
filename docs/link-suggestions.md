@@ -127,16 +127,13 @@ A tab "Missing links" in `/moderation`, for the topoguide moderators, built as "
 - **Automatic links: yes, for a group of very high certainty, validated by the moderators on a sample of 50.** The
   candidate group: a document **directly** associated, its **full name**, written **capitalized**: 56 000
   suggestions (routes 52 300, waypoints 3 200, books 600, articles 200). The sample to validate:
-  `auto_sample.csv` (50 drawn at random: the document, the excerpt, the link to write, the target). Written by a bot
+  50 drawn at random (the document, the excerpt, the link to write, the target). Written by a bot
   account, document by document, with a clear comment, at a few hundred a day so that the watch lists are not
   flooded; reverted from the history like any edit.
 - **In the editor, for every contributor: yes, how to be determined.** A panel of the editor could show the
   suggestions of the locale being edited, a click writes the link. It needs the suggestions of the locale at edit
   time (the stored ones, at most 10 minutes old, or an endpoint that runs the matching on one text).
-
-## Open questions
-
-- **Only the first mention?** A document named several times in a locale is suggested once, at its first mention
-  (in the first text: summary, description, remarks...): a route text that names the same hut in its approach and
-  its descent gets one link, in the approach. The alternative: the first mention of each text, or of each section
-  (`## Approach`, `## Descent`).
+- **Only the first mention: yes.** A document named several times in a locale is linked once, at its first mention
+  in the whole text (summary, description, remarks...), as is the practice on the site.
+- **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
+  wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
