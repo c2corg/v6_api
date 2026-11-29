@@ -54,7 +54,7 @@ Volume: 25 000 suggestions in 8 300 documents (median 2, at most 150 a document)
 ## Results on the production data
 
 On the guidebook tables of production (51 000 waypoints, 59 000 routes, 496 000 locales, 375 M characters): 25
-minutes, 3 GB of memory.
+minutes.
 
 Precision by hand on 125 suggestions (25 per group), after the last rules:
 
