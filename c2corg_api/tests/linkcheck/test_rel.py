@@ -47,6 +47,9 @@ def _check(status='ok', review=None, last_ok_at=NOW, **kwargs):
         (_check('suspect', 'genuine'), None, False),
         # taken over: never
         (_check('ok', 'taken_over'), 'trusted', False),
+        # not the right page any more (checked by hand): never, even of a trusted site
+        (_check('unchecked', 'gone', last_ok_at=None), 'trusted', False),
+        (_check('ok', 'gone'), None, False),
         (None, 'trusted', True),
         (None, None, False),
     ],

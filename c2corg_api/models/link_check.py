@@ -21,9 +21,12 @@ DEAD = 'dead'
 BLOCKED = 'blocked'
 STATUSES = (UNCHECKED, OK, MOVED, OFFSITE, PARKED, SUSPECT, FAILING, DEAD, BLOCKED)
 
-# the reviews of the moderators: a link still leads to the right page, or
-# its domain was taken over; a host whose links are all genuine
+# the reviews of the moderators: a link still leads to the right page, it
+# does not any more (gone, or sent to a generic page: checked by hand, on a
+# site the checker cannot read), or its domain was taken over; a host whose
+# links are all genuine
 GENUINE = 'genuine'
+GONE = 'gone'
 TAKEN_OVER = 'taken_over'
 TRUSTED = 'trusted'
 
@@ -97,7 +100,8 @@ class LinkCheck(Base):
     # last time a text of a collaborative document linked it
     last_seen_at = Column(DateTime(timezone=True), nullable=False)
 
-    # by a moderator: GENUINE (until the title changes completely) or TAKEN_OVER
+    # by a moderator: GENUINE (until the title changes completely), GONE or
+    # TAKEN_OVER; when and by whom (a check by hand)
     review = Column(String(20))
     reviewed_by = Column(Integer, ForeignKey(users_schema + '.user.id'))
     reviewed_at = Column(DateTime(timezone=True))

@@ -1,12 +1,14 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from c2corg_api.linkcheck import rel
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.models import DBSession
 from c2corg_api.models.link_check import LinkCheck, LinkHost
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
+from c2corg_api.views.external_links import STATUS_ORDER
 from c2corg_api.views.markdown import update_text_references
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
@@ -99,6 +101,7 @@ def test_list_needing_a_look(client, links):
     ]
     assert body['total'] == 3
     assert body['counts'] == {
+        'gone': 0,
         'dead': 1,
         'failing': 0,
         'parked': 1,
@@ -130,6 +133,88 @@ def test_list_filters(client, links):
     assert _urls(reviewed) == ['http://genuine.example/x', 'http://trusted.example/y']
     assert reviewed['links'][1]['host_review'] == 'trusted'
     assert _urls(_list(client, '?offset=1&limit=1').json) == ['http://parked.example/']
+
+
+def test_search(client, links):
+    every = '&status=' + ','.join(STATUS_ORDER)
+    assert _urls(_list(client, '?q=MOVED.example' + every).json) == [
+        'http://moved.example/old'
+    ]
+    assert _urls(_list(client, '?q=example/' + every + '&host=ok.example').json) == [
+        'http://ok.example/'
+    ]
+    # the wildcards of LIKE are plain characters
+    assert _urls(_list(client, '?q=%25' + every).json) == []
+    assert _urls(_list(client, '?q=_' + every).json) == []
+
+
+def _uncheckable_links(session, docs):  # noqa: F811
+    """Two links of a site that refuses the checker (and the dead one)."""
+    _write(
+        session,
+        docs.waypoint1,
+        '[d](http://dead.example/a) [1](http://gallica.example/1) '
+        '[2](http://gallica.example/2)',
+    )
+    session.add(LinkHost(host='gallica.example', inconclusive=HOST_BACKOFF_AFTER))
+    session.flush()
+    _check(session, 'http://gallica.example/1', 'unchecked', http_status=403)
+    _check(session, 'http://gallica.example/2', 'unchecked', http_status=403)
+
+
+def test_hand_checks(client, session, links, user_ids):
+    _uncheckable_links(session, links)
+    body = _list(client, '?hand=true').json
+    assert _urls(body) == ['http://gallica.example/1', 'http://gallica.example/2']
+    assert (body['total'], body['hand_checks']) == (2, 2)
+    first = body['links'][0]
+    assert (first['host_uncheckable'], first['hand_check_due']) == (True, True)
+    assert first['reviewed_by'] is None
+    # the others: the checker reads their site
+    dead = _list(client).json['links'][0]
+    assert (dead['host_uncheckable'], dead['hand_check_due']) == (False, False)
+
+    # checked by hand: still the right page
+    _post(client, 'review', {'url': 'http://gallica.example/1', 'review': 'genuine'})
+    body = _list(client, '?hand=true').json
+    assert _urls(body) == ['http://gallica.example/2']
+    reviewed = _list(client, '?reviewed=true&status=unchecked').json['links'][0]
+    assert reviewed['url'] == 'http://gallica.example/1'
+    assert reviewed['reviewed_by']['user_id'] == user_ids['moderator']
+    assert reviewed['reviewed_by']['name']
+    assert reviewed['hand_check_due'] is False
+
+    # a year later: to check again, still credited meanwhile
+    check = session.get(LinkCheck, 'http://gallica.example/1')
+    check.reviewed_at = datetime.now(UTC) - timedelta(days=366)
+    session.flush()
+    # the never checked by hand first
+    assert _urls(_list(client, '?hand=true').json) == [
+        'http://gallica.example/2',
+        'http://gallica.example/1',
+    ]
+    assert rel.credited_urls(session, [check.url], datetime.now(UTC)) == {check.url}
+
+
+def test_gone(client, session, links):
+    _uncheckable_links(session, links)
+    _post(client, 'review-host', {'host': 'gallica.example', 'review': 'trusted'})
+    url = 'http://gallica.example/2'
+    assert rel.credited_urls(session, [url], datetime.now(UTC)) == {url}
+
+    _post(client, 'review', {'url': url, 'review': 'gone'})
+    # not credited, even of a trusted host; listed (gone), no more to check
+    assert rel.credited_urls(session, [url], datetime.now(UTC)) == set()
+    body = _list(client).json
+    assert body['counts']['gone'] == 1
+    gone = next(link for link in body['links'] if link['url'] == url)
+    assert (gone['status'], gone['review']) == ('unchecked', 'gone')
+    assert _urls(_list(client, '?status=gone').json) == [url]
+    assert url not in _urls(_list(client, '?hand=true').json)
+
+    # back: no review
+    _post(client, 'review', {'url': url})
+    assert _list(client).json['counts']['gone'] == 0
 
 
 def test_review_link(client, session, links, user_ids):
