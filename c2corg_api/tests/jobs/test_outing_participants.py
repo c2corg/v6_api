@@ -187,12 +187,40 @@ def test_removed_and_added_again_sends_one(
     send_json(client, 'post', '/associations', body, headers=headers)
     assert len(notifications(session)) == 2
 
-    # the second is not due yet when the first goes: it goes with it
+    # the first is due, not the second: both wait for the second
     _, second = session.query(Notification).order_by(Notification.id)
     second.due_at = later() + datetime.timedelta(minutes=5)
     session.flush()
-    assert notify_added_participants(settings, now=later()) == 1
+    assert notify_added_participants(settings, now=later()) == 0
+    assert len(notifications(session)) == 2
+
+    # then go together
+    now = later() + datetime.timedelta(minutes=6)
+    assert notify_added_participants(settings, now=now) == 1
     assert notifications(session) == []
+
+
+def test_added_by_someone_else_after_adding_oneself(
+    client, session, user_ids, outing, send_email, settings
+):
+    # a moderator adds themselves, removes themselves, then someone else adds
+    # them: the email for that last addition is not lost with the first row
+    moderator = auth_headers(username='moderator')
+    body = association_body(user_ids['moderator'], outing)
+    send_json(client, 'post', '/associations', body, headers=moderator)
+    client.delete_json('/associations', body, headers=moderator, status=200)
+    contributor = auth_headers(username='contributor')
+    send_json(client, 'post', '/associations', body, headers=contributor)
+
+    _, second = session.query(Notification).order_by(Notification.id)
+    second.due_at = later() + datetime.timedelta(minutes=5)
+    session.flush()
+    assert notify_added_participants(settings, now=later()) == 0
+
+    now = later() + datetime.timedelta(minutes=6)
+    assert notify_added_participants(settings, now=now) == 1
+    assert send_email.call_args.args[0] == 'moderator@camptocamp.org'
+    assert 'Contributor vous a ajouté(e)' in send_email.call_args.kwargs['body']
 
 
 def test_adding_oneself_sends_no_email(
@@ -332,6 +360,21 @@ def test_a_failed_watching_still_sends_the_email(
     # tried for each topic
     assert discourse.watch_topic.call_count == 2
     # watching none: the email does not say they will be notified
+    assert COMMENT not in send_email.call_args.kwargs['body']
+
+
+def test_watching_some_topics_only_says_nothing(
+    client, session, user_ids, outing, send_email, settings, discourse
+):
+    add_topic(session, outing, 'fr', 101)
+    add_topic(session, outing, 'en', 102)
+    discourse.watch_topic.side_effect = [None, OSError('forum down')]
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], outing)
+    send_json(client, 'post', '/associations', body, headers=headers)
+
+    assert notify_added_participants(settings, now=later()) == 1
+    # not all the comments are notified: the email does not promise it
     assert COMMENT not in send_email.call_args.kwargs['body']
 
 

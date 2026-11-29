@@ -11,7 +11,8 @@ exists (one removed meanwhile, a mistake, does nothing), this job:
   will be notified of the comments if they now watch a topic).
 
 Then it deletes the rows. Several for the same user and outing (removed and
-added again) do it once.
+added again) do it once, once the last addition is due, as it says (an email
+only if someone else made it).
 """
 
 import datetime
@@ -59,13 +60,7 @@ def notify_added_participants(settings, now=None):
                 .with_for_update(skip_locked=True)
                 .all()
             )
-            pairs = {}
-            for notification in due:
-                pair = (notification.user_id, notification.outing_id)
-                # added by someone else, if one of them was
-                if pair not in pairs or pairs[pair].added_by == pair[0]:
-                    pairs[pair] = notification
-            # with the rows of the same pairs not due yet (added again since)
+            pairs = _last_additions(due, now)
             if pairs:
                 DBSession.query(Notification).filter(
                     tuple_(Notification.user_id, Notification.outing_id).in_(
@@ -83,6 +78,24 @@ def notify_added_participants(settings, now=None):
     finally:
         DBSession.remove()
     return sent
+
+
+def _last_additions(due, now):
+    """Return the last row of each pair of the due rows, if due too."""
+    # {(user_id, outing_id): row}; a pair added again since (a row not due
+    # yet) waits for it: it may still be a mistake, or made by someone else
+    keys = {(n.user_id, n.outing_id) for n in due}
+    if not keys:
+        return {}
+    rows = (
+        DBSession.query(Notification)
+        .filter(tuple_(Notification.user_id, Notification.outing_id).in_(keys))
+        .order_by(Notification.id)
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    last = {(n.user_id, n.outing_id): n for n in rows}
+    return {pair: n for pair, n in last.items() if n.due_at <= now}
 
 
 def _todo(notification, settings):
@@ -142,17 +155,19 @@ def _email(notification, user, outing, settings):
 
 def _watch_topics(settings, todo):
     """Make the users watch the comment topics their outing already has."""
-    # item['watching']: at least one is watched (the email says so)
+    # item['watching']: all are watched (the email says the comments are
+    # notified)
     if not any(item['topic_ids'] for item in todo):
         return
     client = get_discourse_client(settings)
     if not client.enabled:
         return
     for item in todo:
+        watched = 0
         for topic_id in item['topic_ids']:
             try:
                 client.watch_topic(item['forum_username'], topic_id)
-                item['watching'] = True
+                watched += 1
             except Exception:
                 # e.g. a user who never went to the forum
                 log.warning(
@@ -161,6 +176,7 @@ def _watch_topics(settings, todo):
                     topic_id,
                     exc_info=True,
                 )
+        item['watching'] = bool(item['topic_ids']) and watched == len(item['topic_ids'])
 
 
 def _send_emails(settings, todo):
