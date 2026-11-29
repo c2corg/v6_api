@@ -1,7 +1,7 @@
 Guten Tag,
 
 %(name)s hat Sie auf Camptocamp.org zur Tour "%(title)s" (%(date)s) hinzugefügt:
-%(url)s
+%(url)s%(comments)s
 
 Wenn Sie an dieser Tour nicht teilgenommen haben, können Sie sich daraus entfernen, indem Sie sie bearbeiten.
 

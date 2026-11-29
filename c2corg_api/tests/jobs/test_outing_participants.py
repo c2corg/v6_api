@@ -26,6 +26,8 @@ from c2corg_api.security.discourse_client import (
 from c2corg_api.tests import auth_headers, send_json
 from c2corg_api.views.document import create_new_version
 
+# the line saying they will be notified of the comments, in French
+COMMENT = 'Vous recevrez une notification du forum'
 LATER = PARTICIPANT_NOTIFICATION_DELAY + datetime.timedelta(seconds=1)
 
 
@@ -283,13 +285,16 @@ def test_watches_the_existing_comment_topics(
     discourse.watch_topic.assert_not_called()
 
     assert notify_added_participants(settings, now=later()) == 1
+    assert COMMENT in send_email.call_args.kwargs['body']
     assert discourse.watch_topic.call_args_list == [
         call('contributor2', 101),
         call('contributor2', 102),
     ]
 
 
-def test_no_topic_no_watching(client, user_ids, outing, settings, discourse):
+def test_no_topic_no_watching(
+    client, user_ids, outing, send_email, settings, discourse
+):
     # the participants watch it when it is created (views.forum)
     headers = auth_headers(username='contributor')
     body = association_body(user_ids['contributor2'], outing)
@@ -297,6 +302,7 @@ def test_no_topic_no_watching(client, user_ids, outing, settings, discourse):
 
     assert notify_added_participants(settings, now=later()) == 1
     discourse.watch_topic.assert_not_called()
+    assert COMMENT not in send_email.call_args.kwargs['body']
 
 
 def test_removed_before_the_delay_watches_nothing(
@@ -325,6 +331,8 @@ def test_a_failed_watching_still_sends_the_email(
     assert notify_added_participants(settings, now=later()) == 1
     # tried for each topic
     assert discourse.watch_topic.call_count == 2
+    # watching none: the email does not say they will be notified
+    assert COMMENT not in send_email.call_args.kwargs['body']
 
 
 def test_forum_disabled_still_sends_the_email(
@@ -338,6 +346,7 @@ def test_forum_disabled_still_sends_the_email(
 
     assert notify_added_participants(settings, now=later()) == 1
     discourse.watch_topic.assert_not_called()
+    assert COMMENT not in send_email.call_args.kwargs['body']
 
 
 def test_the_scheduler_runs_the_job(settings):
@@ -347,16 +356,24 @@ def test_the_scheduler_runs_the_job(settings):
     assert 'notify_added_participants' in ids
 
 
-def test_templates():
+@pytest.mark.parametrize('watching', [False, True])
+def test_templates(email_service, send_email, watching):
     values = {'name': 'N', 'title': 'T', 'date': 'D', 'url': 'http://u'}
     localizator = EmailLocalizator()
     for lang in default_langs:
-        subject = localizator.get_translation(lang, 'outing_participant_subject')
-        body = localizator.get_translation(lang, 'outing_participant_body')
+        email_service.send_outing_participant('a@b', lang, values, watching=watching)
+        subject = send_email.call_args.kwargs['subject']
+        text = send_email.call_args.kwargs['body']
         assert '\n' not in subject
-        assert 'T' in subject % values
-        text = body % values
+        assert 'T' in subject
         assert '%' not in text
         for value in values.values():
             assert value in text, lang
-        assert '\nhttp://u\n' in text, lang
+        line = localizator.get_translation(lang, 'outing_participant_comments')
+        assert '\n' not in line
+        if watching:
+            assert f'\nhttp://u\n\n{line}\n\n' in text, lang
+        else:
+            assert line not in text, lang
+            # no empty lines in a row
+            assert '\nhttp://u\n\n' in text and '\n\n\n' not in text, lang

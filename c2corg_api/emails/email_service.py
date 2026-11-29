@@ -123,9 +123,14 @@ class EmailService:
             body=self._(lang, f'{key}_body') % values,
         )
 
-    def send_outing_participant(self, address, lang, values, **ids):
+    def send_outing_participant(self, address, lang, values, watching=False, **ids):
         """Tell a user that someone added them to an outing."""
-        # values: the %(name)s of the templates; ids: for the logs of the job
+        # values: the %(name)s of the templates; watching: they now watch its
+        # comments (a line about it); ids: for the logs of the job
+        comments = ''
+        if watching:
+            comments = '\n\n' + self._(lang, 'outing_participant_comments')
+        values = {**values, 'comments': comments}
         self._send_email(
             address,
             subject=self._(lang, 'outing_participant_subject') % values,

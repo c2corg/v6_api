@@ -1,7 +1,7 @@
 Hola
 
 %(name)s us ha afegit a la sortida "%(title)s" (%(date)s) a Camptocamp.org:
-%(url)s
+%(url)s%(comments)s
 
 Si no hi vau participar, podeu treure-us-en editant-la.
 

@@ -1,7 +1,7 @@
 Bonjour
 
 %(name)s vous a ajouté(e) à la sortie « %(title)s » (%(date)s) sur Camptocamp.org :
-%(url)s
+%(url)s%(comments)s
 
 Si vous n'avez pas participé à cette sortie, vous pouvez vous en retirer en la modifiant.
 

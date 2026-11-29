@@ -1,7 +1,7 @@
 Ciao
 
 %(name)s vi ha aggiunto all'uscita "%(title)s" (%(date)s) su Camptocamp.org:
-%(url)s
+%(url)s%(comments)s
 
 Se non avete partecipato a questa uscita, potete togliervi modificandola.
 

@@ -1,7 +1,7 @@
 Dober dan
 
 %(name)s vas je na Camptocamp.org dodal(a) k turi »%(title)s« (%(date)s):
-%(url)s
+%(url)s%(comments)s
 
 Če se te ture niste udeležili, se lahko odstranite tako, da jo uredite.
 

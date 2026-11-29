@@ -7,7 +7,8 @@ exists (one removed meanwhile, a mistake, does nothing), this job:
 - makes the user watch the comment topics the outing already has, as the
   participants are when its first topic is created (views.forum): notified
   of each new comment;
-- emails them, in their language, if someone else added them.
+- emails them, in their language, if someone else added them (saying they
+  will be notified of the comments if they now watch a topic).
 
 Then it deletes the rows. Several for the same user and outing (removed and
 added again) do it once.
@@ -141,6 +142,7 @@ def _email(notification, user, outing, settings):
 
 def _watch_topics(settings, todo):
     """Make the users watch the comment topics their outing already has."""
+    # item['watching']: at least one is watched (the email says so)
     if not any(item['topic_ids'] for item in todo):
         return
     client = get_discourse_client(settings)
@@ -150,6 +152,7 @@ def _watch_topics(settings, todo):
         for topic_id in item['topic_ids']:
             try:
                 client.watch_topic(item['forum_username'], topic_id)
+                item['watching'] = True
             except Exception:
                 # e.g. a user who never went to the forum
                 log.warning(
@@ -162,7 +165,11 @@ def _watch_topics(settings, todo):
 
 def _send_emails(settings, todo):
     """Send the emails; return how many were sent."""
-    emails = [item['email'] for item in todo if item['email'] is not None]
+    emails = [
+        {**item['email'], 'watching': item.get('watching', False)}
+        for item in todo
+        if item['email'] is not None
+    ]
     if not emails:
         return 0
     service = get_email_service_from_settings(settings)
