@@ -82,6 +82,8 @@ TEXT_FIELDS = {
 # the documents whose texts are analysed: all but images, maps, profiles and outings (their
 # authors', not for the moderators)
 SOURCE_TYPES = ('r', 'w', 'c', 'b', 'a', 'x')
+# the texts which tell how a name is written (capitalized or not): the outings too, the most of them
+CAP_RATE_TYPES = SOURCE_TYPES + ('o',)
 LINK_TYPE_LETTERS = {
     'routes': 'r',
     'waypoints': 'w',
@@ -590,7 +592,7 @@ def capitalization_rates(data, locales):
     return {k: (cap + 1) / (n + 2) for k, (cap, n) in counts.items()}
 
 
-def load_locales(conn, source_ids=None):
+def load_locales(conn, source_ids=None, types=SOURCE_TYPES):
     """Yield (document_id, type, lang, {field: text}) for the locales of the source documents."""
     cur = conn.cursor()
     selects = []
@@ -607,7 +609,7 @@ def load_locales(conn, source_ids=None):
         for t in TEXT_FIELDS
         if t != 'documents_locales'
     )
-    where = 'd.type in %s and d.redirects_to is null' % str(SOURCE_TYPES)
+    where = 'd.type in %s and d.redirects_to is null' % str(types)
     if source_ids:
         where += ' and d.document_id in (%s)' % ','.join(str(i) for i in source_ids)
     cur.execute(
@@ -648,9 +650,10 @@ def main():
 
     with psycopg.connect(args.dsn) as conn:
         data = Data(conn)
-        locales = list(load_locales(conn))
+        locales = list(load_locales(conn, types=CAP_RATE_TYPES))
     t0 = time.time()
     cap_rate = capitalization_rates(data, locales)
+    locales = [locale for locale in locales if locale[1] in SOURCE_TYPES]
     print(f'capitalization rates in {time.time() - t0:.1f}s', file=sys.stderr)
     with open(out / 'cap_rates.csv', 'w', newline='') as f:
         w = csv.writer(f)
