@@ -7,12 +7,14 @@ from c2corg_api.models.common.document_types import OUTING_TYPE, USERPROFILE_TYP
 
 
 class OutingParticipantNotification(Base):
-    """An email to send to a user added to an outing by someone else.
+    """A user added to an outing, to tell about it.
 
-    Written with the association, and sent by the job
-    `jobs.outing_participant_emails` once `due_at` is past, if the association
-    still exists: an association removed meanwhile (a mistake) sends nothing.
-    Deleted once sent. The rows of a deleted user or outing go with them.
+    Written with the association, and handled by the job
+    `jobs.outing_participants` once `due_at` is past, if the association still
+    exists (one removed meanwhile, a mistake, does nothing): the user watches
+    the comment topics of the outing, and gets an email if someone else added
+    them. Deleted once handled. The rows of a deleted user or outing go with
+    them.
     """
 
     __tablename__ = 'outing_participant_notifications'
@@ -38,18 +40,18 @@ class OutingParticipantNotification(Base):
     due_at = Column(DateTime(timezone=True), nullable=False, index=True)
 
 
-# the delay before the email, to leave time to remove an association made by
-# mistake
-PARTICIPANT_EMAIL_DELAY = datetime.timedelta(minutes=1)
+# the delay before telling the user, to leave time to remove an association
+# made by mistake
+PARTICIPANT_NOTIFICATION_DELAY = datetime.timedelta(minutes=1)
 
 
-def schedule_participant_email(association, user_id):
-    """Plan the email to a user added to an outing (by someone else)."""
-    # association: a new one, user -> outing; user_id: who made it
+def schedule_participant_notification(association, user_id):
+    """Plan to tell a user that they were added to an outing."""
+    # association: a new one, user -> outing; user_id: who made it, maybe the
+    # user themselves (no email then, only the comments to watch)
     if (
         association.parent_document_type != USERPROFILE_TYPE
         or association.child_document_type != OUTING_TYPE
-        or association.parent_document_id == user_id
     ):
         return
     DBSession.add(
@@ -57,6 +59,6 @@ def schedule_participant_email(association, user_id):
             user_id=association.parent_document_id,
             outing_id=association.child_document_id,
             added_by=user_id,
-            due_at=datetime.datetime.now(datetime.UTC) + PARTICIPANT_EMAIL_DELAY,
+            due_at=datetime.datetime.now(datetime.UTC) + PARTICIPANT_NOTIFICATION_DELAY,
         )
     )

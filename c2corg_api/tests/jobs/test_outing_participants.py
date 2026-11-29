@@ -1,16 +1,17 @@
 import datetime
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 
 from c2corg_api.emails.email_service import EmailLocalizator
 from c2corg_api.jobs import configure_scheduler_from_config
-from c2corg_api.jobs.outing_participant_emails import send_participant_emails
+from c2corg_api.jobs.outing_participants import notify_added_participants
 from c2corg_api.models.association import Association
 from c2corg_api.models.common.attributes import default_langs
+from c2corg_api.models.document_topic import DocumentTopic
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.outing_participant_notification import (
-    PARTICIPANT_EMAIL_DELAY,
+    PARTICIPANT_NOTIFICATION_DELAY,
 )
 from c2corg_api.models.outing_participant_notification import (
     OutingParticipantNotification as Notification,
@@ -18,10 +19,14 @@ from c2corg_api.models.outing_participant_notification import (
 from c2corg_api.models.route import Route
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
+from c2corg_api.security.discourse_client import (
+    get_discourse_client,
+    set_discourse_client,
+)
 from c2corg_api.tests import auth_headers, send_json
 from c2corg_api.views.document import create_new_version
 
-LATER = PARTICIPANT_EMAIL_DELAY + datetime.timedelta(seconds=1)
+LATER = PARTICIPANT_NOTIFICATION_DELAY + datetime.timedelta(seconds=1)
 
 
 def later():
@@ -32,6 +37,16 @@ def later():
 def send_email():
     with patch('c2corg_api.emails.email_service.EmailService._send_email') as mock:
         yield mock
+
+
+@pytest.fixture(autouse=True)
+def discourse(settings):
+    """Mock the Discourse client; restore the real one after the test."""
+    original = get_discourse_client(settings)
+    mock = Mock(enabled=True)
+    set_discourse_client(mock)
+    yield mock
+    set_discourse_client(original)
 
 
 @pytest.fixture
@@ -64,6 +79,12 @@ def association_body(user_id, outing):
     return {'parent_document_id': user_id, 'child_document_id': outing.document_id}
 
 
+def add_topic(session, outing, lang, topic_id):
+    locale = next(locale for locale in outing.locales if locale.lang == lang)
+    session.add(DocumentTopic(document_locale_id=locale.id, topic_id=topic_id))
+    session.flush()
+
+
 def notifications(session):
     return [(n.user_id, n.outing_id, n.added_by) for n in session.query(Notification)]
 
@@ -91,16 +112,19 @@ def test_new_outing_emails_the_other_participants(
     res = send_json(client, 'post', '/outings', body, headers=headers)
     outing_id = res.json['document_id']
 
-    # the author added themselves: no email for them
-    assert notifications(session) == [
-        (user_ids['contributor2'], outing_id, user_ids['contributor'])
-    ]
+    # the author added themselves too: a row (the comments to watch), no email
+    assert sorted(notifications(session)) == sorted(
+        [
+            (user_ids['contributor'], outing_id, user_ids['contributor']),
+            (user_ids['contributor2'], outing_id, user_ids['contributor']),
+        ]
+    )
 
     # not before the delay
-    assert send_participant_emails(settings) == 0
+    assert notify_added_participants(settings) == 0
     send_email.assert_not_called()
 
-    assert send_participant_emails(settings, now=later()) == 1
+    assert notify_added_participants(settings, now=later()) == 1
     send_email.assert_called_once()
     address = send_email.call_args.args[0]
     subject = send_email.call_args.kwargs['subject']
@@ -114,7 +138,7 @@ def test_new_outing_emails_the_other_participants(
     assert notifications(session) == []
 
     # sent once
-    assert send_participant_emails(settings, now=later()) == 0
+    assert notify_added_participants(settings, now=later()) == 0
     assert send_email.call_count == 1
 
 
@@ -129,7 +153,7 @@ def test_added_to_an_outing(client, session, user_ids, outing, send_email, setti
     session.get(User, user_ids['contributor2']).lang = 'en'
     session.flush()
 
-    assert send_participant_emails(settings, now=later()) == 1
+    assert notify_added_participants(settings, now=later()) == 1
     subject = send_email.call_args.kwargs['subject']
     text = send_email.call_args.kwargs['body']
     # in the language of the user, with the title in it
@@ -146,7 +170,7 @@ def test_removed_before_the_delay(
     send_json(client, 'post', '/associations', body, headers=headers)
     client.delete_json('/associations', body, headers=headers, status=200)
 
-    assert send_participant_emails(settings, now=later()) == 0
+    assert notify_added_participants(settings, now=later()) == 0
     send_email.assert_not_called()
     assert notifications(session) == []
 
@@ -165,16 +189,23 @@ def test_removed_and_added_again_sends_one(
     _, second = session.query(Notification).order_by(Notification.id)
     second.due_at = later() + datetime.timedelta(minutes=5)
     session.flush()
-    assert send_participant_emails(settings, now=later()) == 1
+    assert notify_added_participants(settings, now=later()) == 1
     assert notifications(session) == []
 
 
-def test_adding_oneself_sends_nothing(client, session, user_ids, outing):
+def test_adding_oneself_sends_no_email(
+    client, session, user_ids, outing, send_email, settings, discourse
+):
+    add_topic(session, outing, 'fr', 101)
     # a moderator, who may edit an outing they are not in
     headers = auth_headers(username='moderator')
     body = association_body(user_ids['moderator'], outing)
     send_json(client, 'post', '/associations', body, headers=headers)
-    assert notifications(session) == []
+
+    assert notify_added_participants(settings, now=later()) == 0
+    send_email.assert_not_called()
+    # but they watch its comments
+    discourse.watch_topic.assert_called_once_with('moderator', 101)
 
 
 def test_other_associations_send_nothing(client, session, user_ids):
@@ -190,9 +221,10 @@ def test_other_associations_send_nothing(client, session, user_ids):
     assert notifications(session) == []
 
 
-def test_not_validated_or_blocked_users_get_nothing(
-    session, user_ids, outing, send_email, settings
+def test_not_validated_or_blocked_users_get_no_email(
+    session, user_ids, outing, send_email, settings, discourse
 ):
+    add_topic(session, outing, 'fr', 101)
     for username, attribute, value in (
         ('contributor2', 'email_validated', False),
         ('contributor3', 'blocked', True),
@@ -217,9 +249,11 @@ def test_not_validated_or_blocked_users_get_nothing(
         )
     session.flush()
 
-    assert send_participant_emails(settings, now=later()) == 0
+    assert notify_added_participants(settings, now=later()) == 0
     send_email.assert_not_called()
     assert notifications(session) == []
+    # an unvalidated address still watches the comments, a blocked user not
+    discourse.watch_topic.assert_called_once_with('contributor2', 101)
 
 
 def test_a_failed_email_is_not_sent_again(
@@ -230,15 +264,87 @@ def test_a_failed_email_is_not_sent_again(
     body = association_body(user_ids['contributor2'], outing)
     send_json(client, 'post', '/associations', body, headers=headers)
 
-    assert send_participant_emails(settings, now=later()) == 0
+    assert notify_added_participants(settings, now=later()) == 0
     assert notifications(session) == []
+
+
+def test_watches_the_existing_comment_topics(
+    client, session, user_ids, outing, send_email, settings, discourse
+):
+    # one topic by language of the outing
+    add_topic(session, outing, 'fr', 101)
+    add_topic(session, outing, 'en', 102)
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], outing)
+    send_json(client, 'post', '/associations', body, headers=headers)
+
+    # not before the delay
+    notify_added_participants(settings)
+    discourse.watch_topic.assert_not_called()
+
+    assert notify_added_participants(settings, now=later()) == 1
+    assert discourse.watch_topic.call_args_list == [
+        call('contributor2', 101),
+        call('contributor2', 102),
+    ]
+
+
+def test_no_topic_no_watching(client, user_ids, outing, settings, discourse):
+    # the participants watch it when it is created (views.forum)
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], outing)
+    send_json(client, 'post', '/associations', body, headers=headers)
+
+    assert notify_added_participants(settings, now=later()) == 1
+    discourse.watch_topic.assert_not_called()
+
+
+def test_removed_before_the_delay_watches_nothing(
+    client, session, user_ids, outing, settings, discourse
+):
+    add_topic(session, outing, 'fr', 101)
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], outing)
+    send_json(client, 'post', '/associations', body, headers=headers)
+    client.delete_json('/associations', body, headers=headers, status=200)
+
+    notify_added_participants(settings, now=later())
+    discourse.watch_topic.assert_not_called()
+
+
+def test_a_failed_watching_still_sends_the_email(
+    client, session, user_ids, outing, send_email, settings, discourse
+):
+    add_topic(session, outing, 'fr', 101)
+    add_topic(session, outing, 'en', 102)
+    discourse.watch_topic.side_effect = OSError('forum down')
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], outing)
+    send_json(client, 'post', '/associations', body, headers=headers)
+
+    assert notify_added_participants(settings, now=later()) == 1
+    # tried for each topic
+    assert discourse.watch_topic.call_count == 2
+
+
+def test_forum_disabled_still_sends_the_email(
+    client, session, user_ids, outing, send_email, settings, discourse
+):
+    add_topic(session, outing, 'fr', 101)
+    discourse.enabled = False
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], outing)
+    send_json(client, 'post', '/associations', body, headers=headers)
+
+    assert notify_added_participants(settings, now=later()) == 1
+    discourse.watch_topic.assert_not_called()
 
 
 def test_the_scheduler_runs_the_job(settings):
     with patch('c2corg_api.jobs.BackgroundScheduler') as scheduler:
         configure_scheduler_from_config(settings)
     ids = [call.kwargs['id'] for call in scheduler.return_value.add_job.call_args_list]
-    assert 'send_participant_emails' in ids
+    assert 'notify_added_participants' in ids
 
 
 def test_templates():

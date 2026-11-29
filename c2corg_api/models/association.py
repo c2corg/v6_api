@@ -13,7 +13,7 @@ from c2corg_api.models.document import Document
 from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.outing_participant_notification import (
-    schedule_participant_email,
+    schedule_participant_notification,
 )
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.user import User
@@ -174,7 +174,7 @@ def add_association(
 
     DBSession.add(association)
     DBSession.add(association.get_log(user_id, is_creation=True))
-    schedule_participant_email(association, user_id)
+    schedule_participant_notification(association, user_id)
 
 
 def remove_association(

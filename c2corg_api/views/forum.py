@@ -412,6 +412,8 @@ def watch_by_participants(client, locale, topic_id):
     """Make the participants of an outing watch its comment topic."""
     # They are notified of each comment, and of nothing while the topic is empty
     # (an invitation used to notify them as soon as the topic was created).
+    # The users added to the outing later watch it too, a minute after
+    # (jobs.outing_participants).
     participants = (
         DBSession.query(User.forum_username)
         .join(Association, Association.parent_document_id == User.id)
