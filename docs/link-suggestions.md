@@ -37,6 +37,8 @@ document has **exactly one associated waypoint of that kind**, the word most lik
 - Not when another one follows (`du parking de la gare`, `le col suivant`, `du refuge Elisabetta`), when a place of
   the same kind is named in the 250 characters before (`le lac de Ciomfu. Traverser l'exutoire du lac`), when the
   waypoint is already linked, or when its name is written in the text (the name is suggested instead).
+- Not `sommet` in a route: it is the route's own summit, which its title already shows (decided with the
+  moderators); kept in the other documents.
 - The first mention per locale and kind.
 
 On production (precision by hand, 12 per kind, before the rule of the place named before: its 4 errors were all of
@@ -46,10 +48,13 @@ that kind and are gone, as are 4 of the 53 right ones):
 | --- | ---: | ---: |
 | parking | 3 900 | 12/12 |
 | refuge, cabane | 2 600 | 12/12 |
-| sommet | 15 000 | 12/12 |
+| sommet (not in the routes) | 120 | 12/12 (in routes) |
 | col | 1 300 | 9/12, then 15/16 on a new sample |
 | lac | 200 | 11/12 |
 | abri, bivouac | 40 | |
+
+In all: 8 100 suggestions in 6 300 documents. No other generic word (site, village, gare, gîte...): decided with
+the moderators.
 
 ## Overview
 
