@@ -27,9 +27,11 @@ by region, and leaves room for showing them in the editor to every contributor (
 ## Overview
 
 ```
-nightly job (jobs/link_suggestions.py, link_suggestions.enabled)
+job every 10 minutes: the texts to analyse again only (jobs/link_suggestions.py, link_suggestions.enabled)
+  + a full run weekly: the capitalization rates, a safety net, and after a change of the rules
   -> c2corg_api/linksuggest: index of the titles, capitalization rates, matching (the prototype, with tests)
-  -> guidebook.link_suggestions (replaced at each run) + guidebook.dismissed_link_suggestions (kept)
+  -> guidebook.link_suggestions (per locale) + link_suggestion_state (what was analysed)
+     + dismissed_link_suggestions (kept)
   -> GET  /documents/link-suggestions            list, filters, counts
      POST /documents/link-suggestions/apply      write the links: a new version by the moderator
      POST /documents/link-suggestions/dismiss    hide one for good
@@ -41,12 +43,23 @@ nightly job (jobs/link_suggestions.py, link_suggestions.enabled)
 - **Code.** `probe.py` becomes a package `c2corg_api/linksuggest` (no change to the rules), with unit tests built
   from the cases of the hand labels (`glacier des Diablons`, `Plan Torette`, `Aiguille du Midi`...). The probe script
   then only calls it, to measure again after a change of the rules.
-- **Job.** A nightly job of the scheduler, like the link checker: `link_suggestions.enabled` (off by default),
-  about 18 minutes on production. It replaces the rows of `guidebook.link_suggestions` in one transaction, so that
-  the list never shows half a run.
-- **Freshness.** Each row keeps the version of its locale. A locale edited since the run has its suggestions hidden
-  (the list joins `documents_locales.version`) until the next night: no analysis when saving, which would need the
-  index (150 000 names) in each API process.
+- **Incremental.** Only the texts whose suggestions may have changed are analysed again, by a job of the
+  scheduler every 10 minutes (`link_suggestions.enabled`, off by default): a few hundred locales a day are edited, a
+  run takes the time of loading the index (about 15 s for 150 000 names) and seconds of matching. The suggestions of
+  a text depend on the text, and on the other documents: the names, places and associations of its targets. So a
+  locale is analysed again when:
+  - **it was edited**: its version differs from the one analysed (`link_suggestion_state`, below), or it is new.
+    An apply is an edit too: the next run finds the links written and drops these suggestions;
+  - **a document it could link changed**: a waypoint or route created, its title or place changed (its document or
+    locale version differs from the one indexed), merged or deleted. Every suggestion is within 30 km of its target
+    (or of a document associated with it), so only the texts of the documents within 30 km of the old and new place,
+    and of those associated with it, are concerned, plus the documents without geometry (articles, books: 4 100
+    locales). A name now shared changes the targets of the other documents of that name: their surroundings too;
+  - **an association of its document changed**: `association_log`, since the last run.
+- **Weekly full run.** All the texts (18 minutes on production): the capitalization rates are a statistic of all the
+  texts, which drifts slowly, stored for the incremental runs; it also catches what the incremental runs would miss,
+  and is the way to apply a change of the rules.
+- **Each run in one transaction**, per locale: the list never shows half of the suggestions of a text.
 
 ### Tables
 
@@ -55,12 +68,17 @@ nightly job (jobs/link_suggestions.py, link_suggestions.enabled)
 | Column | |
 | --- | --- |
 | `id` | serial, for apply and dismiss |
-| `document_id`, `lang`, `document_locale_id`, `locale_version` | the locale, and its version at the run |
+| `document_id`, `lang`, `document_locale_id`, `locale_version` | the locale, and its version analysed |
 | `field` | the text: `description`, `remarks`... |
 | `start`, `end`, `matched` | where the name is written, as written |
 | `target_id`, `target_type` | the document to link (`w` or `r`) |
 | `mode`, `variant`, `distance_km`, `associated` | why: shown to the moderator |
 | `level` | `high` or `check` |
+
+`guidebook.link_suggestion_state`: what the last runs analysed, to find what changed since: per locale analysed
+(`document_locale_id`, `version`, even without suggestion), and per indexed target (`document_id`, its document
+version and the versions of its locales, its point). The capitalization rates in
+`guidebook.link_suggestion_cap_rates` (`key`, `rate`), from the weekly run.
 
 `guidebook.dismissed_link_suggestions`: `document_id`, `lang`, `target_id`, `dismissed_by`, `dismissed_at`, primary
 key on the first three, as `dismissed_image_duplicates`. A dismissed pair is never suggested again, whatever the
@@ -79,7 +97,7 @@ All for the moderators (`permission_check('moderator')`), in `views/link_suggest
 - `POST /documents/link-suggestions/apply` `{ids: [...]}`: writes the links of these suggestions, grouped by
   locale: each name becomes `[[waypoints/ID|name as written]]` (`routes/ID` for a route), then one new version per
   document by the moderator, with the comment `Internal links added` (`update_version`, as a user's edit: the
-  history shows it, and it can be reverted). Refused, per suggestion, when the locale changed since the run and the
+  history shows it, and it can be reverted). Refused, per suggestion, when the locale changed since its analysis and the
   text at `start` is no longer `matched`: the answer says which ones.
 - `POST /documents/link-suggestions/dismiss` `{ids: [...]}`.
 
@@ -109,9 +127,9 @@ A tab "Missing links" in `/moderation`, for the topoguide moderators, built as "
 - **Automatic links for the most certain group?** "Associated document, full name" is 79 000 suggestions with
   24/24 correct: a bot account could write them, document by document, with a clear comment, at a few hundred a day
   so that the watch lists are not flooded. That is a decision for the community more than a technical one.
-- **In the editor, for every contributor?** The routes and waypoints are collaborative: a panel of the editor
-  could show the suggestions of the locale being edited, a click writes the link. It spreads the work beyond the
-  moderators; it needs the suggestions of the locale at edit time (the nightly ones, or an endpoint that runs the
-  matching on one text).
+- **In the editor, for every contributor?** The routes and waypoints are collaborative: a panel of the editor could
+  show the suggestions of the locale being edited, a click writes the link. It spreads the work beyond the moderators;
+  it needs the suggestions of the locale at edit time (the stored ones, at most 10 minutes old, or an endpoint that runs
+  the matching on one text).
 - **Only the first mention?** A long route text names the same hut in its approach and its descent; the draft
   links the first only, as the guides of the site usually do.
