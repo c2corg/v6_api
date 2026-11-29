@@ -164,3 +164,4 @@ A tab "Missing links" in `/moderation`, for the topoguide moderators, built as "
   in the whole text (summary, description, remarks...), as is the practice on the site.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
   wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
+  Result: 50/50 correct (one reviewer).
