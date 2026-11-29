@@ -24,6 +24,33 @@ Two levels of confidence, from the precision measured by hand:
 158 000 is far too many for one list worked through by hand: the design gives a one-click apply, filters to work
 by region, and leaves room for showing them in the editor to every contributor (see [Open questions](#open-questions)).
 
+## Generic words
+
+A text often names a waypoint by a generic word: `Du parking, suivre...`, `monter au refuge`, `jusqu'au col`. When the
+document has **exactly one associated waypoint of that kind**, the word most likely means it: suggested as
+`Du [[waypoints/ID|parking]]`, to the moderators (never automatic). Prototype:
+[scripts/link-suggestions/generic.py](../scripts/link-suggestions/generic.py).
+
+- The word with a definite article or a preposition with one (`le`, `du`, `au`, `depuis le`, `dal`, `desde el`,
+  `vom`, `the`...), in the language of the text: parking, refuge or cabane, sommet, col, lac, abri or bivouac (and
+  their Italian, Spanish, Catalan, German and English words).
+- Not when another one follows (`du parking de la gare`, `le col suivant`, `du refuge Elisabetta`), when a place of
+  the same kind is named in the 250 characters before (`le lac de Ciomfu. Traverser l'exutoire du lac`), when the
+  waypoint is already linked, or when its name is written in the text (the name is suggested instead).
+- The first mention per locale and kind.
+
+On production (precision by hand, 12 per kind, before the rule of the place named before: its 4 errors were all of
+that kind and are gone, as are 4 of the 53 right ones):
+
+| Kind | Suggestions | Precision |
+| --- | ---: | ---: |
+| parking | 3 900 | 12/12 |
+| refuge, cabane | 2 600 | 12/12 |
+| sommet | 15 000 | 12/12 |
+| col | 1 300 | 9/12, then 15/16 on a new sample |
+| lac | 200 | 11/12 |
+| abri, bivouac | 40 | |
+
 ## Overview
 
 ```
