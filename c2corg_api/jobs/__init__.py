@@ -11,6 +11,7 @@ from c2corg_api.harvest.runner import enabled_harvesters, harvest_tick
 from c2corg_api.jobs import harvest_partner_outings as partner_outings
 from c2corg_api.jobs.harvest import compact_avalanche_bulletins, prune_harvest
 from c2corg_api.jobs.link_checker import check_links, link_checker_enabled
+from c2corg_api.jobs.outing_participants import notify_added_participants
 from c2corg_api.jobs.process_removals import process_removals, removals_auto
 from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
@@ -45,6 +46,20 @@ def configure_scheduler_from_config(settings):
         name='Purge expired tokens',
         trigger='cron',
         minute=30,
+        kwargs={'settings': settings},
+    )
+
+    # tell the users added to an outing (an email, the comments to watch)
+    # every 30 seconds: 1 to 1.5 minutes after the association
+    # (PARTICIPANT_NOTIFICATION_DELAY)
+    scheduler.add_job(
+        notify_added_participants,
+        id='notify_added_participants',
+        name='Tell the users added to an outing',
+        trigger='interval',
+        seconds=30,
+        max_instances=1,
+        coalesce=True,
         kwargs={'settings': settings},
     )
 
