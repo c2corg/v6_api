@@ -60,11 +60,17 @@ from c2corg_api.models import mailinglist  # noqa
 from c2corg_api.models import sso  # noqa
 from c2corg_api.models import account_removal  # noqa
 from c2corg_api.models import deleted_document  # noqa
+from c2corg_api.models import document_link  # noqa
+from c2corg_api.models import external_link  # noqa
+from c2corg_api.models import link_check  # noqa
+from c2corg_api.models import merged_document  # noqa
 from c2corg_api.models import image_embed  # noqa
 from c2corg_api.models import image_duplicate  # noqa
 from c2corg_api.models import harvest  # noqa
 from c2corg_api.models import avalanche_bulletin  # noqa
 from c2corg_api.models import region_weather  # noqa
+from c2corg_api.models import partner_outing  # noqa
+from c2corg_api.models import outing_participant_notification  # noqa
 
 document_types = {
     xreport.XREPORT_TYPE: xreport.Xreport,
