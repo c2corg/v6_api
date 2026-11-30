@@ -353,6 +353,20 @@ def test_create_filter_date_range():
     )
 
 
+def test_create_filter_open_date_range():
+    # from a date on: the outings which end on or after it
+    assert create_filter('date', '2016-01-01,', SearchOuting) == Range(
+        date_end={'gte': '2016-01-01'}
+    )
+    # up to a date: the outings which start on or before it
+    assert create_filter('date', ',2016-01-03', SearchOuting) == Range(
+        date_start={'lte': '2016-01-03'}
+    )
+    assert create_filter('date', ',', SearchOuting) is None
+    assert create_filter('date', ',invalid date', SearchOuting) is None
+    assert create_filter('date', 'invalid date,', SearchOuting) is None
+
+
 def test_create_filter_period():
     assert create_filter('period', '', SearchOuting) is None
     assert create_filter('period', 'invalid date', SearchOuting) is None
@@ -373,6 +387,21 @@ def test_create_filter_period():
     )
 
 
+def test_create_filter_open_period():
+    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+
+    # from a day to the end of the year
+    assert create_filter('period', '2016-01-02,', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 73008000, 'max': 31556952000}
+    )
+    # from the start of the year to a day
+    assert create_filter('period', ',2019-01-02', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 0, 'max': 96552000}
+    )
+    assert create_filter('period', ',', SearchOuting) is None
+    assert create_filter('period', ',invalid date', SearchOuting) is None
+
+
 def test_create_filter_date():
     assert create_filter('idate', '', SearchImage) is None
     assert create_filter('idate', 'invalid date', SearchImage) is None
@@ -387,6 +416,12 @@ def test_create_filter_date():
     )
     assert create_filter('idate', '2016-01-01,2016-01-03', SearchImage) == Range(
         date_time={'gte': '2016-01-01', 'lte': '2016-01-03'}
+    )
+    assert create_filter('idate', '2016-01-01,', SearchImage) == Range(
+        date_time={'gte': '2016-01-01'}
+    )
+    assert create_filter('idate', ',2016-01-03', SearchImage) == Range(
+        date_time={'lte': '2016-01-03'}
     )
 
 
