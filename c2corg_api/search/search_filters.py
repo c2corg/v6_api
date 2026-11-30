@@ -1,7 +1,8 @@
+import datetime
 import logging
 import math
 import re
-from datetime import UTC, datetime
+import time
 from functools import partial
 
 from elasticsearch_dsl.query import (
@@ -330,17 +331,32 @@ def create_period_filter(field, query_term):
         range_values = list(map(parse_date, query_terms))
         range_values = [t for t in range_values if t is not None]
 
-    def milliseconds_since_first_day_of_year(date):
-        # Force UTC, to avoid problems when running on a machine that is not
-        # set to UTC
-        processed_date = datetime.strptime(date, '%Y-%m-%d').replace(tzinfo=UTC)
-        seconds_since_epoch = processed_date.timestamp()
+    if len(range_values) != 2:
+        return None
+    start, end = range_values
 
-        return int(1000 * seconds_since_epoch) % milliseconds_in_one_year
-
-    n = len(range_values)
-
-    if n != 2:
+    # The script compares the stored dates modulo an average year, which drift
+    # from their day of the year by -1/3 to +1 day depending on the year. The
+    # bounds keep their whole days: half a day before the first, and up to the
+    # end of the last one, rather than missing outings of the days asked for.
+    milliseconds_in_one_day = 24 * 3600 * 1000
+    try:
+        min_value = (
+            max(
+                0,
+                day_of_year(start) * milliseconds_in_one_day
+                - milliseconds_in_one_day // 2,
+            )
+            if start
+            else 0
+        )
+        max_value = (
+            (day_of_year(end) + 1) * milliseconds_in_one_day
+            if end
+            else milliseconds_in_one_year
+        )
+    except ValueError:
+        # shaped as a date, but not in the calendar: 2026-02-30
         return None
 
     template = "doc['{0}'].value%{2} >= min && doc['{1}'].value%{2} <= max"
@@ -349,19 +365,20 @@ def create_period_filter(field, query_term):
         script=template.format(
             field.field_date_end, field.field_date_start, milliseconds_in_one_year
         ),
-        params={
-            'min': (
-                milliseconds_since_first_day_of_year(range_values[0])
-                if range_values[0]
-                else 0
-            ),
-            'max': (
-                milliseconds_since_first_day_of_year(range_values[1])
-                if range_values[1]
-                else milliseconds_in_one_year
-            ),
-        },
+        params={'min': min_value, 'max': max_value},
     )
+
+
+def day_of_year(date):
+    """Return the day of the year of a date, 0 for January 1st.
+
+    As in a common year, whatever the year of the date: February 29th is the
+    28th.
+    """
+    parsed = time.strptime(date, '%Y-%m-%d')
+    month = parsed.tm_mon
+    day = min(parsed.tm_mday, 28) if month == 2 else parsed.tm_mday
+    return datetime.date(2001, month, day).timetuple().tm_yday - 1
 
 
 def create_date_filter(field, query_term):
