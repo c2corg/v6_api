@@ -213,9 +213,10 @@ def external_links(
         str | None,
         Query(
             max_length=200,
-            description='Comma separated: dead, failing, parked, suspect, offsite, '
-            'moved, blocked, ok, unchecked. By default the ones that need a look '
-            '(dead, failing, parked, suspect, offsite).',
+            description='Comma separated: gone (said so by a moderator), dead, '
+            'failing, parked, suspect, offsite, moved, blocked, ok, unchecked. By '
+            'default the ones that need a look (gone, dead, failing, parked, '
+            'suspect, offsite).',
         ),
     ] = None,
     host: Annotated[
@@ -226,6 +227,18 @@ def external_links(
         Query(
             description='The links reviewed genuine, or of a trusted host, '
             'instead of the others.'
+        ),
+    ] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=300, description='The links whose address contains it.'),
+    ] = None,
+    hand: Annotated[
+        bool | None,
+        Query(
+            description='The links of the sites the checker cannot read, to '
+            'check by hand (never, or more than a year ago), whatever their '
+            'status.'
         ),
     ] = None,
     offset: Annotated[
@@ -240,6 +253,8 @@ def external_links(
         'status': status,
         'host': host,
         'reviewed': reviewed,
+        'q': q,
+        'hand': hand,
         'offset': offset,
         'limit': limit,
     }

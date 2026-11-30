@@ -225,8 +225,49 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             None,
             c.LOGIN,
         ),
+        # a site moved to another domain, the path kept: the same page
+        (
+            _answer('http://27crags.com/x', final_url='https://thetopo.com/x'),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer(
+                'http://fcorpet.free.fr/Denis/M//Tchuk/a.html?m=1',
+                final_url='https://www.corpet.net/Denis/M/Tchuk/a.html?m=1',
+            ),
+            None,
+            c.MOVED,
+        ),
+        # the path changed, the query, or a home page: maybe another site
         (
             _answer('http://27crags.com/x', final_url='https://thetopo.com/crags/x'),
+            None,
+            c.OFFSITE,
+        ),
+        (
+            _answer('http://a.example/x?id=1', final_url='http://b.example/x?id=2'),
+            None,
+            c.OFFSITE,
+        ),
+        (
+            _answer(
+                'http://a.example/index.html', final_url='http://b.example/index.html'
+            ),
+            None,
+            c.OFFSITE,
+        ),
+        # Blogger, the domain of a country to .com
+        (
+            _answer(
+                'http://x.blogspot.co.ke/2013/a.html',
+                final_url='http://x.blogspot.com/2013/a.html',
+            ),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer('http://x.blogspot.co.ke/', final_url='http://y.blogspot.com/'),
             None,
             c.OFFSITE,
         ),
@@ -259,6 +300,8 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
         (_answer('http://a.example/', status=404), None, c.FAILURE),
         (_answer('http://a.example/', status=410), None, c.FAILURE),
         (_answer('http://a.example/', status=None, error=f.DNS), None, c.FAILURE),
+        # a password asked for: not there for readers
+        (_answer('http://a.example/', status=401), None, c.LOGIN),
         (_answer('http://a.example/', status=None, error=f.TLS), None, c.FAILURE),
         (_answer('http://a.example/', status=None, error=f.REFUSED), None, c.FAILURE),
         # the site answers, or may answer later: not a failure
@@ -466,6 +509,104 @@ def test_an_error_does_not_stop_the_run(network, session, docs, monkeypatch):  #
     assert odd.status == UNCHECKED
     assert odd.next_check_at.astimezone(UTC) == NOW + checker.FAILING_INTERVAL
     assert session.get(LinkCheck, 'http://other.example/o').status == OK
+
+
+@pytest.mark.parametrize(
+    ('url', 'local'),
+    [
+        ('http://file:///C:/Users/B%C3%A9/Downloads/Horaire.pdf', True),
+        ('https://file/topo.pdf', True),
+        ('http://C:/Users/topo.pdf', True),
+        ('http://example.com/file:///C:/topo.pdf', False),
+        ('http://files.example.com/topo.pdf', False),
+        ('http://x.example/', False),
+    ],
+)
+def test_is_local_file(url, local):
+    assert c.is_local_file(url) is local
+
+
+@pytest.mark.parametrize(
+    ('url', 'outcome'),
+    [
+        ('http://file:///C:/topo.pdf', c.LOCAL_FILE),
+        ('http://http://www.example.com/a', c.MALFORMED),
+        ('http://http//www.example.com/a', c.MALFORMED),
+        ('http://https://example.com/', c.MALFORMED),
+        ('http://http.example.com/a', None),
+        ('http://example.com/http://a', None),
+    ],
+)
+def test_unusable(url, outcome):
+    assert c.unusable(url) == outcome
+
+
+def test_local_file_dead_at_once(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    url = 'http://file:///C:/Users/me/Downloads/Horaire.pdf'
+    _write(session, docs.route1, f'[horaire]({url})')
+    # no request, not even robots.txt
+    assert checker.run_in(DBSession, 10, NOW) == 0
+    session.expire_all()
+    check = session.get(LinkCheck, url)
+    assert (check.status, check.error, check.http_status) == (DEAD, c.LOCAL_FILE, None)
+    assert check.next_check_at.astimezone(UTC) >= NOW + timedelta(days=72)
+
+
+def test_malformed_dead_at_once(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    url = 'http://http://www.example.com/topo'
+    _write(session, docs.route1, f'[topo]({url})')
+    assert checker.run_in(DBSession, 10, NOW) == 0
+    session.expire_all()
+    check = session.get(LinkCheck, url)
+    assert (check.status, check.error) == (DEAD, c.MALFORMED)
+
+
+def test_host_backoff():
+    host = LinkHost(host='gallica.example', inconclusive=0)
+
+    def wait(outcome):
+        return checker.host_backoff(host, outcome, NOW) - NOW
+
+    # a few answers telling nothing: the next minute
+    for _ in range(checker.HOST_BACKOFF_AFTER - 1):
+        assert wait(c.INCONCLUSIVE) == checker.HOST_INTERVAL
+    # then a day, two, four... a month at most (±20 %)
+    for days in (1, 2, 4, 8, 16, 30, 30, 30):
+        assert (
+            timedelta(days=days * 0.8)
+            <= wait(c.INCONCLUSIVE)
+            <= timedelta(days=days * 1.2)
+        )
+    assert host.inconclusive == checker.HOST_BACKOFF_AFTER + 7
+    # an answer (even a failure): back to the next minute
+    assert wait(c.FAILURE) == checker.HOST_INTERVAL
+    assert host.inconclusive == 0
+
+
+def test_host_refusing_robots_waits(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    count = checker.HOST_BACKOFF_AFTER + 2
+    links = ' '.join(f'[{i}](http://example.com/{i})' for i in range(count))
+    _write(session, docs.route1, links)
+    _robots(network, '')
+    for i in range(count):
+        network[f'http://example.com/{i}'] = FakeResponse(403)
+    now = NOW
+    for _ in range(checker.HOST_BACKOFF_AFTER):
+        assert checker.run_in(DBSession, 10, now) >= 1
+        now += timedelta(minutes=2)
+    # 5 answers telling nothing: the host waits a day, its other URLs with it
+    assert checker.run_in(DBSession, 10, now) == 0
+    assert checker.run_in(DBSession, 10, NOW + timedelta(hours=18)) == 0
+    assert checker.run_in(DBSession, 10, NOW + timedelta(hours=30)) == 1
+    session.expire_all()
+    host = session.get(LinkHost, 'example.com')
+    assert host.inconclusive == checker.HOST_BACKOFF_AFTER + 1
+    statuses = _statuses(session)
+    assert set(statuses.values()) == {UNCHECKED}
 
 
 def test_redirected_home_counts_as_a_failure():

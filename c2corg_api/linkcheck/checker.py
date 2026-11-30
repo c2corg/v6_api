@@ -3,8 +3,11 @@
 Calmly: a few requests per run (link_checker.requests_per_run), one URL per
 host per run, the robots.txt of the sites respected. A URL is checked again
 a month after it was fine, a week after it failed; dead after failing a few
-times, weeks apart (see apply). Nothing is shown yet: the moderators will
-review the results, and genuine links will lose rel="nofollow ugc".
+times, weeks apart (see apply), at once when it points to a file of a
+computer (http://file:///C:/...). A host that keeps answering nothing
+conclusive (403 to robots...) is asked again later and later. Nothing is
+shown yet: the moderators will review the results, and genuine links will
+lose rel="nofollow ugc".
 """
 
 import logging
@@ -54,6 +57,12 @@ ROBOTS_INTERVAL = timedelta(days=7)
 HOST_INTERVAL = timedelta(minutes=1)
 # a host whose robots.txt could not be read is tried again later
 HOST_RETRY = timedelta(hours=6)
+# a host answering nothing conclusive that many times in a row (403 to
+# robots, 429, 5xx, timeouts...) waits HOST_BACKOFF, doubled at each new
+# inconclusive answer up to HOST_BACKOFF_MAX: its other URLs wait with it
+HOST_BACKOFF_AFTER = 5
+HOST_BACKOFF = timedelta(days=1)
+HOST_BACKOFF_MAX = timedelta(days=30)
 # dead: that many consecutive failures, the first one that long before
 DEAD_FAILURES = 3
 DEAD_AFTER = timedelta(days=14)
@@ -194,6 +203,16 @@ def apply(check, outcome, answer, now):
         check.error = answer.error
         check.final_url = answer.final_url if answer.final_url != check.url else None
         check.last_title = answer.title
+    if outcome in c.UNUSABLE:
+        # never a page of the web: dead at once
+        check.http_status = None
+        check.error = outcome
+        check.final_url = None
+        check.failures = (check.failures or 0) + 1
+        check.first_failure_at = check.first_failure_at or now
+        check.status = DEAD
+        check.next_check_at = now + _jitter(DEAD_INTERVAL)
+        return
     if outcome in c.FAILURES:
         if outcome != c.FAILURE:
             # why, the answer being fine: redirected to the home page...
@@ -241,21 +260,43 @@ def check_link(session, check, host_row, now):
     return requests
 
 
+def host_backoff(host_row, outcome, now):
+    """Count the inconclusive answers of a host; return when to ask it again."""
+    # a site down a few minutes or a 403 now and then: the next minute; a site
+    # refusing robots (gallica.bnf.fr...): after a day, two, four... a month
+    if outcome != c.INCONCLUSIVE:
+        host_row.inconclusive = 0
+        return now + HOST_INTERVAL
+    host_row.inconclusive = (host_row.inconclusive or 0) + 1
+    beyond = host_row.inconclusive - HOST_BACKOFF_AFTER
+    if beyond < 0:
+        return now + HOST_INTERVAL
+    # (2 ** 5 days > 30 days: no bigger power needed)
+    wait = min(HOST_BACKOFF * 2 ** min(beyond, 5), HOST_BACKOFF_MAX)
+    return now + _jitter(wait)
+
+
 def _check_link(session, check, host_row, now):
+    if unusable := c.unusable(check.url):
+        # no request
+        apply(check, unusable, None, now)
+        return 0
     allowed, requests = robots_allow(host_row, check.url, now)
     if allowed is None:
         host_row.next_request_at = now + HOST_RETRY
         return requests
     if not allowed:
         apply(check, c.BLOCKED, None, now)
-    else:
-        if requests:
-            # one request per second to a host
-            time.sleep(1)
-        answer = fetch(check.url)
-        requests += 1
-        apply(check, c.classify(check.url, answer, check.first_title), answer, now)
-    host_row.next_request_at = now + HOST_INTERVAL
+        host_row.next_request_at = now + HOST_INTERVAL
+        return requests
+    if requests:
+        # one request per second to a host
+        time.sleep(1)
+    answer = fetch(check.url)
+    requests += 1
+    outcome = c.classify(check.url, answer, check.first_title)
+    apply(check, outcome, answer, now)
+    host_row.next_request_at = host_backoff(host_row, outcome, now)
     return requests
 
 

@@ -23,6 +23,13 @@ LOGIN = 'login'
 # no more (a WordPress site deleted...)
 CLOSED = 'closed'
 FAILURES = (FAILURE, HOME, LOGIN, CLOSED)
+# a link to a file of the computer of the writer (http://file:///C:/...,
+# http://c:/...): no page of the web, dead at once, without a request
+LOCAL_FILE = 'local_file'
+# a link with its scheme written twice (http://http://..., http://https//...):
+# no host to ask, dead at once, without a request
+MALFORMED = 'malformed'
+UNUSABLE = (LOCAL_FILE, MALFORMED)
 INCONCLUSIVE = 'inconclusive'
 BLOCKED = 'blocked'
 
@@ -30,6 +37,8 @@ BLOCKED = 'blocked'
 _FAILURE_ERRORS = {f.DNS, f.PRIVATE, f.REFUSED, f.TLS}
 # answers that say the page is not there
 _FAILURE_STATUSES = {404, 410}
+# an answer asking for a password: the page is not there for readers
+_LOGIN_STATUSES = {401}
 
 # the Public Suffix List of the package (no download), with the private
 # suffixes: two blogs on blogspot.com are two sites
@@ -113,6 +122,23 @@ _CLOSED_SITE_RE = re.compile(
 )
 
 
+def is_local_file(url):
+    """Tell whether a URL points to a file of a computer, not to the web."""
+    # http://file:///C:/... (a file:// URL pasted after http://) or a drive
+    # letter as the host (http://c:/...)
+    host = urlsplit(url).hostname or ''
+    return host == 'file' or (len(host) == 1 and host.isalpha())
+
+
+def unusable(url):
+    """Return LOCAL_FILE or MALFORMED for a URL no request can check, or None."""
+    if is_local_file(url):
+        return LOCAL_FILE
+    if (urlsplit(url).hostname or '') in ('http', 'https'):
+        return MALFORMED
+    return None
+
+
 def _segments(url):
     return [s for s in urlsplit(url).path.split('/') if s]
 
@@ -144,8 +170,15 @@ def site(host):
     return extracted.top_domain_under_public_suffix or '.'.join(host.split('.')[-2:])
 
 
+# a blog of Blogger under the domain of a country (x.blogspot.fr, x.blogspot.co.ke)
+_BLOGSPOT_RE = re.compile(r'\.blogspot\.[a-z]{2,3}(?:\.[a-z]{2})?$')
+
+
 def same_site(host, other):
     """Tell whether two hosts are the same site: same domain, or same name."""
+    # Blogger redirects x.blogspot.<country> to x.blogspot.com
+    host = _BLOGSPOT_RE.sub('.blogspot.com', host)
+    other = _BLOGSPOT_RE.sub('.blogspot.com', other)
     # google.fr and google.com, x.blogspot.fr and x.blogspot.com: the same
     # organisation (only the last label changed)
     if site(host) == site(other):
@@ -156,6 +189,19 @@ def same_site(host, other):
     first, second = _extract(host), _extract(other)
     # names under a known suffix only (an unknown one is no domain name)
     return bool(first.suffix and second.suffix) and first.domain == second.domain
+
+
+def same_page_elsewhere(url, final_url):
+    """Tell whether a site moved to another domain kept the path of a page."""
+    # fcorpet.free.fr/Denis/x.html -> corpet.net/Denis/x.html: the same page;
+    # a home page proves nothing (any site has one)
+    segments = _segments(url)
+    return (
+        bool(segments)
+        and segments == _segments(final_url)
+        and urlsplit(url).query == urlsplit(final_url).query
+        and not is_home(url)
+    )
 
 
 def _comparable(url):
@@ -192,6 +238,8 @@ def classify(url, answer, reference_title=None):
     status = answer.http_status
     if status in _FAILURE_STATUSES:
         return FAILURE
+    if status in _LOGIN_STATUSES:
+        return LOGIN
     if status is None or not 200 <= status < 300:
         # 401, 403, 429, 5xx...: the site answers, the page may be there
         return INCONCLUSIVE
@@ -211,7 +259,9 @@ def classify(url, answer, reference_title=None):
         # a login page, on the site or elsewhere (a site moved behind one)
         if _LOGIN_RE.search(answer.final_url) and not _LOGIN_RE.search(url):
             return LOGIN
-    if not same_site(host, final_host):
+    if not same_site(host, final_host) and not same_page_elsewhere(
+        url, answer.final_url
+    ):
         return OFFSITE
     if _SPAM_TITLE_RE.search(title) or title_changed(reference_title, title):
         return SUSPECT

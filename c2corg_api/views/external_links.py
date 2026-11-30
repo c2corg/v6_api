@@ -3,17 +3,19 @@
 The link checker of the scheduler (c2corg_api.linkcheck) keeps
 guidebook.link_checks: the moderators list the links that need a look, by
 host, with the documents showing them, and review them: a link still
-genuine (it may lose rel="nofollow ugc" later), a domain taken over, a host
-trusted; or ask for a check again.
+genuine (it may lose rel="nofollow ugc" later), gone (not the right page any
+more), a domain taken over, a host trusted; or ask for a check again. The
+links of a site the checker cannot read (it refuses robots) are checked by
+hand, again after a year (`hand`).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
 from c2corg_api.linkcheck import rel
-from c2corg_api.linkcheck.checker import RECHECK_AT
+from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -22,6 +24,7 @@ from c2corg_api.models.link_check import (
     DEAD,
     FAILING,
     GENUINE,
+    GONE,
     MOVED,
     OFFSITE,
     OK,
@@ -45,11 +48,35 @@ from c2corg_api.views.image_embeds import (
 )
 from c2corg_api.views.resource import write
 
+# a status of the list (not of the checks): a link a moderator said gone
+# (not the right page any more), whatever the checker says
+GONE_STATUS = GONE
+
 # listed by default: the links that need a look
-DEFAULT_STATUSES = (DEAD, FAILING, PARKED, SUSPECT, OFFSITE)
+DEFAULT_STATUSES = (GONE_STATUS, DEAD, FAILING, PARKED, SUSPECT, OFFSITE)
 
 # the order of the statuses in the counts
-STATUS_ORDER = (DEAD, FAILING, PARKED, SUSPECT, OFFSITE, MOVED, BLOCKED, OK, UNCHECKED)
+STATUS_ORDER = (
+    GONE_STATUS,
+    DEAD,
+    FAILING,
+    PARKED,
+    SUSPECT,
+    OFFSITE,
+    MOVED,
+    BLOCKED,
+    OK,
+    UNCHECKED,
+)
+
+# a link of a site the checker cannot read, checked by hand: again after
+HAND_CHECK_VALID = timedelta(days=365)
+
+# the status of a link in the list: gone when a moderator said so
+_listed_status = case((LinkCheck.review == GONE, GONE_STATUS), else_=LinkCheck.status)
+
+# a host the checker cannot read: it keeps answering nothing conclusive
+_uncheckable = LinkHost.inconclusive >= HOST_BACKOFF_AFTER
 
 # the documents shown per link at most (the others are counted)
 DOCUMENTS_MAX = 20
@@ -64,44 +91,89 @@ def _shown_urls():
     )
 
 
-def _conditions(host=None, reviewed=False):
+def _search(q):
+    """Return the condition (SQL) of the links whose address contains a text."""
+    escaped = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    return LinkCheck.url.ilike(f'%{escaped}%', escape='\\')
+
+
+def _hand_check_due(now):
+    """Return the condition (SQL) of the links to check by hand (again)."""
+    # of a site the checker cannot read, never checked by hand or a year ago,
+    # but those said gone or taken over (listed as such)
+    return and_(
+        _uncheckable,
+        func.coalesce(LinkCheck.review, '').notin_((GONE, TAKEN_OVER)),
+        or_(
+            LinkCheck.reviewed_at.is_(None),
+            LinkCheck.reviewed_at < now - HAND_CHECK_VALID,
+        ),
+    )
+
+
+def _conditions(host=None, reviewed=False, q=None):
     """Return the conditions on the checks (SQL), but their status."""
     conditions = [LinkCheck.url.in_(_shown_urls())]
     if host:
         conditions.append(LinkCheck.host == host.lower())
+    if q:
+        conditions.append(_search(q))
+    if reviewed is None:
+        return conditions
     # reviewed: a link said genuine, or one of a trusted host (no takeover);
     # a link taken over stays listed until removed. A review does not keep a
-    # page from being gone: the dead and failing links are listed either way
+    # page from being gone: the dead, failing and gone links are listed either
+    # way
     is_reviewed = or_(
         func.coalesce(LinkCheck.review, '') == GENUINE,
         func.coalesce(LinkHost.review, '') == TRUSTED,
     )
-    failed = LinkCheck.status.in_((DEAD, FAILING))
+    failed = or_(
+        LinkCheck.status.in_((DEAD, FAILING)),
+        func.coalesce(LinkCheck.review, '') == GONE,
+    )
     conditions.append(is_reviewed if reviewed else or_(~is_reviewed, failed))
     return conditions
 
 
-def list_external_links(statuses, host, reviewed, offset, limit):
+def list_external_links(
+    statuses, host, reviewed, offset, limit, q=None, hand=False, now=None
+):
     """Return the checked links to other sites of collaborative documents, by host."""
+    # hand: the links to check by hand (again), whatever their status and
+    # review, the never checked by hand first
+    now = now or datetime.now(UTC)
     base = select(LinkCheck).join(
         LinkHost, LinkHost.host == LinkCheck.host, isouter=True
     )
-    conditions = _conditions(host, reviewed)
+    conditions = _conditions(host, reviewed, q)
     counts = dict(
         DBSession.execute(
-            base.with_only_columns(LinkCheck.status, func.count())
+            base.with_only_columns(_listed_status, func.count())
             .where(*conditions)
-            .group_by(LinkCheck.status)
+            .group_by(_listed_status)
         ).all()
     )
-    selected = [*conditions, LinkCheck.status.in_(statuses)]
+    searched = _conditions(host, None, q)
+    hand_checks = DBSession.execute(
+        base.with_only_columns(func.count()).where(*searched, _hand_check_due(now))
+    ).scalar()
+    if hand:
+        selected = [*searched, _hand_check_due(now)]
+        order = (LinkCheck.host, LinkCheck.reviewed_at.nulls_first(), LinkCheck.url)
+    else:
+        selected = [*conditions, _listed_status.in_(statuses)]
+        order = (LinkCheck.host, LinkCheck.url)
     total = DBSession.execute(
         base.with_only_columns(func.count()).where(*selected)
     ).scalar()
     rows = DBSession.execute(
-        base.add_columns(LinkHost.review.label('host_review'))
+        base.add_columns(
+            LinkHost.review.label('host_review'),
+            func.coalesce(_uncheckable, False).label('uncheckable'),
+        )
         .where(*selected)
-        .order_by(LinkCheck.host, LinkCheck.url)
+        .order_by(*order)
         .offset(offset)
         .limit(limit)
     ).all()
@@ -109,19 +181,37 @@ def list_external_links(statuses, host, reviewed, offset, limit):
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
     )
+    # import here: document_trash imports the views of the documents
+    from c2corg_api.views.document_trash import _user, _users
+
+    users = _users([row.LinkCheck.reviewed_by for row in rows])
     return {
         'total': total,
         'counts': {status: counts.get(status, 0) for status in STATUS_ORDER},
+        'hand_checks': hand_checks,
         'links': [
-            _link(
-                row.LinkCheck,
-                row.host_review,
-                documents.get(row.LinkCheck.url, []),
-                titles,
-            )
+            {
+                **_link(
+                    row.LinkCheck,
+                    row.host_review,
+                    documents.get(row.LinkCheck.url, []),
+                    titles,
+                ),
+                'reviewed_by': _user(users, row.LinkCheck.reviewed_by),
+                'host_uncheckable': row.uncheckable,
+                'hand_check_due': row.uncheckable
+                and _is_hand_check_due(row.LinkCheck, now),
+            }
             for row in rows
         ],
     }
+
+
+def _is_hand_check_due(check, now):
+    """Tell whether a link of a site the checker cannot read needs a hand check."""
+    if check.review in (GONE, TAKEN_OVER):
+        return False
+    return check.reviewed_at is None or check.reviewed_at < now - HAND_CHECK_VALID
 
 
 def _documents(urls):
@@ -189,12 +279,17 @@ def _statuses(value):
     """Return the statuses asked (comma separated), else the default ones."""
     if not value:
         return list(DEFAULT_STATUSES)
-    return [status for status in value.split(',') if status in STATUSES]
+    return [
+        status
+        for status in value.split(',')
+        if status in STATUSES or status == GONE_STATUS
+    ]
 
 
 def read_external_links(request):
     """List the checked links to other sites of collaborative documents."""
-    # GET /documents/external-links?status=dead,failing&host=&reviewed=&offset=&limit=
+    # GET /documents/external-links?status=dead,failing&host=&reviewed=&q=&hand=
+    # &offset=&limit=
     validated = request.validated
     return list_external_links(
         _statuses(validated.get('status')),
@@ -202,13 +297,15 @@ def read_external_links(request):
         bool(validated.get('reviewed')),
         validated.get('offset') or 0,
         min(validated.get('limit') or LIMIT_DEFAULT, LIMIT_MAX),
+        q=(validated.get('q') or '').strip() or None,
+        hand=bool(validated.get('hand')),
     )
 
 
 class LinkReviewSchema(Schema):
     url: Str(max_length=2000, min_length=1)
     # None: no review any more
-    review: OneOf([GENUINE, TAKEN_OVER]) = None
+    review: OneOf([GENUINE, GONE, TAKEN_OVER]) = None
 
 
 class HostReviewSchema(Schema):
@@ -298,5 +395,10 @@ def recheck_external_link(request):
     check = DBSession.get(LinkCheck, request.validated['url'])
     # before the others, even the never checked ones (see linkcheck.checker)
     check.next_check_at = RECHECK_AT
+    host = DBSession.get(LinkHost, check.host)
+    if host is not None and host.inconclusive >= HOST_BACKOFF_AFTER:
+        # a host waiting after answers telling nothing: asked at the next run
+        # all the same (another inconclusive answer makes it wait again)
+        host.next_request_at = None
     DBSession.flush()
     return {'url': check.url, 'next_check_at': _iso(check.next_check_at)}
