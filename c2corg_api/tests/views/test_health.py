@@ -42,6 +42,8 @@ def test_es_alias(monkeypatch, client):
     r = client.get('/health', status=200)
     assert r.json['es'] == 'ok'
     assert r.json['es_indexed_docs'] == 42
+    # the stub has no mappings: the sync progress is unknown, ES is still ok
+    assert r.json['last_es_syncer_run'] == ''
 
 
 def test_es_down(monkeypatch, client):

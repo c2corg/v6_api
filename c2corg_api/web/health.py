@@ -91,16 +91,21 @@ def _add_es_status(status):
         # pattern (and behind an alias, once reindex_es made the names aliases)
         stats = client.indices.stats(index=index_pattern(), metric='docs')
         es_docs = stats['_all']['total']['docs']['count']
-        # the sync progress is kept in the indices (search/sync_status.py)
-        last_es_syncer_run = sync_status.get_last_update()
         success = True
     except Exception:
         log.exception('Getting indexed docs count failed')
+    status['es'] = 'ok' if success else 'error'
+    status['es_indexed_docs'] = es_docs
+    if success:
+        # the sync progress is kept in the indices (search/sync_status.py); not
+        # knowing it does not make the search less available
+        try:
+            last_es_syncer_run = sync_status.get_last_update()
+        except Exception:
+            log.exception('Getting the sync progress of the indices failed')
     status['last_es_syncer_run'] = (
         last_es_syncer_run.isoformat() if last_es_syncer_run else ''
     )
-    status['es'] = 'ok' if success else 'error'
-    status['es_indexed_docs'] = es_docs
 
 
 def _add_redis_status(status):
