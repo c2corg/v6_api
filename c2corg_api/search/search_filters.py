@@ -1,7 +1,8 @@
+import datetime
 import logging
 import math
 import re
-from datetime import UTC, datetime
+import time
 from functools import partial
 
 from elasticsearch_dsl.query import (
@@ -250,6 +251,25 @@ def create_id_filter(field, query_term):
         return Terms(**kwargs)
 
 
+def parse_open_date_range(query_term):
+    """Parse a date range with one side left empty.
+
+    `2016-01-01,` is from this date on, `,2016-01-03` up to this date.
+    Returns a (start, end) tuple with None for the open side, or None when the
+    query term is not such a range.
+    """
+    query_terms = [t.strip() for t in query_term.split(',')]
+    if len(query_terms) != 2:
+        return None
+
+    start, end = query_terms
+    if start and not end and parse_date(start):
+        return start, None
+    if end and not start and parse_date(end):
+        return None, end
+    return None
+
+
 def create_date_range_filter(field, query_term):
     """Create an ElasticSearch date-range filter.
 
@@ -259,7 +279,18 @@ def create_date_range_filter(field, query_term):
         2016-01-01
         2016-01-01,2016-01-01
         2016-01-01,2016-01-03
+        2016-01-01,  (from this date on)
+        ,2016-01-03  (up to this date)
     """
+    open_range = parse_open_date_range(query_term)
+    if open_range:
+        start, end = open_range
+        if start:
+            # the outings which end on or after this date
+            return Range(**{field.field_date_end: {'gte': start}})
+        # the outings which start on or before this date
+        return Range(**{field.field_date_start: {'lte': end}})
+
     query_terms = query_term.split(',')
     range_values = list(map(parse_date, query_terms))
     range_values = [t for t in range_values if t is not None]
@@ -279,6 +310,29 @@ def create_date_range_filter(field, query_term):
         return Bool(must_not=Bool(should=[Range(**kwargs_start), Range(**kwargs_end)]))
 
 
+# The day of the year (0 for January 1st) of the start and of the end date of
+# a document, as in a common year whatever their year, as `day_of_year` does.
+# A period, as an outing, can go over the new year (December to February): its
+# end is then before its start in the year.
+PERIOD_SCRIPT = """
+if (doc['{start}'].size() == 0 || doc['{end}'].size() == 0) {{ return false; }}
+int[] first = new int[] {{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334}};
+int sm = doc['{start}'].value.getMonthValue();
+int sd = doc['{start}'].value.getDayOfMonth();
+int em = doc['{end}'].value.getMonthValue();
+int ed = doc['{end}'].value.getDayOfMonth();
+if (sm == 2 && sd > 28) {{ sd = 28; }}
+if (em == 2 && ed > 28) {{ ed = 28; }}
+int start = first[sm - 1] + sd - 1;
+int end = first[em - 1] + ed - 1;
+int min = params.min;
+int max = params.max;
+if (start > end && min > max) {{ return true; }}
+if (start > end || min > max) {{ return end >= min || start <= max; }}
+return end >= min && start <= max;
+"""
+
+
 def create_period_filter(field, query_term):
     """Create an ElasticSearch period filter.
 
@@ -287,37 +341,51 @@ def create_period_filter(field, query_term):
     Valid query terms are:
         2022-01-01,2022-01-01
         2022-01-01,2022-01-03
+        2022-12-15,2023-02-15  (over the new year)
+        2022-07-01,  (from this day to the end of the year)
+        ,2022-03-31  (from the start of the year to this day)
     Search will ignore the year.
     """
-    milliseconds_in_one_year = int(365.2425 * 24 * 3600 * 1000)
-    query_terms = query_term.split(',')
-    range_values = list(map(parse_date, query_terms))
-    range_values = [t for t in range_values if t is not None]
+    open_range = parse_open_date_range(query_term)
+    if open_range:
+        range_values = list(open_range)
+    else:
+        query_terms = query_term.split(',')
+        range_values = list(map(parse_date, query_terms))
+        range_values = [t for t in range_values if t is not None]
 
-    def milliseconds_since_first_day_of_year(date):
-        # Force UTC, to avoid problems when running on a machine that is not
-        # set to UTC
-        processed_date = datetime.strptime(date, '%Y-%m-%d').replace(tzinfo=UTC)
-        seconds_since_epoch = processed_date.timestamp()
+    if len(range_values) != 2:
+        return None
+    start, end = range_values
 
-        return int(1000 * seconds_since_epoch) % milliseconds_in_one_year
-
-    n = len(range_values)
-
-    if n != 2:
+    try:
+        min_value = day_of_year(start) if start else 0
+        max_value = day_of_year(end) if end else 364
+    except ValueError:
+        # shaped as a date, but not in the calendar: 2026-02-30
         return None
 
-    template = "doc['{0}'].value%{2} >= min && doc['{1}'].value%{2} <= max"
-
     return Script(
-        script=template.format(
-            field.field_date_end, field.field_date_start, milliseconds_in_one_year
-        ),
-        params={
-            'min': milliseconds_since_first_day_of_year(range_values[0]),
-            'max': milliseconds_since_first_day_of_year(range_values[1]),
-        },
+        script={
+            'source': PERIOD_SCRIPT.format(
+                start=field.field_date_start, end=field.field_date_end
+            ),
+            'lang': 'painless',
+            'params': {'min': min_value, 'max': max_value},
+        }
     )
+
+
+def day_of_year(date):
+    """Return the day of the year of a date, 0 for January 1st.
+
+    As in a common year, whatever the year of the date: February 29th is the
+    28th.
+    """
+    parsed = time.strptime(date, '%Y-%m-%d')
+    month = parsed.tm_mon
+    day = min(parsed.tm_mday, 28) if month == 2 else parsed.tm_mday
+    return datetime.date(2001, month, day).timetuple().tm_yday - 1
 
 
 def create_date_filter(field, query_term):
@@ -329,7 +397,15 @@ def create_date_filter(field, query_term):
         2016-01-01
         2016-01-01,2016-01-01
         2016-01-01,2016-01-03
+        2016-01-01,  (from this date on)
+        ,2016-01-03  (up to this date)
     """
+    open_range = parse_open_date_range(query_term)
+    if open_range:
+        start, end = open_range
+        bound = {'gte': start} if start else {'lte': end}
+        return Range(**{field._field_date: bound})
+
     query_terms = query_term.split(',')
     range_values = list(map(parse_date, query_terms))
     range_values = [t for t in range_values if t is not None]
