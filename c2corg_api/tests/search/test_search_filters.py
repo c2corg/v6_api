@@ -20,6 +20,7 @@ from c2corg_api.search.mappings.outing_mapping import SearchOuting
 from c2corg_api.search.mappings.route_mapping import SearchRoute
 from c2corg_api.search.mappings.waypoint_mapping import SearchWaypoint
 from c2corg_api.search.search_filters import (
+    PERIOD_SCRIPT,
     build_query,
     create_bbox_filter,
     create_filter,
@@ -376,33 +377,33 @@ def test_create_filter_period():
     assert create_filter('period', '2016-10-01, 12-31', SearchOuting) is None
     assert create_filter('period', '12-31, 2016-10-01', SearchOuting) is None
 
-    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
 
     assert create_filter('period', '2016-01-02,2019-01-02', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 43200000, 'max': 172800000}
+        script=script_expected_string, params={'min': 1, 'max': 1}
     )
     assert create_filter('period', '2017-10-04,2016-10-10', SearchOuting) == Script(
         script=script_expected_string,
-        params={'min': 23803200000, 'max': 24451200000},
+        params={'min': 276, 'max': 282},
     )
 
 
 def test_create_filter_open_period():
-    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
 
     # from a day to the end of the year
     assert create_filter('period', '2016-01-02,', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 43200000, 'max': 31556952000}
+        script=script_expected_string, params={'min': 1, 'max': 364}
     )
     # from the start of the year to a day
     assert create_filter('period', ',2019-01-02', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 0, 'max': 172800000}
+        script=script_expected_string, params={'min': 0, 'max': 1}
     )
     assert create_filter('period', ',', SearchOuting) is None
     assert create_filter('period', ',invalid date', SearchOuting) is None
     # from January 1st: the whole year, whatever the year given
     assert create_filter('period', '2016-01-01,', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 0, 'max': 31556952000}
+        script=script_expected_string, params={'min': 0, 'max': 364}
     )
     # not in the calendar
     assert create_filter('period', '2026-02-30,', SearchOuting) is None
@@ -410,18 +411,20 @@ def test_create_filter_open_period():
 
 
 def test_create_filter_period_day_of_year():
-    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
 
     # the same days whatever the year, a leap year included
     for year in ('2016', '2025', '2026'):
         assert create_filter(
             'period', f'{year}-03-01,{year}-03-31', SearchOuting
-        ) == Script(
-            script=script_expected_string, params={'min': 5054400000, 'max': 7776000000}
-        )
+        ) == Script(script=script_expected_string, params={'min': 59, 'max': 89})
+    # over the new year: its end before its start in the year
+    assert create_filter('period', '2016-12-15,2017-02-15', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 348, 'max': 45}
+    )
     # February 29th is the 28th
     assert create_filter('period', '2016-02-29,2016-02-29', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 4968000000, 'max': 5097600000}
+        script=script_expected_string, params={'min': 58, 'max': 58}
     )
 
 

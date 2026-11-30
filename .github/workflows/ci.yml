@@ -100,12 +100,13 @@ jobs:
         run: make CONFIG=config/env.test load-env
       - name: Run (old) elasticsearch
         # Elasticsearch 2.4 as in production, with the ICU analysis plugin
-        # the index settings need. Started here rather than as a service
-        # container, because a service cannot install the plugin first.
+        # the index settings need, and the inline scripts the period filter
+        # runs. Started here rather than as a service container, because a
+        # service cannot install the plugin first.
         run: |
           docker run --detach --name elasticsearch --publish 9200:9200 \
             elasticsearch:2.4.6-alpine \
-            sh -c 'bin/plugin install --batch analysis-icu && exec /docker-entrypoint.sh elasticsearch'
+            sh -c 'bin/plugin install --batch analysis-icu && exec /docker-entrypoint.sh elasticsearch -Des.script.inline=true'
           for i in $(seq 1 90); do
             if curl -sf http://localhost:9200; then exit 0; fi
             sleep 1
