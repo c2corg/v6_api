@@ -77,7 +77,8 @@ class LinkCheck(Base):
     # refused, timeout, private, too_many_redirects..., or home / login /
     # closed: a page redirected to the home page, to a login page, to the page
     # of a hosting platform saying the site is no more; local_file: a file of
-    # the computer of the writer, http://file:///C:/...)
+    # the computer of the writer, http://file:///C:/...; malformed: the scheme
+    # written twice, http://http://...)
     http_status = Column(SmallInteger)
     error = Column(String(30))
 

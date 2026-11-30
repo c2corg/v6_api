@@ -203,10 +203,10 @@ def apply(check, outcome, answer, now):
         check.error = answer.error
         check.final_url = answer.final_url if answer.final_url != check.url else None
         check.last_title = answer.title
-    if outcome == c.LOCAL_FILE:
+    if outcome in c.UNUSABLE:
         # never a page of the web: dead at once
         check.http_status = None
-        check.error = c.LOCAL_FILE
+        check.error = outcome
         check.final_url = None
         check.failures = (check.failures or 0) + 1
         check.first_failure_at = check.first_failure_at or now
@@ -277,9 +277,9 @@ def host_backoff(host_row, outcome, now):
 
 
 def _check_link(session, check, host_row, now):
-    if c.is_local_file(check.url):
+    if unusable := c.unusable(check.url):
         # no request
-        apply(check, c.LOCAL_FILE, None, now)
+        apply(check, unusable, None, now)
         return 0
     allowed, requests = robots_allow(host_row, check.url, now)
     if allowed is None:

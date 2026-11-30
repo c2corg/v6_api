@@ -225,8 +225,49 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             None,
             c.LOGIN,
         ),
+        # a site moved to another domain, the path kept: the same page
+        (
+            _answer('http://27crags.com/x', final_url='https://thetopo.com/x'),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer(
+                'http://fcorpet.free.fr/Denis/M//Tchuk/a.html?m=1',
+                final_url='https://www.corpet.net/Denis/M/Tchuk/a.html?m=1',
+            ),
+            None,
+            c.MOVED,
+        ),
+        # the path changed, the query, or a home page: maybe another site
         (
             _answer('http://27crags.com/x', final_url='https://thetopo.com/crags/x'),
+            None,
+            c.OFFSITE,
+        ),
+        (
+            _answer('http://a.example/x?id=1', final_url='http://b.example/x?id=2'),
+            None,
+            c.OFFSITE,
+        ),
+        (
+            _answer(
+                'http://a.example/index.html', final_url='http://b.example/index.html'
+            ),
+            None,
+            c.OFFSITE,
+        ),
+        # Blogger, the domain of a country to .com
+        (
+            _answer(
+                'http://x.blogspot.co.ke/2013/a.html',
+                final_url='http://x.blogspot.com/2013/a.html',
+            ),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer('http://x.blogspot.co.ke/', final_url='http://y.blogspot.com/'),
             None,
             c.OFFSITE,
         ),
@@ -259,6 +300,8 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
         (_answer('http://a.example/', status=404), None, c.FAILURE),
         (_answer('http://a.example/', status=410), None, c.FAILURE),
         (_answer('http://a.example/', status=None, error=f.DNS), None, c.FAILURE),
+        # a password asked for: not there for readers
+        (_answer('http://a.example/', status=401), None, c.LOGIN),
         (_answer('http://a.example/', status=None, error=f.TLS), None, c.FAILURE),
         (_answer('http://a.example/', status=None, error=f.REFUSED), None, c.FAILURE),
         # the site answers, or may answer later: not a failure
@@ -483,6 +526,21 @@ def test_is_local_file(url, local):
     assert c.is_local_file(url) is local
 
 
+@pytest.mark.parametrize(
+    ('url', 'outcome'),
+    [
+        ('http://file:///C:/topo.pdf', c.LOCAL_FILE),
+        ('http://http://www.example.com/a', c.MALFORMED),
+        ('http://http//www.example.com/a', c.MALFORMED),
+        ('http://https://example.com/', c.MALFORMED),
+        ('http://http.example.com/a', None),
+        ('http://example.com/http://a', None),
+    ],
+)
+def test_unusable(url, outcome):
+    assert c.unusable(url) == outcome
+
+
 def test_local_file_dead_at_once(network, session, docs, monkeypatch):  # noqa: F811
     monkeypatch.setattr(checker, 'network_ok', lambda: True)
     url = 'http://file:///C:/Users/me/Downloads/Horaire.pdf'
@@ -493,6 +551,16 @@ def test_local_file_dead_at_once(network, session, docs, monkeypatch):  # noqa: 
     check = session.get(LinkCheck, url)
     assert (check.status, check.error, check.http_status) == (DEAD, c.LOCAL_FILE, None)
     assert check.next_check_at.astimezone(UTC) >= NOW + timedelta(days=72)
+
+
+def test_malformed_dead_at_once(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    url = 'http://http://www.example.com/topo'
+    _write(session, docs.route1, f'[topo]({url})')
+    assert checker.run_in(DBSession, 10, NOW) == 0
+    session.expire_all()
+    check = session.get(LinkCheck, url)
+    assert (check.status, check.error) == (DEAD, c.MALFORMED)
 
 
 def test_host_backoff():
