@@ -20,6 +20,7 @@ from c2corg_api.search.mappings.outing_mapping import SearchOuting
 from c2corg_api.search.mappings.route_mapping import SearchRoute
 from c2corg_api.search.mappings.waypoint_mapping import SearchWaypoint
 from c2corg_api.search.search_filters import (
+    PERIOD_SCRIPT,
     build_query,
     create_bbox_filter,
     create_filter,
@@ -353,6 +354,20 @@ def test_create_filter_date_range():
     )
 
 
+def test_create_filter_open_date_range():
+    # from a date on: the outings which end on or after it
+    assert create_filter('date', '2016-01-01,', SearchOuting) == Range(
+        date_end={'gte': '2016-01-01'}
+    )
+    # up to a date: the outings which start on or before it
+    assert create_filter('date', ',2016-01-03', SearchOuting) == Range(
+        date_start={'lte': '2016-01-03'}
+    )
+    assert create_filter('date', ',', SearchOuting) is None
+    assert create_filter('date', ',invalid date', SearchOuting) is None
+    assert create_filter('date', 'invalid date,', SearchOuting) is None
+
+
 def test_create_filter_period():
     assert create_filter('period', '', SearchOuting) is None
     assert create_filter('period', 'invalid date', SearchOuting) is None
@@ -362,14 +377,54 @@ def test_create_filter_period():
     assert create_filter('period', '2016-10-01, 12-31', SearchOuting) is None
     assert create_filter('period', '12-31, 2016-10-01', SearchOuting) is None
 
-    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
 
     assert create_filter('period', '2016-01-02,2019-01-02', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 73008000, 'max': 96552000}
+        script=script_expected_string, params={'min': 1, 'max': 1}
     )
     assert create_filter('period', '2017-10-04,2016-10-10', SearchOuting) == Script(
         script=script_expected_string,
-        params={'min': 23898456000, 'max': 24437808000},
+        params={'min': 276, 'max': 282},
+    )
+
+
+def test_create_filter_open_period():
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
+
+    # from a day to the end of the year
+    assert create_filter('period', '2016-01-02,', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 1, 'max': 364}
+    )
+    # from the start of the year to a day
+    assert create_filter('period', ',2019-01-02', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 0, 'max': 1}
+    )
+    assert create_filter('period', ',', SearchOuting) is None
+    assert create_filter('period', ',invalid date', SearchOuting) is None
+    # from January 1st: the whole year, whatever the year given
+    assert create_filter('period', '2016-01-01,', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 0, 'max': 364}
+    )
+    # not in the calendar
+    assert create_filter('period', '2026-02-30,', SearchOuting) is None
+    assert create_filter('period', '2026-02-30,2026-03-01', SearchOuting) is None
+
+
+def test_create_filter_period_day_of_year():
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
+
+    # the same days whatever the year, a leap year included
+    for year in ('2016', '2025', '2026'):
+        assert create_filter(
+            'period', f'{year}-03-01,{year}-03-31', SearchOuting
+        ) == Script(script=script_expected_string, params={'min': 59, 'max': 89})
+    # over the new year: its end before its start in the year
+    assert create_filter('period', '2016-12-15,2017-02-15', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 348, 'max': 45}
+    )
+    # February 29th is the 28th
+    assert create_filter('period', '2016-02-29,2016-02-29', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 58, 'max': 58}
     )
 
 
@@ -387,6 +442,12 @@ def test_create_filter_date():
     )
     assert create_filter('idate', '2016-01-01,2016-01-03', SearchImage) == Range(
         date_time={'gte': '2016-01-01', 'lte': '2016-01-03'}
+    )
+    assert create_filter('idate', '2016-01-01,', SearchImage) == Range(
+        date_time={'gte': '2016-01-01'}
+    )
+    assert create_filter('idate', ',2016-01-03', SearchImage) == Range(
+        date_time={'lte': '2016-01-03'}
     )
 
 
