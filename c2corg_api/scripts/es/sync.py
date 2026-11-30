@@ -24,7 +24,12 @@ from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.utils import chunked_query, windowed_query
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.scripts.es.es_batch import ElasticBatch
-from c2corg_api.search import elasticsearch_config, index_name, search_documents
+from c2corg_api.search import (
+    elasticsearch_config,
+    index_name,
+    search_documents,
+    sync_status,
+)
 from c2corg_api.views.document_listings import add_load_for_profiles
 
 log = logging.getLogger(__name__)
@@ -41,7 +46,18 @@ SYNC_OVERLAP = datetime.timedelta(minutes=10)
 
 
 def sync_es(session, batch_size=1000):
-    last_update, date_now = es_sync.get_status(session)
+    # the progress is the one of the indices (search/sync_status.py); the
+    # database only gives the time
+    database_update, date_now = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
+    if last_update is None and database_update:
+        # indices filled before the progress moved into them: start once from
+        # the database row, which they were synced with
+        log.warning(
+            'No sync progress in the indices, starting from the database one '
+            f'({database_update})'
+        )
+        last_update = database_update
     log.info(f'Last update time: {last_update}')
 
     if not last_update:
@@ -70,7 +86,7 @@ def sync_es(session, batch_size=1000):
     if deleted_documents:
         sync_deleted_documents(session, deleted_documents, batch_size)
 
-    es_sync.mark_as_updated(session, date_now)
+    sync_status.set_last_update(date_now)
     log.info('Sync has finished')
 
 

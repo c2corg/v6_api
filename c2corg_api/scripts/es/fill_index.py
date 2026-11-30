@@ -21,6 +21,7 @@ from c2corg_api.search import (
     elasticsearch_config,
     index_name,
     search_documents,
+    sync_status,
 )
 
 
@@ -64,9 +65,8 @@ def fill_index(session, batch_size=1000, index_names=None, mark_updated=True):
 
     By default the indices of the document types are filled in place.
     `index_names` (document type -> index) targets other indices (see
-    `reindex.py`). `mark_updated=False` leaves the sync
-    status untouched, the caller then has to call `es_sync.mark_as_updated`
-    with the returned `sync_date` once the index is actually in use.
+    `reindex.py`). The filled indices record the `sync_date` as their sync
+    progress (search/sync_status.py) unless `mark_updated=False`.
     """
     client = elasticsearch_config['client']
     index_names = index_names or {t: index_name(t) for t in search_documents}
@@ -102,7 +102,7 @@ def fill_index(session, batch_size=1000, index_names=None, mark_updated=True):
                 progress(count, total)
 
     if mark_updated:
-        es_sync.mark_as_updated(session, date_now)
+        sync_status.set_last_update(date_now, list(index_names.values()))
 
     duration = datetime.now(UTC) - status['start_time']
     print(f'Done (duration: {duration})')

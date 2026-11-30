@@ -2,7 +2,6 @@ import datetime
 
 import pytest
 
-from c2corg_api.models import es_sync
 from c2corg_api.models.article import Article
 from c2corg_api.models.book import Book
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
@@ -11,7 +10,7 @@ from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.models.xreport import Xreport, XreportLocale
 from c2corg_api.scripts.es.fill_index import fill_index
-from c2corg_api.search import index_name
+from c2corg_api.search import index_name, sync_status
 from c2corg_api.search.mappings.article_mapping import SearchArticle
 from c2corg_api.search.mappings.book_mapping import SearchBook
 from c2corg_api.search.mappings.outing_mapping import SearchOuting
@@ -235,6 +234,5 @@ def test_fill_index(session):
     # merged document is ignored
     assert not SearchWaypoint.exists(id=71174, index=index_name('w'))
 
-    # check that the sync. status was updated
-    last_update, _ = es_sync.get_status(session)
-    assert last_update is not None
+    # check that the indices record their sync progress
+    assert sync_status.get_last_update() is not None

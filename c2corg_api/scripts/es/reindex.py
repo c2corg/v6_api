@@ -22,7 +22,7 @@ from sqlalchemy import engine_from_config
 from sqlalchemy.orm.session import sessionmaker
 
 from c2corg_api.config import get_appsettings, parse_vars, setup_logging
-from c2corg_api.models import commit_or_rollback, es_sync
+from c2corg_api.models import commit_or_rollback
 from c2corg_api.scripts.es import index_management
 from c2corg_api.scripts.es.fill_index import fill_index
 from c2corg_api.search import (
@@ -105,10 +105,11 @@ def reindex(session, batch_size=1000, replace_index=False, keep_old=False):
             print(f'Creating {new_index} (serving "{alias}": {old_indices})')
             index_management.create_index(client, new_index, doc_type, bulk_load=True)
 
+        # the new indices record the time the import started as their sync
+        # progress: once they are served, the syncer replays everything
+        # modified since (it kept updating the old ones meanwhile)
         with commit_or_rollback(session):
-            result = fill_index(
-                session, batch_size, index_names=new_indices, mark_updated=False
-            )
+            result = fill_index(session, batch_size, index_names=new_indices)
 
         for new_index in new_indices.values():
             index_management.finish_bulk_load(
@@ -144,12 +145,6 @@ def reindex(session, batch_size=1000, replace_index=False, keep_old=False):
         ],
     )
     print('The aliases now point to: ' + ', '.join(new_indices.values()))
-
-    # the syncer kept updating the old indices (and moved the sync status
-    # forward) during the import: go back to the time the import started so
-    # that everything modified since is replayed on the new indices
-    with commit_or_rollback(session):
-        es_sync.mark_as_updated(session, result.sync_date)
 
     if not keep_old:
         index_management.delete_indices(
