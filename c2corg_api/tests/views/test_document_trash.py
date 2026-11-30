@@ -855,6 +855,7 @@ def test_images_of_deletion_texts(client, session, docs):  # noqa: F811
         'document_id': route_id,
         'document_type': 'r',
         'title': docs.route1.locales[0].title,
+        'title_prefix': docs.route1.locales[0].title_prefix,
         'langs': [docs.route1.locales[0].lang],
     }
     assert body['embedded_in'] == [route1]
