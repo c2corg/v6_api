@@ -379,11 +379,11 @@ def test_create_filter_period():
     script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
 
     assert create_filter('period', '2016-01-02,2019-01-02', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 73008000, 'max': 96552000}
+        script=script_expected_string, params={'min': 43200000, 'max': 172800000}
     )
     assert create_filter('period', '2017-10-04,2016-10-10', SearchOuting) == Script(
         script=script_expected_string,
-        params={'min': 23898456000, 'max': 24437808000},
+        params={'min': 23803200000, 'max': 24451200000},
     )
 
 
@@ -392,14 +392,37 @@ def test_create_filter_open_period():
 
     # from a day to the end of the year
     assert create_filter('period', '2016-01-02,', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 73008000, 'max': 31556952000}
+        script=script_expected_string, params={'min': 43200000, 'max': 31556952000}
     )
     # from the start of the year to a day
     assert create_filter('period', ',2019-01-02', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 0, 'max': 96552000}
+        script=script_expected_string, params={'min': 0, 'max': 172800000}
     )
     assert create_filter('period', ',', SearchOuting) is None
     assert create_filter('period', ',invalid date', SearchOuting) is None
+    # from January 1st: the whole year, whatever the year given
+    assert create_filter('period', '2016-01-01,', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 0, 'max': 31556952000}
+    )
+    # not in the calendar
+    assert create_filter('period', '2026-02-30,', SearchOuting) is None
+    assert create_filter('period', '2026-02-30,2026-03-01', SearchOuting) is None
+
+
+def test_create_filter_period_day_of_year():
+    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+
+    # the same days whatever the year, a leap year included
+    for year in ('2016', '2025', '2026'):
+        assert create_filter(
+            'period', f'{year}-03-01,{year}-03-31', SearchOuting
+        ) == Script(
+            script=script_expected_string, params={'min': 5054400000, 'max': 7776000000}
+        )
+    # February 29th is the 28th
+    assert create_filter('period', '2016-02-29,2016-02-29', SearchOuting) == Script(
+        script=script_expected_string, params={'min': 4968000000, 'max': 5097600000}
+    )
 
 
 def test_create_filter_date():
