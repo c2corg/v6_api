@@ -230,6 +230,7 @@ def test_orphan_images_linked_from(client, session, user_ids, docs):  # noqa: F8
             'document_id': docs.route1.document_id,
             'document_type': 'r',
             'title': docs.route1.locales[0].title,
+            'title_prefix': docs.route1.locales[0].title_prefix,
             'langs': [docs.route1.locales[0].lang],
         }
     ]
