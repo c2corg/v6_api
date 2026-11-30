@@ -250,6 +250,25 @@ def create_id_filter(field, query_term):
         return Terms(**kwargs)
 
 
+def parse_open_date_range(query_term):
+    """Parse a date range with one side left empty.
+
+    `2016-01-01,` is from this date on, `,2016-01-03` up to this date.
+    Returns a (start, end) tuple with None for the open side, or None when the
+    query term is not such a range.
+    """
+    query_terms = [t.strip() for t in query_term.split(',')]
+    if len(query_terms) != 2:
+        return None
+
+    start, end = query_terms
+    if start and not end and parse_date(start):
+        return start, None
+    if end and not start and parse_date(end):
+        return None, end
+    return None
+
+
 def create_date_range_filter(field, query_term):
     """Create an ElasticSearch date-range filter.
 
@@ -259,7 +278,18 @@ def create_date_range_filter(field, query_term):
         2016-01-01
         2016-01-01,2016-01-01
         2016-01-01,2016-01-03
+        2016-01-01,  (from this date on)
+        ,2016-01-03  (up to this date)
     """
+    open_range = parse_open_date_range(query_term)
+    if open_range:
+        start, end = open_range
+        if start:
+            # the outings which end on or after this date
+            return Range(**{field.field_date_end: {'gte': start}})
+        # the outings which start on or before this date
+        return Range(**{field.field_date_start: {'lte': end}})
+
     query_terms = query_term.split(',')
     range_values = list(map(parse_date, query_terms))
     range_values = [t for t in range_values if t is not None]
@@ -287,12 +317,18 @@ def create_period_filter(field, query_term):
     Valid query terms are:
         2022-01-01,2022-01-01
         2022-01-01,2022-01-03
+        2022-07-01,  (from this day to the end of the year)
+        ,2022-03-31  (from the start of the year to this day)
     Search will ignore the year.
     """
     milliseconds_in_one_year = int(365.2425 * 24 * 3600 * 1000)
-    query_terms = query_term.split(',')
-    range_values = list(map(parse_date, query_terms))
-    range_values = [t for t in range_values if t is not None]
+    open_range = parse_open_date_range(query_term)
+    if open_range:
+        range_values = list(open_range)
+    else:
+        query_terms = query_term.split(',')
+        range_values = list(map(parse_date, query_terms))
+        range_values = [t for t in range_values if t is not None]
 
     def milliseconds_since_first_day_of_year(date):
         # Force UTC, to avoid problems when running on a machine that is not
@@ -314,8 +350,16 @@ def create_period_filter(field, query_term):
             field.field_date_end, field.field_date_start, milliseconds_in_one_year
         ),
         params={
-            'min': milliseconds_since_first_day_of_year(range_values[0]),
-            'max': milliseconds_since_first_day_of_year(range_values[1]),
+            'min': (
+                milliseconds_since_first_day_of_year(range_values[0])
+                if range_values[0]
+                else 0
+            ),
+            'max': (
+                milliseconds_since_first_day_of_year(range_values[1])
+                if range_values[1]
+                else milliseconds_in_one_year
+            ),
         },
     )
 
@@ -329,7 +373,15 @@ def create_date_filter(field, query_term):
         2016-01-01
         2016-01-01,2016-01-01
         2016-01-01,2016-01-03
+        2016-01-01,  (from this date on)
+        ,2016-01-03  (up to this date)
     """
+    open_range = parse_open_date_range(query_term)
+    if open_range:
+        start, end = open_range
+        bound = {'gte': start} if start else {'lte': end}
+        return Range(**{field._field_date: bound})
+
     query_terms = query_term.split(',')
     range_values = list(map(parse_date, query_terms))
     range_values = [t for t in range_values if t is not None]
