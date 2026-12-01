@@ -122,14 +122,18 @@ def _conditions(host=None, reviewed=False, q=None):
         return conditions
     # reviewed: a link said genuine, or one of a trusted host (no takeover);
     # a link taken over stays listed until removed. A review does not keep a
-    # page from being gone: the dead, failing and gone links are listed either
-    # way
+    # link the review does not credit from being listed either way: dead,
+    # failing, parked, gone, and suspect (but reviewed genuine since)
     is_reviewed = or_(
         func.coalesce(LinkCheck.review, '') == GENUINE,
         func.coalesce(LinkHost.review, '') == TRUSTED,
     )
     failed = or_(
-        LinkCheck.status.in_((DEAD, FAILING)),
+        LinkCheck.status.in_((DEAD, FAILING, PARKED)),
+        and_(
+            LinkCheck.status == SUSPECT,
+            func.coalesce(LinkCheck.review, '') != GENUINE,
+        ),
         func.coalesce(LinkCheck.review, '') == GONE,
     )
     conditions.append(is_reviewed if reviewed else or_(~is_reviewed, failed))
