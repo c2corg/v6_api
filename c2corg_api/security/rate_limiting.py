@@ -84,13 +84,23 @@ def _key(settings, *parts):
     return ':'.join([key_prefix, 'ratelimit', *map(str, parts)])
 
 
-def _read_counter(key):
+def _read_counter(key, window_span):
     """Return the value of the counter at `key`: 0 if none or without Redis."""
     redis_client = _get_anonymous_rate_limit_redis_client()
     if redis_client is None:
         return 0
     try:
-        return int(redis_client.get(key) or 0)
+        pipe = redis_client.pipeline(transaction=False)
+        pipe.get(key)
+        pipe.ttl(key)
+        value, ttl = pipe.execute()
+        if value is not None and ttl == -1:
+            # A counter without expiry would refuse the logins for good, and
+            # a refused login does not count (which gives one): give it one
+            # here. Redis does not undo the INCR of a transaction whose
+            # EXPIRE failed (see _is_anonymous_request_rate_limited).
+            redis_client.expire(key, window_span, nx=True)
+        return int(value or 0)
     except Exception:
         log.exception('Redis error while reading the rate limit counter %s', key)
         return 0
@@ -107,7 +117,9 @@ def login_failures_exceeded(settings, account):
     # login is refused whatever the password, from any address, until the
     # window ends (ASVS V2.2.1): the password reset still works meanwhile.
     limit = int(settings.get('rate_limiting.login_failures_limit', 10))
-    return _read_counter(_login_failures_key(settings, account)) >= limit
+    window_span = int(settings.get('rate_limiting.login_failures_window_span', 900))
+    key = _login_failures_key(settings, account)
+    return _read_counter(key, window_span) >= limit
 
 
 def count_login_failure(settings, account):

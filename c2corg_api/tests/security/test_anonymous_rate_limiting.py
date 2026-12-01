@@ -40,11 +40,22 @@ class FakeRedis:
         self.expirations = {}
 
     def pipeline(self, transaction=True):
-        assert transaction
         return FakePipeline(self)
 
     def get(self, key):
         return self._counters.get(key)
+
+    def ttl(self, key):
+        if key not in self._counters:
+            return -2
+        return self.expirations.get(key, -1)
+
+    def expire(self, key, ttl, nx=False):
+        assert nx
+        if key in self.expirations:
+            return False
+        self.expirations[key] = ttl
+        return True
 
 
 class FakePipeline:
@@ -59,8 +70,13 @@ class FakePipeline:
         self._commands.append(('incr', key))
 
     def expire(self, key, ttl, nx=False):
-        assert nx
-        self._commands.append(('expire', key, ttl))
+        self._commands.append(('expire', key, ttl, nx))
+
+    def get(self, key):
+        self._commands.append(('get', key))
+
+    def ttl(self, key):
+        self._commands.append(('ttl', key))
 
     def execute(self):
         results = []
@@ -70,9 +86,7 @@ class FakePipeline:
                 counters[key] = counters.get(key, 0) + 1
                 results.append(counters[key])
             else:
-                expirations = self._redis.expirations
-                results.append(key not in expirations)
-                expirations.setdefault(key, args[0])
+                results.append(getattr(self._redis, command)(key, *args))
         return results
 
 
@@ -86,6 +100,12 @@ class FailingRedis:
 
 class FailingPipeline:
     def incr(self, key):
+        pass
+
+    def get(self, key):
+        pass
+
+    def ttl(self, key):
         pass
 
     def expire(self, key, ttl, nx=False):

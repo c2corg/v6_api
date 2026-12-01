@@ -900,6 +900,24 @@ def test_counter_left_without_expiry_gets_one(client, settings, user_ids, low_li
     assert 0 < redis_client.ttl(key) <= 900
 
 
+def test_counter_at_the_limit_without_expiry_gets_one(
+    client, settings, user_ids, low_limits
+):
+    # refused logins do not count: the check itself gives it an expiry
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'login_failures', f'user:{user_ids["contributor"]}')
+    redis_client.set(key, 3)
+
+    _failed_login(client, 'contributor', status=429)
+    assert int(redis_client.get(key)) == 3
+    assert 0 < redis_client.ttl(key) <= 900
+
+
 def _failed_login(client, username, status=401):
     body = {'username': username, 'password': 'not-the-password'}  # nosec
     return send_json(client, 'post', '/users/login', body, status=status).json
