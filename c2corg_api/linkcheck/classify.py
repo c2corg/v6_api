@@ -259,12 +259,14 @@ def classify(url, answer, reference_title=None):
         # a login page, on the site or elsewhere (a site moved behind one)
         if _LOGIN_RE.search(answer.final_url) and not _LOGIN_RE.search(url):
             return LOGIN
+    # a spam title, a page that changed completely: suspect, on another site
+    # too (a link reviewed genuine there loses its review)
+    if _SPAM_TITLE_RE.search(title) or title_changed(reference_title, title):
+        return SUSPECT
     if not same_site(host, final_host) and not same_page_elsewhere(
         url, answer.final_url
     ):
         return OFFSITE
-    if _SPAM_TITLE_RE.search(title) or title_changed(reference_title, title):
-        return SUSPECT
     if _comparable(answer.final_url) != _comparable(url):
         return _redirected_away(url, answer.final_url) or MOVED
     return OK

@@ -228,7 +228,12 @@ def test_review_link(client, session, links, user_ids):
     assert (check.review, check.reviewed_by) == ('genuine', user_ids['moderator'])
     # genuine until its title changes completely: from the title seen now
     assert check.first_title == 'parked.example'
-    assert _urls(_list(client).json).count(url) == 0
+    # for sale: never credited, still listed though reviewed
+    assert _urls(_list(client).json).count(url) == 1
+    # a moved link reviewed genuine: settled
+    _post(client, 'review', {'url': 'http://moved.example/old', 'review': 'genuine'})
+    every = '?status=' + ','.join(STATUS_ORDER)
+    assert 'http://moved.example/old' not in _urls(_list(client, every).json)
 
     _post(client, 'review', {'url': url})
     session.expire_all()
@@ -236,11 +241,58 @@ def test_review_link(client, session, links, user_ids):
     assert (check.review, check.reviewed_by, check.reviewed_at) == (None, None, None)
 
 
+def test_review_suspect(client, session, links):
+    url = 'http://suspect.example/'
+    _write(session, links.route1, f'[s]({url})')
+    _check(
+        session,
+        url,
+        'suspect',
+        first_title='Topo du Vercors',
+        last_title='Le nouveau site',
+        next_check_at=NOW + timedelta(days=30),
+    )
+    assert rel.credited_urls(session, [url], datetime.now(UTC)) == set()
+
+    _post(client, 'review', {'url': url, 'review': 'genuine'})
+    session.expire_all()
+    check = session.get(LinkCheck, url)
+    # credited at once, checked again at the next run against the new title
+    assert rel.credited_urls(session, [url], datetime.now(UTC)) == {url}
+    assert check.first_title == 'Le nouveau site'
+    assert check.next_check_at == RECHECK_AT
+
+    # a host waiting after answers telling nothing: asked at the next run too
+    host = session.get(LinkHost, 'suspect.example')
+    host.inconclusive = HOST_BACKOFF_AFTER
+    host.next_request_at = datetime(2099, 1, 1, tzinfo=UTC)
+    check.review = None
+    session.flush()
+    _post(client, 'review', {'url': url, 'review': 'genuine'})
+    session.expire_all()
+    assert session.get(LinkHost, 'suspect.example').next_request_at is None
+
+
 def test_review_host_and_recheck(client, session, links):
-    _post(client, 'review-host', {'host': 'Parked.example', 'review': 'trusted'})
-    assert _urls(_list(client).json).count('http://parked.example/') == 0
-    _post(client, 'review-host', {'host': 'parked.example'})
+    every = '?status=' + ','.join(STATUS_ORDER)
+    _post(client, 'review-host', {'host': 'Ok.example', 'review': 'trusted'})
+    assert _urls(_list(client, every).json).count('http://ok.example/') == 0
+    _post(client, 'review-host', {'host': 'ok.example'})
+    assert _urls(_list(client, every).json).count('http://ok.example/') == 1
+
+    # what trusting a site does not credit stays listed: parked, suspect
+    _post(client, 'review-host', {'host': 'parked.example', 'review': 'trusted'})
     assert _urls(_list(client).json).count('http://parked.example/') == 1
+    _check(session, 'http://suspect.example/', 'suspect', host_review='trusted')
+    _write(
+        session,
+        links.route1,
+        links.route1.locales[0].description + ' [s](http://suspect.example/)',
+    )
+    assert _urls(_list(client).json).count('http://suspect.example/') == 1
+    # but a suspect one reviewed genuine since: credited, settled
+    _post(client, 'review', {'url': 'http://suspect.example/', 'review': 'genuine'})
+    assert _urls(_list(client).json).count('http://suspect.example/') == 0
 
     # a trusted host, a genuine link: still listed once gone (dead, failing)
     _post(client, 'review-host', {'host': 'dead.example', 'review': 'trusted'})

@@ -122,14 +122,18 @@ def _conditions(host=None, reviewed=False, q=None):
         return conditions
     # reviewed: a link said genuine, or one of a trusted host (no takeover);
     # a link taken over stays listed until removed. A review does not keep a
-    # page from being gone: the dead, failing and gone links are listed either
-    # way
+    # link the review does not credit from being listed either way: dead,
+    # failing, parked, gone, and suspect (but reviewed genuine since)
     is_reviewed = or_(
         func.coalesce(LinkCheck.review, '') == GENUINE,
         func.coalesce(LinkHost.review, '') == TRUSTED,
     )
     failed = or_(
-        LinkCheck.status.in_((DEAD, FAILING)),
+        LinkCheck.status.in_((DEAD, FAILING, PARKED)),
+        and_(
+            LinkCheck.status == SUSPECT,
+            func.coalesce(LinkCheck.review, '') != GENUINE,
+        ),
         func.coalesce(LinkCheck.review, '') == GONE,
     )
     conditions.append(is_reviewed if reviewed else or_(~is_reviewed, failed))
@@ -337,6 +341,16 @@ def _set_review(row, review, user_id):
     row.reviewed_at = datetime.now(UTC) if review else None
 
 
+def _check_at_next_run(check, host):
+    """Check a link at the next run, before the others (see linkcheck.checker)."""
+    # even the never checked ones
+    check.next_check_at = RECHECK_AT
+    if host is not None and host.inconclusive >= HOST_BACKOFF_AFTER:
+        # a host waiting after answers telling nothing: asked at the next run
+        # all the same (another inconclusive answer makes it wait again)
+        host.next_request_at = None
+
+
 @write(
     validators=[body_validator(LinkReviewSchema), _validate_url],
     permission='moderator',
@@ -355,6 +369,10 @@ def review_external_link(request):
     if review == GENUINE and check.last_title:
         # genuine until its title changes completely: from the one seen now
         check.first_title = check.last_title
+    if review == GENUINE and check.status == SUSPECT:
+        # credited at once; checked again at the next run, against the new
+        # title: ok (or moved, offsite) instead of suspect
+        _check_at_next_run(check, host)
     DBSession.flush()
     if rel.is_credited(check, host_review, now) != credited:
         rel.invalidate(DBSession, [check.url])
@@ -393,12 +411,6 @@ def recheck_external_link(request):
     """Check a link again at the next run of the checker."""
     # `POST` `/documents/external-links/recheck` {'url': ...}
     check = DBSession.get(LinkCheck, request.validated['url'])
-    # before the others, even the never checked ones (see linkcheck.checker)
-    check.next_check_at = RECHECK_AT
-    host = DBSession.get(LinkHost, check.host)
-    if host is not None and host.inconclusive >= HOST_BACKOFF_AFTER:
-        # a host waiting after answers telling nothing: asked at the next run
-        # all the same (another inconclusive answer makes it wait again)
-        host.next_request_at = None
+    _check_at_next_run(check, DBSession.get(LinkHost, check.host))
     DBSession.flush()
     return {'url': check.url, 'next_check_at': _iso(check.next_check_at)}

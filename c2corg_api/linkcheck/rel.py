@@ -5,7 +5,8 @@ The links of the texts are written by users: by default rel="nofollow ugc"
 nothing from camptocamp. A link known to be genuine is credited: checked
 fine lately, reviewed genuine by a moderator, or of a site they trust.
 Never a link taken over, gone (said so by a moderator too) or doubtful
-(dead, failing, parked, suspect).
+(dead, failing, parked, suspect), but a suspect one reviewed genuine since
+(the checker clears that review when the page changes again).
 The rendering (views.markdown.cook) and the invalidation of the cache of
 the documents showing a link (when the checker or a review changes it) use
 this same rule.
@@ -49,7 +50,11 @@ def is_credited(check, host_review, now):
     """Tell whether a link may be credited, from its check (LinkCheck)."""
     if check is None:
         return host_review == TRUSTED
-    if check.review in NOT_CREDITED_REVIEWS or check.status in NOT_CREDITED:
+    if check.review in NOT_CREDITED_REVIEWS:
+        return False
+    if check.status == SUSPECT and check.review == GENUINE:
+        return True
+    if check.status in NOT_CREDITED:
         return False
     if check.review == GENUINE or host_review == TRUSTED:
         return True
@@ -62,9 +67,12 @@ def is_credited(check, host_review, now):
 
 def credited_condition(now):
     """Return the condition (SQL) that a checked link may be credited."""
+    reviewed_suspect = and_(
+        LinkCheck.status == SUSPECT, func.coalesce(LinkCheck.review, '') == GENUINE
+    )
     return and_(
         func.coalesce(LinkCheck.review, '').notin_(NOT_CREDITED_REVIEWS),
-        LinkCheck.status.notin_(NOT_CREDITED),
+        or_(LinkCheck.status.notin_(NOT_CREDITED), reviewed_suspect),
         or_(
             func.coalesce(LinkCheck.review, '') == GENUINE,
             func.coalesce(LinkHost.review, '') == TRUSTED,
