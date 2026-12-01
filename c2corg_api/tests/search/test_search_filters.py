@@ -24,6 +24,8 @@ from c2corg_api.search.search_filters import (
     build_query,
     create_bbox_filter,
     create_filter,
+    get_sort_keys,
+    sortable_fields,
 )
 
 
@@ -114,6 +116,52 @@ def test_build_query_sort_outing():
         .extra(from_=40, size=20, track_total_hits=True)
     )
     assert_query_equal(query, expected_query)
+
+
+def test_build_query_sort_keys():
+    params = {'sort': '-elevation_max,height_diff_up'}
+    query = build_query(params, {'limit': 20, 'offset': 0}, 'r')
+    assert query.to_dict()['sort'] == [
+        {'elevation_max': {'order': 'desc'}},
+        'height_diff_up',
+    ]
+
+
+@pytest.mark.parametrize(
+    ('sort', 'keys'),
+    [
+        # text fields, unknown fields, scripts: ignored
+        ('title_fr,description_fr', []),
+        ('nothing,-global_rating', ['-global_rating']),
+        ('_script,--id,-id', ['-id']),
+        # each field once, whatever its order
+        ('id,id,-id', ['id']),
+        (
+            'elevation_max,-elevation_min,height_diff_up,elevation_max',
+            ['elevation_max', '-elevation_min', 'height_diff_up'],
+        ),
+        ('', []),
+        (None, []),
+    ],
+)
+def test_get_sort_keys(sort, keys):
+    assert get_sort_keys(sort, 'r') == keys
+
+
+def test_ignored_sort_keys_give_the_default_sort():
+    query = build_query({'sort': 'description_fr'}, {'limit': 20, 'offset': 0}, 'r')
+    assert query.to_dict()['sort'] == [{'id': {'order': 'desc'}}]
+
+
+def test_sortable_fields():
+    # the fields the UI sorts by (sortable fields of c2c_ui)
+    assert {'id', 'elevation_max', 'global_rating', 'route_length'} <= (
+        sortable_fields('r')
+    )
+    assert {'date_end', 'condition_rating', 'elevation_access'} <= (
+        sortable_fields('o')
+    )
+    assert 'title_fr' not in sortable_fields('r')
 
 
 def assert_query_equal(query1, query2):
