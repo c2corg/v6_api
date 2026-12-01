@@ -883,6 +883,23 @@ def low_limits(settings, monkeypatch):
     clear()
 
 
+def test_counter_left_without_expiry_gets_one(client, settings, user_ids, low_limits):
+    # a counter written without its expiry (by an older version) must not
+    # lock the account for good
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'login_failures', f'user:{user_ids["contributor"]}')
+    redis_client.set(key, 1)
+
+    _failed_login(client, 'contributor')
+    assert int(redis_client.get(key)) == 2
+    assert 0 < redis_client.ttl(key) <= 900
+
+
 def _failed_login(client, username, status=401):
     body = {'username': username, 'password': 'not-the-password'}  # nosec
     return send_json(client, 'post', '/users/login', body, status=status).json

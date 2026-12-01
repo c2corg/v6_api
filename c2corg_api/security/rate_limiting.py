@@ -52,8 +52,8 @@ def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
     """
     Increment the counter stored at `key` in Redis.
 
-    Creates it with a TTL of `window_span` seconds the first time, and
-    returns True if the counter now exceeds `limit`.
+    Gives it a TTL of `window_span` seconds when it has none, and returns
+    True if the counter now exceeds `limit`.
     """
     if redis_client is None:
         # Fail open: if Redis is unavailable, do not block legitimate
@@ -62,9 +62,13 @@ def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
         return False
 
     try:
-        current = redis_client.incr(key)
-        if current == 1:
-            redis_client.expire(key, window_span)
+        # One transaction: the counter never exists without its expiry (an
+        # account would stay locked). NX: only a counter without expiry gets
+        # one, the window does not slide with each attempt.
+        pipe = redis_client.pipeline(transaction=True)
+        pipe.incr(key)
+        pipe.expire(key, window_span, nx=True)
+        current, _ = pipe.execute()
     except Exception:
         log.exception('Redis error while checking the anonymous rate limit for %s', key)
         return False

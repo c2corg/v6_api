@@ -30,8 +30,8 @@ class FakeRedis:
     A minimal in-memory stand-in for the Redis client API.
 
     Only covers the subset used for anonymous rate limiting
-    (`incr`/`expire`), so that the logic can be unit tested without a
-    running Redis server.
+    (`get` and a transaction of `incr` + `expire`), so that the logic can be
+    unit tested without a running Redis server.
     """
 
     def __init__(self):
@@ -39,22 +39,59 @@ class FakeRedis:
         self._counters = {}
         self.expirations = {}
 
-    def incr(self, key):
-        self._counters[key] = self._counters.get(key, 0) + 1
-        return self._counters[key]
+    def pipeline(self, transaction=True):
+        assert transaction
+        return FakePipeline(self)
 
     def get(self, key):
         return self._counters.get(key)
 
-    def expire(self, key, ttl):
-        self.expirations[key] = ttl
+
+class FakePipeline:
+    """The commands of a transaction, applied together by `execute`."""
+
+    def __init__(self, redis):
+        """Queue the commands for `redis`."""
+        self._redis = redis
+        self._commands = []
+
+    def incr(self, key):
+        self._commands.append(('incr', key))
+
+    def expire(self, key, ttl, nx=False):
+        assert nx
+        self._commands.append(('expire', key, ttl))
+
+    def execute(self):
+        results = []
+        for command, key, *args in self._commands:
+            if command == 'incr':
+                counters = self._redis._counters
+                counters[key] = counters.get(key, 0) + 1
+                results.append(counters[key])
+            else:
+                expirations = self._redis.expirations
+                results.append(key not in expirations)
+                expirations.setdefault(key, args[0])
+        return results
 
 
 class FailingRedis:
-    def incr(self, key):
-        raise ConnectionError('redis is down')
+    def pipeline(self, transaction=True):
+        return FailingPipeline()
 
     def get(self, key):
+        raise ConnectionError('redis is down')
+
+
+class FailingPipeline:
+    def incr(self, key):
+        pass
+
+    def expire(self, key, ttl, nx=False):
+        pass
+
+    def execute(self):
         raise ConnectionError('redis is down')
 
 
