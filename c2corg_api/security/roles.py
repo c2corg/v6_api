@@ -181,6 +181,9 @@ def renew_token(user, request):
 
     now = datetime.datetime.now(datetime.UTC)
     expire = token_expire(old_token)
+    if expire is None:
+        # expired since the check above
+        return None
     if expire <= now + RENEWAL_GRACE:
         # renewed already: its grace is for the requests sent with it, a
         # second renewal would split the session in two
@@ -196,22 +199,26 @@ def renew_token(user, request):
     # never beyond the end of the session: the last renewals give shorter tokens
     exp = min(now + _lifetime(claims), end)
 
-    _expire_soon(old_token)
+    if not _expire_soon(old_token, now):
+        # renewed meanwhile by a concurrent request
+        raise HTTPForbidden('token already renewed')
     return _new_token(user, request, now, exp, auth_time, app)
 
 
-def _expire_soon(token):
-    """Revoke a renewed token at the end of the grace period."""
+def _expire_soon(token, now):
+    """Revoke a renewed token at the end of the grace period, or return False."""
     # Not at once: the requests sent with it before the client stored the new
     # one (the page loading, the other tabs) would be refused. It expires in a
-    # minute, or at its own expiry if sooner.
-    now = datetime.datetime.now(datetime.UTC)
-    DBSession.execute(
+    # minute, or at its own expiry if sooner. Only if not renewed yet: a
+    # concurrent renewal waits for the row, then finds it renewed (no row).
+    grace_end = now + RENEWAL_GRACE
+    result = DBSession.execute(
         Token.__table__.update()
-        .where(_stored(token))
-        .values(expire=func.least(Token.expire, now + RENEWAL_GRACE))
+        .where(and_(_stored(token), Token.expire > grace_end))
+        .values(expire=func.least(Token.expire, grace_end))
     )
     DBSession.flush()
+    return result.rowcount == 1
 
 
 def _claims(token, request):

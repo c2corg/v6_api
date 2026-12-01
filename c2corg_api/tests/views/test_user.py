@@ -26,6 +26,7 @@ from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE, UserProfile
 from c2corg_api.scripts.es.sync import sync_es
 from c2corg_api.search import index_name, search_documents
+from c2corg_api.security import roles
 from c2corg_api.security.discourse_client import (
     DisabledDiscourseClient,
 )
@@ -1099,6 +1100,7 @@ def test_renew_of_a_token_without_iat(client, session, settings, user_ids):
     exp = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3)
     claims = create_claims(user, datetime.datetime.now(datetime.UTC), exp)
     del claims['iat']
+    del claims['auth_time']
     token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
     add_token(token, exp, user.id)
 
@@ -1243,6 +1245,18 @@ def test_renew_locks_the_user(client, tokens, user_locks):
     # a renewal waits for a revocation running at the same time
     post_json_with_token(client, '/users/renew', tokens['contributor'])
     assert len(user_locks) == 1
+
+
+def test_concurrent_renewals_give_one_token(client, settings, passwords, monkeypatch):
+    # two renewals of a token read its expiry before either revokes it: the
+    # second one finds the token renewed when it revokes it, and is refused
+    token = login(client, settings, passwords, 'contributor').json['token']
+    stale = roles.token_expire(token)
+    post_json_with_token(client, '/users/renew', token)
+
+    monkeypatch.setattr(roles, 'token_expire', lambda _token: stale)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'token already renewed')
 
 
 def test_token_check(client, settings, user_ids, passwords):
