@@ -5,7 +5,7 @@ import secrets
 from typing import NamedTuple
 
 import jwt as pyjwt
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, not_, select
 
 from c2corg_api.httpexceptions import HTTPForbidden
 from c2corg_api.models import DBSession
@@ -85,6 +85,27 @@ def remove_token(token):
     DBSession.flush()
 
 
+def lock_user(userid):
+    """Lock the row of the user until the end of the transaction."""
+    # The changes of credentials (revoke_tokens) and the requests that issue a
+    # token (login, renewal) take it first, so they run one after the other:
+    # under READ COMMITTED, a revocation would not see a token a concurrent
+    # renewal or login inserts, and that token would outlive the change.
+    DBSession.execute(select(User.id).where(User.id == userid).with_for_update())
+
+
+def revoke_tokens(userid, keep=None):
+    """Delete the tokens of the user, but the one to keep."""
+    # after a change of the password or the email: the sessions opened before,
+    # maybe by whoever knew the old one, end
+    lock_user(userid)
+    condition = Token.userid == userid
+    if keep is not None:
+        condition = and_(condition, not_(_stored(keep)))
+    DBSession.execute(Token.__table__.delete().where(condition))
+    DBSession.flush()
+
+
 def create_claims(user, now, exp):
     """Return the claims of a new token of the user, issued now."""
     # jti: a random id, so that two tokens issued in the same second differ
@@ -98,6 +119,10 @@ def create_claims(user, now, exp):
 
 
 def try_login(user, password, request, remember=True):
+    # the password is read again once the lock is held: a change that ran
+    # meanwhile is seen, the former password no longer opens a session
+    lock_user(user.id)
+    DBSession.refresh(user)
     if user.email_validated and user.validate_password(password):
         return log_validated_user_i_know_what_i_do(user, request, remember)
     else:
@@ -139,6 +164,8 @@ def renew_token(user, request):
     """Replace the token of the request with a new one, or return None."""
     old_token = request.authorization.token
 
+    # checked once the lock is held: a revocation that ran meanwhile is seen
+    lock_user(user.id)
     if is_valid_token(old_token):
         lifetime = _lifetime(old_token, request)
         _expire_soon(old_token)

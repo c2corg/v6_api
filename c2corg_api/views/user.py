@@ -26,6 +26,7 @@ from c2corg_api.security.roles import (
     log_validated_user_i_know_what_i_do,
     remove_token,
     renew_token,
+    revoke_tokens,
     token_expire,
     try_login,
 )
@@ -305,6 +306,9 @@ def validate_user_from_nonce(purpose, request, **kwargs):
 def validate_new_password(request):
     user = request.validated['user']
     user.password = request.validated['password']
+    # the reset is for whoever lost the password, maybe to someone else: no
+    # session is kept, the new one starts below
+    end_other_sessions(request, user)
 
     # The user was validated by the nonce so we can log in
     token = log_validated_user_i_know_what_i_do(user, request)
@@ -419,12 +423,33 @@ def validate_register_email(request):
         return None
 
 
+def own_token(request, user):
+    """Return the token of the request if it is the user's, else None."""
+    if request.authorization is None or request.authenticated_userid != user.id:
+        return None
+    return request.authorization.token
+
+
+def end_other_sessions(request, user, keep=None):
+    """End the sessions of the user but the one to keep, on the forum too."""
+    # after a change of the password or the email (ASVS V3.3.3): the sessions
+    # opened before, maybe by whoever knew the old one, end. The forum keeps
+    # its own sessions: all closed, the next forum login goes through the SSO.
+    revoke_tokens(user.id, keep)
+    try:
+        get_discourse_client(request.registry.settings).logout(user.id)
+    except Exception:
+        # an error with the forum must not prevent the change
+        log.warning('Error logging out of discourse for %d', user.id, exc_info=True)
+
+
 @write(validators=[partial(validate_user_from_nonce, Purpose.change_email)], json=True)
 def validate_change_email(request):
     user = request.validated['user']
     user.clear_validation_nonce()
     user.email = user.email_to_validate
     user.email_to_validate = None
+    end_other_sessions(request, user, keep=own_token(request, user))
 
     # Synchronize the new email (and other parameters)
     try:
