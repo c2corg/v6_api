@@ -171,18 +171,8 @@ jobs:
         with:
           context: .
           file: ./docker/Dockerfile
-          provenance: false # true creates issues with the old docker compose used in prod
-          # BuildKit defaults to OCI media types under the docker-container
-          # driver, which some environments still consuming this image
-          # cannot read at all (unlike provenance, this isn't optional
-          # metadata - it silently breaks `docker pull` with a generic
-          # "not found"). Force the classic Docker manifest format instead.
-          # Naming stays on the `tags:` input below (handled as repeated
-          # --tag flags, so multiple tags work fine) - buildx's --output
-          # name= does NOT accept a comma-separated list of tags, it errors
-          # on the second one (verified locally before pushing this).
+          push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.docker_meta.outputs.tags }}
-          outputs: type=image,push=${{ github.event_name != 'pull_request' }},oci-mediatypes=false
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.sha }}
