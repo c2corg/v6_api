@@ -236,6 +236,28 @@ def test_review_link(client, session, links, user_ids):
     assert (check.review, check.reviewed_by, check.reviewed_at) == (None, None, None)
 
 
+def test_review_suspect(client, session, links):
+    url = 'http://suspect.example/'
+    _write(session, links.route1, f'[s]({url})')
+    _check(
+        session,
+        url,
+        'suspect',
+        first_title='Topo du Vercors',
+        last_title='Le nouveau site',
+        next_check_at=NOW + timedelta(days=30),
+    )
+    assert rel.credited_urls(session, [url], datetime.now(UTC)) == set()
+
+    _post(client, 'review', {'url': url, 'review': 'genuine'})
+    session.expire_all()
+    check = session.get(LinkCheck, url)
+    # credited at once, checked again at the next run against the new title
+    assert rel.credited_urls(session, [url], datetime.now(UTC)) == {url}
+    assert check.first_title == 'Le nouveau site'
+    assert check.next_check_at == RECHECK_AT
+
+
 def test_review_host_and_recheck(client, session, links):
     _post(client, 'review-host', {'host': 'Parked.example', 'review': 'trusted'})
     assert _urls(_list(client).json).count('http://parked.example/') == 0

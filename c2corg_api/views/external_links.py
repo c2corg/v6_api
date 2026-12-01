@@ -355,6 +355,10 @@ def review_external_link(request):
     if review == GENUINE and check.last_title:
         # genuine until its title changes completely: from the one seen now
         check.first_title = check.last_title
+    if review == GENUINE and check.status == SUSPECT:
+        # credited at once; checked again at the next run, against the new
+        # title: ok (or moved, offsite) instead of suspect
+        check.next_check_at = RECHECK_AT
     DBSession.flush()
     if rel.is_credited(check, host_review, now) != credited:
         rel.invalidate(DBSession, [check.url])

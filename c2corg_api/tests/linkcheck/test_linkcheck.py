@@ -239,6 +239,28 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             None,
             c.MOVED,
         ),
+        # on another site too: a spam title, a page changed completely
+        (
+            _answer(
+                'http://a.example/x',
+                final_url='http://casino.example/',
+                title='Best online casino 2026',
+            ),
+            None,
+            c.SUSPECT,
+        ),
+        (
+            _answer('http://a.example/x', final_url='http://b.example/', title='Achat'),
+            'Topo du Vercors',
+            c.SUSPECT,
+        ),
+        (
+            _answer(
+                'http://a.example/x', final_url='http://b.example/', title='Vercors'
+            ),
+            'Topo du Vercors',
+            c.OFFSITE,
+        ),
         # the path changed, the query, or a home page: maybe another site
         (
             _answer('http://27crags.com/x', final_url='https://thetopo.com/crags/x'),
