@@ -156,6 +156,15 @@ def get_locale_image_ids(locale):
     return get_locale_references(locale)[0]
 
 
+def markdown_keys(locale):
+    """Return the names of the texts of a locale (model) that cook() cooks."""
+    return [
+        attribute.key
+        for attribute in inspect(locale).mapper.column_attrs
+        if attribute.key not in NOT_MARKDOWN_PROPERTY and attribute.key != 'type'
+    ]
+
+
 def get_locale_references(locale):
     """Return the images shown and the links of a locale: (ids, links, urls)."""
     # the texts cook() cooks: the string columns of the locale, but the ones
@@ -165,11 +174,8 @@ def get_locale_references(locale):
     image_ids = set()
     links = {}
     urls = set()
-    for attribute in inspect(locale).mapper.column_attrs:
-        key = attribute.key
+    for key in markdown_keys(locale):
         value = getattr(locale, key)
-        if key in NOT_MARKDOWN_PROPERTY or key == 'type':
-            continue
         # no image tag nor link: skip the parser, the costly part
         if isinstance(value, str) and _REFERENCES_HINT_RE.search(value):
             ids, text_links, text_urls = get_text_references(value)
