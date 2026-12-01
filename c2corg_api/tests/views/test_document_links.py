@@ -252,8 +252,8 @@ def test_personal_image_linked_elsewhere_kept(client, session, outing_images, do
 
 
 def test_parse_code_link_type_resolver():
-    def resolver(document_id):
-        return {3: 'waypoints'}.get(document_id)
+    # picklable, as it goes to a child process that parses
+    resolver = {3: 'waypoints'}.get
 
     html = parse_code('[[summits/3|a]] [[routes/4|b]]', link_type_resolver=resolver)
 

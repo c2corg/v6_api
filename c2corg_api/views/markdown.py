@@ -3,8 +3,14 @@ from datetime import UTC, datetime
 
 from sqlalchemy import inspect, select
 
+from c2corg_api.httpexceptions import HTTPBadRequest
 from c2corg_api.linkcheck.rel import credited_urls, text_urls
-from c2corg_api.markdown import get_text_references, get_url_host, parse_code
+from c2corg_api.markdown import (
+    MAX_MARKDOWN_LENGTH,
+    get_text_references,
+    get_url_host,
+    parse_code,
+)
 from c2corg_api.markdown.img import (
     IMG_ID_RE,
     make_image_size_resolver,
@@ -46,6 +52,25 @@ def configure_image_url(settings):
     """Link the images of the cooked HTML to the image server, if configured."""
     global _image_url
     _image_url = settings.get('image_url') or None
+
+
+def too_long_texts(data):
+    """Return the keys of the texts of `data` longer than the parser takes."""
+    return [
+        key
+        for key, value in data.items()
+        if isinstance(value, str) and len(value) > MAX_MARKDOWN_LENGTH
+    ]
+
+
+def check_text_lengths(document):
+    """Refuse a document (dict) with a text of a locale too long to parse."""
+    for locale in document.get('locales') or ():
+        keys = too_long_texts(locale)
+        if keys:
+            raise HTTPBadRequest(
+                f'locales.{keys[0]}: longer than {MAX_MARKDOWN_LENGTH} characters'
+            )
 
 
 def cook(data):

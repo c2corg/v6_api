@@ -1,6 +1,6 @@
 import logging
 
-from c2corg_api.views.markdown import cook
+from c2corg_api.views.markdown import cook, too_long_texts
 from c2corg_api.views.resource import write
 
 log = logging.getLogger(__name__)
@@ -11,6 +11,9 @@ def validate_markdowns(request, **kwargs):
     # an invalid JSON body raises here: the catch-all error view answers it
     if not isinstance(request.json_body, dict):
         request.errors.add('body', '', 'Should be a JSON object')
+        return
+    for key in too_long_texts(request.json_body):
+        request.errors.add('body', key, 'Too long')
 
 
 # A POST, though it changes nothing: the markdowns of a whole locale (tens of

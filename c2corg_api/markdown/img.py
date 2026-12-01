@@ -31,31 +31,48 @@ def get_image_url(base_url, filename, size):
     return base_url + base + size + ext
 
 
-def make_image_url_resolver(base_url, filenames):
-    """Return a `(document_id, size) -> url or None` for `parse_code()`."""
+class _ImageUrlResolver:
+    """A `(document_id, size) -> url or None`, picklable (child processes)."""
 
-    # filenames maps image document ids (int) to filenames
-    def resolve(document_id, size):
-        filename = filenames.get(int(document_id))
+    def __init__(self, base_url, filenames):
+        """Keep the URL of the media server and the filenames of the images."""
+        self.base_url = base_url
+        # filenames maps image document ids (int) to filenames
+        self.filenames = filenames
+
+    def __call__(self, document_id, size):
+        """Return the URL of an image, or None."""
+        filename = self.filenames.get(int(document_id))
         if not filename:
             return None
-        return get_image_url(base_url, filename, size)
-
-    return resolve
+        return get_image_url(self.base_url, filename, size)
 
 
-def make_image_size_resolver(sizes):
-    """Return a `document_id -> (width, height) or None` for `parse_code()`."""
+class _ImageSizeResolver:
+    """A `document_id -> (width, height) or None`, picklable."""
 
-    # sizes maps image document ids (int) to the (width, height) of the
-    # original image, either of them possibly None
-    def resolve(document_id):
-        width, height = sizes.get(int(document_id), (None, None))
+    def __init__(self, sizes):
+        """Keep the sizes of the originals of the images."""
+        # sizes maps image document ids (int) to the (width, height) of the
+        # original image, either of them possibly None
+        self.sizes = sizes
+
+    def __call__(self, document_id):
+        """Return the size of the original of an image, or None."""
+        width, height = self.sizes.get(int(document_id), (None, None))
         if not width or not height:
             return None
         return width, height
 
-    return resolve
+
+def make_image_url_resolver(base_url, filenames):
+    """Return a `(document_id, size) -> url or None` for `parse_code()`."""
+    return _ImageUrlResolver(base_url, filenames)
+
+
+def make_image_size_resolver(sizes):
+    """Return a `document_id -> (width, height) or None` for `parse_code()`."""
+    return _ImageSizeResolver(sizes)
 
 
 class C2CImageExtension(Extension):
