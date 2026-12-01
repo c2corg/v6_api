@@ -28,3 +28,7 @@ rate_limiting.max_times = 2
 # anonymous rate limiting logic is covered by its own unit tests instead.
 rate_limiting.anonymous_window_span = 5
 rate_limiting.anonymous_limit = 10000
+# the suite logs in and resets passwords often: the tests of these limits set
+# their own
+rate_limiting.login_failures_limit = 10000
+rate_limiting.account_recovery_limit = 10000

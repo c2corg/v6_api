@@ -861,6 +861,64 @@ def test_discourse_redirect_unauthenticated(client):
     )
 
 
+@pytest.fixture
+def low_limits(settings, monkeypatch):
+    """Lower the limits per account, with no counter left from another run."""
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    monkeypatch.setitem(settings, 'rate_limiting.login_failures_limit', '3')
+    monkeypatch.setitem(settings, 'rate_limiting.account_recovery_limit', '2')
+    redis_client = _get_anonymous_rate_limit_redis_client()
+
+    def clear():
+        for pattern in ('login_failures', 'account_recovery'):
+            for key in redis_client.scan_iter(_key(settings, pattern, '*')):
+                redis_client.delete(key)
+
+    clear()
+    yield
+    clear()
+
+
+def _failed_login(client, username, status=401):
+    body = {'username': username, 'password': 'not-the-password'}  # nosec
+    return send_json(client, 'post', '/users/login', body, status=status).json
+
+
+def test_login_refused_after_failures(client, settings, passwords, low_limits):
+    for _ in range(3):
+        _failed_login(client, 'contributor')
+
+    # the right password too, until the window ends
+    body = login(client, settings, passwords, 'contributor', status=429).json
+    assert_errors_contain(body, 'Too Many Requests', 'Too many failed logins')
+    # by email as well: the same account
+    _failed_login(client, 'contributor@camptocamp.org', status=429)
+    # the other accounts are not concerned
+    login(client, settings, passwords, 'moderator')
+
+
+def test_unknown_names_are_refused_alike(client, low_limits):
+    for _ in range(3):
+        _failed_login(client, 'nobody-here')
+    _failed_login(client, 'nobody-here', status=429)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_emails_are_limited(
+    _send_email, client, session, user_ids, low_limits
+):
+    email = session.get(User, user_ids['contributor']).email
+    url = '/users/request_password_change'
+    for _ in range(2):
+        send_json(client, 'post', url, {'email': email})
+    send_json(client, 'post', url, {'email': email}, status=429)
+    assert _send_email.call_count == 2
+
+
 def test_login_failure(client, settings, passwords):
     body = login(
         client,

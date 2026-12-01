@@ -7,7 +7,11 @@ from sqlalchemy.sql.expression import and_, func
 
 from c2corg_api.config import asbool
 from c2corg_api.emails.email_service import get_email_service
-from c2corg_api.httpexceptions import HTTPForbidden, HTTPInternalServerError
+from c2corg_api.httpexceptions import (
+    HTTPForbidden,
+    HTTPInternalServerError,
+    HTTPTooManyRequests,
+)
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.user import Purpose, User
@@ -22,6 +26,11 @@ from c2corg_api.schemas.user import (
 )
 from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.security.discourse_client import get_discourse_client
+from c2corg_api.security.rate_limiting import (
+    account_recovery_limited,
+    count_login_failure,
+    login_failures_exceeded,
+)
 from c2corg_api.security.roles import (
     log_validated_user_i_know_what_i_do,
     remove_token,
@@ -362,6 +371,9 @@ def request_password_change(request):
     if user.blocked:
         raise HTTPForbidden('account blocked')
 
+    if account_recovery_limited(request.registry.settings, user.id):
+        raise HTTPTooManyRequests('Rate limit reached')
+
     user.update_validation_nonce(Purpose.new_password, VALIDATION_EXPIRE_DAYS)
 
     try:
@@ -499,6 +511,11 @@ def login_user(request):
     if user is None and is_valid_email(username):
         user = DBSession.query(User).filter(User.email == username).first()
 
+    settings = request.registry.settings
+    account = f'user:{user.id}' if user is not None else f'name:{username.lower()}'
+    if login_failures_exceeded(settings, account):
+        raise HTTPTooManyRequests('Too many failed logins')
+
     if user is not None:
         password = _matching_password(user, password)
     remember = request.validated['remember']
@@ -526,7 +543,6 @@ def login_user(request):
 
         response = token_to_response(user, token, request)
         if 'discourse' in request.json:
-            settings = request.registry.settings
             client = get_discourse_client(settings)
             try:
                 if 'sso' in request.json and 'sig' in request.json:
@@ -544,6 +560,7 @@ def login_user(request):
                 )
         return response
     else:
+        count_login_failure(settings, account)
         request.errors.status = 401
         request.errors.add('body', 'user', 'Login failed')
         return None

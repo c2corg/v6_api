@@ -197,3 +197,10 @@ rate_limiting.alert_address = {rate_limiting_alert_address}
 rate_limiting.anonymous_window_span = {rate_limiting_anonymous_window_span}
 # Max number of attempts allowed per IP and per bucket during a window:
 rate_limiting.anonymous_limit = {rate_limiting_anonymous_limit}
+# Failed logins of an account, from any address, before its logins are
+# refused until the end of the window (seconds):
+rate_limiting.login_failures_window_span = {rate_limiting_login_failures_window_span}
+rate_limiting.login_failures_limit = {rate_limiting_login_failures_limit}
+# Password reset emails to an account during a window (seconds):
+rate_limiting.account_recovery_window_span = {rate_limiting_account_recovery_window_span}
+rate_limiting.account_recovery_limit = {rate_limiting_account_recovery_limit}
