@@ -346,6 +346,8 @@ def test_list_and_details(client, session, docs):  # noqa: F811
     assert outing['lang'] is None
     assert outing['deleted_by']['forum_username'] == 'moderator'
     assert outing['author']['forum_username'] == 'contributor'
+    assert outing['deleted_by']['moderator'] is True
+    assert outing['author']['moderator'] is False
     assert outing['created_at'] is not None
     assert outing['fields'] == {
         'date_start': '2016-01-01',
