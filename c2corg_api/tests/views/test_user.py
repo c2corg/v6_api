@@ -8,6 +8,7 @@ from urllib.parse import quote, urlencode
 
 import jwt
 import pytest
+from sqlalchemy import event
 
 from c2corg_api.httpexceptions import HTTPBadRequest
 
@@ -1103,6 +1104,32 @@ def test_renew_of_a_token_without_iat(client, session, settings, user_ids):
 
     body = post_json_with_token(client, '/users/renew', token)
     assert_expire_almost_equal(body['expire'], 14, 5)
+
+
+@pytest.fixture
+def user_locks(db_connection, user_ids):
+    """Record the users whose row a request locks (SELECT ... FOR UPDATE)."""
+    locks = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if 'FOR UPDATE' in statement and 'users."user"' in statement:
+            locks.append(parameters)
+
+    event.listen(db_connection, 'before_cursor_execute', record)
+    yield locks
+    event.remove(db_connection, 'before_cursor_execute', record)
+
+
+def test_login_locks_the_user(client, settings, passwords, user_locks):
+    # a login waits for a change of the password running at the same time
+    login(client, settings, passwords, 'contributor')
+    assert len(user_locks) == 1
+
+
+def test_renew_locks_the_user(client, tokens, user_locks):
+    # a renewal waits for a revocation running at the same time
+    post_json_with_token(client, '/users/renew', tokens['contributor'])
+    assert len(user_locks) == 1
 
 
 def test_token_check(client, settings, user_ids, passwords):

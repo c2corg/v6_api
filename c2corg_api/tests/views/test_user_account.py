@@ -18,7 +18,12 @@ from c2corg_api.tests import (
     sync_es_queue,
 )
 from c2corg_api.tests.views import scenarios
-from c2corg_api.tests.views.test_user import PREFIX, forum_username_tests, login
+from c2corg_api.tests.views.test_user import (
+    PREFIX,
+    forum_username_tests,
+    login,
+    user_locks,  # noqa: F401 (a fixture)
+)
 
 pytestmark = pytest.mark.usefixtures('discourse')
 
@@ -256,6 +261,25 @@ def test_password_change_with_the_forum_down(client, settings, passwords, discou
     post_json_with_token(client, '/users/account', token, data)
 
     get_json_with_token(client, '/users/account', other_token, status=401)
+
+
+def test_password_change_locks_the_user(
+    client,
+    settings,
+    passwords,
+    discourse,
+    user_locks,  # noqa: F811
+):
+    # the revocation waits for a renewal running at the same time
+    token, _ = _two_sessions(client, settings, passwords)
+    user_locks.clear()
+
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    post_json_with_token(client, '/users/account', token, data)
+    assert len(user_locks) == 1
 
 
 def test_other_changes_keep_the_sessions(client, settings, passwords, discourse):
