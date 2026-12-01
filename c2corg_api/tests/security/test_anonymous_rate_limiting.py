@@ -29,15 +29,21 @@ class FakeRedis:
     """
     A minimal in-memory stand-in for the Redis client API.
 
-    Only covers the subset used for anonymous rate limiting
-    (`get` and a transaction of `incr` + `expire`), so that the logic can be
-    unit tested without a running Redis server.
+    Only covers the subset used for anonymous rate limiting (the counting
+    script, `get`, `ttl`, `expire`), so that the logic can be unit tested
+    without a running Redis server.
     """
 
     def __init__(self):
         """Initialize empty in-memory counters and expirations."""
         self._counters = {}
         self.expirations = {}
+
+    def eval(self, script, numkeys, key, window_span):
+        # what _COUNT_SCRIPT does
+        self._counters[key] = self._counters.get(key, 0) + 1
+        self.expirations.setdefault(key, window_span)
+        return self._counters[key]
 
     def pipeline(self, transaction=True):
         return FakePipeline(self)
@@ -50,27 +56,18 @@ class FakeRedis:
             return -2
         return self.expirations.get(key, -1)
 
-    def expire(self, key, ttl, nx=False):
-        assert nx
-        if key in self.expirations:
-            return False
+    def expire(self, key, ttl):
         self.expirations[key] = ttl
         return True
 
 
 class FakePipeline:
-    """The commands of a transaction, applied together by `execute`."""
+    """Commands queued, run by `execute`."""
 
     def __init__(self, redis):
         """Queue the commands for `redis`."""
         self._redis = redis
         self._commands = []
-
-    def incr(self, key):
-        self._commands.append(('incr', key))
-
-    def expire(self, key, ttl, nx=False):
-        self._commands.append(('expire', key, ttl, nx))
 
     def get(self, key):
         self._commands.append(('get', key))
@@ -79,36 +76,22 @@ class FakePipeline:
         self._commands.append(('ttl', key))
 
     def execute(self):
-        results = []
-        for command, key, *args in self._commands:
-            if command == 'incr':
-                counters = self._redis._counters
-                counters[key] = counters.get(key, 0) + 1
-                results.append(counters[key])
-            else:
-                results.append(getattr(self._redis, command)(key, *args))
-        return results
+        return [getattr(self._redis, command)(key) for command, key in self._commands]
 
 
 class FailingRedis:
+    def eval(self, *args):
+        raise ConnectionError('redis is down')
+
     def pipeline(self, transaction=True):
         return FailingPipeline()
 
-    def get(self, key):
-        raise ConnectionError('redis is down')
-
 
 class FailingPipeline:
-    def incr(self, key):
-        pass
-
     def get(self, key):
         pass
 
     def ttl(self, key):
-        pass
-
-    def expire(self, key, ttl, nx=False):
         pass
 
     def execute(self):

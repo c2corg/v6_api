@@ -48,6 +48,19 @@ def _get_anonymous_rate_limit_redis_client():
         return None
 
 
+# Increment a counter and give it its expiry if it has none, atomically (a
+# script, not EXPIRE NX: Redis >= 7 only): the counter never exists without
+# expiry, which would lock an account, and the window does not slide with
+# each attempt.
+_COUNT_SCRIPT = """
+local current = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) == -1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return current
+"""
+
+
 def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
     """
     Increment the counter stored at `key` in Redis.
@@ -62,13 +75,7 @@ def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
         return False
 
     try:
-        # One transaction: the counter never exists without its expiry (an
-        # account would stay locked). NX: only a counter without expiry gets
-        # one, the window does not slide with each attempt.
-        pipe = redis_client.pipeline(transaction=True)
-        pipe.incr(key)
-        pipe.expire(key, window_span, nx=True)
-        current, _ = pipe.execute()
+        current = redis_client.eval(_COUNT_SCRIPT, 1, key, window_span)
     except Exception:
         log.exception('Redis error while checking the anonymous rate limit for %s', key)
         return False
@@ -97,9 +104,8 @@ def _read_counter(key, window_span):
         if value is not None and ttl == -1:
             # A counter without expiry would refuse the logins for good, and
             # a refused login does not count (which gives one): give it one
-            # here. Redis does not undo the INCR of a transaction whose
-            # EXPIRE failed (see _is_anonymous_request_rate_limited).
-            redis_client.expire(key, window_span, nx=True)
+            # here, whatever left it so (an EXPIRE that failed...).
+            redis_client.expire(key, window_span)
         return int(value or 0)
     except Exception:
         log.exception('Redis error while reading the rate limit counter %s', key)
