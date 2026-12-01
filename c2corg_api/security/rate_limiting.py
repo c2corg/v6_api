@@ -10,13 +10,11 @@ from c2corg_api.models.user import User
 
 log = logging.getLogger(__name__)
 
-# Endpoints that are reachable without authentication (no `Authorization`
-# header) but still need protection against brute-force / credential
-# stuffing (login) and mailbombing (password reset request). There is no
-# authenticated user to attach the per-user counters used below (the
-# `ratelimit_*` columns on the `User` model) to, so these are instead rate
-# limited by client IP address, using a simple fixed-window counter stored
-# in Redis. The keys are: request path -> bucket name.
+# Endpoints that need protection against brute-force / credential stuffing
+# (login) and mailbombing (password reset request). They are rate limited by
+# client IP address, using a simple fixed-window counter stored in Redis,
+# with or without an `Authorization` header: a token of any account must not
+# lift the limit. The keys are: request path -> bucket name.
 ANONYMOUS_RATE_LIMITED_BUCKETS = {
     '/users/login': 'login',
     # Named "account_recovery" rather than anything containing
@@ -50,12 +48,25 @@ def _get_anonymous_rate_limit_redis_client():
         return None
 
 
+# Increment a counter and give it its expiry if it has none, atomically (a
+# script, not EXPIRE NX: Redis >= 7 only): the counter never exists without
+# expiry, which would lock an account, and the window does not slide with
+# each attempt.
+_COUNT_SCRIPT = """
+local current = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) == -1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return current
+"""
+
+
 def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
     """
     Increment the counter stored at `key` in Redis.
 
-    Creates it with a TTL of `window_span` seconds the first time, and
-    returns True if the counter now exceeds `limit`.
+    Gives it a TTL of `window_span` seconds when it has none, and returns
+    True if the counter now exceeds `limit`.
     """
     if redis_client is None:
         # Fail open: if Redis is unavailable, do not block legitimate
@@ -64,14 +75,80 @@ def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
         return False
 
     try:
-        current = redis_client.incr(key)
-        if current == 1:
-            redis_client.expire(key, window_span)
+        current = redis_client.eval(_COUNT_SCRIPT, 1, key, window_span)
     except Exception:
         log.exception('Redis error while checking the anonymous rate limit for %s', key)
         return False
 
     return current > limit
+
+
+def _key(settings, *parts):
+    """Return the Redis key of a rate limiting counter."""
+    # Namespace the key with the same prefix used for the cache, so that
+    # dev/test/prod instances sharing a Redis server don't collide.
+    key_prefix = settings.get('redis.cache_key_prefix', 'c2corg')
+    return ':'.join([key_prefix, 'ratelimit', *map(str, parts)])
+
+
+def _read_counter(key, window_span):
+    """Return the value of the counter at `key`: 0 if none or without Redis."""
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    if redis_client is None:
+        return 0
+    try:
+        pipe = redis_client.pipeline(transaction=False)
+        pipe.get(key)
+        pipe.ttl(key)
+        value, ttl = pipe.execute()
+        if value is not None and ttl == -1:
+            # A counter without expiry would refuse the logins for good, and
+            # a refused login does not count (which gives one): give it one
+            # here, whatever left it so (an EXPIRE that failed...).
+            redis_client.expire(key, window_span)
+        return int(value or 0)
+    except Exception:
+        log.exception('Redis error while reading the rate limit counter %s', key)
+        return 0
+
+
+def _login_failures_key(settings, account):
+    return _key(settings, 'login_failures', account)
+
+
+def login_failures_exceeded(settings, account):
+    """Return whether the account had too many failed logins in the window."""
+    # `account`: the user id, or the name tried when there is no such user, so
+    # that an unknown name is answered as a known one. Over the limit, the
+    # login is refused whatever the password, from any address, until the
+    # window ends (ASVS V2.2.1): the password reset still works meanwhile.
+    limit = int(settings.get('rate_limiting.login_failures_limit', 10))
+    window_span = int(settings.get('rate_limiting.login_failures_window_span', 900))
+    key = _login_failures_key(settings, account)
+    return _read_counter(key, window_span) >= limit
+
+
+def count_login_failure(settings, account):
+    """Count a failed login of the account."""
+    window_span = int(settings.get('rate_limiting.login_failures_window_span', 900))
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    # only the count matters here: login_failures_exceeded reads it
+    _is_anonymous_request_rate_limited(
+        redis_client, _login_failures_key(settings, account), window_span, 0
+    )
+
+
+def account_recovery_limited(settings, userid):
+    """Count a password reset email to the user, return whether over the limit."""
+    # against mailbombing one address, whatever the client addresses
+    window_span = int(settings.get('rate_limiting.account_recovery_window_span', 3600))
+    limit = int(settings.get('rate_limiting.account_recovery_limit', 5))
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'account_recovery', userid)
+    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    if limited:
+        log.warning('ACCOUNT RECOVERY RATE LIMIT REACHED for user %s', userid)
+    return limited
 
 
 def _check_anonymous_rate_limit(request, settings, bucket):
@@ -90,8 +167,7 @@ def _check_anonymous_rate_limit(request, settings, bucket):
 
     # Namespace the key with the same prefix used for the cache, so that
     # dev/test/prod instances sharing a Redis server don't collide.
-    key_prefix = settings.get('redis.cache_key_prefix', 'c2corg')
-    key = f'{key_prefix}:ratelimit:anon:{bucket}:{_client_ip(request)}'
+    key = _key(settings, 'anon', bucket, _client_ip(request))
 
     redis_client = _get_anonymous_rate_limit_redis_client()
     limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
@@ -114,12 +190,11 @@ def rate_limit_error(request, settings):
     if request.method not in ['POST', 'PUT', 'DELETE']:
         return None
 
+    bucket = ANONYMOUS_RATE_LIMITED_BUCKETS.get(request.path)
+    if bucket is not None and _check_anonymous_rate_limit(request, settings, bucket):
+        return HTTPTooManyRequests('Rate limit reached')
+
     if request.authorization is None:
-        bucket = ANONYMOUS_RATE_LIMITED_BUCKETS.get(request.path)
-        if bucket is not None and _check_anonymous_rate_limit(
-            request, settings, bucket
-        ):
-            return HTTPTooManyRequests('Rate limit reached')
         return None
 
     user = DBSession.get(User, request.authenticated_userid)
