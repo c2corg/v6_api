@@ -37,12 +37,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Same versions as production (see c2corg/v6-docker-compose):
-          # the production PostgreSQL image (PostgreSQL 9.6.1, PostGIS 2.3)
-          # and Redis 5. Bump them together with production.
+          # Same versions as production: PostgreSQL 18 with PostGIS 3.6
+          # (the base image of the production database) and Redis 8.6.
+          # Elasticsearch (8.19) is set in docker/Dockerfile.elasticsearch.
+          # Bump them together with production.
           - services: prod
-            postgres: c2corg/c2corg_pgsql:9.6
-            redis: redis:5
+            postgres: postgis/postgis:18-3.6
+            redis: redis:8.6
           # Latest releases, to see early what a server upgrade would break.
           - services: latest
             postgres: postgis/postgis:latest
