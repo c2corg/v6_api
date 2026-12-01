@@ -990,6 +990,49 @@ def test_login_refused_after_failures(client, settings, passwords, low_limits):
     login(client, settings, passwords, 'moderator')
 
 
+def test_successful_logins_do_not_count(client, settings, passwords, low_limits):
+    for _ in range(2):
+        _failed_login(client, 'contributor')
+    # more than the limit, each one released
+    for _ in range(4):
+        login(client, settings, passwords, 'contributor')
+    # the third failure only reaches it
+    _failed_login(client, 'contributor')
+    login(client, settings, passwords, 'contributor', status=429)
+
+
+def test_concurrent_attempts_reserved_before_the_password(
+    settings, user_ids, low_limits
+):
+    # attempts that all arrive before any password is checked: the limit
+    # holds, they are counted when admitted
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+        release_login_attempt,
+        reserve_login_attempt,
+    )
+
+    account = f'user:{user_ids["contributor"]}'
+    admitted = [reserve_login_attempt(settings, account) for _ in range(5)]
+    assert admitted == [True, True, True, False, False]
+
+    # a release frees one place, never below zero, never without expiry
+    release_login_attempt(settings, account)
+    assert reserve_login_attempt(settings, account)
+    for _ in range(5):
+        release_login_attempt(settings, account)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'login_failures', account)
+    assert int(redis_client.get(key)) == 0
+    assert 0 < redis_client.ttl(key) <= 900
+
+    # releasing an account never counted creates no counter
+    release_login_attempt(settings, 'name:never-tried')
+    never_tried = _key(settings, 'login_failures', 'name:never-tried')
+    assert redis_client.get(never_tried) is None
+
+
 def test_unknown_names_are_refused_alike(client, low_limits):
     for _ in range(3):
         _failed_login(client, 'nobody-here')

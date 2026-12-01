@@ -28,8 +28,8 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.security.rate_limiting import (
     account_recovery_limited,
-    count_login_failure,
-    login_failures_exceeded,
+    release_login_attempt,
+    reserve_login_attempt,
 )
 from c2corg_api.security.roles import (
     log_validated_user_i_know_what_i_do,
@@ -540,7 +540,8 @@ def login_user(request):
 
     settings = request.registry.settings
     account = f'user:{user.id}' if user is not None else f'name:{username.lower()}'
-    if login_failures_exceeded(settings, account):
+    # counted before the password is checked, released if it is right
+    if not reserve_login_attempt(settings, account):
         raise HTTPTooManyRequests('Too many failed logins')
 
     if user is not None:
@@ -549,6 +550,7 @@ def login_user(request):
     installed = request.validated['installed']
     token = try_login(user, password, request, remember, installed) if user else None
     if token:
+        release_login_attempt(settings, account)
         # Check if the user has validated Terms of Service, if not,
         # return a 403 with an explicit message that can be caught
         # by the frontend
@@ -588,7 +590,7 @@ def login_user(request):
                 )
         return response
     else:
-        count_login_failure(settings, account)
+        # the reserved attempt stays counted: a failure
         request.errors.status = 401
         request.errors.add('body', 'user', 'Login failed')
         return None
