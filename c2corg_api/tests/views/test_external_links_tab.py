@@ -262,6 +262,16 @@ def test_review_suspect(client, session, links):
     assert check.first_title == 'Le nouveau site'
     assert check.next_check_at == RECHECK_AT
 
+    # a host waiting after answers telling nothing: asked at the next run too
+    host = session.get(LinkHost, 'suspect.example')
+    host.inconclusive = HOST_BACKOFF_AFTER
+    host.next_request_at = datetime(2099, 1, 1, tzinfo=UTC)
+    check.review = None
+    session.flush()
+    _post(client, 'review', {'url': url, 'review': 'genuine'})
+    session.expire_all()
+    assert session.get(LinkHost, 'suspect.example').next_request_at is None
+
 
 def test_review_host_and_recheck(client, session, links):
     every = '?status=' + ','.join(STATUS_ORDER)
