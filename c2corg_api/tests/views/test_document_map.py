@@ -8,8 +8,10 @@ from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.route import Route, RouteLocale
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.search.search_filters import build_query
 from c2corg_api.tests.search import reset_search_index
+from c2corg_api.views import document_map
 from c2corg_api.views.document_map import (
     _geohash_center,
     _heatmap_precision,
@@ -885,3 +887,92 @@ def test_overlays_turned_on_again(client, monkeypatch):
 
     monkeypatch.setenv('TRACKS_OVERLAY_ENABLED', 'true')
     client.get(f'/outings/map/tracks?bbox={BBOX}', status=200)
+
+
+# --- the peaks of a panorama ---
+
+
+def _waypoint(waypoint_type, x, y, titles, elevation=None, **fields):
+    return Waypoint(
+        waypoint_type=waypoint_type,
+        elevation=elevation,
+        locales=[
+            WaypointLocale(lang=lang, title=title) for lang, title in titles.items()
+        ],
+        geometry=DocumentGeometry(geom=f'SRID=3857;POINT({x} {y})'),
+        **fields,
+    )
+
+
+@pytest.fixture
+def peaks(session):
+    """Add summits and passes in the box and out of it, and a hut in it."""
+    summit = _waypoint(
+        'summit', 635500, 5723500, {'en': 'Summit', 'fr': 'Sommet'}, elevation=3200
+    )
+    session.add(summit)
+    session.add(_waypoint('pass', 636500, 5723800, {'fr': 'Col'}, elevation=2800))
+    # not a peak
+    session.add(_waypoint('hut', 636000, 5723500, {'en': 'Hut'}, elevation=2500))
+    # out of the box
+    session.add(_waypoint('summit', 640000, 5723500, {'en': 'Far'}, elevation=3000))
+    session.flush()
+    # merged into another one: never returned
+    session.add(
+        _waypoint(
+            'summit',
+            635600,
+            5723600,
+            {'en': 'Merged'},
+            elevation=3100,
+            redirects_to=summit.document_id,
+        )
+    )
+    session.flush()
+    return summit
+
+
+def test_peaks(client, peaks):
+    body = client.get(f'/waypoints/map/peaks?bbox={BBOX}&pl=fr', status=200).json
+
+    assert not body['truncated']
+    by_title = {peak[5]: peak for peak in body['peaks']}
+    assert set(by_title) == {'Sommet', 'Col'}
+    document_id, waypoint_type, elevation, lon, lat, _ = by_title['Sommet']
+    assert (document_id, waypoint_type, elevation) == (
+        peaks.document_id,
+        'summit',
+        3200,
+    )
+    # EPSG:4326, about a meter
+    assert lon == pytest.approx(5.70879, abs=1e-4)
+    assert lat == pytest.approx(45.64411, abs=1e-4)
+    assert by_title['Col'][1:3] == ['pass', 2800]
+
+
+def test_peaks_title_in_the_best_language(client, peaks):
+    body = client.get(f'/waypoints/map/peaks?bbox={BBOX}&pl=en', status=200).json
+
+    # the summit in English, the pass in French, its only language
+    assert {peak[5] for peak in body['peaks']} == {'Summit', 'Col'}
+
+
+def test_peaks_missing_bbox(client):
+    response = client.get('/waypoints/map/peaks', status=400)
+
+    assert 'bbox' in _error_names(response)
+
+
+def test_peaks_can_be_cached_longer(client, peaks):
+    response = client.get(f'/waypoints/map/peaks?bbox={BBOX}', status=200)
+
+    assert response.headers['Cache-Control'] == 'public, max-age=3600'
+    assert 'Origin' in response.headers['Vary']
+
+
+def test_peaks_truncated(client, peaks, monkeypatch):
+    monkeypatch.setattr(document_map, 'PEAKS_MAX', 1)
+    body = client.get(f'/waypoints/map/peaks?bbox={BBOX}', status=200).json
+
+    assert body['truncated']
+    assert len(body['peaks']) == 1

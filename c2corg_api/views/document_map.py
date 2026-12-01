@@ -6,12 +6,14 @@ import re
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
 from c2corg_api.models.document_map_queries import (
     get_most_recent_ids,
+    get_peaks,
     get_titles,
     get_track_ids,
     get_tracks,
 )
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.search.search_filters import build_query
 from c2corg_api.views import get_best_locale
 
@@ -580,3 +582,52 @@ def read_routes_heatmap(request):
 
 def read_routes_tracks(request):
     return get_tracks_response(ROUTE_TYPE, Route, RouteLocale, request)
+
+
+# --- the peaks of a panorama ---
+
+# what a panorama names: the summits and the passes
+PEAK_TYPES = ('summit', 'pass')
+# Above this number of peaks in a box, the answer is cut (`truncated`): a
+# panorama asks a box of about 60 km, which has 1000 to 3000 of them in the Alps
+PEAKS_MAX = 10000
+# The peaks change seldom: a browser or a proxy keeps an answer this long
+PEAKS_CACHE_SECONDS = 3600
+# the positions to the meter or so
+PEAK_DECIMALS = 5
+
+
+def get_peaks_response(request):
+    """Return the summits and the passes of a box, as short as they can be.
+
+    For the names of a panorama, which asks thousands of them at once: each
+    peak is `[document_id, waypoint_type, elevation, lon, lat, title]` (the
+    position in EPSG:4326, the title in the language of `pl` when there is one),
+    instead of a document of the listings, about ten times smaller.
+    """
+    request.response.headers['Cache-Control'] = f'public, max-age={PEAKS_CACHE_SECONDS}'
+    request.response.headers['Vary'] = 'Origin'
+    rows = get_peaks(Waypoint, PEAK_TYPES, request.validated['bbox'], PEAKS_MAX)
+    truncated = len(rows) > PEAKS_MAX
+    rows = rows[:PEAKS_MAX]
+    titles = _titles_by_document_id(
+        WaypointLocale, [row.document_id for row in rows], request.validated.get('lang')
+    )
+    return {
+        'peaks': [
+            [
+                row.document_id,
+                row.waypoint_type,
+                row.elevation,
+                round(row.lon, PEAK_DECIMALS),
+                round(row.lat, PEAK_DECIMALS),
+                titles.get(row.document_id),
+            ]
+            for row in rows
+        ],
+        'truncated': truncated,
+    }
+
+
+def read_waypoints_peaks(request):
+    return get_peaks_response(request)

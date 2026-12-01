@@ -7,6 +7,7 @@ OUTINGS_HEATMAP = ('GET', '/outings/map/heatmap')
 OUTINGS_TRACKS = ('GET', '/outings/map/tracks')
 ROUTES_HEATMAP = ('GET', '/routes/map/heatmap')
 ROUTES_TRACKS = ('GET', '/routes/map/tracks')
+WAYPOINTS_PEAKS = ('GET', '/waypoints/map/peaks')
 
 # the whole world (EPSG:3857), a box with no outing nor route
 WORLD = '-20000000,-20000000,20000000,20000000'
@@ -50,3 +51,12 @@ class TestMapOverlays:
             for path in ('heatmap', 'tracks'):
                 response = browser.get(f'/{kind}/map/{path}', status=503)
                 check_snapshot(f'{kind}_map_{path}_turned_off', response)
+
+    @contract(WAYPOINTS_PEAKS)
+    def test_peaks(self, browser):
+        response = browser.get(f'/waypoints/map/peaks?bbox={EMPTY}')
+        check_snapshot('waypoints_map_peaks', response)
+        assert response.json == {'peaks': [], 'truncated': False}
+
+        response = browser.get('/waypoints/map/peaks', status=400)
+        check_snapshot('waypoints_map_peaks_no_bbox', response)
