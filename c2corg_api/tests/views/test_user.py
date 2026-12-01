@@ -497,6 +497,58 @@ def test_forgot_password_discourse_up(_send_email, client, session, user_ids):
     assert initial_encoded_password != modified_encoded_password
 
 
+def _reset_password(client, send_email, email):
+    """Reset the password through the link of the email; return the answer."""
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    nonce = extract_nonce(send_email, 'change_password')
+    return send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+    ).json
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_ends_the_sessions(
+    _send_email, client, session, settings, user_ids, passwords, discourse
+):
+    user_id = user_ids['contributor']
+    token = login(client, settings, passwords, 'contributor').json['token']
+
+    body = _reset_password(client, _send_email, session.get(User, user_id).email)
+
+    body = get_json_with_token(client, '/users/account', token, status=401)
+    assert_errors_contain(body, 'Unauthorized', 'Invalid token')
+    discourse.client.logout.assert_called_once_with(user_id)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_opens_a_new_session(
+    _send_email, client, session, user_ids, discourse
+):
+    user_id = user_ids['contributor']
+
+    body = _reset_password(client, _send_email, session.get(User, user_id).email)
+
+    body = get_json_with_token(client, '/users/account', body['token'], status=200)
+    assert_body_equal(body, 'name', 'Contributor')
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_with_the_forum_down(
+    _send_email, client, session, settings, user_ids, passwords, discourse
+):
+    discourse.down()
+    user_id = user_ids['contributor']
+    token = login(client, settings, passwords, 'contributor').json['token']
+
+    _reset_password(client, _send_email, session.get(User, user_id).email)
+
+    get_json_with_token(client, '/users/account', token, status=401)
+    discourse.client.logout.assert_called_once_with(user_id)
+
+
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
 def test_forgot_password_strips_the_email(_send_email, client, session, user_ids):
     user = session.get(User, user_ids['contributor'])

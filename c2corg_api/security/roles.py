@@ -5,7 +5,7 @@ import secrets
 from typing import NamedTuple
 
 import jwt as pyjwt
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, not_
 
 from c2corg_api.httpexceptions import HTTPForbidden
 from c2corg_api.models import DBSession
@@ -82,6 +82,17 @@ def remove_token(token):
     result = DBSession.execute(Token.__table__.delete().where(condition))
     if result.rowcount == 0:
         log.debug('Failed to remove a token')
+    DBSession.flush()
+
+
+def revoke_tokens(userid, keep=None):
+    """Delete the tokens of the user, but the one to keep."""
+    # after a change of the password or the email: the sessions opened before,
+    # maybe by whoever knew the old one, end
+    condition = Token.userid == userid
+    if keep is not None:
+        condition = and_(condition, not_(_stored(keep)))
+    DBSession.execute(Token.__table__.delete().where(condition))
     DBSession.flush()
 
 

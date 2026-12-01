@@ -17,6 +17,7 @@ from c2corg_api.views.user import (
     MINIMUM_PASSWORD_LENGTH,
     PASSWORD_STRENGTH_ERROR,
     VALIDATION_EXPIRE_DAYS,
+    end_other_sessions,
     is_password_strong_enough,
     is_unused_user_attribute,
 )
@@ -146,6 +147,10 @@ def update_account(request):
     except Exception as e:
         log.warning('Error persisting user', exc_info=True)
         raise HTTPInternalServerError('Error persisting user') from e
+
+    if 'newpassword' in validated:
+        # this session stays, the others end
+        end_other_sessions(request, user, keep=request.authorization.token)
 
     if email_link:
         email_service.send_change_email_confirmation(user, link)
