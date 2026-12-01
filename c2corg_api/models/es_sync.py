@@ -8,8 +8,11 @@ from c2corg_api.models import Base, schema
 class ESSyncStatus(Base):
     """Last time the ElasticSearch index was updated (a single row).
 
-    A table with a single row that indicates the last time the
-    ElasticSearch index was updated.
+    The syncer no longer writes it: its progress is kept in the indices
+    (search/sync_status.py), so that syncers feeding different clusters from
+    the same database do not move each other's. A syncer whose indices have
+    no progress yet starts once from this row, which the previous versions
+    kept up to date. `get_status` also gives the database time.
     """
 
     __tablename__ = 'es_sync_status'

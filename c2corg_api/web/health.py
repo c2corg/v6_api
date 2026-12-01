@@ -11,7 +11,7 @@ from fastapi import Request, Response
 from c2corg_api.caching import cache_document_detail
 from c2corg_api.harvest import runner
 from c2corg_api.models import es_sync
-from c2corg_api.search import elasticsearch_config
+from c2corg_api.search import elasticsearch_config, index_pattern, sync_status
 from c2corg_api.web.cors import origin_allowed
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
@@ -57,17 +57,13 @@ def health(request: Request, response: Response):
 
 
 def _add_database_status(status, session):
-    last_es_syncer_run = None
     success = False
     try:
-        last_es_syncer_run, _ = es_sync.get_status(session)
+        es_sync.get_status(session)
         success = True
     except Exception:
-        log.exception('Getting last es syncer run failed')
+        log.exception('Querying PostgreSQL failed')
     status['pg'] = 'ok' if success else 'error'
-    status['last_es_syncer_run'] = (
-        last_es_syncer_run.isoformat() if last_es_syncer_run else ''
-    )
     return success
 
 
@@ -87,19 +83,29 @@ def _add_es_status(status):
     # PostgreSQL, only the search is degraded, and every API shares the same ES
     # cluster, so the load balancer would take them all out of its pool
     es_docs = None
+    last_es_syncer_run = None
     success = False
     try:
         client = elasticsearch_config['client']
-        index = elasticsearch_config['index']
-        stats = client.indices.stats(index, metric='docs')
-        # '_all' sums the indices behind the name: once the name is an alias
-        # (reindex_es), stats['indices'] is keyed by the real index, not by it
+        # one index per document type; '_all' sums the indices behind the
+        # pattern (and behind an alias, once reindex_es made the names aliases)
+        stats = client.indices.stats(index=index_pattern(), metric='docs')
         es_docs = stats['_all']['total']['docs']['count']
         success = True
     except Exception:
         log.exception('Getting indexed docs count failed')
     status['es'] = 'ok' if success else 'error'
     status['es_indexed_docs'] = es_docs
+    if success:
+        # the sync progress is kept in the indices (search/sync_status.py); not
+        # knowing it does not make the search less available
+        try:
+            last_es_syncer_run = sync_status.get_last_update()
+        except Exception:
+            log.exception('Getting the sync progress of the indices failed')
+    status['last_es_syncer_run'] = (
+        last_es_syncer_run.isoformat() if last_es_syncer_run else ''
+    )
 
 
 def _add_redis_status(status):

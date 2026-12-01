@@ -7,8 +7,8 @@ from functools import partial
 
 from elasticsearch_dsl.query import (
     Bool,
+    Exists,
     GeoBoundingBox,
-    Missing,
     Range,
     Script,
     Term,
@@ -49,7 +49,9 @@ def build_query(url_params, meta_params, doc_type):
         if filter:
             search = search.filter(filter)
 
-    search = search.fields([]).extra(from_=offset, size=limit)
+    # only the document ids are needed, and the exact total (not capped at
+    # 10000 hits)
+    search = search.source(False).extra(from_=offset, size=limit, track_total_hits=True)
 
     if url_params.get('bbox'):
         bbox_filter = create_bbox_filter(url_params.get('bbox'))
@@ -192,9 +194,9 @@ def create_enum_range_min_max_filter(field, query_term):
                 Range(**kwargs_start),
                 Range(**kwargs_end),
                 Bool(
-                    must=[
-                        Missing(field=field.field_min),
-                        Missing(field=field.field_max),
+                    must_not=[
+                        Exists(field=field.field_min),
+                        Exists(field=field.field_max),
                     ]
                 ),
             ]
@@ -313,13 +315,18 @@ def create_date_range_filter(field, query_term):
 # A period, as an outing, can go over the new year (December to February): its
 # end is then before its start in the year.
 PERIOD_SCRIPT = """
-def first = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-def s = doc['{start}'].date;
-def e = doc['{end}'].date;
-def sd = s.monthOfYear == 2 ? Math.min(s.dayOfMonth, 28) : s.dayOfMonth;
-def ed = e.monthOfYear == 2 ? Math.min(e.dayOfMonth, 28) : e.dayOfMonth;
-def start = first[s.monthOfYear - 1] + sd - 1;
-def end = first[e.monthOfYear - 1] + ed - 1;
+if (doc['{start}'].size() == 0 || doc['{end}'].size() == 0) {{ return false; }}
+int[] first = new int[] {{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334}};
+int sm = doc['{start}'].value.getMonthValue();
+int sd = doc['{start}'].value.getDayOfMonth();
+int em = doc['{end}'].value.getMonthValue();
+int ed = doc['{end}'].value.getDayOfMonth();
+if (sm == 2 && sd > 28) {{ sd = 28; }}
+if (em == 2 && ed > 28) {{ ed = 28; }}
+int start = first[sm - 1] + sd - 1;
+int end = first[em - 1] + ed - 1;
+int min = params.min;
+int max = params.max;
 if (start > end && min > max) {{ return true; }}
 if (start > end || min > max) {{ return end >= min || start <= max; }}
 return end >= min && start <= max;
@@ -359,10 +366,13 @@ def create_period_filter(field, query_term):
         return None
 
     return Script(
-        script=PERIOD_SCRIPT.format(
-            start=field.field_date_start, end=field.field_date_end
-        ),
-        params={'min': min_value, 'max': max_value},
+        script={
+            'source': PERIOD_SCRIPT.format(
+                start=field.field_date_start, end=field.field_date_end
+            ),
+            'lang': 'painless',
+            'params': {'min': min_value, 'max': max_value},
+        }
     )
 
 
@@ -431,9 +441,9 @@ def create_number_range_filter(field, query_term):
                 Range(**kwargs_start),
                 Range(**kwargs_end),
                 Bool(
-                    must=[
-                        Missing(field=field.field_min),
-                        Missing(field=field.field_max),
+                    must_not=[
+                        Exists(field=field.field_min),
+                        Exists(field=field.field_max),
                     ]
                 ),
             ]
@@ -456,7 +466,7 @@ def create_bbox_filter(query_term):
         return None
 
     return GeoBoundingBox(
-        geom={'left': xmin, 'bottom': ymin, 'right': xmax, 'top': ymax}, type='indexed'
+        geom={'left': xmin, 'bottom': ymin, 'right': xmax, 'top': ymax}
     )
 
 
