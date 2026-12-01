@@ -1259,6 +1259,17 @@ def test_concurrent_renewals_give_one_token(client, settings, passwords, monkeyp
     assert_errors_contain(body, 'Forbidden', 'token already renewed')
 
 
+def test_earlier_renewal_finishing_last_refused(client, settings, passwords):
+    # A reads the expiry, then B renews the token; A started earlier (its
+    # grace ends before B's), it finds the token renewed all the same
+    token = login(client, settings, passwords, 'contributor').json['token']
+    read_by_a = roles.token_expire(token)
+    a_started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=30)
+    post_json_with_token(client, '/users/renew', token)
+
+    assert not roles._expire_soon(token, a_started, read_by_a)
+
+
 def test_token_check(client, settings, user_ids, passwords):
     body = login(client, settings, passwords, 'contributor').json
     token = body['token']
