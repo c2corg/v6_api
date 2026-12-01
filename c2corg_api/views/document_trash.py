@@ -794,12 +794,18 @@ def _users(ids):
     ids = {user_id for user_id in ids if user_id is not None}
     if not ids:
         return {}
-    rows = DBSession.query(User.id, User.name, User.forum_username).filter(
-        User.id.in_(ids)
-    )
+    rows = DBSession.query(
+        User.id, User.name, User.forum_username, User.moderator
+    ).filter(User.id.in_(ids))
+    # moderator: the broom shown by the UI next to the name
     return {
-        user_id: {'user_id': user_id, 'name': name, 'forum_username': forum_username}
-        for user_id, name, forum_username in rows
+        user_id: {
+            'user_id': user_id,
+            'name': name,
+            'forum_username': forum_username,
+            'moderator': moderator,
+        }
+        for user_id, name, forum_username, moderator in rows
     }
 
 
@@ -808,7 +814,8 @@ def _user(users, user_id):
         return None
     # a user removed since: only the id
     return users.get(
-        user_id, {'user_id': user_id, 'name': None, 'forum_username': None}
+        user_id,
+        {'user_id': user_id, 'name': None, 'forum_username': None, 'moderator': False},
     )
 
 

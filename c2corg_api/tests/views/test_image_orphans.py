@@ -62,6 +62,7 @@ def test_orphan_images(client, user_ids, docs, orphans):  # noqa: F811
     # the title of a route starts with its main waypoint
     assert last_unlink['title_prefix'] == 'Mont Blanc :'
     assert last_unlink['by']['forum_username'] == 'moderator'
+    assert last_unlink['by']['moderator'] is True
 
 
 def test_orphan_images_filter_and_page(client, docs, orphans):  # noqa: F811
