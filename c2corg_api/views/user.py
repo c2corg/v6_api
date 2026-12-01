@@ -474,6 +474,8 @@ class LoginSchema(Schema):
     accept_tos: Bool = False
     # "remember me": a token of 14 days, renewable; else of a day
     remember: Bool = True
+    # signed in from the installed app (PWA): the session lasts longer
+    installed: Bool = False
 
 
 def token_to_response(user, token, request):
@@ -527,7 +529,8 @@ def login_user(request):
     if user is not None:
         password = _matching_password(user, password)
     remember = request.validated['remember']
-    token = try_login(user, password, request, remember) if user else None
+    installed = request.validated['installed']
+    token = try_login(user, password, request, remember, installed) if user else None
     if token:
         # Check if the user has validated Terms of Service, if not,
         # return a 403 with an explicit message that can be caught

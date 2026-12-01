@@ -26,6 +26,7 @@ from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE, UserProfile
 from c2corg_api.scripts.es.sync import sync_es
 from c2corg_api.search import index_name, search_documents
+from c2corg_api.security import roles
 from c2corg_api.security.discourse_client import (
     DisabledDiscourseClient,
 )
@@ -1099,11 +1100,125 @@ def test_renew_of_a_token_without_iat(client, session, settings, user_ids):
     exp = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3)
     claims = create_claims(user, datetime.datetime.now(datetime.UTC), exp)
     del claims['iat']
+    del claims['auth_time']
     token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
     add_token(token, exp, user.id)
 
     body = post_json_with_token(client, '/users/renew', token)
     assert_expire_almost_equal(body['expire'], 14, 5)
+    # its session counts from now
+    claims = _claims(settings, body['token'])
+    assert claims['auth_time'] == claims['iat']
+
+
+def _claims(settings, token):
+    return jwt.decode(token, settings['jwt.private_key'], algorithms=['HS256'])
+
+
+def _days(days):
+    return datetime.timedelta(days=days)
+
+
+def _old_session(session, settings, user_ids, started, issued=1, **claims):
+    """Store a remembered token of a session that started days ago."""
+    # a token of 14 days issued days ago: the UI renews it with 7 days left
+    user = session.get(User, user_ids['contributor'])
+    now = datetime.datetime.now(datetime.UTC)
+    issued = now - _days(issued)
+    exp = issued + _days(14)
+    token_claims = create_claims(user, issued, exp, now - _days(started))
+    token_claims.update(claims)
+    token = jwt.encode(token_claims, settings['jwt.private_key'], algorithm='HS256')
+    add_token(token, exp, user.id)
+    return token
+
+
+def test_login_starts_the_session(client, settings, passwords):
+    claims = _claims(settings, _login_remember(client, passwords, True)['token'])
+    assert claims['auth_time'] == claims['iat']
+    assert 'app' not in claims
+
+
+def test_login_from_the_installed_app(client, settings, passwords):
+    body = {
+        'username': 'contributor',
+        'password': passwords['contributor'],
+        'installed': True,
+    }
+    token = send_json(client, 'post', '/users/login', body).json['token']
+    assert _claims(settings, token)['app'] is True
+
+
+def test_renew_keeps_the_start_of_the_session(client, settings, passwords):
+    body = {
+        'username': 'contributor',
+        'password': passwords['contributor'],
+        'installed': True,
+    }
+    token = send_json(client, 'post', '/users/login', body).json['token']
+    renewed = post_json_with_token(client, '/users/renew', token)['token']
+
+    claims = _claims(settings, renewed)
+    assert claims['auth_time'] == _claims(settings, token)['auth_time']
+    assert claims['app'] is True
+
+
+def test_renew_stops_at_the_maximum_age(client, session, settings, user_ids):
+    # started 80 days ago, its token ends in 5 days: renewed for 10, not 14
+    token = _old_session(session, settings, user_ids, started=80, issued=9)
+    body = post_json_with_token(client, '/users/renew', token)
+    assert_expire_almost_equal(body['expire'], 10, 5)
+
+
+def test_renew_refused_at_the_maximum_age(client, session, settings, user_ids):
+    # started 85 days ago, its token ends with the maximum age, in 5 days
+    token = _old_session(session, settings, user_ids, started=85, issued=9)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'session too old')
+
+    # the token goes on until it expires: the UI does not forget the session
+    get_json_with_token(client, '/users/account', token, status=200)
+
+
+def test_renew_of_the_installed_app_after_the_browser_maximum(
+    client, session, settings, user_ids
+):
+    token = _old_session(session, settings, user_ids, started=100, app=True)
+    body = post_json_with_token(client, '/users/renew', token)
+    assert_expire_almost_equal(body['expire'], 14, 5)
+
+
+def test_renew_of_the_installed_app_refused_after_a_year(
+    client, session, settings, user_ids
+):
+    token = _old_session(session, settings, user_ids, started=360, issued=9, app=True)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'session too old')
+
+
+def test_renew_of_a_token_without_auth_time(client, session, settings, user_ids):
+    # issued before auth_time: its session counts from its issue
+    token = _old_session(session, settings, user_ids, started=0)
+    claims = _claims(settings, token)
+    del claims['auth_time']
+    token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
+    add_token(
+        token,
+        datetime.datetime.fromtimestamp(claims['exp'], datetime.UTC),
+        user_ids['contributor'],
+    )
+
+    renewed = post_json_with_token(client, '/users/renew', token)['token']
+    assert _claims(settings, renewed)['auth_time'] == claims['iat']
+
+
+def test_renew_twice_the_same_token_refused(client, settings, passwords):
+    token = _login_remember(client, passwords, True)['token']
+    renewed = post_json_with_token(client, '/users/renew', token)['token']
+
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'token already renewed')
+    get_json_with_token(client, '/users/account', renewed, status=200)
 
 
 @pytest.fixture
@@ -1130,6 +1245,29 @@ def test_renew_locks_the_user(client, tokens, user_locks):
     # a renewal waits for a revocation running at the same time
     post_json_with_token(client, '/users/renew', tokens['contributor'])
     assert len(user_locks) == 1
+
+
+def test_concurrent_renewals_give_one_token(client, settings, passwords, monkeypatch):
+    # two renewals of a token read its expiry before either revokes it: the
+    # second one finds the token renewed when it revokes it, and is refused
+    token = login(client, settings, passwords, 'contributor').json['token']
+    stale = roles.token_expire(token)
+    post_json_with_token(client, '/users/renew', token)
+
+    monkeypatch.setattr(roles, 'token_expire', lambda _token: stale)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'token already renewed')
+
+
+def test_earlier_renewal_finishing_last_refused(client, settings, passwords):
+    # A reads the expiry, then B renews the token; A started earlier (its
+    # grace ends before B's), it finds the token renewed all the same
+    token = login(client, settings, passwords, 'contributor').json['token']
+    read_by_a = roles.token_expire(token)
+    a_started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=30)
+    post_json_with_token(client, '/users/renew', token)
+
+    assert not roles._expire_soon(token, a_started, read_by_a)
 
 
 def test_token_check(client, settings, user_ids, passwords):
@@ -1165,7 +1303,7 @@ def test_token_claims(client, settings, user_ids, passwords):
     before = int(time.time())
     token = login(client, settings, passwords, 'contributor').json['token']
     claims = jwt.decode(token, settings['jwt.private_key'], algorithms=['HS256'])
-    assert set(claims) == {'sub', 'username', 'iat', 'exp', 'jti'}
+    assert set(claims) == {'sub', 'username', 'iat', 'exp', 'jti', 'auth_time'}
     assert claims['sub'] == str(user_ids['contributor'])
     assert before <= claims['iat'] <= int(time.time())
     assert claims['exp'] - claims['iat'] == 14 * 24 * 3600
