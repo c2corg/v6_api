@@ -14,10 +14,12 @@ The anonymized dump is written in the current directory, named c2corg-anonymized
 
 The dump is written by the postgres user of the container (uid 999): on Linux, the current
 directory must be writable by it (e.g. chmod o+w .). If anything fails (a missing role, an
-error in anonymize-data.sql), the container stops and no dump is written: run
+error in anonymize-data.sql, a full disk), the container stops and c2corg-anonymized.dump is not
+written (a failed dump can leave c2corg-anonymized.dump.partial, to delete): only use the output
+once the logs show "init process complete". Run
 docker compose down before trying again, the scripts only run on an empty database.
 
 The roles which own objects in production (www-data, tracking, sympa) are created by
-create-roles-and-database.sql: add a role there if the restore stops on a missing one.
+create-roles-and-database.sh: add a role there if the restore stops on a missing one.
 
 The production dump contains personal data: it must not leave the machine, nor be committed.

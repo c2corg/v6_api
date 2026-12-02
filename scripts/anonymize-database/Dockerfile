@@ -8,9 +8,9 @@ FROM postgis/postgis:18-3.6
 ENV PGCTLTIMEOUT=600
 
 # They run after the image's own 10_postgis.sh, which creates template_postgis.
-COPY create-roles-and-database.sql /docker-entrypoint-initdb.d/20-create-roles-and-database.sql
+COPY create-roles-and-database.sh /docker-entrypoint-initdb.d/20-create-roles-and-database.sh
 COPY restore-dump.sh /docker-entrypoint-initdb.d/30-restore-dump.sh
 COPY anonymize-data.sql /docker-entrypoint-initdb.d/40-anonymize-data.sql
 COPY create-anonymous-dump.sh /docker-entrypoint-initdb.d/50-create-anonymous-dump.sh
 # Executable scripts are run, the others would be sourced by the entrypoint
-RUN chmod 755 /docker-entrypoint-initdb.d/30-restore-dump.sh /docker-entrypoint-initdb.d/50-create-anonymous-dump.sh
+RUN chmod 755 /docker-entrypoint-initdb.d/20-create-roles-and-database.sh /docker-entrypoint-initdb.d/30-restore-dump.sh /docker-entrypoint-initdb.d/50-create-anonymous-dump.sh
