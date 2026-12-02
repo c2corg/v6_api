@@ -52,6 +52,17 @@ class TestTypedParameterErrors:
             ('query', 'pl', 'invalid lang'),
         ]
 
+    def test_negative_pagination(self):
+        # refused before the database or Elasticsearch is read
+        for path in ('/routes', '/outings', '/associations-history', '/search'):
+            params = {'offset': '-1', 'limit': '-5', 'q': 'x'}
+            response = _client().get(path, params=params, status=422)
+            assert ('query', 'limit', 'invalid limit') in _invalid(response), path
+            if path != '/search':
+                assert ('query', 'offset', 'invalid offset') in _invalid(response), path
+        response = _client().get('/feed', params={'limit': '-1'}, status=422)
+        assert _invalid(response) == [('query', 'limit', 'invalid limit')]
+
     def test_permission_first(self):
         # the listing of the profiles is for the authenticated users: the
         # permission is checked before the parameters, as Pyramid did
