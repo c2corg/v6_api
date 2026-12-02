@@ -1,0 +1,32 @@
+{
+  "body": {
+    "computed_on": "str",
+    "date": "str",
+    "day_class": "str",
+    "origin": "str",
+    "routes": [
+      {
+        "arrival": "int",
+        "arrival_waypoint_id": "int",
+        "departure": "int",
+        "departure_waypoint_id": "int",
+        "duration": "null",
+        "id": "int",
+        "time_on_site": "int"
+      }
+    ],
+    "waypoints": [
+      {
+        "arrival": "int",
+        "departure": "int",
+        "id": "int"
+      }
+    ]
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

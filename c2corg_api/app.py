@@ -22,6 +22,7 @@ from c2corg_api.web import (
     feeds,
     health,
     history,
+    itinevert,
     misc,
     navitia,
     openapi,
@@ -129,6 +130,7 @@ def create_fastapi_app(settings, registry=None):
     misc.include(app)
     users.include(app)
     navitia.include(app)
+    itinevert.include(app)
     avalanche_bulletins.include(app)
     partner_outings.include(app)
     user_actions.include(app)

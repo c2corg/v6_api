@@ -1,0 +1,80 @@
+"""The views of the search of the routes reachable by public transport."""
+
+import re
+from datetime import date
+
+from c2corg_api.httpexceptions import HTTPBadRequest
+from c2corg_api.itinevert import search
+from c2corg_api.itinevert.day_classes import day_class
+
+# a Navitia stop area: the origin of a search
+STOP_AREA = re.compile(r'^stop_area:[\w:.\-]{1,120}$')
+INSEE = re.compile(r'^(\d{5}|2[AB]\d{3})$')
+
+
+def _position(request):
+    lon, lat = request.validated['lon'], request.validated['lat']
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        raise HTTPBadRequest('invalid_position')
+    return lon, lat
+
+
+def _insee(request):
+    insee = request.validated.get('insee')
+    if insee is not None and not INSEE.match(insee):
+        raise HTTPBadRequest('invalid_insee')
+    return insee
+
+
+def _date(request):
+    try:
+        return date.fromisoformat(request.validated['date'])
+    except ValueError as e:
+        raise HTTPBadRequest('invalid_date') from e
+
+
+def read_hubs(request):
+    """Return the transport hubs of the town at a position.
+
+    With a date, each hub says whether its search of the class of days of the
+    date is already computed (an immediate answer, no Navitia call).
+    """
+    lon, lat = _position(request)
+    insee, hubs = search.town_hubs(lon, lat, _insee(request))
+    answer = {'insee': insee, 'hubs': [h.to_dict() for h in hubs]}
+    if request.validated.get('date') and hubs:
+        day = _date(request)
+        klass = day_class(day, insee)
+        coverage = search.coverage_of(lon, lat)
+        for hub in answer['hubs']:
+            hub['cached'] = search.cached_search(coverage, hub['id'], klass)
+        answer['day_class'] = klass.key
+    return answer
+
+
+def read_reachable(request):
+    """Return the waypoints and routes reachable from a hub on a date.
+
+    The times are in minutes from the midnight of the date: the earliest
+    arrival at and the latest departure from each access waypoint (the walk
+    from the stop included), and per route the best access and its time on
+    site. Computed with two Navitia calls on the first search of a class of
+    days, from the cache afterwards.
+    """
+    origin = request.validated['origin']
+    if not STOP_AREA.match(origin):
+        raise HTTPBadRequest('invalid_origin')
+    lon, lat = _position(request)
+    insee = _insee(request)
+    day = _date(request)
+    coverage = search.coverage_of(lon, lat)
+    search.check_date(day, coverage, search.today_in_france())
+    klass, stop_times = search.search_stop_times(coverage, origin, day, insee)
+    return {
+        'origin': origin,
+        'date': day.isoformat(),
+        'day_class': klass.key,
+        # the date the class was computed on
+        'computed_on': stop_times['date'],
+        **search.reachable(stop_times),
+    }
