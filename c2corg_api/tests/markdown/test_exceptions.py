@@ -30,6 +30,8 @@ def test_exception(monkeypatch):
     # parse_code() should never raise an exception: the parsing and the
     # cleaning are in a try block. If an extension raises, the default
     # message (_PARSER_EXCEPTION_MESSAGE) is returned.
+    # in this process: a child process would not see the fake parser
+    monkeypatch.setattr(c2c_markdown, '_parser_pool', None)
     monkeypatch.setattr(c2c_markdown, '_get_markdown_parser', fake_get_markdown_parser)
     result = c2c_markdown.parse_code('!! Hello')
     assert result == c2c_markdown._PARSER_EXCEPTION_MESSAGE

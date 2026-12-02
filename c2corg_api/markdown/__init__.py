@@ -15,6 +15,7 @@ from .header import C2CHeaderExtension
 from .img import C2CImageExtension
 from .ltag import C2CLTagExtension
 from .nbsp import C2CNbspExtension
+from .pool import ParserPool, ParseTimeoutError
 from .ptag import C2CPTagExtension
 from .toc import C2CTocExtension
 from .video import C2CVideoExtension
@@ -52,6 +53,12 @@ _parser_lock = RLock()
 
 _markdown_parser = None
 _cleaner = None
+# the child processes that parse, with a time limit (see configure_parser);
+# None: in this process, without limit (scripts, unit tests)
+_parser_pool = None
+# the longest a markdown text may be (characters): the largest texts of the
+# site are under 300 000 (2026-12)
+MAX_MARKDOWN_LENGTH = 400_000
 _iframe_secret_tag = 'iframe_' + secrets.token_hex(32)
 _img_url_secret_attribute = 'c2c:url-' + secrets.token_hex(32)
 _img_width_secret_attribute = 'c2c:width-' + secrets.token_hex(32)
@@ -298,6 +305,22 @@ def _get_markdown_parser():
     return _markdown_parser
 
 
+def configure_parser(settings):
+    """Parse in child processes, with a time limit, as the settings say."""
+    global _parser_pool
+    processes = int(settings.get('markdown.processes', 0))
+    if processes > 0:
+        timeout = float(settings.get('markdown.timeout', 1))
+        _parser_pool = ParserPool(processes, timeout, preload=[__name__])
+
+
+def _run(func, *args):
+    """Return func(*args), run by the pool if configured; raise on timeout."""
+    if _parser_pool is None:
+        return func(*args)
+    return _parser_pool.run(func, *args)
+
+
 def parse_code(
     text,
     image_url_resolver=None,
@@ -307,7 +330,8 @@ def parse_code(
 ):
     """Get markdown, and returns HTML.
 
-    This function is thread-safe.
+    This function is thread-safe. The resolvers must be picklable when the
+    parsing runs in child processes (see configure_parser): no closures.
 
     `image_url_resolver` is an optional function
     `(document_id, size) -> url or None` giving the direct media URL of
@@ -321,6 +345,24 @@ def parse_code(
     search engines may credit: their links get no rel="nofollow ugc" (see
     linkcheck.rel).
     """
+    try:
+        return _run(
+            _parse_code,
+            text,
+            image_url_resolver,
+            image_size_resolver,
+            link_type_resolver,
+            credited_urls,
+        )
+    except ParseTimeoutError:
+        logger.warning('Markdown parsing too long (%d characters)', len(text))
+        return _PARSER_EXCEPTION_MESSAGE
+
+
+def _parse_code(
+    text, image_url_resolver, image_size_resolver, link_type_resolver, credited_urls
+):
+    """Parse in this process: see parse_code."""
     # we need parsing to be thread safe because
     # L numbering, and Markdown() has internal global variables
 
@@ -404,6 +446,16 @@ def get_text_references(text):
     # turns into links (see wikilinks.C2CLinkCollector): (type as written,
     # id, written as a URL), in order. The urls are the other http(s) links
     # of the cooked text (see _get_external_urls).
+    try:
+        return _run(_get_text_references, text)
+    except ParseTimeoutError:
+        # as when the parsing fails: parse_code() shows an error message
+        logger.warning('Markdown parsing too long (%d characters)', len(text))
+        return [], [], []
+
+
+def _get_text_references(text):
+    """Parse in this process: see get_text_references."""
     with _parser_lock:
         parser = _get_markdown_parser()
         parser.reset()

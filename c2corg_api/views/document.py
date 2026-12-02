@@ -58,7 +58,7 @@ from c2corg_api.views.document_listings import (
 )
 from c2corg_api.views.forum import rename_topics, topic_texts
 from c2corg_api.views.license import get_license
-from c2corg_api.views.markdown import update_text_references
+from c2corg_api.views.markdown import check_text_lengths, update_text_references
 from c2corg_api.views.validation import (
     association_permission_checker,
     association_permission_removal_checker,
@@ -466,6 +466,7 @@ def insert_document(
     else:
         user_id = request.authenticated_userid
 
+    check_text_lengths(document_in)
     document = schema.objectify(document_in)
     document.document_id = None
 
@@ -510,6 +511,7 @@ def put_document(
 ):
     """Update the document of a request, if its versions are current."""
     id = request.validated['id']
+    check_text_lengths(request.validated['document'])
     document_in = schema.objectify(request.validated['document'])
     check_document_id(id, document_in.document_id)
 

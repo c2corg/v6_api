@@ -176,6 +176,11 @@ image_backend.url = {image_backend_url}
 image_backend.secret_key = {image_backend_secret_key}
 image_url = {image_url}
 
+# markdown parsing in child processes (per API process), each parsing killed
+# after the timeout (seconds); 0 processes: in the API process, no limit
+markdown.processes = {markdown_processes}
+markdown.timeout = {markdown_timeout}
+
 # Rate limiting settings
 # Window timespan in seconds:
 rate_limiting.window_span = {rate_limiting_window_span}
