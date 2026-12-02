@@ -54,46 +54,50 @@ from c2corg_api.views.validation import (
 PROXY_CACHE_CONTROL = 'public, max-age=86400'
 
 
-def check_filename_unique(image, request, updating):
-    """Check that filename is unique."""
+def check_filename_unique(image, request):
+    """Check that the filename of a new image is used by no other image."""
+    # The image service names a file at its upload, and the client sends the
+    # name. Another image's file, current or kept by an older version (e.g.
+    # before a rotation), would be deleted with the new image.
     if 'filename' not in image:
         return
-    sql = DBSession.query(Image).filter(Image.filename == image['filename'])
-    if updating:
-        sql = sql.filter(Image.document_id != image['document_id'])
-    if sql.count() > 0:
+    filename = image['filename']
+    used = (
+        DBSession.query(Image.document_id).filter(Image.filename == filename).first()
+        or DBSession.query(ArchiveImage.id)
+        .filter(ArchiveImage.filename == filename)
+        .first()
+    )
+    if used is not None:
         request.errors.add('body', 'filename', 'Unique')
 
 
-def make_validator_filename_unique(updating):
-    if updating:
-
-        def f(request, **kwargs):
-            image = request.validated
-            check_filename_unique(image, request, updating=True)
-    else:
-
-        def f(request, **kwargs):
-            image = request.validated
-            check_filename_unique(image, request, updating=False)
-
-    return f
+def validate_filename_unchanged(request, **kwargs):
+    """Refuse an update changing the filename of the image."""
+    # The file of an image changes only with a rotation (views.image_rotate),
+    # which names the new file itself: an update keeps the filename.
+    document = request.validated.get('document') or {}
+    if 'filename' not in document or 'document_id' not in document:
+        return
+    image = DBSession.get(Image, document['document_id'])
+    if image is not None and image.filename != document['filename']:
+        request.errors.add(
+            'body', 'document.filename', 'The filename of an image cannot be changed'
+        )
 
 
 base_validate_image_create = make_validator_create(fields_image.get('required'))
 base_validate_image_update = make_validator_update(fields_image.get('required'))
-validate_filename_create = make_validator_filename_unique(updating=False)
-validate_filename_update = make_validator_filename_unique(updating=True)
 
 
 def validate_image_create(request, **kwargs):
     base_validate_image_create(request, **kwargs)
-    validate_filename_create(request, **kwargs)
+    check_filename_unique(request.validated, request)
 
 
 def validate_image_update(request, **kwargs):
     base_validate_image_update(request, **kwargs)
-    validate_filename_update(request, **kwargs)
+    validate_filename_unchanged(request, **kwargs)
 
 
 validate_associations_create = functools.partial(
@@ -110,7 +114,7 @@ def validate_list_image_create(request, **kwargs):
 
     for image in request.validated['images']:
         validate_document(image, request, fields_image.get('required'), updating=False)
-        check_filename_unique(image, request, updating=False)
+        check_filename_unique(image, request)
 
 
 def validate_list_associations_create(request, **kwargs):
@@ -132,19 +136,6 @@ def insert_image(request, document_in):
     publish_image_in_backend(request, document.filename)
 
     return document
-
-
-def before_image_update(request, document, document_in):
-    """Check filename updates and publish them on the image backend.
-
-    Callback sent to update_document()
-    check update of filename, and publish on image backend if needed.
-    """
-    old_filename = document.filename
-    new_filename = document_in.filename
-
-    if old_filename != new_filename:
-        publish_image_in_backend(request, new_filename)
 
 
 def image_backend_endpoint(settings, action):
@@ -184,6 +175,22 @@ def delete_all_files_for_image(document_id, request):
         .all()
     )
     filenames = [f for (f,) in filenames_result]
+    # the files another image uses too, current or in an older version, stay
+    shared = {
+        f
+        for (f,) in DBSession.query(Image.filename).filter(
+            Image.filename.in_(filenames), Image.document_id != document_id
+        )
+    } | {
+        f
+        for (f,) in DBSession.query(ArchiveImage.filename).filter(
+            ArchiveImage.filename.in_(filenames),
+            ArchiveImage.document_id != document_id,
+        )
+    }
+    filenames = [f for f in filenames if f not in shared]
+    if not filenames:
+        return
 
     settings = request.registry.settings
     url = image_backend_endpoint(settings, 'delete')
@@ -268,12 +275,7 @@ def update_image(request):
         # their creator and moderators
         elif not has_been_created_by(image_id, request.authenticated_userid):
             raise HTTPForbidden('No permission to change this image')
-    return put_document(
-        request,
-        Image,
-        image_schema,
-        before_update=functools.partial(before_image_update, request),
-    )
+    return put_document(request, Image, image_schema)
 
 
 # only `collection_post`: it posts a list of images
