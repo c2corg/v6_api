@@ -11,6 +11,7 @@ from c2corg_api.security.rate_limiting import (
     _client_ip,
     _is_anonymous_request_rate_limited,
     account_recovery_limited,
+    navitia_rate_limited,
     rate_limit_error,
     release_login_attempt,
     reserve_login_attempt,
@@ -362,3 +363,35 @@ class TestAccountRecovery:
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_navitia_rate_limited_per_client_and_bucket():
+    """Test that the Navitia requests are limited per address, for each bucket."""
+    redis = FakeRedis()
+    settings = {'rate_limiting.navitia_job_limit': '2'}
+    request = _Request()
+    request.remote_addr = '192.0.2.1'
+    other = _Request()
+    other.remote_addr = '192.0.2.2'
+    with patch(
+        'c2corg_api.security.rate_limiting._get_anonymous_rate_limit_redis_client',
+        return_value=redis,
+    ):
+        limited = [
+            navitia_rate_limited(request, settings, 'navitia_job') for _ in range(3)
+        ]
+        assert limited == [False, False, True]
+        # another client, another bucket: their own counters
+        assert not navitia_rate_limited(other, settings, 'navitia_job')
+        assert not navitia_rate_limited(request, settings, 'navitia')
+    # the window by default
+    assert set(redis.expirations.values()) == {900}
+
+
+def test_navitia_rate_limited_redis_down():
+    """Test that the Navitia requests are not limited when Redis is down."""
+    with patch(
+        'c2corg_api.security.rate_limiting._get_anonymous_rate_limit_redis_client',
+        return_value=FailingRedis(),
+    ):
+        assert not navitia_rate_limited(_Request(), {}, 'navitia')

@@ -38,6 +38,9 @@ log = logging.getLogger(__name__)
 # When editing these constants, make sure to edit them in the front too
 # (itinevert-service)
 MAX_ROUTE_THRESHOLD = 50
+# a waypoints job makes one Navitia call per waypoint: the largest department
+# has about 350 waypoints with stops, France about 2300 (12-2026)
+MAX_WAYPOINT_THRESHOLD = 400
 MAX_TRIP_DURATION = 240
 MIN_TRIP_DURATION = 20
 
@@ -303,6 +306,10 @@ def compute_journey_reachable_waypoints(job_id, request):
         query, count = build_reachable_waypoints_query(request.GET, meta_params)
         # no reachable waypoint: no query
         results = [] if query is None else query.all()
+        if len(results) > MAX_WAYPOINT_THRESHOLD:
+            raise HTTPBadRequest(
+                "Couldn't proceed with computation : Too much waypoints found."
+            )
 
         areas_map = collect_areas_from_results(results, 1)
 

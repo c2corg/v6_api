@@ -79,7 +79,7 @@ services:
         hard: 65536
 
   redis:
-    image: docker.io/library/redis:7.2
+    image: docker.io/library/redis:8.6
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s

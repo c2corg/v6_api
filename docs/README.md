@@ -32,7 +32,7 @@ node <archify>/bin/archify.mjs finalize <type> src/<name>.json <name>.html --rep
 ```
 
 `<type>` is `diagram_type` in the JSON (`architecture`, `sequence`, ...). `<repository>` is a checkout of the repository
-named in `meta.repository` (`../..` for v6_api, a clone of v6-docker-compose for the infra diagrams): Archify checks
+named in `meta.repository` (`../..` for v6_api, a clone of the infrastructure repository for the infra diagrams): Archify checks
 every `sources` line range against the commit `meta.repository.revision`, which must be in that checkout (a shallow
 clone may need `git fetch --depth=1 origin <revision>`). When the sources cite new code, set the revision to a pushed
 commit holding it. Commit the JSON and the HTML together (not the `*.delivery.json` receipts written next to the HTML).

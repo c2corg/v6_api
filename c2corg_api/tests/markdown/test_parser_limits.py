@@ -79,8 +79,11 @@ def test_child_parses_as_this_process(quick_pool, monkeypatch):
     assert 'c2c:url="https://media.example.org/oneMI.jpg"' in in_child
 
 
-def test_many_headers_with_the_same_title():
-    # their ids are found at once, not by trying _1, _2... for each one
+def test_many_headers_with_the_same_title(monkeypatch):
+    # their ids are found at once, not by trying _1, _2... for each one.
+    # Parsed in this process: on a slow CI machine, the time limit of the
+    # children would cut it
+    monkeypatch.setattr(c2c_markdown, '_parser_pool', None)
     count = 3000
     start = time.monotonic()
     html = parse_code('# a\n' * count)
