@@ -4,6 +4,7 @@
     "date": "str",
     "day_class": "str",
     "origin": "str",
+    "origin_name": "str",
     "routes": [
       {
         "arrival": "int",

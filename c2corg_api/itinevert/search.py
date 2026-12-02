@@ -257,14 +257,14 @@ def town_hubs(lon: float, lat: float, insee: str | None = None):
             _set_json(
                 r,
                 f'{_PREFIX}:hub:{hub.stop_area_id}',
-                {'lon': hub.lon, 'lat': hub.lat, 'insee': insee},
+                {'lon': hub.lon, 'lat': hub.lat, 'insee': insee, 'name': hub.name},
                 days * 86400,
             )
     return insee, selected
 
 
 def known_hub(origin: str) -> dict:
-    """Return a hub proposed by town_hubs: {lon, lat, insee}.
+    """Return a hub proposed by town_hubs: {lon, lat, insee, name}.
 
     A search starts from a hub proposed only: no search from anywhere, and
     the cache of a hub is computed from its own position.

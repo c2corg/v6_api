@@ -73,6 +73,8 @@ def read_reachable(request):
     klass, stop_times = search.search_stop_times(origin, day)
     return {
         'origin': origin,
+        # registered before the name was: none until proposed again
+        'origin_name': hub.get('name'),
         'date': day.isoformat(),
         'day_class': klass.key,
         # the date the class was computed on
