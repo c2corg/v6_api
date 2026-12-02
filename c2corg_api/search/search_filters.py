@@ -1,9 +1,11 @@
 import datetime
+import json
 import logging
 import math
 import re
 import time
-from functools import partial
+from functools import cache, partial
+from pathlib import Path
 
 from elasticsearch_dsl.query import (
     Bool,
@@ -27,6 +29,40 @@ from c2corg_api.search import (
 from c2corg_api.search.mapping_types import reserved_query_fields
 
 log = logging.getLogger(__name__)
+
+# the types of the fields a search may be sorted by: Elasticsearch sorts them
+# from their doc values, not a text field (an error) or a script
+_SORTABLE_TYPES = frozenset({'integer', 'long', 'date', 'boolean'})
+_ES_MAPPINGS_DIR = Path(__file__).resolve().parent / 'es_mappings'
+
+
+@cache
+def sortable_fields(doc_type):
+    """Return the fields of the index of a document type it may be sorted by."""
+    # from the mapping actually applied to the index (see initializees)
+    path = _ES_MAPPINGS_DIR / f'{doc_type}.json'
+    properties = json.loads(path.read_text(encoding='utf-8'))['properties']
+    return frozenset(
+        name
+        for name, field in properties.items()
+        if field.get('type') in _SORTABLE_TYPES
+    )
+
+
+def get_sort_keys(sort, doc_type):
+    """Return the keys of a `sort` parameter ("-elevation_max,id") to apply."""
+    # The other ones are ignored, as the invalid filters: a field that
+    # does not exist or is not sortable would be an error of Elasticsearch.
+    # Each field once: there are no more keys than sortable fields.
+    keys = []
+    fields = set()
+    for key in (sort or '').split(','):
+        key = key.strip()
+        field = key[1:] if key.startswith('-') else key
+        if field in sortable_fields(doc_type) and field not in fields:
+            fields.add(field)
+            keys.append(key)
+    return keys
 
 
 def build_query(url_params, meta_params, doc_type):
@@ -58,9 +94,9 @@ def build_query(url_params, meta_params, doc_type):
         if bbox_filter:
             search = search.filter(bbox_filter)
 
-    if url_params.get('sort'):
-        keys_to_sort = url_params.get('sort').split(',')
-        search = search.sort(*keys_to_sort)
+    sort_keys = get_sort_keys(url_params.get('sort'), doc_type)
+    if sort_keys:
+        search = search.sort(*sort_keys)
     elif search_term:
         # sort by relevance score. Many documents share a title and so a
         # score: the id breaks the ties, otherwise their order changes
