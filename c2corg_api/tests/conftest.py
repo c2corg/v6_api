@@ -170,6 +170,14 @@ def mock_navitia_requests():
 
 
 @pytest.fixture(autouse=True)
+def no_navitia_rate_limit():
+    """Never limit the Navitia routes: their counters stay in Redis between tests."""
+    # tested in security/test_anonymous_rate_limiting and views/test_navitia
+    with patch('c2corg_api.web.navitia.navitia_rate_limited', return_value=False):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def reset_discourse_client():
     """Drop the Discourse client a test may have replaced or built."""
     # The client is a module global, created on first use. Tests replace it

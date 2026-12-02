@@ -198,6 +198,34 @@ def _check_anonymous_rate_limit(request, settings, bucket):
     return limited
 
 
+# The Navitia routes are public reads, each one paid per call to Navitia: a
+# client is limited by its address, whatever its account, in a window of
+# rate_limiting.navitia_window_span seconds. bucket -> (setting, default).
+NAVITIA_RATE_LIMITS = {
+    # journeys and isochrones: one call to Navitia each
+    'navitia': ('rate_limiting.navitia_limit', 60),
+    # the jobs of the journey searches: up to hundreds of calls each
+    'navitia_job': ('rate_limiting.navitia_job_limit', 10),
+}
+
+
+def navitia_rate_limited(request, settings, bucket):
+    """Count a Navitia request of the client, return whether over its limit."""
+    setting, default = NAVITIA_RATE_LIMITS[bucket]
+    limit = int(settings.get(setting) or default)
+    window_span = int(settings.get('rate_limiting.navitia_window_span') or 900)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'navitia', bucket, _client_ip(request))
+    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    if limited:
+        log.warning(
+            'NAVITIA RATE LIMIT REACHED for bucket "%s" from %s',
+            bucket,
+            _client_ip(request),
+        )
+    return limited
+
+
 def rate_limit_error(request, settings):
     """Return the error answering a write request over its rate limit, or None."""
     # web.handlers calls it in the transaction of the request: the counters it
