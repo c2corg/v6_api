@@ -33,6 +33,7 @@ from c2corg_api.views.navitia import (
     MAX_ROUTE_THRESHOLD,
     MAX_RUNNING_JOBS,
     MAX_TRIP_DURATION,
+    MAX_WAYPOINT_THRESHOLD,
     MIN_TRIP_DURATION,
     _store_job_progress,
     compute_journey_reachable_routes,
@@ -1896,3 +1897,86 @@ def test_is_wp_journey_reachable_no_destination_coverage():
             params=mock_journey_params,
             headers={'Authorization': NAVITIA_KEY},
         )
+
+
+@pytest.mark.parametrize(
+    ('path', 'bucket'),
+    [
+        (
+            '/navitia/journeys?from=5.0;45.0&to=5.1;45.1'
+            '&datetime=20260116T115100&datetime_represents=departure',
+            'navitia',
+        ),
+        (
+            '/navitia/isochronesreachableroutes?from=5.0;45.0'
+            '&datetime=20260116T115100&datetime_represents=departure'
+            '&boundary_duration=3600',
+            'navitia',
+        ),
+        (
+            '/navitia/journeyreachablewaypoints/start?from=5.0;45.0'
+            '&datetime=20260116T115100&datetime_represents=departure'
+            '&walking_speed=1&max_walking_duration_to_pt=600&a=1',
+            'navitia_job',
+        ),
+    ],
+)
+def test_navitia_routes_limited_per_client(client, path, bucket):
+    # over the limit of its address, a client gets a 429, before any search
+    with (
+        mock.patch(
+            'c2corg_api.web.navitia.navitia_rate_limited', return_value=True
+        ) as limited,
+        mock.patch('c2corg_api.views.navitia.navitia_get') as mock_get,
+        mock.patch('c2corg_api.views.navitia.start_job_background') as start,
+    ):
+        client.get(path, status=429)
+    assert limited.call_args.args[2] == bucket
+    mock_get.assert_not_called()
+    start.assert_not_called()
+
+
+def test_navitia_job_results_not_limited(client):
+    # the result and progress of a job make no call to Navitia
+    with mock.patch(
+        'c2corg_api.web.navitia.navitia_rate_limited', return_value=True
+    ) as limited:
+        client.get('/navitia/journeyreachableroutes/result/unknown', expect_errors=True)
+    limited.assert_not_called()
+
+
+def test_compute_journey_reachable_waypoints_above_threshold():
+    # one call to Navitia per waypoint: too many waypoints, no call
+    job_id = 'job-123'
+    query = mock.Mock()
+    query.all.return_value = [
+        (Waypoint(), []) for _ in range(MAX_WAYPOINT_THRESHOLD + 1)
+    ]
+    with (
+        mock.patch('c2corg_api.views.navitia.redis_client') as mock_redis_client,
+        mock.patch(
+            'c2corg_api.views.navitia.build_reachable_waypoints_query',
+            return_value=(query, MAX_WAYPOINT_THRESHOLD + 1),
+        ),
+        mock.patch('c2corg_api.views.navitia.extract_meta_params'),
+        mock.patch('c2corg_api.views.navitia.extract_journey_params'),
+        mock.patch('c2corg_api.views.navitia.is_wp_journey_reachable') as reachable,
+    ):
+        request = mock.Mock()
+        request.GET = {'a': '14274'}
+        compute_journey_reachable_waypoints(job_id, request)
+
+    mock_redis = mock_redis_client.return_value
+    mock_redis.set.assert_any_call(f'job:{job_id}:status', 'error', ex=JOB_TTL)
+    mock_redis.set.assert_any_call(
+        f'job:{job_id}:error',
+        json.dumps(
+            {
+                'id': 'job_error',
+                'message': "Couldn't proceed with computation :"
+                ' Too much waypoints found.',
+            }
+        ),
+        ex=JOB_TTL,
+    )
+    reachable.assert_not_called()
