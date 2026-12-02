@@ -44,14 +44,18 @@ class FakeResponse:
         self.status = status
         self.headers = headers or {}
         self.body = body
+        self.read = 0
 
-    def stream(self, size):
-        yield self.body
+    def read1(self, size):
+        chunk = self.body[self.read : self.read + size]
+        self.read += len(chunk)
+        return chunk
 
     def release_conn(self):
-        pass
+        # the same page can be requested again
+        self.read = 0
 
-    def drain_conn(self):
+    def close(self):
         pass
 
 
@@ -77,7 +81,7 @@ def network(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, 6, '', (a, port)) for a in addresses
         ]
 
-    def _open(scheme, host, port, path, deadline):
+    def _open(scheme, host, port, path, deadline, watchdog):
         f.resolve_public(host, port)
         url = f'{scheme}://{host}{path}'
         if url not in pages:
