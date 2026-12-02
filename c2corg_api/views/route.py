@@ -41,6 +41,7 @@ from c2corg_api.views import (
 )
 from c2corg_api.views.document import (
     LIMIT_DEFAULT,
+    LIMIT_MAX,
     NUM_RECENT_OUTINGS,
     collection_get,
     create_document,
@@ -245,7 +246,9 @@ def list_reachable_routes(request):
 
     meta_params = {
         'offset': validated.get('offset', 0),
-        'limit': validated.get('limit', LIMIT_DEFAULT),
+        # capped as the other listings: each page loads its routes and their
+        # associations from the database
+        'limit': min(validated.get('limit', LIMIT_DEFAULT), LIMIT_MAX),
         'lang': validated.get('lang'),
     }
 

@@ -37,6 +37,7 @@ from c2corg_api.search.advanced_search import (
 from c2corg_api.views import to_json_dict
 from c2corg_api.views.document import (
     LIMIT_DEFAULT,
+    LIMIT_MAX,
     NUM_RECENT_OUTINGS,
     collection_get,
     create_document,
@@ -449,7 +450,9 @@ def list_reachable_waypoints(request):
 
     meta_params = {
         'offset': validated.get('offset', 0),
-        'limit': validated.get('limit', LIMIT_DEFAULT),
+        # capped as the other listings: each page loads its waypoints and their
+        # associations from the database
+        'limit': min(validated.get('limit', LIMIT_DEFAULT), LIMIT_MAX),
         'lang': validated.get('lang'),
     }
 
