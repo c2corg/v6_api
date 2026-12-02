@@ -387,6 +387,20 @@ def test_post_invalid_enum_item(client):
     )
 
 
+def test_post_url_scheme(client):
+    # the url field is shown as a link: http(s) only
+    body = {
+        'book_types': ['biography'],
+        'url': 'javascript:alert(1)',
+        'locales': [{'lang': 'en', 'title': 'Book'}],
+    }
+    headers = auth_headers(username='contributor')
+    response = send_json(
+        client, 'post', BOOKS.prefix, body, headers=headers, status=422
+    )
+    assert_error(errors_of(response.json), 'url', 'Only http and https URLs')
+
+
 def test_post_missing_title(client):
     body_post = {
         'activities': ['hiking'],
