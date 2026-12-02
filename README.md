@@ -171,7 +171,7 @@ pytest c2corg_api/tests/models/test_book.py      # one file
 
 - With `-n`, each [pytest-xdist](https://pytest-xdist.readthedocs.io/) worker uses its own database (`<test database>_gw0`, `_gw1`...), Elasticsearch index and Redis names, created on the first run. The test database user needs the right to create databases.
 - Write new tests as plain functions asking for the fixtures of `c2corg_api/tests/conftest.py` (`client`, `session`, `user_ids`, `tokens`, `settings`...) and the helpers of `c2corg_api.tests` (`auth_headers`, `send_json`...); the shared document scenarios are in `c2corg_api/tests/views/scenarios.py`. See #2610.
-- A warning fails the tests (`filterwarnings` in `pyproject.toml`): fix its cause rather than ignoring it. The only exceptions are the warnings of the Elasticsearch 2 client, still shown until the move to Elasticsearch 8.
+- A warning fails the tests (`filterwarnings` in `pyproject.toml`): fix its cause rather than ignoring it. The only exceptions are listed, with their reason, in `filterwarnings`.
 
 #### API contract tests
 
@@ -219,15 +219,19 @@ app container: commit from the dev container (VS Code does), or install `pre-com
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
 
-## Current state of the development stack (November 2026)
+## Versions
 
-| Component     | `master` (this branch)                                                                 | Work in progress |
-|---------------|----------------------------------------------------------------------------------------|------------------|
-| Python        | 3.15, dependencies managed with uv                                                     | |
-| Web framework | FastAPI, served by uvicorn                                                             | |
-| PostgreSQL    | Dev: PostgreSQL 18 + PostGIS 3.6, image `ghcr.io/c2corg/c2corg-dev-db` (anonymized extract) | Production servers to PostgreSQL 18 + PostGIS 3.6: branch `pg18-postgis36-migration` of the infra repository |
-| Elasticsearch | **8.19** (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the index built locally | this branch: [`feat/elasticsearch-8`](https://github.com/c2corg/v6_api/tree/feat/elasticsearch-8), not merged |
-| Redis         | 7.2                                                                                    | |
+Production and the dev stack run the same versions:
+
+| Component     | Version                                                                                       |
+|---------------|-----------------------------------------------------------------------------------------------|
+| Python        | 3.15, dependencies managed with uv                                                            |
+| Web framework | FastAPI, served by uvicorn                                                                    |
+| PostgreSQL    | PostgreSQL 18 + PostGIS 3.6 (dev: image `ghcr.io/c2corg/c2corg-dev-db`, an anonymized extract) |
+| Elasticsearch | 8.19 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally         |
+| Redis         | 8.6                                                                                           |
+
+The `prod` job of the CI (`.github/workflows/ci.yml`) runs the tests on these versions; bump them together.
 
 **One source for the dev services.** The dev container (`.devcontainer/docker-compose.yml`) and the manual setup
 (`docker-compose.yml`) use the same database image, published by
