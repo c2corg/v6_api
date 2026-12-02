@@ -12,12 +12,14 @@ import html
 import ipaddress
 import re
 import socket
+import threading
 import time
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import certifi
 import urllib3
+import urllib3.connection
 from urllib3.exceptions import (
     ConnectTimeoutError,
     NewConnectionError,
@@ -125,7 +127,78 @@ def _target(url):
     return scheme, host, port, path
 
 
-def _open(scheme, host, port, path, deadline):
+class _Watchdog:
+    """Shut the connections of a fetch down at its deadline."""
+
+    # the read timeout of a socket applies to each read: a server sending a
+    # byte now and then never reaches it, and would keep the link checker
+    # waiting; shutting the socket down stops any read in progress (headers,
+    # body)
+
+    def __init__(self, deadline):
+        self.fired = False
+        self._sockets = []
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def watch(self, sock):
+        # a copy: TLS takes the socket over, the copy still reaches the
+        # connection
+        copy = sock.dup()
+        with self._lock:
+            self._sockets.append(copy)
+            fired = self.fired
+        if fired:
+            _shutdown(copy)
+
+    def _fire(self):
+        with self._lock:
+            self.fired = True
+            sockets = list(self._sockets)
+        for sock in sockets:
+            _shutdown(sock)
+
+    def stop(self):
+        self._timer.cancel()
+        # a shutdown in progress ends before its sockets are closed
+        self._timer.join()
+        for sock in self._sockets:
+            sock.close()
+        self._sockets = []
+
+
+def _shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+class _WatchedHTTPConnection(urllib3.connection.HTTPConnection):
+    def __init__(self, *args, watchdog, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._watchdog = watchdog
+
+    def _new_conn(self):
+        sock = super()._new_conn()
+        self._watchdog.watch(sock)
+        return sock
+
+
+class _WatchedHTTPSConnection(urllib3.connection.HTTPSConnection):
+    def __init__(self, *args, watchdog, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._watchdog = watchdog
+
+    def _new_conn(self):
+        sock = super()._new_conn()
+        self._watchdog.watch(sock)
+        return sock
+
+
+def _open(scheme, host, port, path, deadline, watchdog):
     """Send a GET to a public address of the host; return the response."""
     address = resolve_public(host, port)
     timeout = urllib3.Timeout(
@@ -141,9 +214,14 @@ def _open(scheme, host, port, path, deadline):
             ca_certs=certifi.where(),
             timeout=timeout,
             retries=False,
+            watchdog=watchdog,
         )
+        pool.ConnectionCls = _WatchedHTTPSConnection
     else:
-        pool = urllib3.HTTPConnectionPool(address, port, timeout=timeout, retries=False)
+        pool = urllib3.HTTPConnectionPool(
+            address, port, timeout=timeout, retries=False, watchdog=watchdog
+        )
+        pool.ConnectionCls = _WatchedHTTPConnection
     headers = {
         'Host': host,
         'User-Agent': USER_AGENT,
@@ -181,11 +259,13 @@ def _read(response, deadline):
     chunks = []
     size = 0
     try:
-        for chunk in response.stream(16 * 1024):
+        # read1: what came, not 16 KB (kept if the watchdog cuts the rest)
+        while size < MAX_BYTES and time.monotonic() <= deadline:
+            chunk = response.read1(16 * 1024)
+            if not chunk:
+                break
             chunks.append(chunk)
             size += len(chunk)
-            if size >= MAX_BYTES or time.monotonic() > deadline:
-                break
     except ReadTimeoutError, ProtocolError, urllib3.exceptions.HTTPError, OSError:
         # what was received is enough to see the page
         pass
@@ -223,20 +303,35 @@ def fetch(url, read_body=True):
     """Request a URL, following the redirections (each one checked); an Answer."""
     answer = Answer(url=url)
     deadline = time.monotonic() + TOTAL_TIMEOUT
+    watchdog = _Watchdog(deadline)
+    try:
+        _fetch(answer, url, read_body, deadline, watchdog)
+    finally:
+        watchdog.stop()
+    return answer
+
+
+def _fetch(answer, url, read_body, deadline, watchdog):
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         answer.urls.append(current)
         try:
             scheme, host, port, path = _target(current)
-            response = _open(scheme, host, port, path, deadline)
+            response = _open(scheme, host, port, path, deadline, watchdog)
         except FetchError as e:
-            answer.error = e.kind
-            return answer
+            # the watchdog cut the connection: the deadline is the cause
+            answer.error = TIMEOUT if watchdog.fired else e.kind
+            return
+        if watchdog.fired:
+            # cut in the headers: they are incomplete
+            response.close()
+            answer.error = TIMEOUT
+            return
         answer.http_status = response.status
         location = response.headers.get('Location')
         if 300 <= response.status < 400 and location:
-            response.drain_conn()
-            response.release_conn()
+            # not read: each connection serves one request only
+            response.close()
             current = urljoin(current, location.strip())
             continue
         answer.content_type = response.headers.get('Content-Type', '')
@@ -252,6 +347,5 @@ def fetch(url, read_body=True):
                 answer.title = page_title(answer.text)
         else:
             response.release_conn()
-        return answer
+        return
     answer.error = TOO_MANY_REDIRECTS
-    return answer
