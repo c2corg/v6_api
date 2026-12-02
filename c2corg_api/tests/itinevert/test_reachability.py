@@ -54,7 +54,8 @@ def test_stop_times_outbound_keeps_the_earliest_arrival():
             },
         ]
     }
-    times = {t.stop_point_id: t.minutes for t in stop_times(answer, OUTBOUND, DAY)}
+    journeys = iter(answer['journeys'])
+    times = {t.stop_point_id: t.minutes for t in stop_times(journeys, OUTBOUND, DAY)}
     assert times == {'sp:1': 507, 'sp:2': 497}
 
 
@@ -65,7 +66,7 @@ def test_stop_times_return_keeps_the_latest_departure():
             _journey('from', 'sp:1', *VILLARD, '20261205T163000'),
         ]
     }
-    (t,) = stop_times(answer, RETURN, DAY)
+    (t,) = stop_times(iter(answer['journeys']), RETURN, DAY)
     assert t.minutes == 17 * 60 + 55
 
 

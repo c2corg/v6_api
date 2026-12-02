@@ -13,6 +13,7 @@ to the stop points around its position (`STOP_POINT_RADIUS`).
 """
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -45,16 +46,17 @@ def minutes_from(day: date, navitia_datetime: str) -> int:
     return (moment.date() - day).days * 1440 + moment.hour * 60 + moment.minute
 
 
-def stop_times(answer: dict, direction: str, day: date) -> list[StopTime]:
-    """Return the stop times of a Navitia `journeys` answer.
+def stop_times(journeys: Iterable[dict], direction: str, day: date) -> list[StopTime]:
+    """Return the stop times of the journeys of a Navitia `journeys` answer.
 
-    Without destination (outbound) or without origin (return).
+    Without destination (outbound) or without origin (return); the journeys
+    may be read one by one, as the answer is parsed.
 
     A stop point appears once: the earliest arrival, the latest departure.
     """
     outbound = direction == OUTBOUND
     best: dict[str, StopTime] = {}
-    for journey in answer.get('journeys', []):
+    for journey in journeys:
         place = journey['to'] if outbound else journey['from']
         stop_point = place.get('stop_point')
         if not stop_point or 'coord' not in stop_point:

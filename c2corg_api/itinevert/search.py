@@ -48,7 +48,12 @@ from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.views.coverage import get_coverage
-from c2corg_api.views.navitia import BASE_URL, navitia_get, redis_client
+from c2corg_api.views.navitia import (
+    BASE_URL,
+    navitia_get,
+    navitia_get_items,
+    redis_client,
+)
 
 log = logging.getLogger(__name__)
 
@@ -56,9 +61,13 @@ log = logging.getLogger(__name__)
 # return leaves the stops in RETURN_WINDOW (settings ITINEVERT_OUTBOUND_WINDOW
 # and ITINEVERT_RETURN_WINDOW, `HH:MM-HH:MM`). Navitia's max_duration is a
 # window from the time asked, the wait included: a wider window reaches more
-# stops but weighs more (a return window of 10 hours timed out at Navitia).
-OUTBOUND_WINDOW_DEFAULT = '06:00-11:00'
-RETURN_WINDOW_DEFAULT = '16:00-21:00'
+# stops but weighs more (a return window of 10 hours timed out at Navitia, 5
+# hours answered 48 and 68 MB from Grenoble).
+OUTBOUND_WINDOW_DEFAULT = '06:00-10:00'
+RETURN_WINDOW_DEFAULT = '16:00-20:30'
+# The transfers of a journey (setting ITINEVERT_MAX_TRANSFERS): fewer bound
+# the computation of Navitia and the stops reached. Navitia's default is 10.
+MAX_TRANSFERS_DEFAULT = 3
 
 SEARCH_CACHE_DAYS_DEFAULT = 90
 HUBS_CACHE_DAYS_DEFAULT = 365
@@ -94,6 +103,13 @@ def _window(name, default):
     raise ValueError(default)
 
 
+def max_transfers():
+    try:
+        return max(int(os.getenv('ITINEVERT_MAX_TRANSFERS', MAX_TRANSFERS_DEFAULT)), 0)
+    except ValueError:
+        return MAX_TRANSFERS_DEFAULT
+
+
 def windows():
     """Return the outbound and return windows."""
     return (
@@ -113,6 +129,23 @@ def _navitia(path, params):
     return navitia_get(
         f'{BASE_URL}/{path}', params=params, headers={'Authorization': _api_key()}
     )
+
+
+def _journeys(path, params):
+    """Yield the journeys of a Navitia answer, none when nothing is found.
+
+    Parsed while read: the answer of a journeys request without destination
+    weighs tens of megabytes.
+    """
+    try:
+        yield from navitia_get_items(
+            f'{BASE_URL}/{path}',
+            'journeys.item',
+            params=params,
+            headers={'Authorization': _api_key()},
+        )
+    except HTTPNotFound:
+        return
 
 
 def _navitia_or_nothing(path, params):
@@ -243,10 +276,13 @@ def known_hub(origin: str) -> dict:
 
 
 def _search_key(origin, klass: DayClass):
-    # a Navitia stop area is in one coverage; the windows explored are part of
-    # the search
+    # a Navitia stop area is in one coverage; the windows and the transfers
+    # explored are part of the search
     (out_start, out_end, _), (back_start, back_end, _) = windows()
-    explored = f'{out_start[:4]}-{out_end[:4]}.{back_start[:4]}-{back_end[:4]}'
+    explored = (
+        f'{out_start[:4]}-{out_end[:4]}.{back_start[:4]}-{back_end[:4]}'
+        f'.t{max_transfers()}'
+    )
     return f'{_PREFIX}:search:{origin}:{explored}:{klass.key}'
 
 
@@ -265,27 +301,31 @@ def _fetch_stop_times(hub, day: date):
     position = f'{hub["lon"]};{hub["lat"]}'
     stamp = day.strftime('%Y%m%d')
     (out_start, _, out_seconds), (_, back_end, back_seconds) = windows()
-    outbound = _navitia_or_nothing(
+    transfers = max_transfers()
+    outbound = _journeys(
         f'coverage/{coverage}/journeys',
         {
             'from': position,
             'datetime': f'{stamp}T{out_start}',
             'datetime_represents': 'departure',
             'max_duration': out_seconds,
+            'max_nb_transfers': transfers,
         },
     )
-    back = _navitia_or_nothing(
+    outbound_times = compact(stop_times(outbound, OUTBOUND, day))
+    back = _journeys(
         f'coverage/{coverage}/journeys',
         {
             'to': position,
             'datetime': f'{stamp}T{back_end}',
             'datetime_represents': 'arrival',
             'max_duration': back_seconds,
+            'max_nb_transfers': transfers,
         },
     )
     return {
         'date': day.isoformat(),
-        OUTBOUND: compact(stop_times(outbound, OUTBOUND, day)),
+        OUTBOUND: outbound_times,
         RETURN: compact(stop_times(back, RETURN, day)),
     }
 

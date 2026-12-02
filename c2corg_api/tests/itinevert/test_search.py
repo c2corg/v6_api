@@ -1,5 +1,7 @@
 """The search with the database, Navitia and Redis replaced by fakes."""
 
+import io
+import json
 from datetime import date
 from unittest import mock
 
@@ -17,6 +19,7 @@ from c2corg_api.tests.views.test_reachable import (
     add_route,
     add_waypoint,
 )
+from c2corg_api.views import navitia as navitia_views
 
 DAY = date(2026, 12, 5)
 ORIGIN = 'stop_area:SNC:StopArea:OCE87747006'
@@ -87,12 +90,23 @@ def _navitia(url, params=None, headers=None):
     raise AssertionError(url)
 
 
+def streamed(navitia):
+    """Fake `navitia_get_items` from a fake of `navitia_get`, counting its calls."""
+
+    def items(url, prefix, params=None, headers=None):
+        assert prefix == 'journeys.item'
+        yield from navitia(url, params=params, headers=headers)['journeys']
+
+    return items
+
+
 @pytest.fixture
 def fakes():
     redis = FakeRedis()
     with (
         mock.patch.object(search, 'redis_client', return_value=redis),
         mock.patch.object(search, 'navitia_get', side_effect=_navitia) as navitia,
+        mock.patch.object(search, 'navitia_get_items', side_effect=streamed(navitia)),
         mock.patch.object(search, 'get_coverage', return_value='fr-se'),
         mock.patch.object(search, 'today_in_france', return_value=date(2026, 12, 2)),
         mock.patch('c2corg_api.web.itinevert.navitia_rate_limited', return_value=False),
@@ -180,13 +194,15 @@ def test_reachable(client, access, fakes):
         'from': position,
         'datetime': '20261205T060000',
         'datetime_represents': 'departure',
-        'max_duration': 5 * 3600,
+        'max_duration': 4 * 3600,
+        'max_nb_transfers': 3,
     }
     assert journeys[1].kwargs['params'] == {
         'to': position,
-        'datetime': '20261205T210000',
+        'datetime': '20261205T203000',
         'datetime_represents': 'arrival',
-        'max_duration': 5 * 3600,
+        'max_duration': 4 * 3600 + 1800,
+        'max_nb_transfers': 3,
     }
 
     # another Saturday of the class: from the cache
@@ -263,16 +279,43 @@ def test_search_waits_for_the_one_computing(client, fakes, monkeypatch):
 
 def test_windows(monkeypatch):
     assert search.windows() == (
-        ('060000', '110000', 5 * 3600),
-        ('160000', '210000', 5 * 3600),
+        ('060000', '100000', 4 * 3600),
+        ('160000', '203000', 4 * 3600 + 1800),
     )
     monkeypatch.setenv('ITINEVERT_OUTBOUND_WINDOW', '05:30-12:00')
     # an invalid setting: the default
     monkeypatch.setenv('ITINEVERT_RETURN_WINDOW', '21:00-16:00')
     assert search.windows() == (
         ('053000', '120000', 6 * 3600 + 1800),
-        ('160000', '210000', 5 * 3600),
+        ('160000', '203000', 4 * 3600 + 1800),
     )
+
+
+def test_max_transfers(monkeypatch):
+    assert search.max_transfers() == 3
+    monkeypatch.setenv('ITINEVERT_MAX_TRANSFERS', '2')
+    assert search.max_transfers() == 2
+    monkeypatch.setenv('ITINEVERT_MAX_TRANSFERS', 'many')
+    assert search.max_transfers() == 3
+
+
+def test_navitia_answer_parsed_while_read(monkeypatch):
+    body = json.dumps({'journeys': [{'id': 1}, {'id': 2}], 'links': []}).encode()
+
+    class Response:
+        ok = True
+        raw = io.BytesIO(body)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(navitia_views.requests, 'get', lambda *a, **k: Response())
+    monkeypatch.setattr(navitia_views, 'consume_navitia_budget', lambda: None)
+    items = navitia_views.navitia_get_items('url', 'journeys.item')
+    assert [item['id'] for item in items] == [1, 2]
 
 
 def test_route_listing_of_a_search(client, session, access, fakes):

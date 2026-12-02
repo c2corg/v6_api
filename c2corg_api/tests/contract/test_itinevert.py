@@ -9,7 +9,12 @@ from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.tests.contract import check_snapshot, contract
-from c2corg_api.tests.itinevert.test_search import ORIGIN, FakeRedis, _navitia
+from c2corg_api.tests.itinevert.test_search import (
+    ORIGIN,
+    FakeRedis,
+    _navitia,
+    streamed,
+)
 from c2corg_api.tests.views.test_reachable import POINT, add_route, add_waypoint
 
 HUBS = ('GET', '/itinevert/hubs')
@@ -22,6 +27,7 @@ def fakes():
     with (
         mock.patch.object(search, 'redis_client', return_value=FakeRedis()),
         mock.patch.object(search, 'navitia_get', side_effect=_navitia) as navitia,
+        mock.patch.object(search, 'navitia_get_items', side_effect=streamed(navitia)),
         mock.patch.object(search, 'get_coverage', return_value='fr-se'),
         mock.patch.object(search, 'today_in_france', return_value=date(2026, 12, 2)),
         mock.patch('c2corg_api.web.itinevert.navitia_rate_limited', return_value=False),
