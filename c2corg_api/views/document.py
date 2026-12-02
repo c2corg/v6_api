@@ -44,6 +44,7 @@ from c2corg_api.models.feed import (
     update_feed_document_update,
 )
 from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.topo_map_association import get_maps, update_maps_for_document
 from c2corg_api.schemas.area import area_listing_schema
@@ -67,6 +68,9 @@ from c2corg_api.views.validation import (
 )
 
 log = logging.getLogger(__name__)
+
+# the routes reachable by public transport (see itinevert_search_documents)
+ITINEVERT_PARAM = 'itv'
 
 # the maximum number of documents that can be returned in a request (the map
 # of the waypoints asks for that many in its view)
@@ -644,7 +648,10 @@ def collection_get(request, doc_type, documents_config):
         # https://www.elastic.co/guide/en/elasticsearch/reference/master/search-request-from-size.html
         raise HTTPBadRequest('offset + limit greater than 10000')
 
-    if advanced_search.contains_search_params(request.GET):
+    if ITINEVERT_PARAM in request.GET and doc_type == ROUTE_TYPE:
+        # the routes reachable by public transport, of a search in cache
+        search_documents = itinevert_search_documents(request, meta_params)
+    elif advanced_search.contains_search_params(request.GET):
         # search with ElasticSearch
         search_documents = advanced_search.get_search_documents(
             request.GET, meta_params, doc_type
@@ -654,6 +661,57 @@ def collection_get(request, doc_type, documents_config):
         search_documents = partial(search_documents_paginated, meta_params, doc_type)
 
     return get_documents(documents_config, meta_params, search_documents)
+
+
+def itinevert_search_documents(request, meta_params):
+    """Return a function searching the routes reachable by public transport.
+
+    The routes of a search of /itinevert/reachable in cache (`itv`:
+    `origin,date[,insee]`), filtered and sorted with the other parameters:
+    the routes whose time on site covers their duration, then the routes of
+    an unknown duration (which cannot be checked).
+    """
+    # imported here: the itinevert search imports the navitia views, which
+    # import the route views, which import this module
+    from datetime import date
+
+    from c2corg_api.itinevert.search import cached_route_ids
+
+    parts = request.GET[ITINEVERT_PARAM].split(',')
+    try:
+        origin, day = parts[0], date.fromisoformat(parts[1])
+        insee = parts[2] if len(parts) > 2 else None
+    except IndexError, ValueError:
+        raise HTTPBadRequest('invalid itv: origin,date[,insee]') from None
+    params = {k: v for k, v in request.GET.items() if k != ITINEVERT_PARAM}
+
+    def search_documents(_, __):
+        fitting, unknown = cached_route_ids(origin, day, insee)
+        return _two_groups_page(params, meta_params, fitting, unknown)
+
+    return search_documents
+
+
+def _two_groups_page(params, meta_params, first_ids, then_ids):
+    """Return a page of two groups of documents, filtered and sorted in ES.
+
+    The documents of the second group come after all the ones of the first.
+    """
+    offset, limit = meta_params['offset'], meta_params['limit']
+
+    def page(ids, page_offset, page_limit):
+        if not ids:
+            return [], 0
+        return advanced_search.get_filtered_docs_page(
+            params,
+            {**meta_params, 'offset': page_offset, 'limit': page_limit},
+            ids,
+            ROUTE_TYPE,
+        )
+
+    first, first_total = page(first_ids, offset, limit)
+    then, then_total = page(then_ids, max(0, offset - first_total), limit - len(first))
+    return [*first, *then], first_total + then_total
 
 
 def search_documents_paginated(meta_params, doc_type, base_query, base_total_query):

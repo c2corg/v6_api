@@ -11,6 +11,7 @@ from c2corg_api.models.area import Area
 from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
+from c2corg_api.tests.search import reset_search_index
 from c2corg_api.tests.views.test_reachable import (
     POINT,
     add_route,
@@ -239,10 +240,36 @@ def test_hubs_cached_search(client, access, fakes):
 def test_search_waits_for_the_one_computing(fakes, monkeypatch):
     redis = search.redis_client()
     klass = search.day_class(DAY, '38185')
-    key = search._search_key('fr-se', ORIGIN, klass)
+    key = search._search_key(ORIGIN, klass)
     redis.set(f'{key}:lock', 1)
     monkeypatch.setattr(search, 'LOCK_WAIT', 0)
     monkeypatch.setattr(search.time, 'sleep', lambda s: None)
     with pytest.raises(search.HTTPServiceUnavailable):
         search.search_stop_times('fr-se', ORIGIN, DAY, '38185')
     assert fakes.call_count == 0
+
+
+def test_route_listing_of_a_search(client, session, access, fakes):
+    _, route, reverse = access
+    reset_search_index(session)
+    itv = f'{ORIGIN},2026-12-05'
+    # the search not computed yet: the listing does not call Navitia
+    client.get('/routes', params={'itv': itv}, status=400)
+    assert fakes.call_count == 0
+
+    params = {
+        'origin': ORIGIN,
+        'lon': GRENOBLE[0],
+        'lat': GRENOBLE[1],
+        'date': '2026-12-05',
+    }
+    client.get('/itinevert/reachable', params=params, status=200)
+    body = client.get('/routes', params={'itv': itv}, status=200).json
+    assert sorted(d['document_id'] for d in body['documents']) == sorted(
+        [route.document_id, reverse.document_id]
+    )
+    assert body['total'] == 2
+    # with the filters of the topoguide
+    body = client.get('/routes', params={'itv': itv, 'act': 'skitouring'}).json
+    assert body['total'] == 0
+    client.get('/routes', params={'itv': 'stop_area:1'}, status=400)

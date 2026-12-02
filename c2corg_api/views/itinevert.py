@@ -45,9 +45,8 @@ def read_hubs(request):
     if request.validated.get('date') and hubs:
         day = _date(request)
         klass = day_class(day, insee)
-        coverage = search.coverage_of(lon, lat)
         for hub in answer['hubs']:
-            hub['cached'] = search.cached_search(coverage, hub['id'], klass)
+            hub['cached'] = search.cached_search(hub['id'], klass)
         answer['day_class'] = klass.key
     return answer
 

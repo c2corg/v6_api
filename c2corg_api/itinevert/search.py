@@ -197,12 +197,13 @@ def town_hubs(lon: float, lat: float, insee: str | None = None):
     return insee, selected
 
 
-def _search_key(coverage, origin, klass: DayClass):
-    return f'{_PREFIX}:search:{coverage}:{origin}:{klass.key}'
+def _search_key(origin, klass: DayClass):
+    # a Navitia stop area is in one coverage
+    return f'{_PREFIX}:search:{origin}:{klass.key}'
 
 
-def cached_search(coverage, origin, klass) -> bool:
-    return bool(redis_client().exists(_search_key(coverage, origin, klass)))
+def cached_search(origin, klass) -> bool:
+    return bool(redis_client().exists(_search_key(origin, klass)))
 
 
 def _fetch_stop_times(coverage, origin, day: date):
@@ -241,7 +242,7 @@ def search_stop_times(coverage: str, origin: str, day: date, insee: str | None):
     """
     klass = day_class(day, insee)
     r = redis_client()
-    key = _search_key(coverage, origin, klass)
+    key = _search_key(origin, klass)
     lock = f'{key}:lock'
     deadline = time.monotonic() + LOCK_WAIT
     while True:
@@ -377,6 +378,25 @@ def reachable(stop_times_value):
         ],
         'routes': routes,
     }
+
+
+def cached_route_ids(origin: str, day: date, insee: str | None):
+    """Return the ids of the routes reachable, from a search in cache.
+
+    (the ids of the routes whose time on site covers their duration, the ids
+    of the routes of an unknown duration). The listings of the topoguide
+    never call Navitia: the search is computed by /itinevert/reachable first.
+    """
+    cached = _get_json(redis_client(), _search_key(origin, day_class(day, insee)))
+    if cached is None:
+        raise HTTPBadRequest('itinevert_search_not_computed')
+    fitting, unknown = [], []
+    for route in reachable(cached)['routes']:
+        if route['duration'] is None:
+            unknown.append(route['id'])
+        elif route['time_on_site'] >= route['duration']:
+            fitting.append(route['id'])
+    return fitting, unknown
 
 
 def today_in_france():
