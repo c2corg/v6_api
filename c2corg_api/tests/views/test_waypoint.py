@@ -933,6 +933,21 @@ def test_post_invalid_waypoint_type(client):
     assert errors[0].get('name') == 'waypoint_type'
 
 
+def test_post_url_scheme(client):
+    # the url field is shown as a link: http(s) only
+    body_post = {
+        'geometry': {
+            'geom': '{"type": "Point", "coordinates": [635956, 5723604]}',
+        },
+        'waypoint_type': 'hut',
+        'elevation': 2000,
+        'url': ' java\tscript:alert(1)',
+        'locales': [{'lang': 'en', 'title': 'Hut'}],
+    }
+    body = scenarios.post_error(client, WAYPOINTS, body_post, status=422)
+    assert_error(errors_of(body), 'url', 'Only http and https URLs')
+
+
 def test_post_empty_assoc_in_new_w_document(client, session):
     body = {
         'document_id': 0,
