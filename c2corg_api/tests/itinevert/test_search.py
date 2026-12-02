@@ -146,15 +146,20 @@ def test_routes_of_waypoints_both_directions(access):
     assert routes[reverse.document_id][0] == [waypoint.document_id]
 
 
+HUB_PARAMS = {'lon': GRENOBLE[0], 'lat': GRENOBLE[1]}
+SEARCH = {'origin': ORIGIN, 'date': '2026-12-05'}
+
+
+def _propose_hub(client):
+    # a search starts from a hub proposed by /itinevert/hubs
+    client.get('/itinevert/hubs', params=HUB_PARAMS, status=200)
+
+
 def test_reachable(client, access, fakes):
     waypoint, route, _ = access
-    params = {
-        'origin': ORIGIN,
-        'lon': GRENOBLE[0],
-        'lat': GRENOBLE[1],
-        'date': '2026-12-05',
-    }
-    body = client.get('/itinevert/reachable', params=params, status=200).json
+    _propose_hub(client)
+    calls = fakes.call_count
+    body = client.get('/itinevert/reachable', params=SEARCH, status=200).json
     assert body['day_class'] == '2026:winter:saturday'
     assert body['computed_on'] == '2026-12-05'
     # 08:27 + 8 minutes of walk, 17:55 - 8 minutes
@@ -167,28 +172,45 @@ def test_reachable(client, access, fakes):
     assert found['time_on_site'] == 17 * 60 + 47 - (8 * 60 + 35)
     assert found['arrival_waypoint_id'] == waypoint.document_id
     # the coverage, the outbound and the return
-    assert fakes.call_count == 3
+    assert fakes.call_count == calls + 3
+    journeys = [c for c in fakes.call_args_list if c.args[0].endswith('/journeys')]
+    # from the position of the hub, in the windows of the day
+    position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
+    assert journeys[0].kwargs['params'] == {
+        'from': position,
+        'datetime': '20261205T060000',
+        'datetime_represents': 'departure',
+        'max_duration': 5 * 3600,
+    }
+    assert journeys[1].kwargs['params'] == {
+        'to': position,
+        'datetime': '20261205T210000',
+        'datetime_represents': 'arrival',
+        'max_duration': 5 * 3600,
+    }
 
     # another Saturday of the class: from the cache
-    params['date'] = '2026-12-12'
+    params = {**SEARCH, 'date': '2026-12-12'}
     body = client.get('/itinevert/reachable', params=params, status=200).json
     assert body['computed_on'] == '2026-12-05'
-    assert fakes.call_count == 3
+    assert fakes.call_count == calls + 3
 
 
 def test_reachable_invalid(client, fakes):
-    params = {'origin': ORIGIN, 'lon': GRENOBLE[0], 'lat': GRENOBLE[1]}
+    # not a hub proposed
+    client.get('/itinevert/reachable', params=SEARCH, status=400)
+    _propose_hub(client)
     for invalid in (
-        {'date': '2026-12-05', 'origin': 'admin:fr:38185'},
+        {'origin': 'admin:fr:38185'},
+        {'origin': 'stop_area:elsewhere'},
         {'date': '2026-13-05'},
         # past, after the end of the timetables
         {'date': '2026-12-01'},
         {'date': '2027-03-03'},
-        {'date': '2026-12-05', 'lon': 200},
     ):
-        client.get('/itinevert/reachable', params={**params, **invalid}, status=400)
+        client.get('/itinevert/reachable', params={**SEARCH, **invalid}, status=400)
     # a required parameter missing
-    client.get('/itinevert/reachable', params=params, status=422)
+    client.get('/itinevert/reachable', params={'origin': ORIGIN}, status=422)
     # no search computed
     assert not [c for c in fakes.call_args_list if c.args[0].endswith('/journeys')]
 
@@ -200,18 +222,13 @@ def test_reachable_nothing_found(client, fakes):
         return _navitia(url, params, headers)
 
     fakes.side_effect = nothing
-    params = {
-        'origin': ORIGIN,
-        'lon': GRENOBLE[0],
-        'lat': GRENOBLE[1],
-        'date': '2026-12-05',
-    }
-    body = client.get('/itinevert/reachable', params=params, status=200).json
+    _propose_hub(client)
+    body = client.get('/itinevert/reachable', params=SEARCH, status=200).json
     assert body['routes'] == []
 
 
 def test_hubs(client, fakes):
-    params = {'lon': GRENOBLE[0], 'lat': GRENOBLE[1], 'date': '2026-12-05'}
+    params = {**HUB_PARAMS, 'date': '2026-12-05'}
     body = client.get('/itinevert/hubs', params=params, status=200).json
     assert body['insee'] == '38185'
     assert [(h['id'], h['lines'], h['cached']) for h in body['hubs']] == [
@@ -224,46 +241,51 @@ def test_hubs(client, fakes):
 
 
 def test_hubs_cached_search(client, access, fakes):
-    search_params = {
-        'origin': ORIGIN,
-        'lon': GRENOBLE[0],
-        'lat': GRENOBLE[1],
-        'date': '2026-12-05',
-        'insee': '38185',
-    }
-    client.get('/itinevert/reachable', params=search_params, status=200)
-    params = {'lon': GRENOBLE[0], 'lat': GRENOBLE[1], 'date': '2026-12-12'}
+    _propose_hub(client)
+    client.get('/itinevert/reachable', params=SEARCH, status=200)
+    params = {**HUB_PARAMS, 'date': '2026-12-12'}
     body = client.get('/itinevert/hubs', params=params, status=200).json
     assert body['hubs'][0]['cached'] is True
 
 
-def test_search_waits_for_the_one_computing(fakes, monkeypatch):
+def test_search_waits_for_the_one_computing(client, fakes, monkeypatch):
+    _propose_hub(client)
+    calls = fakes.call_count
     redis = search.redis_client()
-    klass = search.day_class(DAY, '38185')
-    key = search._search_key(ORIGIN, klass)
+    key = search._search_key(ORIGIN, search.day_class(DAY, '38185'))
     redis.set(f'{key}:lock', 1)
     monkeypatch.setattr(search, 'LOCK_WAIT', 0)
     monkeypatch.setattr(search.time, 'sleep', lambda s: None)
     with pytest.raises(search.HTTPServiceUnavailable):
-        search.search_stop_times('fr-se', ORIGIN, DAY, '38185')
-    assert fakes.call_count == 0
+        search.search_stop_times(ORIGIN, DAY)
+    assert fakes.call_count == calls
+
+
+def test_windows(monkeypatch):
+    assert search.windows() == (
+        ('060000', '110000', 5 * 3600),
+        ('160000', '210000', 5 * 3600),
+    )
+    monkeypatch.setenv('ITINEVERT_OUTBOUND_WINDOW', '05:30-12:00')
+    # an invalid setting: the default
+    monkeypatch.setenv('ITINEVERT_RETURN_WINDOW', '21:00-16:00')
+    assert search.windows() == (
+        ('053000', '120000', 6 * 3600 + 1800),
+        ('160000', '210000', 5 * 3600),
+    )
 
 
 def test_route_listing_of_a_search(client, session, access, fakes):
     _, route, reverse = access
     reset_search_index(session)
     itv = f'{ORIGIN},2026-12-05'
+    _propose_hub(client)
+    calls = fakes.call_count
     # the search not computed yet: the listing does not call Navitia
     client.get('/routes', params={'itv': itv}, status=400)
-    assert fakes.call_count == 0
+    assert fakes.call_count == calls
 
-    params = {
-        'origin': ORIGIN,
-        'lon': GRENOBLE[0],
-        'lat': GRENOBLE[1],
-        'date': '2026-12-05',
-    }
-    client.get('/itinevert/reachable', params=params, status=200)
+    client.get('/itinevert/reachable', params=SEARCH, status=200)
     body = client.get('/routes', params={'itv': itv}, status=200).json
     assert sorted(d['document_id'] for d in body['documents']) == sorted(
         [route.document_id, reverse.document_id]

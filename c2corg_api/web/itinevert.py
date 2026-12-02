@@ -74,18 +74,11 @@ def hubs(
 def reachable(
     request: Request,
     user: User,
-    origin: Annotated[str, Query(description='The stop area of the hub.')],
-    lon: Lon,
-    lat: Lat,
+    origin: Annotated[
+        str, Query(description='The stop area of a hub of /itinevert/hubs.')
+    ],
     date: Day,
-    insee: Insee = None,
 ):
     """Return the waypoints and routes reachable from a hub on a date."""
-    validated = {
-        'origin': origin,
-        'lon': lon,
-        'lat': lat,
-        'date': date,
-        'insee': insee,
-    }
+    validated = {'origin': origin, 'date': date}
     return serve_read(request, user, [typed_values(validated)], _read_reachable)

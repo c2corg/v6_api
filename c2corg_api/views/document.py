@@ -667,7 +667,7 @@ def itinevert_search_documents(request, meta_params):
     """Return a function searching the routes reachable by public transport.
 
     The routes of a search of /itinevert/reachable in cache (`itv`:
-    `origin,date[,insee]`), filtered and sorted with the other parameters:
+    `origin,date`), filtered and sorted with the other parameters:
     the routes whose time on site covers their duration, then the routes of
     an unknown duration (which cannot be checked).
     """
@@ -680,13 +680,12 @@ def itinevert_search_documents(request, meta_params):
     parts = request.GET[ITINEVERT_PARAM].split(',')
     try:
         origin, day = parts[0], date.fromisoformat(parts[1])
-        insee = parts[2] if len(parts) > 2 else None
     except IndexError, ValueError:
-        raise HTTPBadRequest('invalid itv: origin,date[,insee]') from None
+        raise HTTPBadRequest('invalid itv: origin,date') from None
     params = {k: v for k, v in request.GET.items() if k != ITINEVERT_PARAM}
 
     def search_documents(_, __):
-        fitting, unknown = cached_route_ids(origin, day, insee)
+        fitting, unknown = cached_route_ids(origin, day)
         return _two_groups_page(params, meta_params, fitting, unknown)
 
     return search_documents

@@ -52,12 +52,13 @@ from c2corg_api.views.navitia import BASE_URL, navitia_get, redis_client
 
 log = logging.getLogger(__name__)
 
-# the whole day explored: the departures from the origin after
-# EARLIEST_DEPARTURE, the arrivals back before LATEST_ARRIVAL, journeys of at
-# most MAX_DURATION
-EARLIEST_DEPARTURE = '060000'
-LATEST_ARRIVAL = '220000'
-MAX_DURATION = 4 * 3600  # seconds
+# The day explored: the outbound leaves the hub in OUTBOUND_WINDOW, the
+# return leaves the stops in RETURN_WINDOW (settings ITINEVERT_OUTBOUND_WINDOW
+# and ITINEVERT_RETURN_WINDOW, `HH:MM-HH:MM`). Navitia's max_duration is a
+# window from the time asked, the wait included: a wider window reaches more
+# stops but weighs more (a return window of 10 hours timed out at Navitia).
+OUTBOUND_WINDOW_DEFAULT = '06:00-11:00'
+RETURN_WINDOW_DEFAULT = '16:00-21:00'
 
 SEARCH_CACHE_DAYS_DEFAULT = 90
 HUBS_CACHE_DAYS_DEFAULT = 365
@@ -75,6 +76,30 @@ def _days_setting(name, default):
         return max(int(os.getenv(name, default)), 1)
     except ValueError:
         return default
+
+
+def _window(name, default):
+    """Return a window of a setting: (start HHMMSS, end HHMMSS, seconds)."""
+    for value in (os.getenv(name, default), default):
+        try:
+            start, end = (
+                datetime.strptime(t.strip(), '%H:%M')  # noqa: DTZ007
+                for t in value.split('-')
+            )
+        except ValueError:
+            continue
+        seconds = int((end - start).total_seconds())
+        if seconds > 0:
+            return start.strftime('%H%M%S'), end.strftime('%H%M%S'), seconds
+    raise ValueError(default)
+
+
+def windows():
+    """Return the outbound and return windows."""
+    return (
+        _window('ITINEVERT_OUTBOUND_WINDOW', OUTBOUND_WINDOW_DEFAULT),
+        _window('ITINEVERT_RETURN_WINDOW', RETURN_WINDOW_DEFAULT),
+    )
 
 
 def _api_key():
@@ -194,37 +219,68 @@ def town_hubs(lon: float, lat: float, insee: str | None = None):
         _set_json(
             r, f'{_PREFIX}:hubs:{insee}', [vars(h) for h in selected], days * 86400
         )
+        # the hubs a search can start from: the ones proposed
+        for hub in selected:
+            _set_json(
+                r,
+                f'{_PREFIX}:hub:{hub.stop_area_id}',
+                {'lon': hub.lon, 'lat': hub.lat, 'insee': insee},
+                days * 86400,
+            )
     return insee, selected
 
 
+def known_hub(origin: str) -> dict:
+    """Return a hub proposed by town_hubs: {lon, lat, insee}.
+
+    A search starts from a hub proposed only: no search from anywhere, and
+    the cache of a hub is computed from its own position.
+    """
+    hub = _get_json(redis_client(), f'{_PREFIX}:hub:{origin}')
+    if hub is None:
+        raise HTTPBadRequest('unknown_hub')
+    return hub
+
+
 def _search_key(origin, klass: DayClass):
-    # a Navitia stop area is in one coverage
-    return f'{_PREFIX}:search:{origin}:{klass.key}'
+    # a Navitia stop area is in one coverage; the windows explored are part of
+    # the search
+    (out_start, out_end, _), (back_start, back_end, _) = windows()
+    explored = f'{out_start[:4]}-{out_end[:4]}.{back_start[:4]}-{back_end[:4]}'
+    return f'{_PREFIX}:search:{origin}:{explored}:{klass.key}'
 
 
 def cached_search(origin, klass) -> bool:
     return bool(redis_client().exists(_search_key(origin, klass)))
 
 
-def _fetch_stop_times(coverage, origin, day: date):
-    """Return the stop times of a day from an origin: two heavy calls."""
+def _fetch_stop_times(hub, day: date):
+    """Return the stop times of a day from a hub: two heavy calls.
+
+    From the position of the hub rather than its stop area: Navitia repeats the
+    stop area of the origin, with all its lines, in each of the thousands of
+    journeys (ten times the weight).
+    """
+    coverage = coverage_of(hub['lon'], hub['lat'])
+    position = f'{hub["lon"]};{hub["lat"]}'
     stamp = day.strftime('%Y%m%d')
+    (out_start, _, out_seconds), (_, back_end, back_seconds) = windows()
     outbound = _navitia_or_nothing(
         f'coverage/{coverage}/journeys',
         {
-            'from': origin,
-            'datetime': f'{stamp}T{EARLIEST_DEPARTURE}',
+            'from': position,
+            'datetime': f'{stamp}T{out_start}',
             'datetime_represents': 'departure',
-            'max_duration': MAX_DURATION,
+            'max_duration': out_seconds,
         },
     )
     back = _navitia_or_nothing(
         f'coverage/{coverage}/journeys',
         {
-            'to': origin,
-            'datetime': f'{stamp}T{LATEST_ARRIVAL}',
+            'to': position,
+            'datetime': f'{stamp}T{back_end}',
             'datetime_represents': 'arrival',
-            'max_duration': MAX_DURATION,
+            'max_duration': back_seconds,
         },
     )
     return {
@@ -234,13 +290,14 @@ def _fetch_stop_times(coverage, origin, day: date):
     }
 
 
-def search_stop_times(coverage: str, origin: str, day: date, insee: str | None):
+def search_stop_times(origin: str, day: date):
     """Return the stop times of the class of days of a date, from the cache.
 
     The first search of a class computes it on its date; the requests asking
     for it meanwhile wait for it rather than calling Navitia again.
     """
-    klass = day_class(day, insee)
+    hub = known_hub(origin)
+    klass = day_class(day, hub['insee'])
     r = redis_client()
     key = _search_key(origin, klass)
     lock = f'{key}:lock'
@@ -255,7 +312,7 @@ def search_stop_times(coverage: str, origin: str, day: date, insee: str | None):
             raise HTTPServiceUnavailable('itinevert_search_busy')
         time.sleep(1)
     try:
-        value = _fetch_stop_times(coverage, origin, day)
+        value = _fetch_stop_times(hub, day)
         days = _days_setting('ITINEVERT_SEARCH_CACHE_DAYS', SEARCH_CACHE_DAYS_DEFAULT)
         _set_json(r, key, value, days * 86400)
         log.info(
@@ -380,14 +437,15 @@ def reachable(stop_times_value):
     }
 
 
-def cached_route_ids(origin: str, day: date, insee: str | None):
+def cached_route_ids(origin: str, day: date):
     """Return the ids of the routes reachable, from a search in cache.
 
     (the ids of the routes whose time on site covers their duration, the ids
     of the routes of an unknown duration). The listings of the topoguide
     never call Navitia: the search is computed by /itinevert/reachable first.
     """
-    cached = _get_json(redis_client(), _search_key(origin, day_class(day, insee)))
+    klass = day_class(day, known_hub(origin)['insee'])
+    cached = _get_json(redis_client(), _search_key(origin, klass))
     if cached is None:
         raise HTTPBadRequest('itinevert_search_not_computed')
     fitting, unknown = [], []

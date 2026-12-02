@@ -54,6 +54,8 @@ def read_hubs(request):
 def read_reachable(request):
     """Return the waypoints and routes reachable from a hub on a date.
 
+    The hub is one proposed by /itinevert/hubs.
+
     The times are in minutes from the midnight of the date: the earliest
     arrival at and the latest departure from each access waypoint (the walk
     from the stop included), and per route the best access and its time on
@@ -63,12 +65,12 @@ def read_reachable(request):
     origin = request.validated['origin']
     if not STOP_AREA.match(origin):
         raise HTTPBadRequest('invalid_origin')
-    lon, lat = _position(request)
-    insee = _insee(request)
     day = _date(request)
-    coverage = search.coverage_of(lon, lat)
+    # a hub proposed by /itinevert/hubs only
+    hub = search.known_hub(origin)
+    coverage = search.coverage_of(hub['lon'], hub['lat'])
     search.check_date(day, coverage, search.today_in_france())
-    klass, stop_times = search.search_stop_times(coverage, origin, day, insee)
+    klass, stop_times = search.search_stop_times(origin, day)
     return {
         'origin': origin,
         'date': day.isoformat(),

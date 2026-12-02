@@ -9,14 +9,12 @@ from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.tests.contract import check_snapshot, contract
-from c2corg_api.tests.contract.test_misc import navitia_coverage  # noqa: F401
 from c2corg_api.tests.itinevert.test_search import ORIGIN, FakeRedis, _navitia
 from c2corg_api.tests.views.test_reachable import POINT, add_route, add_waypoint
 
 HUBS = ('GET', '/itinevert/hubs')
 REACHABLE = ('GET', '/itinevert/reachable')
-# in the coverage of the navitia_coverage fixture
-POSITION = {'lon': 5.71, 'lat': 45.655}
+POSITION = {'lon': 5.7146, 'lat': 45.1914}
 
 
 @pytest.fixture
@@ -24,6 +22,7 @@ def fakes():
     with (
         mock.patch.object(search, 'redis_client', return_value=FakeRedis()),
         mock.patch.object(search, 'navitia_get', side_effect=_navitia) as navitia,
+        mock.patch.object(search, 'get_coverage', return_value='fr-se'),
         mock.patch.object(search, 'today_in_france', return_value=date(2026, 12, 2)),
         mock.patch('c2corg_api.web.itinevert.navitia_rate_limited', return_value=False),
         mock.patch.dict('os.environ', {'NAVITIA_API_KEY': 'contract-test-key'}),
@@ -57,7 +56,7 @@ def reachable_route(session):
     session.flush()
 
 
-@pytest.mark.usefixtures('navitia_coverage', 'fakes')
+@pytest.mark.usefixtures('fakes')
 class TestItinevert:
     @contract(HUBS)
     def test_hubs(self, browser):
@@ -77,18 +76,20 @@ class TestItinevert:
     @pytest.mark.usefixtures('reachable_route')
     @contract(REACHABLE)
     def test_reachable(self, browser):
+        browser.get('/itinevert/hubs', params=POSITION)
         response = browser.get(
             '/itinevert/reachable',
-            params={**POSITION, 'origin': ORIGIN, 'date': '2026-12-05'},
+            params={'origin': ORIGIN, 'date': '2026-12-05'},
         )
         check_snapshot('itinevert_reachable', response)
         assert len(response.json['routes']) == 1
 
     @contract(REACHABLE)
     def test_reachable_out_of_range(self, browser):
+        browser.get('/itinevert/hubs', params=POSITION)
         response = browser.get(
             '/itinevert/reachable',
-            params={**POSITION, 'origin': ORIGIN, 'date': '2027-06-01'},
+            params={'origin': ORIGIN, 'date': '2027-06-01'},
             status=400,
         )
         check_snapshot('itinevert_invalid', response)
