@@ -165,7 +165,11 @@ def mock_navitia_requests():
     (``api.navitia.io``) so that the ``process_new_waypoint`` SQLAlchemy
     event listener never hits the real endpoint.  Non-Navitia requests are
     forwarded to the real ``requests.get``."""
-    with patch('c2corg_api.requests.get', side_effect=_selective_get):
+    # nor counts its calls in the Navitia budget (tested in test_navitia)
+    with (
+        patch('c2corg_api.requests.get', side_effect=_selective_get),
+        patch('c2corg_api.views.navitia.consume_navitia_budget'),
+    ):
         yield
 
 

@@ -5,7 +5,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import anyio
 import redis
@@ -709,10 +709,24 @@ _budget_redis_pool = None
 
 
 def _navitia_daily_budget():
+    value = os.getenv('NAVITIA_DAILY_BUDGET', NAVITIA_DAILY_BUDGET_DEFAULT)
     try:
-        return int(os.getenv('NAVITIA_DAILY_BUDGET', NAVITIA_DAILY_BUDGET_DEFAULT))
+        return int(value)
     except ValueError:
+        log.warning(
+            '%s: NAVITIA_DAILY_BUDGET %r is not a number, %d used',
+            NAVITIA_BUDGET_LOG_MARKER,
+            value,
+            NAVITIA_DAILY_BUDGET_DEFAULT,
+        )
         return NAVITIA_DAILY_BUDGET_DEFAULT
+
+
+def _seconds_to_next_day(now):
+    """Return the seconds from now to the next day (UTC), when the count restarts."""
+    next_day = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+    next_day = next_day.replace(tzinfo=UTC)
+    return max(1, int((next_day - now).total_seconds()))
 
 
 def _navitia_enabled():
@@ -737,13 +751,16 @@ def consume_navitia_budget():
         raise HTTPServiceUnavailable('navitia_disabled')
 
     budget = _navitia_daily_budget()
-    key = f'navitia:calls:{datetime.now(UTC).date().isoformat()}'
+    now = datetime.now(UTC)
+    key = f'navitia:calls:{now.date().isoformat()}'
     try:
-        r = _budget_redis_client()
-        count = r.incr(key)
-        if count == 1:
-            # kept a little longer than the day, to be read afterwards
-            r.expire(key, 2 * 86400)
+        # the count and its expiry in one transaction: a counter is never
+        # left without expiry (kept a little longer than the day, to be read
+        # afterwards)
+        pipe = _budget_redis_client().pipeline(transaction=True)
+        pipe.incr(key)
+        pipe.expire(key, 2 * 86400)
+        count, _ = pipe.execute()
     except redis.RedisError as e:
         log.error(
             '%s: the Navitia calls cannot be counted, refused',
@@ -768,7 +785,11 @@ def consume_navitia_budget():
                 NAVITIA_BUDGET_LOG_MARKER,
                 budget,
             )
-        raise HTTPServiceUnavailable('navitia_budget_exceeded')
+        # the clients may retry when the count restarts
+        raise HTTPServiceUnavailable(
+            'navitia_budget_exceeded',
+            headers={'Retry-After': str(_seconds_to_next_day(now))},
+        )
 
 
 def navitia_get(url, *, params=None, headers=None, timeout=30):

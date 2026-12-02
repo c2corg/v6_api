@@ -246,10 +246,13 @@ The Navitia key is paid per request. Every call the API makes to Navitia (`navit
 Redis. Two environment variables of the API container, as `NAVITIA_API_KEY`:
 
 - `NAVITIA_DAILY_BUDGET` (default 5000): over it, the calls are refused with a 503
-  (`navitia_budget_exceeded`) until the end of the day.
+  (`navitia_budget_exceeded`, with a `Retry-After` header) until the end of the day.
 - `NAVITIA_ENABLED`: `false` switches Navitia off (503 `navitia_disabled`).
 
 When the calls cannot be counted (Redis unavailable), they are refused (503
 `navitia_budget_unavailable`): the cost comes first. The API logs a line containing
 `NAVITIA_BUDGET` at 80 % of the budget (warning), when the budget is reached and when Redis is
 unavailable (error): the Grafana alert counts these lines.
+
+The stop area lookups made when an access waypoint is saved are counted too: refused, the
+waypoint is saved without them, and they are made again at its next save.

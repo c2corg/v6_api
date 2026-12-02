@@ -2,7 +2,7 @@ import json
 import os
 import threading
 import time as clock
-from datetime import datetime, time
+from datetime import UTC, datetime, time
 from unittest import mock
 from unittest.mock import call
 
@@ -2007,6 +2007,26 @@ class FakeCounter:
     def expire(self, key, seconds):
         self.expires[key] = seconds
 
+    def pipeline(self, transaction=True):
+        return FakePipeline(self)
+
+
+class FakePipeline:
+    """The commands of a pipeline, run on execute."""
+
+    def __init__(self, counter):
+        self.counter = counter
+        self.commands = []
+
+    def incr(self, key):
+        self.commands.append(lambda: self.counter.incr(key))
+
+    def expire(self, key, seconds):
+        self.commands.append(lambda: self.counter.expire(key, seconds))
+
+    def execute(self):
+        return [command() for command in self.commands]
+
 
 BUDGET_CLIENT_PATH = 'c2corg_api.views.navitia._budget_redis_client'
 
@@ -2061,7 +2081,7 @@ def test_navitia_budget_kill_switch():
 def test_navitia_budget_without_redis():
     # the calls that cannot be counted are refused: the cost comes first
     broken = mock.Mock()
-    broken.incr.side_effect = redis.ConnectionError('down')
+    broken.pipeline.return_value.execute.side_effect = redis.ConnectionError('down')
     with (
         mock.patch(BUDGET_CLIENT_PATH, return_value=broken),
         pytest.raises(HTTPServiceUnavailable, match='navitia_budget_unavailable'),
@@ -2087,7 +2107,9 @@ def test_navitia_budget_answers_503(client):
     with (
         mock.patch(
             'c2corg_api.views.navitia.consume_navitia_budget',
-            side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
+            side_effect=HTTPServiceUnavailable(
+                'navitia_budget_exceeded', headers={'Retry-After': '60'}
+            ),
         ),
         mock.patch.dict(os.environ, {'NAVITIA_API_KEY': NAVITIA_KEY}),
     ):
@@ -2097,3 +2119,59 @@ def test_navitia_budget_answers_503(client):
             status=503,
         )
     assert response.json['errors'][0]['description'] == 'navitia_budget_exceeded'
+    assert response.headers['Retry-After'] == '60'
+
+
+def test_navitia_budget_retry_after_the_end_of_the_day():
+    counter = FakeCounter()
+    with (
+        mock.patch(BUDGET_CLIENT_PATH, return_value=counter),
+        mock.patch.dict(os.environ, {'NAVITIA_DAILY_BUDGET': '0'}),
+        pytest.raises(HTTPServiceUnavailable) as error,
+    ):
+        consume_navitia_budget()
+    seconds = int(error.value.headers['Retry-After'])
+    assert 0 < seconds <= 86400
+    before_midnight = datetime(2026, 12, 2, 23, 59, 30, tzinfo=UTC)
+    assert navitia._seconds_to_next_day(before_midnight) == 30
+
+
+def test_navitia_budget_not_a_number(caplog):
+    counter = FakeCounter()
+    with (
+        mock.patch(BUDGET_CLIENT_PATH, return_value=counter),
+        mock.patch.dict(os.environ, {'NAVITIA_DAILY_BUDGET': 'lots'}),
+    ):
+        consume_navitia_budget()
+    assert any(
+        'NAVITIA_DAILY_BUDGET' in r.getMessage() and r.levelname == 'WARNING'
+        for r in caplog.records
+    )
+
+
+def test_waypoint_stops_lookup_counted():
+    # the stops of a saved waypoint: each call counted, none made when refused
+    import c2corg_api
+
+    with (
+        mock.patch(
+            'c2corg_api.views.navitia.consume_navitia_budget',
+            side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
+        ),
+        mock.patch('c2corg_api.requests.get') as mock_get,
+        pytest.raises(HTTPServiceUnavailable),
+    ):
+        c2corg_api._counted_navitia_get('https://api.navitia.io/v1/places/x')
+    mock_get.assert_not_called()
+
+
+def test_waypoint_saved_when_the_budget_is_reached(caplog):
+    # the save goes on without the stops
+    import c2corg_api
+
+    with mock.patch(
+        'c2corg_api._find_public_transports',
+        side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
+    ):
+        c2corg_api.process_new_waypoint(None, None, mock.Mock(document_id=42))
+    assert any('waypoint 42 not searched' in r.getMessage() for r in caplog.records)

@@ -93,9 +93,34 @@ def delete_waypoint_stopareas(connection, waypoint_id):
 NAVITIA_TIMEOUT = 30
 
 
+def _counted_navitia_get(url, **kwargs):
+    """Call Navitia, counted in the daily budget of the calls (views.navitia)."""
+    # imported here: c2corg_api.views imports this package
+    from c2corg_api.views.navitia import consume_navitia_budget
+
+    consume_navitia_budget()
+    return requests.get(url, timeout=NAVITIA_TIMEOUT, **kwargs)
+
+
 @event.listens_for(DocumentGeometry, 'after_insert')
 @event.listens_for(DocumentGeometry, 'after_update')
 def process_new_waypoint(mapper, connection, geometry):
+    """Find the public transports of a waypoint, when the Navitia budget allows."""
+    from c2corg_api.httpexceptions import HTTPServiceUnavailable
+
+    try:
+        _find_public_transports(connection, geometry)
+    except HTTPServiceUnavailable as e:
+        # the waypoint is saved, its stops are found again at its next save;
+        # refused in the middle (the budget reached), its stops may be partial
+        log.warning(
+            'Public transports of waypoint %d not searched: %s',
+            geometry.document_id,
+            e.detail,
+        )
+
+
+def _find_public_transports(connection, geometry):
     """Find the public transports of a newly inserted waypoint.
 
     Processes a new waypoint to find its public transports after
@@ -180,11 +205,10 @@ def process_new_waypoint(mapper, connection, geometry):
     }
     navitia_headers = {'Authorization': api_key}
 
-    places_response = requests.get(
+    places_response = _counted_navitia_get(
         places_url,
         headers=navitia_headers,
         params=places_params,
-        timeout=NAVITIA_TIMEOUT,
     )
     places_data = places_response.json()
 
@@ -214,8 +238,8 @@ def process_new_waypoint(mapper, connection, geometry):
 
         # Get informations of stopareas to know its transports
         stop_info_url = f'https://api.navitia.io/v1/places/{stop_id}'
-        stop_info_response = requests.get(
-            stop_info_url, headers=navitia_headers, timeout=NAVITIA_TIMEOUT
+        stop_info_response = _counted_navitia_get(
+            stop_info_url, headers=navitia_headers
         )
         stop_info = stop_info_response.json()
 
@@ -268,11 +292,10 @@ def process_new_waypoint(mapper, connection, geometry):
             'direct_path': 'only_with_alternatives',
         }
 
-        journey_response = requests.get(
+        journey_response = _counted_navitia_get(
             journey_url,
             headers=navitia_headers,
             params=journey_params,
-            timeout=NAVITIA_TIMEOUT,
         )
         journey_data = journey_response.json()
 
