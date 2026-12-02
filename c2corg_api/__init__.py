@@ -111,8 +111,8 @@ def process_new_waypoint(mapper, connection, geometry):
     try:
         _find_public_transports(connection, geometry)
     except HTTPServiceUnavailable as e:
-        # the waypoint is saved, its stops are found again at its next save;
-        # refused in the middle (the budget reached), its stops may be partial
+        # the waypoint is saved with the stops it had (they are replaced only
+        # once all the calls are made), searched again at its next save
         log.warning(
             'Public transports of waypoint %d not searched: %s',
             geometry.document_id,
@@ -271,15 +271,12 @@ def _find_public_transports(connection, geometry):
         waypoint_id,
     )
 
-    log.info('Deleting previously registered stops')
-    delete_waypoint_stopareas(connection, waypoint_id)
-
-    # Only treat selected stopareas
+    # the walking distances first: all the calls to Navitia are made before the
+    # stops of the waypoint are replaced, so that a call refused (the Navitia
+    # budget) keeps the stops it had
+    walked_stops = []
     for place in selected_stops:
         stop_id = place['id']
-        stop_name = place['name']
-        lat_stop = place['stop_area']['coord']['lat']
-        lon_stop = place['stop_area']['coord']['lon']
 
         # Get the travel time by walking - use same parameters as bash script
         journey_url = 'https://api.navitia.io/v1/journeys'
@@ -309,7 +306,17 @@ def _find_public_transports(connection, geometry):
         duration = journey_data['journeys'][0].get('duration', 0)
 
         # Convert to distance
-        distance_km = round((duration * walking_speed) / 1000, 2)
+        walked_stops.append((place, round((duration * walking_speed) / 1000, 2)))
+
+    log.info('Deleting previously registered stops')
+    delete_waypoint_stopareas(connection, waypoint_id)
+
+    # Only treat selected stopareas
+    for place, distance_km in walked_stops:
+        stop_id = place['id']
+        stop_name = place['name']
+        lat_stop = place['stop_area']['coord']['lat']
+        lon_stop = place['stop_area']['coord']['lon']
 
         # Check if stop already exists
         existing_stop_query = text(

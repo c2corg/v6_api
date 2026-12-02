@@ -2078,6 +2078,19 @@ def test_navitia_budget_kill_switch():
     assert counter.data == {}
 
 
+def test_navitia_budget_without_redis_logged_once(caplog, monkeypatch):
+    # every call is refused, the outage is logged once per interval
+    monkeypatch.setattr(navitia, '_budget_unavailable_logged_at', None)
+    broken = mock.Mock()
+    broken.pipeline.return_value.execute.side_effect = redis.ConnectionError('down')
+    with mock.patch(BUDGET_CLIENT_PATH, return_value=broken):
+        for _ in range(3):
+            with pytest.raises(HTTPServiceUnavailable):
+                consume_navitia_budget()
+    budget_lines = [r for r in caplog.records if 'NAVITIA_BUDGET' in r.getMessage()]
+    assert len(budget_lines) == 1
+
+
 def test_navitia_budget_without_redis():
     # the calls that cannot be counted are refused: the cost comes first
     broken = mock.Mock()
@@ -2175,3 +2188,47 @@ def test_waypoint_saved_when_the_budget_is_reached(caplog):
     ):
         c2corg_api.process_new_waypoint(None, None, mock.Mock(document_id=42))
     assert any('waypoint 42 not searched' in r.getMessage() for r in caplog.records)
+
+
+def test_waypoint_keeps_its_stops_when_a_lookup_is_refused():
+    # the stops are replaced only once all the calls to Navitia are made
+    import c2corg_api
+
+    connection = mock.Mock()
+    # document type, waypoint type, coordinates
+    connection.execute.return_value.scalar.side_effect = ['w', 'access', '5.0,45.0']
+    places = mock.Mock()
+    places.json.return_value = {
+        'places_nearby': [
+            {
+                'embedded_type': 'stop_area',
+                'id': 'stop_area:1',
+                'name': 'Stop',
+                'stop_area': {'coord': {'lat': '45.0', 'lon': '5.0'}},
+            }
+        ]
+    }
+    stop_info = mock.Mock()
+    stop_info.json.return_value = {
+        'places': [{'stop_area': {'lines': [{'code': '1', 'name': 'Line'}]}}]
+    }
+    environ = {
+        'NAVITIA_API_KEY': 'a-key',
+        'MAX_DISTANCE_WAYPOINT_TO_STOPAREA': '1000',
+        'WALKING_SPEED': '1',
+        'MAX_STOP_AREA_FOR_1_WAYPOINT': '1',
+    }
+    with (
+        mock.patch.dict(os.environ, environ),
+        mock.patch(
+            'c2corg_api._counted_navitia_get',
+            side_effect=[
+                places,
+                stop_info,
+                HTTPServiceUnavailable('navitia_budget_exceeded'),
+            ],
+        ),
+        mock.patch('c2corg_api.delete_waypoint_stopareas') as delete,
+    ):
+        c2corg_api.process_new_waypoint(None, connection, mock.Mock(document_id=42))
+    delete.assert_not_called()

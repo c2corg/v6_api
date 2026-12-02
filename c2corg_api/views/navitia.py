@@ -740,6 +740,28 @@ def _budget_redis_client():
     return redis.Redis(connection_pool=_budget_redis_pool)
 
 
+# Redis unavailable: logged once in this time per process, not for each
+# call refused (the alert counts the lines)
+NAVITIA_BUDGET_UNAVAILABLE_LOG_INTERVAL = 600  # seconds
+_budget_unavailable_logged_at = None
+_budget_unavailable_lock = threading.Lock()
+
+
+def _log_budget_unavailable():
+    """Log that the Navitia calls cannot be counted, at most once per interval."""
+    global _budget_unavailable_logged_at
+    now = time.monotonic()
+    with _budget_unavailable_lock:
+        last = _budget_unavailable_logged_at
+        if last is not None and now - last < NAVITIA_BUDGET_UNAVAILABLE_LOG_INTERVAL:
+            return
+        _budget_unavailable_logged_at = now
+    log.error(
+        '%s: the Navitia calls cannot be counted (Redis unavailable), refused',
+        NAVITIA_BUDGET_LOG_MARKER,
+    )
+
+
 def consume_navitia_budget():
     """Count a call to Navitia, or raise a 503 when it must not be made.
 
@@ -762,10 +784,7 @@ def consume_navitia_budget():
         pipe.expire(key, 2 * 86400)
         count, _ = pipe.execute()
     except redis.RedisError as e:
-        log.error(
-            '%s: the Navitia calls cannot be counted, refused',
-            NAVITIA_BUDGET_LOG_MARKER,
-        )
+        _log_budget_unavailable()
         raise HTTPServiceUnavailable('navitia_budget_unavailable') from e
 
     # each threshold is logged once a day, by the call that crosses it
