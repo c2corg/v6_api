@@ -13,6 +13,7 @@ from c2corg_api.search import (
     SCORE_SORT,
     create_search,
     get_text_query_on_title,
+    search_filters,
     search_preference,
 )
 from c2corg_api.search.mappings.image_mapping import SearchImage
@@ -366,6 +367,36 @@ def test_create_filter_has_track():
         assert create_filter('trk', 'invalid value', search_model) is None
     # the other documents have no such filter
     assert create_filter('trk', 'true', SearchWaypoint) is None
+
+
+@pytest.mark.parametrize('value', ['true', '1'])
+def test_build_query_public_transport(monkeypatch, value):
+    """`rtp` keeps the routes with an access waypoint near a stop."""
+    monkeypatch.setattr(
+        search_filters, 'get_served_access_waypoint_ids', lambda: [12, 34]
+    )
+    meta_params = {'limit': 10, 'offset': 0}
+    query = build_query({'rtp': value}, meta_params, 'r')
+    assert {'terms': {'waypoints': [12, 34]}} in query.to_dict()['query']['bool'][
+        'filter'
+    ]
+
+
+def test_build_query_public_transport_off(monkeypatch):
+    """No filter when `rtp` is not true, nor for the other documents."""
+
+    def fail():
+        raise AssertionError('the stops are not read')
+
+    monkeypatch.setattr(search_filters, 'get_served_access_waypoint_ids', fail)
+    meta_params = {'limit': 10, 'offset': 0}
+    for params, doc_type in (
+        ({'rtp': 'false'}, 'r'),
+        ({'rtp': ''}, 'r'),
+        ({'rtp': 'true'}, 'w'),
+        ({'rtp': 'true'}, 'o'),
+    ):
+        assert 'query' not in build_query(params, meta_params, doc_type).to_dict()
 
 
 def test_create_filter_area_ids():

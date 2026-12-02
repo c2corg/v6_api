@@ -140,6 +140,14 @@ class TestReachable:
         ids = [d['document_id'] for d in waypoints.json['documents']]
         assert access_id in ids
 
+    def test_routes_listing_filter(self, session, browser, documents):
+        """`/routes?rtp=true`: the routes reachable by public transport."""
+        reset_search_index(session)
+        routes = browser.get('/routes', params={'rtp': 'true', 'pl': 'en'})
+        assert [d['document_id'] for d in routes.json['documents']] == [
+            documents.ids['routes']
+        ]
+
     @contract(REACHABLE_ROUTES, REACHABLE_WAYPOINTS)
     def test_invalid_parameters(self, browser):
         for path in ('/reachableroutes', '/reachablewaypoints'):
@@ -149,3 +157,12 @@ class TestReachable:
                 'limit',
                 'pl',
             ]
+
+
+@pytest.mark.usefixtures('stoparea_link')
+def test_routes_listing_filter_access_only(session, browser, documents):
+    """A stop near a waypoint that is not an access does not count."""
+    reset_search_index(session)
+    routes = browser.get('/routes', params={'rtp': 'true', 'pl': 'en'})
+    assert routes.json['documents'] == []
+    assert routes.json['total'] == 0

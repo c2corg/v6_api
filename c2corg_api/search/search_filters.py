@@ -17,8 +17,13 @@ from elasticsearch_dsl.query import (
     Terms,
 )
 from pyproj import Transformer
+from sqlalchemy import select
 
+from c2corg_api.models import DBSession
 from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.route import ROUTE_TYPE
+from c2corg_api.models.waypoint import Waypoint
+from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.search import (
     SCORE_SORT,
     create_search,
@@ -26,7 +31,10 @@ from c2corg_api.search import (
     search_documents,
     search_preference,
 )
-from c2corg_api.search.mapping_types import reserved_query_fields
+from c2corg_api.search.mapping_types import (
+    public_transport_param,
+    reserved_query_fields,
+)
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +102,13 @@ def build_query(url_params, meta_params, doc_type):
         if bbox_filter:
             search = search.filter(bbox_filter)
 
+    if doc_type == ROUTE_TYPE and url_params.get(public_transport_param) in (
+        'true',
+        'True',
+        '1',
+    ):
+        search = search.filter(create_public_transport_filter())
+
     sort_keys = get_sort_keys(url_params.get('sort'), doc_type)
     if sort_keys:
         search = search.sort(*sort_keys)
@@ -113,6 +128,29 @@ def build_query(url_params, meta_params, doc_type):
     log.debug(f'Search filter: {search.to_dict()}')
 
     return search
+
+
+def get_served_access_waypoint_ids():
+    """Return the ids of the access waypoints near a public transport stop."""
+    # the stops are found when a waypoint is saved and by the script of the
+    # public transports: the table is read at each search, never outdated
+    query = (
+        select(WaypointStoparea.waypoint_id)
+        .join(Waypoint, Waypoint.document_id == WaypointStoparea.waypoint_id)
+        .where(Waypoint.waypoint_type == 'access')
+        .distinct()
+    )
+    return sorted(waypoint_id for (waypoint_id,) in DBSession.execute(query))
+
+
+def create_public_transport_filter():
+    """Create the filter of the routes reachable by public transport.
+
+    The routes having an access waypoint near a public transport stop, as the
+    "Accessible by public transport" box of a route: the index of the routes
+    has the ids of their waypoints.
+    """
+    return Terms(waypoints=get_served_access_waypoint_ids())
 
 
 def create_filter(field_name, query_term, search_model):
