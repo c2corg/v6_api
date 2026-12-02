@@ -1170,6 +1170,19 @@ def test_logout_invalidates_the_token(client, settings, passwords):
     post_json_with_token(client, '/users/logout', token, status=401)
 
 
+def test_logout_keeps_the_forum_sessions(client, settings, passwords, discourse):
+    # the UI closes the forum session of its browser itself: the other devices
+    # keep theirs, as their camptocamp.org sessions
+    token = login(client, settings, passwords, 'contributor').json['token']
+
+    body = post_json_with_token(
+        client, '/users/logout', token, body={'discourse': True}
+    )
+
+    discourse.client.logout.assert_not_called()
+    assert 'logged_out_discourse_user' not in body
+
+
 def test_logout_keeps_the_other_sessions(client, settings, passwords):
     # two logins, most likely in the same second
     token = login(client, settings, passwords, 'contributor').json['token']
