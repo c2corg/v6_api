@@ -91,51 +91,67 @@ def _key(settings, *parts):
     return ':'.join([key_prefix, 'ratelimit', *map(str, parts)])
 
 
-def _read_counter(key, window_span):
-    """Return the value of the counter at `key`: 0 if none or without Redis."""
-    redis_client = _get_anonymous_rate_limit_redis_client()
-    if redis_client is None:
-        return 0
-    try:
-        pipe = redis_client.pipeline(transaction=False)
-        pipe.get(key)
-        pipe.ttl(key)
-        value, ttl = pipe.execute()
-        if value is not None and ttl == -1:
-            # A counter without expiry would refuse the logins for good, and
-            # a refused login does not count (which gives one): give it one
-            # here, whatever left it so (an EXPIRE that failed...).
-            redis_client.expire(key, window_span)
-        return int(value or 0)
-    except Exception:
-        log.exception('Redis error while reading the rate limit counter %s', key)
-        return 0
+# Reserve a login attempt of an account: count it before its password is
+# checked, if the account is under the limit. Atomic, so that concurrent
+# logins cannot all pass the check of the limit before any of them counts.
+# Gives the counter its expiry if it has none, even at the limit (a counter
+# without expiry would refuse the logins for good). Returns 1 if reserved.
+_RESERVE_SCRIPT = """
+local reserved = 0
+if tonumber(redis.call('GET', KEYS[1]) or '0') < tonumber(ARGV[2]) then
+    redis.call('INCR', KEYS[1])
+    reserved = 1
+end
+if redis.call('TTL', KEYS[1]) == -1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return reserved
+"""
+
+# Release a reserved attempt (the password was right): never below 0, never
+# creates the counter (it keeps its expiry).
+_RELEASE_SCRIPT = """
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
+    redis.call('DECR', KEYS[1])
+end
+return 0
+"""
 
 
 def _login_failures_key(settings, account):
     return _key(settings, 'login_failures', account)
 
 
-def login_failures_exceeded(settings, account):
-    """Return whether the account had too many failed logins in the window."""
+def reserve_login_attempt(settings, account):
+    """Count a login attempt of the account, or return False over the limit."""
     # `account`: the user id, or the name tried when there is no such user, so
-    # that an unknown name is answered as a known one. Over the limit, the
-    # login is refused whatever the password, from any address, until the
-    # window ends (ASVS V2.2.1): the password reset still works meanwhile.
+    # that an unknown name is answered as a known one. The attempt counts as
+    # a failure until release_login_attempt (the right password). Over the
+    # limit, the login is refused whatever the password, from any address,
+    # until the window ends (ASVS V2.2.1): the password reset still works.
     limit = int(settings.get('rate_limiting.login_failures_limit', 10))
     window_span = int(settings.get('rate_limiting.login_failures_window_span', 900))
-    key = _login_failures_key(settings, account)
-    return _read_counter(key, window_span) >= limit
-
-
-def count_login_failure(settings, account):
-    """Count a failed login of the account."""
-    window_span = int(settings.get('rate_limiting.login_failures_window_span', 900))
     redis_client = _get_anonymous_rate_limit_redis_client()
-    # only the count matters here: login_failures_exceeded reads it
-    _is_anonymous_request_rate_limited(
-        redis_client, _login_failures_key(settings, account), window_span, 0
-    )
+    if redis_client is None:
+        return True
+    key = _login_failures_key(settings, account)
+    try:
+        return redis_client.eval(_RESERVE_SCRIPT, 1, key, window_span, limit) == 1
+    except Exception:
+        log.exception('Redis error while reserving a login attempt for %s', key)
+        return True
+
+
+def release_login_attempt(settings, account):
+    """Uncount the reserved attempt of a login with the right password."""
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    if redis_client is None:
+        return
+    key = _login_failures_key(settings, account)
+    try:
+        redis_client.eval(_RELEASE_SCRIPT, 1, key)
+    except Exception:
+        log.exception('Redis error while releasing a login attempt for %s', key)
 
 
 def account_recovery_limited(settings, userid):

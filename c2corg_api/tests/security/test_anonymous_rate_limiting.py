@@ -3,14 +3,17 @@ from unittest.mock import patch
 
 from c2corg_api.httpexceptions import HTTPTooManyRequests
 from c2corg_api.security.rate_limiting import (
+    _COUNT_SCRIPT,
+    _RELEASE_SCRIPT,
+    _RESERVE_SCRIPT,
     ANONYMOUS_RATE_LIMITED_BUCKETS,
     _check_anonymous_rate_limit,
     _client_ip,
     _is_anonymous_request_rate_limited,
     account_recovery_limited,
-    count_login_failure,
-    login_failures_exceeded,
     rate_limit_error,
+    release_login_attempt,
+    reserve_login_attempt,
 )
 
 
@@ -39,11 +42,24 @@ class FakeRedis:
         self._counters = {}
         self.expirations = {}
 
-    def eval(self, script, numkeys, key, window_span):
-        # what _COUNT_SCRIPT does
-        self._counters[key] = self._counters.get(key, 0) + 1
-        self.expirations.setdefault(key, window_span)
-        return self._counters[key]
+    def eval(self, script, numkeys, key, *args):
+        # what the scripts of rate_limiting do
+        if script == _COUNT_SCRIPT:
+            self._counters[key] = self._counters.get(key, 0) + 1
+            self.expirations.setdefault(key, args[0])
+            return self._counters[key]
+        if script == _RESERVE_SCRIPT:
+            window_span, limit = args
+            reserved = self._counters.get(key, 0) < limit
+            if reserved:
+                self._counters[key] = self._counters.get(key, 0) + 1
+            if key in self._counters:
+                self.expirations.setdefault(key, window_span)
+            return int(reserved)
+        assert script == _RELEASE_SCRIPT
+        if self._counters.get(key, 0) > 0:
+            self._counters[key] -= 1
+        return 0
 
     def pipeline(self, transaction=True):
         return FakePipeline(self)
@@ -298,28 +314,34 @@ class TestLoginFailures:
     @patch(_CLIENT)
     def test_refused_from_the_limit(self, get_client):
         redis_client = get_client.return_value = FakeRedis()
-        for _ in range(2):
-            count_login_failure(_SETTINGS, 'user:1')
-        assert not login_failures_exceeded(_SETTINGS, 'user:1')
-
-        count_login_failure(_SETTINGS, 'user:1')
-        assert login_failures_exceeded(_SETTINGS, 'user:1')
-        # the window starts with the first failure
+        for _ in range(3):
+            assert reserve_login_attempt(_SETTINGS, 'user:1')
+        assert not reserve_login_attempt(_SETTINGS, 'user:1')
+        # the window starts with the first attempt
         assert redis_client.expirations == {'test:ratelimit:login_failures:user:1': 900}
+
+    @patch(_CLIENT)
+    def test_right_password_released(self, get_client):
+        get_client.return_value = FakeRedis()
+        for _ in range(3):
+            assert reserve_login_attempt(_SETTINGS, 'user:1')
+            release_login_attempt(_SETTINGS, 'user:1')
+        assert reserve_login_attempt(_SETTINGS, 'user:1')
 
     @patch(_CLIENT)
     def test_accounts_are_counted_apart(self, get_client):
         get_client.return_value = FakeRedis()
         for _ in range(3):
-            count_login_failure(_SETTINGS, 'user:1')
-        assert not login_failures_exceeded(_SETTINGS, 'user:2')
-        assert not login_failures_exceeded(_SETTINGS, 'name:someone')
+            reserve_login_attempt(_SETTINGS, 'user:1')
+        assert reserve_login_attempt(_SETTINGS, 'user:2')
+        assert reserve_login_attempt(_SETTINGS, 'name:someone')
 
     @patch(_CLIENT)
     def test_fails_open_without_redis(self, get_client):
         get_client.return_value = FailingRedis()
-        count_login_failure(_SETTINGS, 'user:1')
-        assert not login_failures_exceeded(_SETTINGS, 'user:1')
+        for _ in range(5):
+            assert reserve_login_attempt(_SETTINGS, 'user:1')
+        release_login_attempt(_SETTINGS, 'user:1')
 
 
 class TestAccountRecovery:
