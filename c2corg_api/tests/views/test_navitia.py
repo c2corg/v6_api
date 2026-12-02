@@ -8,6 +8,7 @@ from unittest.mock import call
 
 import anyio
 import pytest
+import redis
 import requests
 from anyio import to_thread
 from dotenv import load_dotenv
@@ -17,6 +18,7 @@ from c2corg_api.httpexceptions import (
     HTTPBadRequest,
     HTTPInternalServerError,
     HTTPNotFound,
+    HTTPServiceUnavailable,
     HTTPTooManyRequests,
     HTTPUnauthorized,
 )
@@ -25,7 +27,7 @@ from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import Route
 from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.schemas.route import route_schema
-from c2corg_api.views import to_json_dict
+from c2corg_api.views import navitia, to_json_dict
 from c2corg_api.views.navitia import (
     BASE_URL,
     JOB_RETRY_AFTER,
@@ -59,6 +61,15 @@ load_dotenv()
 NAVITIA_GET_PATH = 'c2corg_api.views.navitia.navitia_get'
 NAVITIA_REDIS_CLIENT_PATH = 'c2corg_api.views.navitia.redis_client'
 NAVITIA_KEY = os.getenv('NAVITIA_API_KEY', 'test-key')
+
+# the budget, as its tests call it (the other tests do not count their calls)
+consume_navitia_budget = navitia.consume_navitia_budget
+
+
+@pytest.fixture(autouse=True)
+def _no_navitia_budget():
+    with mock.patch('c2corg_api.views.navitia.consume_navitia_budget'):
+        yield
 
 
 def _no_wait():
@@ -1980,3 +1991,109 @@ def test_compute_journey_reachable_waypoints_above_threshold():
         ex=JOB_TTL,
     )
     reachable.assert_not_called()
+
+
+class FakeCounter:
+    """In-memory replacement of the redis client counting the Navitia calls."""
+
+    def __init__(self):
+        self.data = {}
+        self.expires = {}
+
+    def incr(self, key):
+        self.data[key] = self.data.get(key, 0) + 1
+        return self.data[key]
+
+    def expire(self, key, seconds):
+        self.expires[key] = seconds
+
+
+BUDGET_CLIENT_PATH = 'c2corg_api.views.navitia._budget_redis_client'
+
+
+def test_navitia_budget_counts_the_calls():
+    counter = FakeCounter()
+    with (
+        mock.patch(BUDGET_CLIENT_PATH, return_value=counter),
+        mock.patch.dict(os.environ, {'NAVITIA_DAILY_BUDGET': '3'}),
+    ):
+        for _ in range(3):
+            consume_navitia_budget()
+        with pytest.raises(HTTPServiceUnavailable) as error:
+            consume_navitia_budget()
+
+    assert str(error.value) == 'navitia_budget_exceeded'
+    (key,) = counter.data
+    assert key.startswith('navitia:calls:')
+    assert counter.data[key] == 4
+    # the counter of the day expires
+    assert counter.expires == {key: 2 * 86400}
+
+
+def test_navitia_budget_logs_each_threshold_once(caplog):
+    counter = FakeCounter()
+    with (
+        mock.patch(BUDGET_CLIENT_PATH, return_value=counter),
+        mock.patch.dict(os.environ, {'NAVITIA_DAILY_BUDGET': '5'}),
+    ):
+        for _ in range(8):
+            try:
+                consume_navitia_budget()
+            except HTTPServiceUnavailable:
+                pass
+
+    budget_lines = [r for r in caplog.records if 'NAVITIA_BUDGET' in r.getMessage()]
+    assert [r.levelname for r in budget_lines] == ['WARNING', 'ERROR']
+
+
+def test_navitia_budget_kill_switch():
+    counter = FakeCounter()
+    with (
+        mock.patch(BUDGET_CLIENT_PATH, return_value=counter),
+        mock.patch.dict(os.environ, {'NAVITIA_ENABLED': 'false'}),
+        pytest.raises(HTTPServiceUnavailable, match='navitia_disabled'),
+    ):
+        consume_navitia_budget()
+    # nothing counted
+    assert counter.data == {}
+
+
+def test_navitia_budget_without_redis():
+    # the calls that cannot be counted are refused: the cost comes first
+    broken = mock.Mock()
+    broken.incr.side_effect = redis.ConnectionError('down')
+    with (
+        mock.patch(BUDGET_CLIENT_PATH, return_value=broken),
+        pytest.raises(HTTPServiceUnavailable, match='navitia_budget_unavailable'),
+    ):
+        consume_navitia_budget()
+
+
+def test_navitia_get_consumes_the_budget():
+    # every call to Navitia goes through the budget, before the request
+    with (
+        mock.patch(
+            'c2corg_api.views.navitia.consume_navitia_budget',
+            side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
+        ),
+        mock.patch('c2corg_api.views.navitia.requests.get') as mock_get,
+        pytest.raises(HTTPServiceUnavailable),
+    ):
+        navitia_get(BASE_URL)
+    mock_get.assert_not_called()
+
+
+def test_navitia_budget_answers_503(client):
+    with (
+        mock.patch(
+            'c2corg_api.views.navitia.consume_navitia_budget',
+            side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
+        ),
+        mock.patch.dict(os.environ, {'NAVITIA_API_KEY': NAVITIA_KEY}),
+    ):
+        response = client.get(
+            '/navitia/journeys?from=5.0;45.0&to=5.1;45.1'
+            '&datetime=20260116T115100&datetime_represents=departure',
+            status=503,
+        )
+    assert response.json['errors'][0]['description'] == 'navitia_budget_exceeded'

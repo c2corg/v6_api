@@ -5,6 +5,7 @@ import re
 import threading
 import time
 import uuid
+from datetime import UTC, datetime
 
 import anyio
 import redis
@@ -19,6 +20,7 @@ from c2corg_api.httpexceptions import (
     HTTPException,
     HTTPInternalServerError,
     HTTPNotFound,
+    HTTPServiceUnavailable,
     HTTPTooManyRequests,
     HTTPUnauthorized,
 )
@@ -694,7 +696,84 @@ def handle_navitia_response(response):
     return response.json()
 
 
+# The Navitia key is paid per request: the calls the API makes are counted
+# per day (UTC) in Redis, and refused over a daily budget. The budget and the
+# kill switch are environment variables, as the key.
+NAVITIA_DAILY_BUDGET_DEFAULT = 5000
+# a warning is logged when this share of the budget is used
+NAVITIA_BUDGET_WARNING_SHARE = 0.8
+# the stable text of the log lines an alert counts
+NAVITIA_BUDGET_LOG_MARKER = 'NAVITIA_BUDGET'
+# the counter of the calls (see configure_jobs_redis)
+_budget_redis_pool = None
+
+
+def _navitia_daily_budget():
+    try:
+        return int(os.getenv('NAVITIA_DAILY_BUDGET', NAVITIA_DAILY_BUDGET_DEFAULT))
+    except ValueError:
+        return NAVITIA_DAILY_BUDGET_DEFAULT
+
+
+def _navitia_enabled():
+    value = os.getenv('NAVITIA_ENABLED', 'true').strip().lower()
+    return value not in ('0', 'false', 'no', 'off')
+
+
+def _budget_redis_client():
+    if _budget_redis_pool is None:
+        raise RuntimeError('configure_jobs_redis was not called')
+    return redis.Redis(connection_pool=_budget_redis_pool)
+
+
+def consume_navitia_budget():
+    """Count a call to Navitia, or raise a 503 when it must not be made.
+
+    Refused when NAVITIA_ENABLED is false (the kill switch), when the calls
+    of the day reached NAVITIA_DAILY_BUDGET, or when they cannot be counted
+    (Redis unavailable): the cost comes first.
+    """
+    if not _navitia_enabled():
+        raise HTTPServiceUnavailable('navitia_disabled')
+
+    budget = _navitia_daily_budget()
+    key = f'navitia:calls:{datetime.now(UTC).date().isoformat()}'
+    try:
+        r = _budget_redis_client()
+        count = r.incr(key)
+        if count == 1:
+            # kept a little longer than the day, to be read afterwards
+            r.expire(key, 2 * 86400)
+    except redis.RedisError as e:
+        log.error(
+            '%s: the Navitia calls cannot be counted, refused',
+            NAVITIA_BUDGET_LOG_MARKER,
+        )
+        raise HTTPServiceUnavailable('navitia_budget_unavailable') from e
+
+    # each threshold is logged once a day, by the call that crosses it
+    if count == int(budget * NAVITIA_BUDGET_WARNING_SHARE):
+        log.warning(
+            '%s: %d Navitia calls today, %d%% of the daily budget (%d)',
+            NAVITIA_BUDGET_LOG_MARKER,
+            count,
+            NAVITIA_BUDGET_WARNING_SHARE * 100,
+            budget,
+        )
+    if count > budget:
+        if count == budget + 1:
+            log.error(
+                '%s: daily budget of %d Navitia calls reached, the calls are refused '
+                'until the end of the day (UTC)',
+                NAVITIA_BUDGET_LOG_MARKER,
+                budget,
+            )
+        raise HTTPServiceUnavailable('navitia_budget_exceeded')
+
+
 def navitia_get(url, *, params=None, headers=None, timeout=30):
+    """Call Navitia, counted in the daily budget."""
+    consume_navitia_budget()
     try:
         response = requests.get(
             url,
@@ -720,9 +799,14 @@ def navitia_get(url, *, params=None, headers=None, timeout=30):
 
 def configure_jobs_redis(settings):
     """Connect the jobs to the Redis of the settings (redis.url, redis.db_jobs)."""
-    global _jobs_redis_pool
+    global _jobs_redis_pool, _budget_redis_pool
     url = '{}?db={}'.format(settings['redis.url'], settings.get('redis.db_jobs', 0))
     _jobs_redis_pool = redis.ConnectionPool.from_url(url)
+    # the counter of the Navitia calls: short timeouts, a call that cannot be
+    # counted is refused rather than waiting
+    _budget_redis_pool = redis.ConnectionPool.from_url(
+        url, socket_connect_timeout=1, socket_timeout=2
+    )
 
 
 def _set_job_value(r, job_id, name, value):
