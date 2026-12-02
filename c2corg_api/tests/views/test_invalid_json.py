@@ -31,6 +31,7 @@ WITHOUT_BODY = {
     ('POST', '/documents/deleted/1/restore'),
     ('POST', '/documents/merged/1/unmerge'),
     ('POST', '/routes/update_public_transportation_rating'),
+    ('POST', '/users/logout'),
     ('POST', '/users/renew'),
     ('POST', '/users/validate_change_email/1'),
     ('POST', '/users/validate_register_email/1'),
