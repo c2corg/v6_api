@@ -335,6 +335,18 @@ def validate_association_permission(
         # moderators can do everything
         return
 
+    # associations are changed from a document the user may edit: one of
+    # the two documents at least is not protected
+    if _both_protected(parent_document_id, child_document_id):
+        msg = (
+            'no rights to associate the protected documents '
+            f'{parent_document_id} and {child_document_id}'
+        )
+        if raise_exc:
+            raise HTTPBadRequest(msg)
+        request.errors.add('body', 'association', msg)
+        return
+
     # check association with outing (creator or participant)
     # skip when creating an outing (the participant associations do not
     # exist yet at that point).
@@ -383,6 +395,17 @@ def validate_association_permission(
             child_document_type,
             raise_exc,
         )
+
+
+def _both_protected(parent_document_id, child_document_id):
+    """Tell whether the two documents are protected."""
+    protected = (
+        DBSession.query(Document.document_id)
+        .filter(Document.document_id.in_((parent_document_id, child_document_id)))
+        .filter(Document.protected.is_(True))
+        .count()
+    )
+    return protected == 2
 
 
 def validate_outing_association(
