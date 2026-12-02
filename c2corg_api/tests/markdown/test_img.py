@@ -106,6 +106,22 @@ class TestImageTagUrl:
         assert 1 == html.count('c2c:url=')
         assert 'evil.example' not in html
 
+    def test_url_proxy_attribute_not_allowed_from_user_html(self, resolver):
+        # clients append c2c:url-proxy to the API URL: only the [img=ID]
+        # parser gives it, never raw HTML
+        html = parse_code(
+            '[img=1/]\n\n<img c2c:url-proxy="@evil.example/x.png">', resolver
+        )
+        assert 1 == html.count('c2c:url-proxy=')
+        assert 'evil.example' not in html
+
+    def test_emoji_attributes_not_allowed_from_user_html(self):
+        # clients build the URL of an emoji from c2c:emoji-db and c2c:svg-name
+        html = parse_code(':smile:\n\n<img c2c:emoji-db="x" c2c:svg-name="../../evil">')
+        assert 1 == html.count('c2c:emoji-db=')
+        assert 1 == html.count('c2c:svg-name=')
+        assert 'evil' not in html
+
 
 class TestImageTagSize:
     def test_known_size(self, url_resolver, size_resolver):

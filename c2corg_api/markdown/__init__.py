@@ -63,6 +63,9 @@ _iframe_secret_tag = 'iframe_' + secrets.token_hex(32)
 _img_url_secret_attribute = 'c2c:url-' + secrets.token_hex(32)
 _img_width_secret_attribute = 'c2c:width-' + secrets.token_hex(32)
 _img_height_secret_attribute = 'c2c:height-' + secrets.token_hex(32)
+_img_url_proxy_secret_attribute = 'c2c:url-proxy-' + secrets.token_hex(32)
+_emoji_db_secret_attribute = 'c2c:emoji-db-' + secrets.token_hex(32)
+_emoji_svg_secret_attribute = 'c2c:svg-name-' + secrets.token_hex(32)
 
 """
 _***_secret_tag is used as a private key to replace critical HTML node and
@@ -76,7 +79,10 @@ value of _iframe_secret_tag present into server memory.
 Same for the c2c:url attribute of embedded images, which clients may use as
 <img src>: only the [img=ID] parser can produce it, a c2c:url attribute written
 in raw HTML is removed by nh3. The same for c2c:width and c2c:height, the size
-of the original image, which clients use to keep the space of the image.
+of the original image, which clients use to keep the space of the image, and
+for c2c:url-proxy (the URL of the API image proxy, which clients append to the
+API URL) and the c2c:emoji-db and c2c:svg-name of the emojis (from which
+clients build the URL of the emoji).
 """
 
 
@@ -243,12 +249,12 @@ def _get_cleaner():
                 'c2c:document-id',
                 'c2c:role',
                 'c2c:size',
-                'c2c:url-proxy',
+                _img_url_proxy_secret_attribute,
                 _img_url_secret_attribute,
                 _img_width_secret_attribute,
                 _img_height_secret_attribute,
-                'c2c:svg-name',
-                'c2c:emoji-db',
+                _emoji_svg_secret_attribute,
+                _emoji_db_secret_attribute,
             ],
         }
 
@@ -287,6 +293,7 @@ def _get_markdown_parser():
                 url_secret_attribute=_img_url_secret_attribute,
                 width_secret_attribute=_img_width_secret_attribute,
                 height_secret_attribute=_img_height_secret_attribute,
+                url_proxy_secret_attribute=_img_url_proxy_secret_attribute,
             ),
             Nl2BrExtension(),
             C2CTocExtension(marker='[toc]', baselevel=2, toc_depth='1-4'),
@@ -295,7 +302,10 @@ def _get_markdown_parser():
             C2CHeaderExtension(),
             C2CPTagExtension(),
             AlertExtension(),
-            C2CEmojiExtension(),
+            C2CEmojiExtension(
+                db_secret_attribute=_emoji_db_secret_attribute,
+                svg_secret_attribute=_emoji_svg_secret_attribute,
+            ),
             C2CNbspExtension(),
         ]
         _markdown_parser = markdown.Markdown(
@@ -399,6 +409,9 @@ def _parse_code(
     text = text.replace(_img_url_secret_attribute, 'c2c:url')
     text = text.replace(_img_width_secret_attribute, 'c2c:width')
     text = text.replace(_img_height_secret_attribute, 'c2c:height')
+    text = text.replace(_img_url_proxy_secret_attribute, 'c2c:url-proxy')
+    text = text.replace(_emoji_db_secret_attribute, 'c2c:emoji-db')
+    text = text.replace(_emoji_svg_secret_attribute, 'c2c:svg-name')
 
     return text
 

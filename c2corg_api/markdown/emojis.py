@@ -38,14 +38,16 @@ class Emoji:
 
         return alt
 
-    def to_svg(self, user_code):
+    def to_svg(self, user_code, attributes=None):
         """Return svg element."""
+        # the names of the db and svg attributes (see C2CEmojiExtension)
+        attributes = attributes or {}
         return ElementTree.Element(
             'img',
             {
                 'c2c:role': 'emoji',
-                'c2c:emoji-db': self.db_name,
-                'c2c:svg-name': self.svg_name,
+                attributes.get('db', 'c2c:emoji-db'): self.db_name,
+                attributes.get('svg', 'c2c:svg-name'): self.svg_name,
                 'alt': self.get_alt(user_code),
                 'title': user_code,
             },
@@ -53,7 +55,8 @@ class Emoji:
 
 
 class EmojiPattern(Pattern):
-    def __init__(self, pattern, md):
+    def __init__(self, pattern, md, attributes=None):
+        self.attributes = attributes
 
         self.emoji_index = {}
 
@@ -78,10 +81,21 @@ class EmojiPattern(Pattern):
     def handleMatch(self, m):  # noqa: N802
         user_code = m.group(2)
         emoji = self.emoji_index.get(user_code, None)
-        return emoji.to_svg(user_code) if emoji else user_code
+        return emoji.to_svg(user_code, self.attributes) if emoji else user_code
 
 
 class C2CEmojiExtension(Extension):
+    def __init__(self, *args, **kwargs):
+        """Take optional `*_secret_attribute` keyword arguments."""
+        # names of the attributes holding the emoji database and SVG name,
+        # renamed to c2c:emoji-db and c2c:svg-name after sanitizing (see
+        # c2corg_api.markdown.parse_code)
+        self._attributes = {
+            'db': kwargs.pop('db_secret_attribute', 'c2c:emoji-db'),
+            'svg': kwargs.pop('svg_secret_attribute', 'c2c:svg-name'),
+        }
+        super().__init__(*args, **kwargs)
+
     def extendMarkdown(self, md):  # noqa: N802
 
         # Add chars to the escape list. Don't just append as it modifies the
@@ -93,7 +107,7 @@ class C2CEmojiExtension(Extension):
                 escaped.append(ec)
         md.ESCAPED_CHARS = escaped
 
-        emj = EmojiPattern(RE_EMOJI, md)
+        emj = EmojiPattern(RE_EMOJI, md, self._attributes)
         md.inlinePatterns.register(emj, 'c2c_emoji', 72)
 
 

@@ -78,13 +78,15 @@ def make_image_size_resolver(sizes):
 class C2CImageExtension(Extension):
     def __init__(self, *args, **kwargs):
         """Take optional `*_secret_attribute` keyword arguments."""
-        # names of the attributes holding the direct image URL and the size
-        # of the original, renamed to c2c:url, c2c:width and c2c:height after
-        # sanitizing (see c2corg_api.markdown.parse_code)
+        # names of the attributes holding the direct image URL, the size of
+        # the original and the URL of the API proxy, renamed to c2c:url,
+        # c2c:width, c2c:height and c2c:url-proxy after sanitizing (see
+        # c2corg_api.markdown.parse_code)
         self._secret_attributes = {
             'url': kwargs.pop('url_secret_attribute', 'c2c:url'),
             'width': kwargs.pop('width_secret_attribute', 'c2c:width'),
             'height': kwargs.pop('height_secret_attribute', 'c2c:height'),
+            'url-proxy': kwargs.pop('url_proxy_secret_attribute', 'c2c:url-proxy'),
         }
         super().__init__(*args, **kwargs)
 
@@ -153,7 +155,7 @@ class C2CImageBlock(BlockProcessor):
             img_url += '?size=' + img_size
 
         img.set('alt', (caption or img_id).replace('\n', ' '))
-        img.set('c2c:url-proxy', img_url)
+        img.set(self._secret_attributes['url-proxy'], img_url)
 
         # direct URL to the media server, when the image is known. Clients
         # should prefer it to c2c:url-proxy, which costs one API request.
