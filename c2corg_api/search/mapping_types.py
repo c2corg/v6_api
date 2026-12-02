@@ -5,8 +5,12 @@ from elasticsearch_dsl import Boolean, Date, Integer, Long, Text
 
 meta_param_keys = ('pl', 'limit', 'offset')
 
+# the filter of the routes having an access waypoint near a public transport
+# stop (`rtp=true`): not a field of the index, see search_filters
+public_transport_param = 'rtp'
+
 # parameters used for the search service that can not be used as query fields
-reserved_query_fields = meta_param_keys + ('q', 'bbox')
+reserved_query_fields = meta_param_keys + ('q', 'bbox', public_transport_param)
 
 
 class QueryableMixin:
