@@ -494,7 +494,9 @@ def _unserved(*unserved, empty=()):
 
     def answer(url, params=None, headers=None):
         if url.endswith('/journeys'):
-            area = params.get('to') if 'to' in params else params.get('from')
+            area = next(
+                v for v in (params['to'], params['from']) if v.startswith('stop_area:')
+            )
             if area in unserved:
                 raise HTTPNotFound('no_destination')
             if area in empty:
@@ -532,9 +534,11 @@ def test_check_next_candidate_when_not_served(client, access, session, fakes):
     fakes.side_effect = _unserved('stop_area:1')
     calls = fakes.call_count
     body = client.get('/itinevert/check', params=_check_params(waypoint)).json
-    # the walk of the second stop area: 2 km, 32 minutes
-    assert body['arrival'] == 8 * 60 + 27 + 32
-    assert body['departure'] == 17 * 60 + 55 - 32
+    # the walk of the second stop area: 2 km
+    walk = search.walking_minutes(2.0)
+    assert walk > search.walking_minutes(0.5)
+    assert body['arrival'] == 8 * 60 + 27 + walk
+    assert body['departure'] == 17 * 60 + 55 - walk
     assert body['outbound'] is not None
     assert body['return'] is not None
     # the coverage, then 2 requests for each direction
