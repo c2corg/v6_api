@@ -512,6 +512,20 @@ def _reset_password(client, send_email, email):
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_tells_the_user(_send_email, client, session, user_ids):
+    _reset_password(
+        client, _send_email, session.get(User, user_ids['contributor']).email
+    )
+
+    # the link to reset, then the notice of the change
+    assert _send_email.call_count == 2
+    notice = _send_email.call_args
+    assert notice.args[0] == 'contributor@camptocamp.org'
+    assert notice.kwargs['subject'] != _send_email.call_args_list[0].kwargs['subject']
+    assert 'http://localhost:6553/auth' in notice.kwargs['body']
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
 def test_password_reset_ends_the_sessions(
     _send_email, client, session, settings, user_ids, passwords, discourse
 ):

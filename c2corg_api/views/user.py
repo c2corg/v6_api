@@ -341,6 +341,7 @@ def validate_new_password(request):
             log.warning('Error persisting user', exc_info=True)
             raise HTTPInternalServerError('Error persisting user') from e
 
+        send_account_notice(request, user, 'send_password_changed')
         return response
     else:
         request.errors.status = 403
@@ -433,6 +434,15 @@ def validate_register_email(request):
         request.errors.status = 403
         request.errors.add('body', 'user', 'Login failed')
         return None
+
+
+def send_account_notice(request, user, notice):
+    """Send a notice of a change of the account, without failing the change."""
+    # notice: a send_* method of the email service (ASVS V2.5.5, V6.3.7)
+    try:
+        getattr(get_email_service(request), notice)(user)
+    except Exception:
+        log.warning('Error sending %s for %d', notice, user.id, exc_info=True)
 
 
 def own_token(request, user):

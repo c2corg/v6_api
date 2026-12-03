@@ -35,6 +35,12 @@ class EmailLocalizator:
             return _get_file_content('fr', key)
 
 
+def masked_address(address):
+    """Return an address that its owner recognizes, not readable by others."""
+    local, _, domain = address.partition('@')
+    return f'{local[:1]}***@{domain}'
+
+
 # See https://docs.python.org/3/library/smtplib.html#smtplib.SMTP.sendmail
 # https://github.com/Pylons/pyramid_mailer
 # http://docs.pylonsproject.org/projects/pyramid/en/latest/narr/i18n.html
@@ -95,6 +101,32 @@ class EmailService:
             user.email_to_validate,
             subject=self._(user.lang, 'email_change_subject'),
             body=self._(user.lang, 'email_change_body') % link,
+        )
+
+    def _account_notice(self, user, key, values):
+        # to the address of the account, with the page to ask for a new
+        # password: whoever did not make the change takes the account back
+        values = {
+            'username': user.username,
+            'link': '{}/auth'.format(self.settings['ui.url']),
+            **values,
+        }
+        self._send_email(
+            user.email,
+            subject=self._(user.lang, f'{key}_subject'),
+            body=self._(user.lang, f'{key}_body') % values,
+        )
+
+    def send_password_changed(self, user):
+        """Tell the user that the password of the account changed."""
+        self._account_notice(user, 'password_changed', {})
+
+    def send_email_change_requested(self, user):
+        """Tell the current address that another one was asked for."""
+        self._account_notice(
+            user,
+            'email_change_requested',
+            {'address': masked_address(user.email_to_validate)},
         )
 
     def send_rate_limiting_alert(self, user):
