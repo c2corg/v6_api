@@ -64,11 +64,13 @@ log = logging.getLogger(__name__)
 # stops but weighs more (a return window of 10 hours timed out at Navitia, 5
 # hours answered 48 and 68 MB from Grenoble). Navitia gives every journey of
 # the return the time asked as arrival: the stops a narrower return loses
-# cannot be measured, the return keeps 5 hours.
-OUTBOUND_WINDOW_DEFAULT = '06:00-10:00'
+# cannot be measured, the return keeps 5 hours. An outbound until 10:00 only
+# would lose the valleys whose morning coach arrives after 10:00.
+OUTBOUND_WINDOW_DEFAULT = '06:00-11:00'
 RETURN_WINDOW_DEFAULT = '16:00-21:00'
 # The transfers of a journey (setting ITINEVERT_MAX_TRANSFERS): fewer bound
-# the computation of Navitia and the stops reached. Navitia's default is 10.
+# the computation of Navitia and the stops reached (3 kept the 40 routes of a
+# sample around Grenoble). Navitia's default is 10.
 MAX_TRANSFERS_DEFAULT = 3
 
 SEARCH_CACHE_DAYS_DEFAULT = 90
