@@ -15,6 +15,7 @@ from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.xreport import Xreport, XreportLocale
 from c2corg_api.tests import (
     assert_error,
+    assert_errors_contain,
     assert_not_notified_es,
     assert_notified_es,
     auth_headers,
@@ -286,6 +287,59 @@ def test_add_association_uo_no_rights(client, user_ids, docs):
         body['errors'],
         'associations.outings',
         f'no rights to modify associations with outing {docs.outing.document_id}',
+    )
+
+
+@pytest.mark.parametrize(
+    ('username', 'status'), [('contributor', 400), ('moderator', 200)]
+)
+def test_add_association_both_protected(client, session, docs, username, status):
+    docs.waypoint1.protected = True
+    docs.waypoint2.protected = True
+    session.flush()
+    request_body = {
+        'parent_document_id': docs.waypoint1.document_id,
+        'child_document_id': docs.waypoint2.document_id,
+    }
+    body = send_json(
+        client,
+        'post',
+        PREFIX,
+        request_body,
+        headers=auth_headers(username=username),
+        status=status,
+    )
+
+    association = session.get(
+        Association, (docs.waypoint1.document_id, docs.waypoint2.document_id)
+    )
+    if status == 400:
+        assert_errors_contain(
+            body.json,
+            'association',
+            'no rights to associate the protected documents '
+            f'{docs.waypoint1.document_id} and {docs.waypoint2.document_id}',
+        )
+        assert association is None
+    else:
+        assert association is not None
+
+
+def test_add_association_one_protected(client, session, docs):
+    """A protected document is associated from a document the user may edit."""
+    docs.waypoint1.protected = True
+    session.flush()
+    request_body = {
+        'parent_document_id': docs.waypoint1.document_id,
+        'child_document_id': docs.waypoint2.document_id,
+    }
+    send_json(
+        client,
+        'post',
+        PREFIX,
+        request_body,
+        headers=auth_headers(username='contributor'),
+        status=200,
     )
 
 
