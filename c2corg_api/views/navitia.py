@@ -533,11 +533,14 @@ def is_wp_journey_reachable(waypoint, journey_params):
                 return True
 
         return False
-    except Exception as e:
+    except HTTPException as e:
         if str(e) == 'no_solution':
             return False
-        else:
-            raise HTTPInternalServerError(e) from e
+        raise
+    except Exception as e:
+        # its text (a database error...) stays in the logs
+        log.exception('Error checking a journey')
+        raise HTTPInternalServerError('unknown_error') from e
 
 
 def get_navitia_isochrone(isochrone_params):
@@ -830,11 +833,10 @@ def navitia_get(url, *, params=None, headers=None, timeout=30):
     except requests.exceptions.Timeout as e:
         raise HTTPInternalServerError('Timeout when calling the Navitia API') from e
 
-    except requests.exceptions.RequestException as e:
-        raise HTTPInternalServerError(str(e)) from e
-
     except Exception as e:
-        raise HTTPInternalServerError(str(e)) from e
+        # the text of the error (URL, query) stays in the logs
+        log.exception('Error calling the Navitia API')
+        raise HTTPInternalServerError('navitia_internal_error') from e
 
 
 def configure_jobs_redis(settings):
@@ -1009,7 +1011,11 @@ def _progress_events(r, job_id):
 def _job_error(exc):
     """Return the error of a failed job, as the UI reads them: id and message."""
     # a single word is an error id of Navitia (e.g. date_out_of_bounds), which
-    # the UI may translate; it shows the message of the others
+    # the UI may translate; it shows the message of the others. Only the
+    # HTTP errors raised by the API are shown: the text of another exception
+    # (a database error...) stays in the logs
+    if not isinstance(exc, HTTPException):
+        return {'id': 'job_error', 'message': 'unknown error'}
     message = str(exc)
     error_id = message if re.fullmatch(r'\w+', message) else 'job_error'
     return {'id': error_id, 'message': message}

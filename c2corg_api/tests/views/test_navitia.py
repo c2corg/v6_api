@@ -1636,8 +1636,59 @@ def test_navitia_get_other_request_exception():
     with mock.patch('requests.get') as mock_get:
         mock_get.side_effect = requests.exceptions.RequestException('An error occurred')
 
-        with pytest.raises(HTTPInternalServerError):
+        with pytest.raises(HTTPInternalServerError) as error:
             navitia_get(BASE_URL)
+        # the text of the error (URL, query) stays in the logs
+        assert error.value.detail == 'navitia_internal_error'
+
+
+def test_navitia_get_other_exception():
+    with mock.patch('requests.get') as mock_get:
+        mock_get.side_effect = ValueError('https://api.navitia.io/v1/x?from=1;2')
+
+        with pytest.raises(HTTPInternalServerError) as error:
+            navitia_get(BASE_URL)
+        assert error.value.detail == 'navitia_internal_error'
+
+
+def test_job_error_of_an_http_error():
+    assert navitia._job_error(HTTPNotFound('date_out_of_bounds')) == {
+        'id': 'date_out_of_bounds',
+        'message': 'date_out_of_bounds',
+    }
+
+
+def test_job_error_hides_other_exceptions():
+    # e.g. a database error, with its SQL
+    error = navitia._job_error(RuntimeError('SELECT email FROM users.user'))
+    assert error == {'id': 'job_error', 'message': 'unknown error'}
+
+
+def test_journey_reachable_hides_other_exceptions():
+    geom = json.dumps({'type': 'Point', 'coordinates': [700000, 5700000]})
+    waypoint = {'geometry': {'geom': geom}}
+    with (
+        mock.patch.object(navitia, 'get_coverage', return_value=None),
+        mock.patch.dict(os.environ, {'NAVITIA_API_KEY': 'key'}),
+        mock.patch.object(navitia, 'navitia_get', side_effect=RuntimeError('SQL')),
+        pytest.raises(HTTPInternalServerError) as error,
+    ):
+        navitia.is_wp_journey_reachable(waypoint, {'datetime': '20261204T0800'})
+    assert error.value.detail == 'unknown_error'
+
+
+def test_journey_reachable_keeps_the_navitia_errors():
+    geom = json.dumps({'type': 'Point', 'coordinates': [700000, 5700000]})
+    waypoint = {'geometry': {'geom': geom}}
+    with (
+        mock.patch.object(navitia, 'get_coverage', return_value=None),
+        mock.patch.dict(os.environ, {'NAVITIA_API_KEY': 'key'}),
+        mock.patch.object(
+            navitia, 'navitia_get', side_effect=HTTPNotFound('date_out_of_bounds')
+        ),
+        pytest.raises(HTTPNotFound),
+    ):
+        navitia.is_wp_journey_reachable(waypoint, {'datetime': '20261204T0800'})
 
 
 def test_navitia_extract_meta_params_no_lang():
