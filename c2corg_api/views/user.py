@@ -287,14 +287,11 @@ def validate_user_from_nonce(purpose, request, **kwargs):
         request.errors.add('querystring', 'nonce', 'invalid nonce')
     else:
         now = datetime.datetime.now(datetime.UTC)
-        # the nonces made before 2026-12-04 are stored in clear, and expire
-        # within 3 days: the clear form can go after 2026-12-08
-        stored = (hash_nonce(nonce), nonce)
         user = (
             DBSession.query(User)
             .filter(
                 and_(
-                    User.validation_nonce.in_(stored),
+                    User.validation_nonce == hash_nonce(nonce),
                     User.validation_nonce_expire > now,
                 )
             )

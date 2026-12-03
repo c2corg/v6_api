@@ -530,8 +530,8 @@ def test_password_reset_nonce_stored_hashed(_send_email, client, session, user_i
     )
 
 
-def test_nonce_stored_in_clear_before(client, session, user_ids):
-    # the nonces made before the hashed ones, until they expire
+def test_nonce_stored_in_clear_refused(client, session, user_ids):
+    # a nonce stored in clear (as before 2026-12-04) is no longer read
     user = session.get(User, user_ids['contributor'])
     nonce = 'newpass_' + 'ab' * 32
     user.validation_nonce = nonce
@@ -545,6 +545,7 @@ def test_nonce_stored_in_clear_before(client, session, user_ids):
         'post',
         f'/users/validate_new_password/{nonce}',
         {'password': 'New$Password1'},  # nosec - test fixture
+        status=400,
     )
 
 
