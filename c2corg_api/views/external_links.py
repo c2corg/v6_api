@@ -44,7 +44,7 @@ from c2corg_api.models.link_check import (
     LinkHost,
 )
 from c2corg_api.schemas.base import Schema, body_validator
-from c2corg_api.schemas.types import OneOf, Str
+from c2corg_api.schemas.types import Bool, OneOf, Str
 from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.document import update_version
 from c2corg_api.views.document_links import collaborative
@@ -271,6 +271,8 @@ def _link(check, host_review, documents, titles):
         # the kind of error (dns, tls, home, login...)
         'error': check.error,
         'final_url': check.final_url,
+        # by permanent redirections only (None: not known yet)
+        'permanent': check.permanent,
         # it may be replaced by final_url in the texts (see linkcheck.replace)
         'replaceable': replace.can_replace(check),
         'first_title': check.first_title,
@@ -336,6 +338,8 @@ class ReplaceSchema(Schema):
     url: Str(max_length=2000, min_length=1)
     # the address the moderator saw: the link must still lead there
     new_url: Str(max_length=2000, min_length=1)
+    # a temporary redirection (302, 307) accepted by the moderator
+    temporary: Bool = False
 
 
 def _validate_url(request, **kwargs):
@@ -530,10 +534,12 @@ def _check_new_address(url, answer, now):
 )
 def replace_external_link(request):
     """Replace a link that moved by its new address in the texts that show it."""
-    # `POST` `/documents/external-links/replace` {'url': ..., 'new_url': ...}
+    # `POST` `/documents/external-links/replace`
+    # {'url': ..., 'new_url': ..., 'temporary': false}
     # The link is checked again first: still redirected permanently to
-    # new_url, a page that answers. Each document changed gets a new
-    # version by the moderator (undone as any other).
+    # new_url (temporarily too with temporary: true), a page that answers.
+    # Each document changed gets a new version by the moderator (undone as
+    # any other).
     check = DBSession.get(LinkCheck, request.validated['url'])
     new_url = request.validated['new_url']
     if not replace.can_replace(check):
@@ -547,7 +553,7 @@ def replace_external_link(request):
         raise HTTPBadRequest(replace.NOT_ALLOWED)
     answer = checker.fetch(check.url)
     try:
-        url = replace.new_address(check, answer)
+        url = replace.new_address(check, answer, request.validated['temporary'])
     except ValueError as e:
         raise HTTPBadRequest(str(e)) from e
     if url != new_url:

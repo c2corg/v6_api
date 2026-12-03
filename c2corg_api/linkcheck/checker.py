@@ -202,12 +202,14 @@ def apply(check, outcome, answer, now):
         check.http_status = answer.http_status
         check.error = answer.error
         check.final_url = answer.final_url if answer.final_url != check.url else None
+        check.permanent = answer.permanently_moved if check.final_url else None
         check.last_title = answer.title
     if outcome in c.UNUSABLE:
         # never a page of the web: dead at once
         check.http_status = None
         check.error = outcome
         check.final_url = None
+        check.permanent = None
         check.failures = (check.failures or 0) + 1
         check.first_failure_at = check.first_failure_at or now
         check.status = DEAD

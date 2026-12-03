@@ -135,6 +135,19 @@ def test_new_address(check, answer, result):
         assert str(e) == result
 
 
+def test_new_address_temporary_accepted():
+    # blogspot.fr -> blogspot.com: a 302, the new address confirmed by hand
+    answer = _answer([302, 200], [OLD, 'https://a.example/y'])
+    assert r.new_address(_check(), answer, temporary=True) == 'https://a.example/y'
+    # still a page that answers, still redirected
+    with pytest.raises(ValueError, match=r.NOT_ANSWERING):
+        r.new_address(_check(), _answer([302, 404], [OLD, 'https://a.example/y']), True)
+    with pytest.raises(ValueError, match=r.NOT_REDIRECTED):
+        r.new_address(_check(), _answer([200], [OLD]), temporary=True)
+    with pytest.raises(ValueError, match=r.NOT_THE_PAGE):
+        r.new_address(_check(), _answer([302, 200], [OLD, 'https://a.example/']), True)
+
+
 def test_permanently_moved():
     assert _answer([301, 308, 200], [OLD, OLD, OLD]).permanently_moved
     assert not _answer([200], [OLD]).permanently_moved
