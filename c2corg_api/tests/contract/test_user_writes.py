@@ -81,9 +81,10 @@ class TestRegistrationWrites:
         response = browser.post(
             '/users/request_password_change',
             {'email': 'nobody@example.org'},
-            status=400,
         )
+        # the answer of an address of an account
         check_snapshot('users_request_password_change_unknown', response)
+        assert response.json == {}
 
     @contract(('POST', '/users/request_password_change'))
     def test_password_change_of_an_account_not_validated(
@@ -92,19 +93,15 @@ class TestRegistrationWrites:
         user = session.get(User, user_ids['contributor2'])
         user.email_validated = False
         session.flush()
-        response = browser.post(
-            '/users/request_password_change',
-            {'email': user.email},
-            status=400,
-        )
+        with patch('c2corg_api.emails.email_service.EmailService._send_email') as send:
+            response = browser.post(
+                '/users/request_password_change',
+                {'email': user.email},
+            )
+        # the link of the registration again, the answer of any address
         check_snapshot('users_request_password_change_not_validated', response)
-        assert response.json['errors'] == [
-            {
-                'location': 'body',
-                'name': 'Error',
-                'description': 'Account not validated yet',
-            }
-        ]
+        assert response.json == {}
+        send.assert_called_once()
 
     @contract(
         ('POST', '/users/validate_register_email/{nonce}'),
