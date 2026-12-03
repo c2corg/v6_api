@@ -108,6 +108,19 @@ def test_replace_listed_replaceable(client, moved):
         if link['url'] == OLD
     )
     assert link['replaceable'] is True
+    # not checked again since the column was added: not known
+    assert link['permanent'] is None
+
+
+def test_replace_temporary_confirmed(client, session, docs, moved):  # noqa: F811
+    moved[OLD] = _answer([302, 200], [OLD, NEW])
+    _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400)
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW, 'temporary': True})
+    assert body.json['documents'] == sorted(
+        [docs.route1.document_id, docs.waypoint1.document_id]
+    )
+    session.expire_all()
+    assert docs.waypoint1.locales[0].description == f'<{NEW}>'
 
 
 def test_replace_another_site_genuine(client, session, docs, moved):  # noqa: F811

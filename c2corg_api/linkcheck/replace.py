@@ -2,8 +2,9 @@
 
 A moderator asks it for a link the checker saw redirected (moved, or
 offsite but reviewed genuine): the link is checked again at once, and only
-permanent redirections to a page that answers are followed (not a temporary
-one, a home page, a login page...). The texts are then changed where the
+redirections to a page that answers are followed (not a home page, a login
+page...), permanent ones only unless the moderator accepts a temporary one
+(a 302 from blogspot.fr to blogspot.com...). The texts are then changed where the
 address is written exactly so (see replace_in_text).
 """
 
@@ -46,14 +47,15 @@ def can_replace(check):
     )
 
 
-def new_address(check, answer):
+def new_address(check, answer, temporary=False):
     """Return the address a link leads to now (fetch.Answer); raise ValueError."""
-    # the reasons are the constants above
+    # the reasons are the constants above; temporary: a temporary redirection
+    # accepted (the moderator saw the new address and confirmed)
     if answer.error or answer.http_status is None:
         raise ValueError(NOT_ANSWERING)
     if answer.final_url == check.url:
         raise ValueError(NOT_REDIRECTED)
-    if not answer.permanently_moved:
+    if not answer.permanently_moved and not temporary:
         raise ValueError(TEMPORARY)
     if not 200 <= answer.http_status < 300:
         raise ValueError(NOT_ANSWERING)

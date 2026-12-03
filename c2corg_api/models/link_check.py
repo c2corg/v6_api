@@ -1,7 +1,14 @@
 """The checks of the links to other sites (see c2corg_api.linkcheck)."""
 
 from sqlalchemy.sql.schema import Column, ForeignKey, Index
-from sqlalchemy.sql.sqltypes import DateTime, Integer, SmallInteger, String, Text
+from sqlalchemy.sql.sqltypes import (
+    Boolean,
+    DateTime,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+)
 
 from c2corg_api.models import Base, schema, users_schema
 
@@ -82,8 +89,12 @@ class LinkCheck(Base):
     http_status = Column(SmallInteger)
     error = Column(String(30))
 
-    # where the redirections led, when elsewhere
+    # where the redirections led, when elsewhere; whether by permanent
+    # redirections only (301, 308: the address may be replaced in the texts
+    # without a doubt) or not (a 302 from blogspot.fr to blogspot.com...);
+    # unknown (NULL) until checked again
     final_url = Column(Text)
+    permanent = Column(Boolean)
 
     # the title of the page when first seen (or when reviewed genuine) and
     # now: a page whose title changed completely is suspect

@@ -391,6 +391,19 @@ def test_dead_after_failures_weeks_apart():
     assert NOW + timedelta(days=24) <= check.next_check_at <= NOW + timedelta(days=36)
 
 
+def test_permanent_redirections_recorded():
+    check = _check()
+    answer = _answer(check.url, final_url='https://a.example/y')
+    answer.statuses = [301, 200]
+    checker.apply(check, c.MOVED, answer, NOW)
+    assert check.permanent is True
+    answer.statuses = [302, 200]
+    checker.apply(check, c.MOVED, answer, NOW)
+    assert check.permanent is False
+    checker.apply(check, c.OK, _answer(check.url), NOW)
+    assert (check.final_url, check.permanent) == (None, None)
+
+
 def test_genuine_until_the_page_changes():
     check = _check(first_title='Topo', review=GENUINE, reviewed_by=1, reviewed_at=NOW)
     checker.apply(check, c.OFFSITE, _answer(check.url, title='Topo'), NOW)
