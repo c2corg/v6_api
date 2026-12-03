@@ -315,6 +315,15 @@ class TestUserReads:
         assert 'Expires' in response.headers
         assert 'Last-Modified' in response.headers
 
+    @contract(*[('GET', path) for path, _, _ in USER_READS])
+    def test_reads_are_not_cached(self, browser, user_ids):
+        # private answers: neither a shared cache nor the browser keeps them
+        for path, _, _ in USER_READS:
+            response = browser.get(user_url(user_ids, path), user='moderator')
+            assert response.headers['Cache-Control'] == (
+                'max-age=0, must-revalidate, no-cache, no-store'
+            ), path
+
     @contract(('GET', '/users/token'))
     def test_token(self, user_ids, browser):
         response = browser.get('/users/token', user='contributor')
