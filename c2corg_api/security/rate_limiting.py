@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import logging
 from smtplib import SMTPAuthenticationError
 
@@ -154,16 +155,19 @@ def release_login_attempt(settings, account):
         log.exception('Redis error while releasing a login attempt for %s', key)
 
 
-def account_recovery_limited(settings, userid):
-    """Count a password reset email to the user, return whether over the limit."""
-    # against mailbombing one address, whatever the client addresses
+def account_recovery_limited(settings, address):
+    """Count a password reset request for an address, return whether over the limit."""
+    # against mailbombing one address, whatever the client addresses. Counted
+    # whether an account uses the address or not: the 429 tells nothing
+    # (ASVS V2.5.7); the key holds a hash, not the address
+    address = hashlib.sha256(address.strip().lower().encode()).hexdigest()
     window_span = int(settings.get('rate_limiting.account_recovery_window_span', 3600))
     limit = int(settings.get('rate_limiting.account_recovery_limit', 5))
     redis_client = _get_anonymous_rate_limit_redis_client()
-    key = _key(settings, 'account_recovery', userid)
+    key = _key(settings, 'account_recovery', address)
     limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
     if limited:
-        log.warning('ACCOUNT RECOVERY RATE LIMIT REACHED for user %s', userid)
+        log.warning('ACCOUNT RECOVERY RATE LIMIT REACHED for %s', address[:12])
     return limited
 
 

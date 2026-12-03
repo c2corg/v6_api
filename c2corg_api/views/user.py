@@ -1,6 +1,7 @@
 import datetime
 import logging
 from functools import partial
+from types import SimpleNamespace
 
 import requests
 from sqlalchemy.sql.expression import and_, func
@@ -14,7 +15,13 @@ from c2corg_api.httpexceptions import (
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentLocale
-from c2corg_api.models.user import NONCE_FORMAT, Purpose, User, hash_nonce
+from c2corg_api.models.user import (
+    NONCE_FORMAT,
+    PasswordUtil,
+    Purpose,
+    User,
+    hash_nonce,
+)
 from c2corg_api.models.user_profile import UserProfile
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
@@ -24,7 +31,10 @@ from c2corg_api.schemas.user import (
     user_create_schema,
     user_schema,
 )
-from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.search.notify_sync import (
+    notify_es_syncer,
+    run_on_successful_transaction,
+)
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.security.rate_limiting import (
     account_recovery_limited,
@@ -43,6 +53,7 @@ from c2corg_api.views import (
     to_json_dict,
 )
 from c2corg_api.views.document import create_new_version
+from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
 
@@ -359,39 +370,41 @@ def validate_new_password(request):
         return None
 
 
-def validate_required_user_from_email(request, **kwargs):
-    validate_required_json_string('email', request)
-    if len(request.errors) != 0:
-        return
-    # a pasted address often comes with a leading or trailing space
-    email = request.validated['email'].strip()
-    user = DBSession.query(User).filter(User.email == email).first()
-    if user:
-        request.validated['user'] = user
-    else:
-        request.errors.add('body', 'email', 'No user with this email')
-
-
 # This web-service is used when a user has forgotten their password.
 #
 # It will send out an email containing a link to a page on which the user can enter a
 # new password. The new password is sent to the web-service
 # `/users/validate_new_password/{nonce}` (see above).
+#
+# The answer is the same whatever the address (ASVS V2.5.7): no account, a
+# blocked one (no email), one not validated yet (the link of the registration
+# again). The email goes once the answer is sent: its time tells nothing either.
 
 
-@write(validators=[validate_required_user_from_email], json=True)
+@write(validators=[partial(validate_required_json_string, 'email')], json=True)
 def request_password_change(request):
-    user = request.validated['user']
-
-    if user.blocked:
-        raise HTTPForbidden('account blocked')
-
-    if account_recovery_limited(request.registry.settings, user.id):
+    # a pasted address often comes with a leading or trailing space
+    email = request.validated['email'].strip()
+    settings = request.registry.settings
+    if account_recovery_limited(settings, email):
         raise HTTPTooManyRequests('Rate limit reached')
 
-    nonce = user.update_validation_nonce(
-        Purpose.new_password, PASSWORD_RESET_EXPIRE_DAYS
-    )
+    user = DBSession.query(User).filter(User.email == email).first()
+    if user is None or user.blocked:
+        return {}
+
+    if user.email_validated:
+        nonce = user.update_validation_nonce(
+            Purpose.new_password, PASSWORD_RESET_EXPIRE_DAYS
+        )
+        template = 'mail.request_password_change_url_template'
+        send = 'send_request_change_password'
+    else:
+        nonce = user.update_validation_nonce(
+            Purpose.registration, VALIDATION_EXPIRE_DAYS
+        )
+        template = 'mail.validate_register_url_template'
+        send = 'send_registration_confirmation'
 
     try:
         DBSession.flush()
@@ -399,12 +412,24 @@ def request_password_change(request):
         log.warning('Error persisting user', exc_info=True)
         raise HTTPInternalServerError('Error persisting user') from e
 
-    email_service = get_email_service(request)
-    settings = request.registry.settings
-    link = settings['mail.request_password_change_url_template'].format('#', nonce)
-    email_service.send_request_change_password(user, link)
-
+    link = settings[template].format('#', nonce)
+    # plain values: the thread runs once the session of the request is closed
+    recipient = SimpleNamespace(
+        id=user.id, email=user.email, lang=user.lang, username=user.username
+    )
+    send = getattr(get_email_service(request), send)
+    run_on_successful_transaction(
+        partial(in_background, partial(_send_link, send, recipient, link))
+    )
     return {}
+
+
+def _send_link(send, recipient, link):
+    """Send the email of a link, in the background: a failure is logged."""
+    try:
+        send(recipient, link)
+    except Exception:
+        log.warning('Error sending a link to %d', recipient.id, exc_info=True)
 
 
 @write(validators=[partial(validate_user_from_nonce, Purpose.registration)], json=True)
@@ -569,7 +594,13 @@ def login_user(request):
         password = _matching_password(user, password)
     remember = request.validated['remember']
     installed = request.validated['installed']
-    token = try_login(user, password, request, remember, installed) if user else None
+    if user is not None:
+        token = try_login(user, password, request, remember, installed)
+    else:
+        # the time of a check, as for an account: an unknown name answers
+        # no faster (ASVS V2.2.2)
+        PasswordUtil.check_without_account(password)
+        token = None
     if token:
         release_login_attempt(settings, account)
         # Check if the user has validated Terms of Service, if not,

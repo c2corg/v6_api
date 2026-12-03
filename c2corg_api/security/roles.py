@@ -133,7 +133,9 @@ def try_login(user, password, request, remember=True, app=False):
     # meanwhile is seen, the former password no longer opens a session
     lock_user(user.id)
     DBSession.refresh(user)
-    if user.email_validated and user.validate_password(password):
+    # the password is checked first: an account not validated yet takes the
+    # time of a check too (ASVS V2.2.2)
+    if user.validate_password(password) and user.email_validated:
         return log_validated_user_i_know_what_i_do(user, request, remember, app)
     else:
         return None

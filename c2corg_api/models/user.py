@@ -30,6 +30,10 @@ class AccountNotValidated(Exception):
 BCRYPT_MAX_PASSWORD_BYTES = 72
 
 
+# the hash checked when no account has the name (see check_without_account)
+_UNUSED_HASH = None
+
+
 class PasswordUtil:
     """Utility class abstracting low-level password primitives."""
 
@@ -44,6 +48,16 @@ class PasswordUtil:
         return bcrypt.hashpw(
             PasswordUtil._bcrypt_input(plain_password), bcrypt.gensalt()
         ).decode('utf-8')
+
+    @staticmethod
+    def check_without_account(plain):
+        """Check a password against a hash no password matches: the time of a check."""
+        # the hash has the cost of the ones of the accounts (bcrypt's default)
+        global _UNUSED_HASH
+        if _UNUSED_HASH is None:
+            _UNUSED_HASH = PasswordUtil.encrypt_password(os.urandom(32).hex())
+        PasswordUtil.is_password_valid(plain, _UNUSED_HASH)
+        return False
 
     @staticmethod
     def is_password_valid(plain, encrypted):

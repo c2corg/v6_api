@@ -22,7 +22,7 @@ from c2corg_api.models.document import (
 )
 from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.models.token import Token
-from c2corg_api.models.user import User, hash_nonce
+from c2corg_api.models.user import PasswordUtil, User, hash_nonce
 from c2corg_api.models.user_profile import USERPROFILE_TYPE, UserProfile
 from c2corg_api.scripts.es.sync import sync_es
 from c2corg_api.search import index_name, search_documents
@@ -454,16 +454,72 @@ def test_register_discourse_down(_send_email, client, settings, discourse):
     send_json(client, 'post', url_api_validation, {}, status=500)
 
 
-def test_forgot_password_non_existing_email(client):
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_non_existing_email(_send_email, client):
+    # the answer of an address of an account (ASVS V2.5.7)
     url = '/users/request_password_change'
+    body = send_json(
+        client, 'post', url, {'email': 'non_existing_oeuhsaeuh@camptocamp.org'}
+    ).json
+    assert body == {}
+    _send_email.assert_not_called()
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_not_validated_sends_the_registration_link(
+    _send_email, client, session
+):
+    request_body = {
+        'username': 'notyet',
+        'forum_username': 'notyet',
+        'name': 'Not Yet',
+        'password': 'Super$ecret1',  # nosec B105 (a test password)
+        'email': 'notyet@camptocamp.org',
+    }
+    user_id = send_json(client, 'post', PREFIX + '/register', request_body).json['id']
+    _send_email.reset_mock()
+
     body = send_json(
         client,
         'post',
-        url,
-        {'email': 'non_existing_oeuhsaeuh@camptocamp.org'},
-        status=400,
+        '/users/request_password_change',
+        {'email': 'notyet@camptocamp.org'},
     ).json
-    assert_errors_contain(body, 'email', 'No user with this email')
+    assert body == {}
+
+    # the link of the registration again, which validates the account
+    _send_email.assert_called_once()
+    assert _send_email.call_args.args[0] == 'notyet@camptocamp.org'
+    nonce = extract_nonce(_send_email, 'validate_register_email')
+    send_json(client, 'post', f'/users/validate_register_email/{nonce}', {})
+    assert session.get(User, user_id).email_validated
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_link_sent_in_the_background(
+    _send_email, client, session, user_ids
+):
+    email = session.get(User, user_ids['contributor']).email
+    with patch('c2corg_api.views.user.in_background') as in_background:
+        send_json(client, 'post', '/users/request_password_change', {'email': email})
+    # the answer is sent before the email: its time tells nothing
+    _send_email.assert_not_called()
+    [[operation], _] = in_background.call_args
+    operation()
+    _send_email.assert_called_once()
+    assert _send_email.call_args.args[0] == email
+
+
+@patch(
+    'c2corg_api.emails.email_service.EmailService._send_email',
+    side_effect=OSError('smtp down'),
+)
+def test_forgot_password_email_failure_is_logged(
+    _send_email, client, session, user_ids, caplog
+):
+    email = session.get(User, user_ids['contributor']).email
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    assert 'Error sending a link' in caplog.text
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
@@ -651,14 +707,17 @@ def test_forgot_password_discourse_down(
     )
 
 
-def test_forgot_password_blocked_account(client, session, user_ids):
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_blocked_account(_send_email, client, session, user_ids):
     user_id = user_ids['contributor']
     user = session.get(User, user_id)
     user.blocked = True
     session.flush()
 
+    # the answer of any address, and no email
     url = '/users/request_password_change'
-    send_json(client, 'post', url, {'email': user.email}, status=403)
+    assert send_json(client, 'post', url, {'email': user.email}).json == {}
+    _send_email.assert_not_called()
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
@@ -1112,6 +1171,35 @@ def test_password_reset_emails_are_limited(
         send_json(client, 'post', url, {'email': email})
     send_json(client, 'post', url, {'email': email}, status=429)
     assert _send_email.call_count == 2
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_limit_counts_unknown_addresses(_send_email, client, low_limits):
+    # the 429 of an address of an account
+    url = '/users/request_password_change'
+    for _ in range(2):
+        send_json(client, 'post', url, {'email': 'nobody@example.org'})
+    send_json(client, 'post', url, {'email': 'Nobody@example.org '}, status=429)
+
+
+def test_login_unknown_name_checks_a_password(client):
+    # the time of a password check, as for an account (ASVS V2.2.2)
+    with patch.object(
+        PasswordUtil, 'is_password_valid', return_value=False
+    ) as is_password_valid:
+        _failed_login(client, 'nobody-here')
+    is_password_valid.assert_called_once()
+
+
+def test_login_not_validated_checks_the_password(client, session, user_ids):
+    user = session.get(User, user_ids['contributor'])
+    user.email_validated = False
+    session.flush()
+    with patch.object(
+        PasswordUtil, 'is_password_valid', return_value=False
+    ) as is_password_valid:
+        _failed_login(client, 'contributor')
+    is_password_valid.assert_called_once()
 
 
 def test_login_failure(client, settings, passwords):
