@@ -66,6 +66,8 @@ class Answer:
     url: str
     # the URLs requested, the first one included
     urls: list = field(default_factory=list)
+    # the HTTP status of each answer received (redirections included)
+    statuses: list = field(default_factory=list)
     http_status: int | None = None
     error: str | None = None
     content_type: str = ''
@@ -76,6 +78,12 @@ class Answer:
     @property
     def final_url(self):
         return self.urls[-1] if self.urls else self.url
+
+    @property
+    def permanently_moved(self):
+        """Whether it was redirected, by permanent redirections only (301, 308)."""
+        redirections = self.statuses[:-1]
+        return bool(redirections) and all(s in (301, 308) for s in redirections)
 
 
 class FetchError(Exception):
@@ -328,6 +336,7 @@ def _fetch(answer, url, read_body, deadline, watchdog):
             answer.error = TIMEOUT
             return
         answer.http_status = response.status
+        answer.statuses.append(response.status)
         location = response.headers.get('Location')
         if 300 <= response.status < 400 and location:
             # not read: each connection serves one request only

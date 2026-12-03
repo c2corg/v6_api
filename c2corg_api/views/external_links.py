@@ -9,14 +9,20 @@ links of a site the checker cannot read (it refuses robots) are checked by
 hand, again after a year (`hand`).
 """
 
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
-from c2corg_api.linkcheck import rel
+from c2corg_api.httpexceptions import HTTPBadRequest
+from c2corg_api.linkcheck import checker, rel, replace
+from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
+from c2corg_api.linkcheck.fetch import Answer
+from c2corg_api.markdown import get_url_host
 from c2corg_api.models import DBSession
+from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
@@ -39,6 +45,8 @@ from c2corg_api.models.link_check import (
 )
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import OneOf, Str
+from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.views.document import update_version
 from c2corg_api.views.document_links import collaborative
 from c2corg_api.views.image_embeds import (
     LIMIT_DEFAULT,
@@ -46,6 +54,7 @@ from c2corg_api.views.image_embeds import (
     document_locales,
     title_fields,
 )
+from c2corg_api.views.markdown import get_locale_references, markdown_keys
 from c2corg_api.views.resource import write
 
 # a status of the list (not of the checks): a link a moderator said gone
@@ -262,6 +271,8 @@ def _link(check, host_review, documents, titles):
         # the kind of error (dns, tls, home, login...)
         'error': check.error,
         'final_url': check.final_url,
+        # it may be replaced by final_url in the texts (see linkcheck.replace)
+        'replaceable': replace.can_replace(check),
         'first_title': check.first_title,
         'last_title': check.last_title,
         'failures': check.failures,
@@ -319,6 +330,12 @@ class HostReviewSchema(Schema):
 
 class RecheckSchema(Schema):
     url: Str(max_length=2000, min_length=1)
+
+
+class ReplaceSchema(Schema):
+    url: Str(max_length=2000, min_length=1)
+    # the address the moderator saw: the link must still lead there
+    new_url: Str(max_length=2000, min_length=1)
 
 
 def _validate_url(request, **kwargs):
@@ -414,3 +431,139 @@ def recheck_external_link(request):
     _check_at_next_run(check, DBSession.get(LinkHost, check.host))
     DBSession.flush()
     return {'url': check.url, 'next_check_at': _iso(check.next_check_at)}
+
+
+# the comment of the new versions (200 characters at most)
+REPLACE_COMMENT = 'Link moved: {old} -> {new}'
+COMMENT_MAX = 200
+
+
+def _comment(old, new):
+    comment = REPLACE_COMMENT.format(old=old, new=new)
+    if len(comment) <= COMMENT_MAX:
+        return comment
+    return comment[: COMMENT_MAX - 1] + '…'
+
+
+def _replace_in_locale(locale, old, new):
+    """Replace an address in the texts of a locale; whether it was replaced."""
+    # only where the texts then link the new address instead of the old one,
+    # the other links unchanged: else (an address written otherwise, escaped
+    # in markdown...) the locale is left as it was, to edit by hand
+    before = get_locale_references(locale)[2]
+    originals = {}
+    for key in markdown_keys(locale):
+        value = getattr(locale, key)
+        if isinstance(value, str) and old in value:
+            replaced, count = replace.replace_in_text(value, old, new)
+            if count:
+                originals[key] = value
+                setattr(locale, key, replaced)
+    if originals and get_locale_references(locale)[2] == (before - {old}) | {new}:
+        return True
+    for key, value in originals.items():
+        setattr(locale, key, value)
+    return False
+
+
+def _replace_in_documents(old, new, user_id):
+    """Replace an address in the collaborative documents; (changed, skipped)."""
+    rows = DBSession.execute(
+        select(ExternalLink.document_id, ExternalLink.lang)
+        .join(Document, Document.document_id == ExternalLink.document_id)
+        .where(
+            ExternalLink.url == old,
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+    ).all()
+    langs = defaultdict(set)
+    for document_id, lang in rows:
+        langs[document_id].add(lang)
+    changed, skipped = [], []
+    comment = _comment(old, new)
+    for document_id in sorted(langs):
+        document = DBSession.get(Document, document_id)
+        old_versions = document.get_versions()
+        for locale in document.locales:
+            if locale.lang in langs[document_id] and not _replace_in_locale(
+                locale, old, new
+            ):
+                skipped.append({'document_id': document_id, 'lang': locale.lang})
+        DBSession.flush()
+        update_types, changed_langs = document.get_update_type(old_versions)
+        if update_types:
+            update_version(document, user_id, comment, update_types, changed_langs)
+            update_cache_version(document)
+            changed.append(document_id)
+    return changed, skipped
+
+
+def _check_new_address(url, answer, now):
+    """Record the check of the new address: the last answer of the redirections."""
+    # checked now: credited at once, as the old address was (see linkcheck.rel)
+    host = get_url_host(url)
+    if DBSession.get(LinkHost, host) is None:
+        DBSession.add(LinkHost(host=host))
+    check = DBSession.get(LinkCheck, url)
+    if check is None:
+        check = LinkCheck(url=url, host=host, status=UNCHECKED, failures=0)
+        DBSession.add(check)
+    check.last_seen_at = now
+    page = Answer(
+        url=url,
+        urls=[url],
+        statuses=[answer.http_status],
+        http_status=answer.http_status,
+        content_type=answer.content_type,
+        text=answer.text,
+        title=answer.title,
+    )
+    checker.apply(check, c.classify(url, page, check.first_title), page, now)
+    DBSession.flush()
+
+
+@write(
+    validators=[body_validator(ReplaceSchema), _validate_url],
+    permission='moderator',
+    json=True,
+)
+def replace_external_link(request):
+    """Replace a link that moved by its new address in the texts that show it."""
+    # `POST` `/documents/external-links/replace` {'url': ..., 'new_url': ...}
+    # The link is checked again first: still redirected permanently to
+    # new_url, a page that answers. Each document changed gets a new
+    # version by the moderator (undone as any other).
+    check = DBSession.get(LinkCheck, request.validated['url'])
+    new_url = request.validated['new_url']
+    if not replace.can_replace(check):
+        raise HTTPBadRequest('this link cannot be replaced')
+    host = DBSession.get(LinkHost, check.host)
+    now = datetime.now(UTC)
+    allowed, _ = checker.robots_allow(host, check.url, now)
+    if allowed is None:
+        raise HTTPBadRequest(replace.NO_ROBOTS)
+    if not allowed:
+        raise HTTPBadRequest(replace.NOT_ALLOWED)
+    answer = checker.fetch(check.url)
+    try:
+        url = replace.new_address(check, answer)
+    except ValueError as e:
+        raise HTTPBadRequest(str(e)) from e
+    if url != new_url:
+        raise HTTPBadRequest(replace.ELSEWHERE)
+    changed, skipped = _replace_in_documents(
+        check.url, url, request.authenticated_userid
+    )
+    credited = rel.credited_urls(DBSession, [url], now)
+    _check_new_address(url, answer, now)
+    # the other documents linking it already (outings...): rendered again
+    rel.invalidate(DBSession, credited ^ rel.credited_urls(DBSession, [url], now))
+    if changed:
+        notify_es_syncer(request.registry.queue_config)
+    return {
+        'url': check.url,
+        'new_url': url,
+        'documents': changed,
+        'skipped': skipped,
+    }

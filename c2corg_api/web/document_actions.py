@@ -28,6 +28,7 @@ from c2corg_api.views.document_version_mask import mask_version, unmask_version
 from c2corg_api.views.external_links import (
     read_external_links,
     recheck_external_link,
+    replace_external_link,
     review_external_host,
     review_external_link,
 )
@@ -72,6 +73,7 @@ WRITES = [
     ('/documents/external-links/review', 'POST', review_external_link),
     ('/documents/external-links/review-host', 'POST', review_external_host),
     ('/documents/external-links/recheck', 'POST', recheck_external_link),
+    ('/documents/external-links/replace', 'POST', replace_external_link),
 ]
 
 
