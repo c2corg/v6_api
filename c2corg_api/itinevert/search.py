@@ -62,9 +62,11 @@ log = logging.getLogger(__name__)
 # and ITINEVERT_RETURN_WINDOW, `HH:MM-HH:MM`). Navitia's max_duration is a
 # window from the time asked, the wait included: a wider window reaches more
 # stops but weighs more (a return window of 10 hours timed out at Navitia, 5
-# hours answered 48 and 68 MB from Grenoble).
+# hours answered 48 and 68 MB from Grenoble). Navitia gives every journey of
+# the return the time asked as arrival: the stops a narrower return loses
+# cannot be measured, the return keeps 5 hours.
 OUTBOUND_WINDOW_DEFAULT = '06:00-10:00'
-RETURN_WINDOW_DEFAULT = '16:00-20:30'
+RETURN_WINDOW_DEFAULT = '16:00-21:00'
 # The transfers of a journey (setting ITINEVERT_MAX_TRANSFERS): fewer bound
 # the computation of Navitia and the stops reached. Navitia's default is 10.
 MAX_TRANSFERS_DEFAULT = 3

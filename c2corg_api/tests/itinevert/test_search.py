@@ -200,9 +200,9 @@ def test_reachable(client, access, fakes):
     }
     assert journeys[1].kwargs['params'] == {
         'to': position,
-        'datetime': '20261205T203000',
+        'datetime': '20261205T210000',
         'datetime_represents': 'arrival',
-        'max_duration': 4 * 3600 + 1800,
+        'max_duration': 5 * 3600,
         'max_nb_transfers': 3,
     }
 
@@ -281,14 +281,14 @@ def test_search_waits_for_the_one_computing(client, fakes, monkeypatch):
 def test_windows(monkeypatch):
     assert search.windows() == (
         ('060000', '100000', 4 * 3600),
-        ('160000', '203000', 4 * 3600 + 1800),
+        ('160000', '210000', 5 * 3600),
     )
     monkeypatch.setenv('ITINEVERT_OUTBOUND_WINDOW', '05:30-12:00')
     # an invalid setting: the default
     monkeypatch.setenv('ITINEVERT_RETURN_WINDOW', '21:00-16:00')
     assert search.windows() == (
         ('053000', '120000', 6 * 3600 + 1800),
-        ('160000', '203000', 4 * 3600 + 1800),
+        ('160000', '210000', 5 * 3600),
     )
 
 
