@@ -230,6 +230,19 @@ def navitia_rate_limited(request, settings, bucket):
     return limited
 
 
+def pwned_range_limited(settings, client):
+    """Count a breached passwords range request; return whether over the limit."""
+    # the UI asks one when a password typed changes: a few per form
+    limit = int(settings.get('rate_limiting.pwned_range_limit') or 20)
+    window_span = int(settings.get('rate_limiting.pwned_range_window_span') or 600)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'anon', 'pwned_range', client or 'unknown')
+    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    if limited:
+        log.warning('PWNED RANGE RATE LIMIT REACHED from %s', client)
+    return limited
+
+
 def rate_limit_error(request, settings):
     """Return the error answering a write request over its rate limit, or None."""
     # web.handlers calls it in the transaction of the request: the counters it
