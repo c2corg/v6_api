@@ -11,6 +11,8 @@ Published with GitHub Pages (Settings > Pages > Deploy from a branch: `master`, 
 
 Other documentation:
 
+- [`c2corg_api/avalanche_bulletins/README.md`](../c2corg_api/avalanche_bulletins/README.md): the avalanche
+  bulletins feature, its backend, UI and infra pieces.
 - [`harvest.md`](harvest.md): the background harvester, the stored avalanche bulletins, and how the partner outings
   run on it ([`partner-outings.md`](partner-outings.md), drawn in `architecture/metaskirando.html`).
 
