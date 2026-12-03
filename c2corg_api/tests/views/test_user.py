@@ -22,7 +22,7 @@ from c2corg_api.models.document import (
 )
 from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.models.token import Token
-from c2corg_api.models.user import User
+from c2corg_api.models.user import User, hash_nonce
 from c2corg_api.models.user_profile import USERPROFILE_TYPE, UserProfile
 from c2corg_api.scripts.es.sync import sync_es
 from c2corg_api.search import index_name, search_documents
@@ -497,6 +497,55 @@ def test_forgot_password_discourse_up(_send_email, client, session, user_ids):
     modified_encoded_password = user.password
 
     assert initial_encoded_password != modified_encoded_password
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_nonce_stored_hashed(_send_email, client, session, user_ids):
+    user_id = user_ids['contributor']
+    email = session.get(User, user_id).email
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    nonce = extract_nonce(_send_email, 'change_password')
+
+    session.expire_all()
+    user = session.get(User, user_id)
+    # whoever reads the database cannot use it
+    assert user.validation_nonce == hash_nonce(nonce)
+    assert nonce not in user.validation_nonce
+    send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{user.validation_nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+        status=400,
+    )
+    # valid for a day
+    remaining = user.validation_nonce_expire - datetime.datetime.now(datetime.UTC)
+    assert datetime.timedelta(hours=23) < remaining <= datetime.timedelta(days=1)
+
+    send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+    )
+
+
+def test_nonce_stored_in_clear_before(client, session, user_ids):
+    # the nonces made before the hashed ones, until they expire
+    user = session.get(User, user_ids['contributor'])
+    nonce = 'newpass_' + 'ab' * 32
+    user.validation_nonce = nonce
+    user.validation_nonce_expire = datetime.datetime.now(
+        datetime.UTC
+    ) + datetime.timedelta(days=2)
+    session.flush()
+
+    send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+    )
 
 
 def _reset_password(client, send_email, email):

@@ -14,7 +14,7 @@ from c2corg_api.httpexceptions import (
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentLocale
-from c2corg_api.models.user import Purpose, User
+from c2corg_api.models.user import NONCE_FORMAT, Purpose, User, hash_nonce
 from c2corg_api.models.user_profile import UserProfile
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
@@ -50,6 +50,8 @@ log = logging.getLogger(__name__)
 
 ENCODING = 'UTF-8'
 VALIDATION_EXPIRE_DAYS = 3
+# a password reset is asked right before it is used
+PASSWORD_RESET_EXPIRE_DAYS = 1
 # NIST SP 800-63B recommends a minimum of 8 characters; 10 gives a bit more
 # margin against brute-force/credential-stuffing while staying easy to
 # remember.
@@ -245,7 +247,7 @@ def validate_captcha(request, **kwargs):
 def register_user(request):
     user = user_create_schema.objectify(request.validated)
     user.password = request.validated['password']
-    user.update_validation_nonce(Purpose.registration, VALIDATION_EXPIRE_DAYS)
+    nonce = user.update_validation_nonce(Purpose.registration, VALIDATION_EXPIRE_DAYS)
 
     # Directly create the user profile, the document id of the profile
     # is the user id
@@ -269,7 +271,6 @@ def register_user(request):
 
     # The user needs validation
     email_service = get_email_service(request)
-    nonce = user.validation_nonce
     settings = request.registry.settings
     link = settings['mail.validate_register_url_template'].format('#', nonce)
     email_service.send_registration_confirmation(user, link)
@@ -281,12 +282,21 @@ def validate_user_from_nonce(purpose, request, **kwargs):
     nonce = request.matchdict['nonce']
     if nonce is None:
         request.errors.add('querystring', 'nonce', 'missing nonce')
+    elif not NONCE_FORMAT.fullmatch(nonce):
+        # also refuses a stored hash given as a nonce
+        request.errors.add('querystring', 'nonce', 'invalid nonce')
     else:
         now = datetime.datetime.now(datetime.UTC)
+        # the nonces made before 2026-12-04 are stored in clear, and expire
+        # within 3 days: the clear form can go after 2026-12-08
+        stored = (hash_nonce(nonce), nonce)
         user = (
             DBSession.query(User)
             .filter(
-                and_(User.validation_nonce == nonce, User.validation_nonce_expire > now)
+                and_(
+                    User.validation_nonce.in_(stored),
+                    User.validation_nonce_expire > now,
+                )
             )
             .first()
         )
@@ -378,7 +388,9 @@ def request_password_change(request):
     if account_recovery_limited(request.registry.settings, user.id):
         raise HTTPTooManyRequests('Rate limit reached')
 
-    user.update_validation_nonce(Purpose.new_password, VALIDATION_EXPIRE_DAYS)
+    nonce = user.update_validation_nonce(
+        Purpose.new_password, PASSWORD_RESET_EXPIRE_DAYS
+    )
 
     try:
         DBSession.flush()
@@ -387,7 +399,6 @@ def request_password_change(request):
         raise HTTPInternalServerError('Error persisting user') from e
 
     email_service = get_email_service(request)
-    nonce = user.validation_nonce
     settings = request.registry.settings
     link = settings['mail.request_password_change_url_template'].format('#', nonce)
     email_service.send_request_change_password(user, link)

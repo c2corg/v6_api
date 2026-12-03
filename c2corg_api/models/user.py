@@ -1,7 +1,9 @@
 import binascii
 import datetime
+import hashlib
 import logging
 import os
+import re
 from enum import Enum
 
 import bcrypt
@@ -61,6 +63,19 @@ class Purpose(Enum):
     registration = 'regemail'
     new_password = 'newpass'  # nosec B105 - nonce prefix, not a password
     change_email = 'chgemail'
+
+
+# a code as sent in the links of the emails: its purpose and 32 random bytes
+NONCE_FORMAT = re.compile(r'(?:regemail|newpass|chgemail)_[0-9a-f]{64}')
+
+
+def hash_nonce(nonce):
+    """Return the stored form of a code: its purpose and its SHA-256."""
+    # the purpose stays readable (purpose checks, purge of the accounts never
+    # validated); `_sha256_` tells it from the codes stored in clear before
+    purpose = nonce.partition('_')[0]
+    digest = hashlib.sha256(nonce.encode('ascii')).hexdigest()
+    return f'{purpose}_sha256_{digest}'
 
 
 class User(Base):
@@ -131,20 +146,21 @@ class User(Base):
     robot = Column(Boolean, nullable=False, default=False)
 
     def update_validation_nonce(self, purpose, days):
-        """Generate and overwrite the nonce.
-
-        A nonce is a random number which is used for authentication when doing
-        particular actions like changing password or validating an email. It must have a
-        short lifespan to avoid unused nonces to become a security risk.
-        """
+        """Generate and overwrite the nonce, and return it."""
+        # A nonce is a random number which is used for authentication when
+        # doing particular actions like changing password or validating an
+        # email. It must have a short lifespan to avoid unused nonces to become
+        # a security risk. Only its hash is stored: whoever reads the database
+        # cannot use it; the returned nonce goes in the link of the email.
         if purpose != Purpose.registration and not self.email_validated:
             # An account must be validated before any other action is tried.
             raise AccountNotValidated()
 
         now = datetime.datetime.now(datetime.UTC)
-        nonce = binascii.hexlify(os.urandom(32)).decode('ascii')
-        self.validation_nonce = purpose.value + '_' + nonce
+        nonce = purpose.value + '_' + binascii.hexlify(os.urandom(32)).decode('ascii')
+        self.validation_nonce = hash_nonce(nonce)
         self.validation_nonce_expire = now + datetime.timedelta(days=days)
+        return nonce
 
     def validate_nonce_purpose(self, expected_purpose):
         nonce = self.validation_nonce
