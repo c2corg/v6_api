@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 def create_app(settings):
     """Return the FastAPI application of the API, configured by `settings`."""
     # Configure SQLAlchemy
-    engine = engine_from_config(settings, 'sqlalchemy.')
+    engine = engine_from_config(settings, 'sqlalchemy.', hide_parameters=True)
     DBSession.configure(bind=engine)
 
     # Configure ElasticSearch
