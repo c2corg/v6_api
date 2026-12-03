@@ -8,7 +8,7 @@ from fastapi import Depends, Query, Request
 
 from c2corg_api.httpexceptions import HTTPTooManyRequests
 from c2corg_api.security.rate_limiting import navitia_rate_limited
-from c2corg_api.views.itinevert import read_hubs, read_reachable
+from c2corg_api.views.itinevert import read_check, read_hubs, read_reachable
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 
@@ -25,6 +25,7 @@ Day = Annotated[str, Query(description='The date, YYYY-MM-DD.')]
 def include(app):
     """Add the routes of this module to the FastAPI application."""
     for path, endpoint in (
+        ('/itinevert/check', check),
         ('/itinevert/hubs', hubs),
         ('/itinevert/reachable', reachable),
     ):
@@ -53,6 +54,8 @@ def _limited(view, bucket):
 # the hubs: one or two light Navitia calls; a search: two heavy ones
 _read_hubs = _limited(read_hubs, 'navitia')
 _read_reachable = _limited(read_reachable, 'navitia_job')
+# the check: two light calls
+_read_check = _limited(read_check, 'navitia')
 
 
 def hubs(
@@ -82,3 +85,28 @@ def reachable(
     """Return the waypoints and routes reachable from a hub on a date."""
     validated = {'origin': origin, 'date': date}
     return serve_read(request, user, [typed_values(validated)], _read_reachable)
+
+
+def check(
+    request: Request,
+    user: User,
+    origin: Annotated[
+        str, Query(description='The stop area of a hub of /itinevert/hubs.')
+    ],
+    date: Day,
+    waypoint: Annotated[
+        int, Query(description='The access waypoint the route is reached from.')
+    ],
+    return_waypoint: Annotated[
+        int | None,
+        Query(description='The access waypoint the return leaves from.'),
+    ] = None,
+):
+    """Return the real arrival and departure at the access of a route."""
+    validated = {
+        'origin': origin,
+        'date': date,
+        'waypoint': waypoint,
+        'return_waypoint': return_waypoint,
+    }
+    return serve_read(request, user, [typed_values(validated)], _read_check)

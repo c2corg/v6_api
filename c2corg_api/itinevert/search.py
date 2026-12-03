@@ -8,6 +8,9 @@ the daily budget, and the answers are cached in Redis:
   ITINEVERT_SEARCH_CACHE_DAYS (the data of Navitia is reloaded every day, but
   the timetables of a class of days rarely change; the check of a chosen
   route with a `journeys` request uses the current data);
+- the check of the access of a route, with the real timetables of the date
+  (two light `journeys` requests between the hub and the stop areas of the
+  access waypoints): CHECK_CACHE seconds;
 - the validity period of the data of a coverage: a day.
 """
 
@@ -36,9 +39,11 @@ from c2corg_api.itinevert.reachability import (
     StopTimeIndex,
     compact,
     distance,
+    minutes_from,
     route_access,
     stop_times,
     uncompact,
+    walking_minutes,
     waypoint_access,
 )
 from c2corg_api.models import DBSession
@@ -76,6 +81,7 @@ MAX_TRANSFERS_DEFAULT = 3
 SEARCH_CACHE_DAYS_DEFAULT = 90
 HUBS_CACHE_DAYS_DEFAULT = 365
 COVERAGE_CACHE = 86400  # seconds
+CHECK_CACHE = 3600  # seconds
 # a search being computed by another request: wait for it
 LOCK_TTL = 120  # seconds
 LOCK_WAIT = 60  # seconds
@@ -388,6 +394,114 @@ def stop_area_links():
         .all()
     )
     return [StopAreaLink(w, lon, lat, d) for w, lon, lat, d in rows]
+
+
+def _closest_stop_area(waypoint_id: int):
+    """Return the Navitia id and the distance (km) of the closest stop area."""
+    row = (
+        DBSession.query(Stoparea.navitia_id, WaypointStoparea.distance)
+        .join(Stoparea, Stoparea.stoparea_id == WaypointStoparea.stoparea_id)
+        .join(Waypoint, Waypoint.document_id == WaypointStoparea.waypoint_id)
+        .filter(
+            WaypointStoparea.waypoint_id == waypoint_id,
+            Waypoint.waypoint_type == 'access',
+            Stoparea.navitia_id.isnot(None),
+        )
+        .order_by(WaypointStoparea.distance, Stoparea.stoparea_id)
+        .first()
+    )
+    if row is None:
+        raise HTTPBadRequest('no_stop_area')
+    return row[0], row[1] or 0
+
+
+def _journey_times(day: date, journey: dict):
+    return {
+        'departure': minutes_from(day, journey['departure_date_time']),
+        'arrival': minutes_from(day, journey['arrival_date_time']),
+        'transfers': journey.get('nb_transfers', 0),
+    }
+
+
+def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
+    """Return the real arrival and departure at the access of a route.
+
+    Two light `journeys` requests with the timetables of the date, between
+    the hub and the closest stop area of the waypoints: the earliest arrival
+    of the outbound, the latest departure of the return (None when Navitia
+    finds nothing). The times are in minutes from the midnight of the date,
+    the walk from the stop included. Cached an hour.
+    """
+    hub = known_hub(origin)
+    coverage = coverage_of(hub['lon'], hub['lat'])
+    check_date(day, coverage, today_in_france())
+    out_area, out_km = _closest_stop_area(waypoint_id)
+    back_area, back_km = _closest_stop_area(return_waypoint_id)
+
+    (out_start, out_end, out_seconds), (back_start, back_end, back_seconds) = windows()
+    transfers = max_transfers()
+    r = redis_client()
+    key = (
+        f'{_PREFIX}:check:{origin}:{day.isoformat()}:{waypoint_id}:'
+        f'{return_waypoint_id}:{out_start[:4]}-{out_end[:4]}.'
+        f'{back_start[:4]}-{back_end[:4]}.t{transfers}'
+    )
+    cached = _get_json(r, key)
+    if cached is not None:
+        return cached
+
+    position = f'{hub["lon"]};{hub["lat"]}'
+    stamp = day.strftime('%Y%m%d')
+    path = f'coverage/{coverage}/journeys'
+    outbound = _navitia_or_nothing(
+        path,
+        {
+            'from': position,
+            'to': out_area,
+            'datetime': f'{stamp}T{out_start}',
+            'datetime_represents': 'departure',
+            'max_duration': out_seconds,
+            'max_nb_transfers': transfers,
+        },
+    ).get('journeys', [])
+    back = _navitia_or_nothing(
+        path,
+        {
+            'from': back_area,
+            'to': position,
+            'datetime': f'{stamp}T{back_end}',
+            'datetime_represents': 'arrival',
+            'max_duration': back_seconds,
+            'max_nb_transfers': transfers,
+        },
+    ).get('journeys', [])
+
+    out_journey = min(outbound, key=lambda j: j['arrival_date_time'], default=None)
+    back_journey = max(back, key=lambda j: j['departure_date_time'], default=None)
+    out_times = _journey_times(day, out_journey) if out_journey else None
+    back_times = _journey_times(day, back_journey) if back_journey else None
+    arrival = out_times['arrival'] + walking_minutes(out_km) if out_times else None
+    departure = (
+        back_times['departure'] - walking_minutes(back_km) if back_times else None
+    )
+    time_on_site = (
+        departure - arrival
+        if arrival is not None and departure is not None and departure > arrival
+        else None
+    )
+    value = {
+        'origin': origin,
+        'date': day.isoformat(),
+        'waypoint': waypoint_id,
+        'return_waypoint': return_waypoint_id,
+        'arrival': arrival,
+        'departure': departure,
+        'time_on_site': time_on_site,
+        'outbound': out_times,
+        'return': back_times,
+    }
+    _set_json(r, key, value, CHECK_CACHE)
+    return value
 
 
 def routes_of_waypoints(waypoint_ids):

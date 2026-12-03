@@ -17,6 +17,7 @@ from c2corg_api.tests.itinevert.test_search import (
 )
 from c2corg_api.tests.views.test_reachable import POINT, add_route, add_waypoint
 
+CHECK = ('GET', '/itinevert/check')
 HUBS = ('GET', '/itinevert/hubs')
 REACHABLE = ('GET', '/itinevert/reachable')
 POSITION = {'lon': 5.7146, 'lat': 45.1914}
@@ -60,6 +61,7 @@ def reachable_route(session):
     )
     add_route(session, area, 'hiking', 'Boucle', waypoint)
     session.flush()
+    return waypoint
 
 
 @pytest.mark.usefixtures('fakes')
@@ -100,3 +102,17 @@ class TestItinevert:
         )
         check_snapshot('itinevert_invalid', response)
         assert response.json['errors'][0]['description'] == 'date_out_of_range'
+
+    @contract(CHECK)
+    def test_check(self, browser, reachable_route):
+        browser.get('/itinevert/hubs', params=POSITION)
+        response = browser.get(
+            '/itinevert/check',
+            params={
+                'origin': ORIGIN,
+                'date': '2026-12-05',
+                'waypoint': reachable_route.document_id,
+            },
+        )
+        check_snapshot('itinevert_check', response)
+        assert response.json['time_on_site'] > 0

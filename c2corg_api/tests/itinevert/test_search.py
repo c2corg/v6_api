@@ -64,11 +64,24 @@ def _journey(place_key, moment):
     }
 
 
+def _check_journey(arrival, departure, transfers=1):
+    return {
+        'departure_date_time': departure,
+        'arrival_date_time': arrival,
+        'nb_transfers': transfers,
+    }
+
+
 def _navitia(url, params=None, headers=None):
     """Answer as Navitia, from the path of the url."""
     if url.endswith('/coverage/fr-se'):
         return {'regions': [{'end_production_date': '20270302'}]}
     if url.endswith('/journeys'):
+        if str(params.get('to', '')).startswith('stop_area:'):
+            # the check of an access: the outbound
+            return {'journeys': [_check_journey('20261205T082700', '20261205T073000')]}
+        if str(params.get('from', '')).startswith('stop_area:'):
+            return {'journeys': [_check_journey('20261205T190000', '20261205T175500')]}
         if 'from' in params:
             return {'journeys': [_journey('to', '20261205T082700')]}
         return {'journeys': [_journey('from', '20261205T175500')]}
@@ -341,3 +354,135 @@ def test_route_listing_of_a_search(client, session, access, fakes):
     body = client.get('/routes', params={'itv': itv, 'act': 'skitouring'}).json
     assert body['total'] == 0
     client.get('/routes', params={'itv': 'stop_area:1'}, status=400)
+
+
+def _check_params(waypoint, **more):
+    return {**SEARCH, 'waypoint': waypoint.document_id, **more}
+
+
+def _check_calls(fakes):
+    return [
+        c
+        for c in fakes.call_args_list
+        if c.args[0].endswith('/journeys')
+        and 'to' in c.kwargs['params']
+        and 'from' in c.kwargs['params']
+    ]
+
+
+def test_check(client, access, fakes):
+    waypoint, _, _ = access
+    _propose_hub(client)
+    calls = fakes.call_count
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    # 08:27 + 8 minutes of walk, 17:55 - 8 minutes
+    assert body == {
+        'origin': ORIGIN,
+        'date': '2026-12-05',
+        'waypoint': waypoint.document_id,
+        'return_waypoint': waypoint.document_id,
+        'arrival': 8 * 60 + 35,
+        'departure': 17 * 60 + 47,
+        'time_on_site': 17 * 60 + 47 - (8 * 60 + 35),
+        'outbound': {'departure': 7 * 60 + 30, 'arrival': 8 * 60 + 27, 'transfers': 1},
+        'return': {'departure': 17 * 60 + 55, 'arrival': 19 * 60, 'transfers': 1},
+    }
+    # the coverage (end of the timetables) and the two journeys
+    assert fakes.call_count == calls + 3
+    position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
+    out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
+    assert out == {
+        'from': position,
+        'to': 'stop_area:1',
+        'datetime': '20261205T060000',
+        'datetime_represents': 'departure',
+        'max_duration': 5 * 3600,
+        'max_nb_transfers': 3,
+    }
+    assert back == {
+        'from': 'stop_area:1',
+        'to': position,
+        'datetime': '20261205T210000',
+        'datetime_represents': 'arrival',
+        'max_duration': 5 * 3600,
+        'max_nb_transfers': 3,
+    }
+    # cached: no new call
+    client.get('/itinevert/check', params=_check_params(waypoint), status=200)
+    assert fakes.call_count == calls + 3
+
+
+def test_check_best_journeys(client, access, fakes):
+    waypoint, _, _ = access
+    _propose_hub(client)
+
+    def two(url, params=None, headers=None):
+        if url.endswith('/journeys'):
+            if params['datetime_represents'] == 'departure':
+                return {
+                    'journeys': [
+                        _check_journey('20261205T093000', '20261205T080000', 0),
+                        _check_journey('20261205T090000', '20261205T074500', 2),
+                    ]
+                }
+            return {
+                'journeys': [
+                    _check_journey('20261205T190000', '20261205T170000', 0),
+                    _check_journey('20261205T200000', '20261205T180000', 3),
+                ]
+            }
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = two
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    assert body['outbound'] == {
+        'departure': 7 * 60 + 45,
+        'arrival': 9 * 60,
+        'transfers': 2,
+    }
+    assert body['return'] == {
+        'departure': 18 * 60,
+        'arrival': 20 * 60,
+        'transfers': 3,
+    }
+    assert body['arrival'] == 9 * 60 + 8
+    assert body['departure'] == 18 * 60 - 8
+
+
+def test_check_one_side_without_solution(client, access, fakes):
+    waypoint, _, _ = access
+    _propose_hub(client)
+
+    def no_return(url, params=None, headers=None):
+        if url.endswith('/journeys') and params['datetime_represents'] == 'arrival':
+            raise HTTPNotFound('no_solution')
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = no_return
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    assert body['arrival'] == 8 * 60 + 35
+    assert body['departure'] is None
+    assert body['time_on_site'] is None
+    assert body['return'] is None
+    assert body['outbound'] is not None
+
+
+def test_check_invalid(client, access, fakes):
+    waypoint, _, _ = access
+    params = _check_params(waypoint)
+    # not a hub proposed
+    client.get('/itinevert/check', params=params, status=400)
+    _propose_hub(client)
+    for invalid in (
+        {'origin': 'admin:fr:38185'},
+        {'origin': 'stop_area:elsewhere'},
+        {'date': '2026-13-05'},
+        {'date': '2026-12-01'},
+        {'date': '2027-03-03'},
+        # a waypoint without stop area
+        {'waypoint': 999999999},
+        {'return_waypoint': 999999999},
+    ):
+        client.get('/itinevert/check', params={**params, **invalid}, status=400)
+    client.get('/itinevert/check', params=SEARCH, status=422)
+    assert not _check_calls(fakes)
