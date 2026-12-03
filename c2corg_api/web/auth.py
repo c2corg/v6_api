@@ -21,7 +21,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from c2corg_api.httpexceptions import HTTPForbidden
 from c2corg_api.models.user import User
-from c2corg_api.security.roles import is_valid_token
+from c2corg_api.security.roles import REQUIRED_CLAIMS, is_valid_token
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
 
@@ -93,7 +93,11 @@ def _claims(request):
     key = request.app.state.settings['jwt.private_key']
     try:
         return jwt.decode(
-            authorization.token, key, algorithms=[ALGORITHM], leeway=CLOCK_LEEWAY
+            authorization.token,
+            key,
+            algorithms=[ALGORITHM],
+            leeway=CLOCK_LEEWAY,
+            options={'require': REQUIRED_CLAIMS},
         )
     except jwt.InvalidTokenError:
         return {}

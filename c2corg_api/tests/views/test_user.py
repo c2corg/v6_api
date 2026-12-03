@@ -1394,21 +1394,30 @@ def test_renew_keeps_the_lifetime(client, settings, passwords):
         assert _lifetime(settings, body['token']) == days * 24 * 3600
 
 
-def test_renew_of_a_token_without_iat(client, session, settings, user_ids):
-    # a token issued before the lifetimes (no `iat`): remembered
+@pytest.mark.parametrize('claim', ['exp', 'iat', 'sub', 'jti'])
+def test_a_token_without_a_claim_is_refused(client, session, settings, user_ids, claim):
+    # every token issued has them: one without is not one of the API's
     user = session.get(User, user_ids['contributor'])
-    exp = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3)
-    claims = create_claims(user, datetime.datetime.now(datetime.UTC), exp)
-    del claims['iat']
-    del claims['auth_time']
+    now = datetime.datetime.now(datetime.UTC)
+    exp = now + datetime.timedelta(days=3)
+    claims = create_claims(user, now, exp)
+    del claims[claim]
     token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
     add_token(token, exp, user.id)
 
-    body = post_json_with_token(client, '/users/renew', token)
-    assert_expire_almost_equal(body['expire'], 14, 5)
-    # its session counts from now
-    claims = _claims(settings, body['token'])
-    assert claims['auth_time'] == claims['iat']
+    get_json_with_token(client, '/users/account', token, status=403)
+    post_json_with_token(client, '/users/renew', token, status=403)
+
+
+def test_a_short_key_is_logged(caplog):
+    from c2corg_api.security.roles import check_key
+
+    check_key({'jwt.private_key': 'short'})
+    assert 'jwt.private_key is shorter than 32 bytes' in caplog.text
+
+    caplog.clear()
+    check_key({'jwt.private_key': 'x' * 32})
+    assert caplog.text == ''
 
 
 def _claims(settings, token):

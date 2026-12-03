@@ -110,6 +110,22 @@ def revoke_tokens(userid, keep=None):
     DBSession.flush()
 
 
+# the claims every token issued has: a token without one is refused
+REQUIRED_CLAIMS = ['exp', 'iat', 'sub', 'jti']
+# the shortest key for HS256 (RFC 7518, 3.2)
+MINIMUM_KEY_BYTES = 32
+
+
+def check_key(settings):
+    """Log an error when the key of the tokens is too short for HS256."""
+    # an error, not a refusal to start: a short key in production keeps working
+    if len(settings['jwt.private_key'].encode()) < MINIMUM_KEY_BYTES:
+        log.error(
+            'jwt.private_key is shorter than %d bytes: use a longer random key',
+            MINIMUM_KEY_BYTES,
+        )
+
+
 def create_claims(user, now, exp, auth_time=None, app=False):
     """Return the claims of a new token of the user, issued now."""
     # jti: a random id, so that two tokens issued in the same second differ.
@@ -193,7 +209,7 @@ def renew_token(user, request):
 
     claims = _claims(old_token, request)
     app = claims.get('app') is True
-    auth_time = _auth_time(claims, now)
+    auth_time = _auth_time(claims)
     end = auth_time + (MAX_APP_SESSION_AGE if app else MAX_SESSION_AGE)
     if end <= expire:
         # the token already lasts until the end of the session
@@ -232,25 +248,23 @@ def _claims(token, request):
         token,
         key=request.registry.settings['jwt.private_key'],
         algorithms=['HS256'],
-        options={'verify_exp': False, 'verify_iat': False},
+        options={
+            'verify_exp': False,
+            'verify_iat': False,
+            'require': REQUIRED_CLAIMS,
+        },
     )
 
 
-def _auth_time(claims, now):
+def _auth_time(claims):
     """Return when the session of a token started: its login."""
-    # the tokens issued before auth_time count from their issue, the oldest
-    # ones (no iat either) from now: their maximum age starts with this change
-    started = claims.get('auth_time', claims.get('iat'))
-    if started is None:
-        return now
+    # the tokens issued before auth_time count from their issue
+    started = claims.get('auth_time', claims['iat'])
     return datetime.datetime.fromtimestamp(started, datetime.UTC)
 
 
 def _lifetime(claims):
     """Return the lifetime of a token: remembered or not."""
-    if 'iat' not in claims:
-        # issued before the lifetimes, all remembered
-        return REMEMBERED_LIFETIME
     # a token cut short by the maximum age may look like a session of a day:
     # its renewal is refused anyway, it cannot go further
     issued_for = datetime.timedelta(seconds=claims['exp'] - claims['iat'])
