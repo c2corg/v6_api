@@ -396,45 +396,28 @@ def stop_area_links():
     return [StopAreaLink(w, lon, lat, d) for w, lon, lat, d in rows]
 
 
-def _closest_stop_areas(waypoint_id: int, limit: int = 3):
-    """Return the closest stop areas of a waypoint, closest first.
+def _closest_stop_area(waypoint_id: int):
+    """Return the position (lon;lat) and the distance (km) of the closest stop area.
 
-    A list of (Navitia id, distance in km), without duplicates (several rows
-    can share a Navitia id: the first, so the closest, is kept).
+    The position, not the Navitia id: like `reachable`, the stop points are
+    found around it, as the stop area itself can be without service.
     """
-    rows = (
-        DBSession.query(Stoparea.navitia_id, WaypointStoparea.distance)
+    geom = func.ST_Transform(Stoparea.geom, 4326)
+    row = (
+        DBSession.query(func.ST_X(geom), func.ST_Y(geom), WaypointStoparea.distance)
         .join(Stoparea, Stoparea.stoparea_id == WaypointStoparea.stoparea_id)
         .join(Waypoint, Waypoint.document_id == WaypointStoparea.waypoint_id)
         .filter(
             WaypointStoparea.waypoint_id == waypoint_id,
             Waypoint.waypoint_type == 'access',
-            Stoparea.navitia_id.isnot(None),
+            Stoparea.geom.isnot(None),
         )
         .order_by(WaypointStoparea.distance, Stoparea.stoparea_id)
-        .all()
+        .first()
     )
-    candidates = {}
-    for navitia_id, km in rows:
-        candidates.setdefault(navitia_id, km or 0)
-    if not candidates:
+    if row is None:
         raise HTTPBadRequest('no_stop_area')
-    return list(candidates.items())[:limit]
-
-
-def _first_journeys(path, candidates, params, place):
-    """Return the journeys and the walk (km) of the first candidate served.
-
-    A stop area can be not served at the date (a 404 of Navitia, an empty
-    answer): the next candidate is tried. The other errors are raised.
-    """
-    for navitia_id, km in candidates:
-        journeys = _navitia_or_nothing(path, {**params, place: navitia_id}).get(
-            'journeys', []
-        )
-        if journeys:
-            return journeys, km
-    return [], 0
+    return f'{row[0]};{row[1]}', row[2] or 0
 
 
 def _journey_times(day: date, journey: dict):
@@ -449,20 +432,19 @@ def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
     """Return the real arrival and departure at the access of a route.
 
     Two light `journeys` requests with the timetables of the date, between
-    the hub and the closest stop area of the waypoints: the earliest arrival
-    of the outbound, the latest departure of the return (None when Navitia
-    finds nothing). The times are in minutes from the midnight of the date,
-    the walk from the stop included. Cached an hour.
-
-    Each direction tries the closest stop areas of the waypoint in order and
-    keeps the first one with a journey: one Navitia request in the normal
-    case, up to 3 per direction (so 6 in all) in the worst case.
+    the hub and the position of the closest stop area of the waypoints (not
+    its id: as in `reachable`, Navitia finds the served stop points around
+    the position, and the walk from them is in the times of its journey): the
+    earliest arrival of the outbound, the latest departure of the return
+    (None when Navitia finds nothing). The times are in minutes from the
+    midnight of the date, the walk from the stop area to the waypoint
+    included. One request per direction. Cached an hour.
     """
     hub = known_hub(origin)
     coverage = coverage_of(hub['lon'], hub['lat'])
     check_date(day, coverage, today_in_france())
-    out_areas = _closest_stop_areas(waypoint_id)
-    back_areas = _closest_stop_areas(return_waypoint_id)
+    out_area, out_km = _closest_stop_area(waypoint_id)
+    back_area, back_km = _closest_stop_area(return_waypoint_id)
 
     (out_start, out_end, out_seconds), (back_start, back_end, back_seconds) = windows()
     transfers = max_transfers()
@@ -479,30 +461,28 @@ def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
     position = f'{hub["lon"]};{hub["lat"]}'
     stamp = day.strftime('%Y%m%d')
     path = f'coverage/{coverage}/journeys'
-    outbound, out_km = _first_journeys(
+    outbound = _navitia_or_nothing(
         path,
-        out_areas,
         {
             'from': position,
+            'to': out_area,
             'datetime': f'{stamp}T{out_start}',
             'datetime_represents': 'departure',
             'max_duration': out_seconds,
             'max_nb_transfers': transfers,
         },
-        'to',
-    )
-    back, back_km = _first_journeys(
+    ).get('journeys', [])
+    back = _navitia_or_nothing(
         path,
-        back_areas,
         {
+            'from': back_area,
             'to': position,
             'datetime': f'{stamp}T{back_end}',
             'datetime_represents': 'arrival',
             'max_duration': back_seconds,
             'max_nb_transfers': transfers,
         },
-        'from',
-    )
+    ).get('journeys', [])
 
     out_journey = min(outbound, key=lambda j: j['arrival_date_time'], default=None)
     back_journey = max(back, key=lambda j: j['departure_date_time'], default=None)

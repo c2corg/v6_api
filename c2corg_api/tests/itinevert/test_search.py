@@ -77,10 +77,12 @@ def _navitia(url, params=None, headers=None):
     if url.endswith('/coverage/fr-se'):
         return {'regions': [{'end_production_date': '20270302'}]}
     if url.endswith('/journeys'):
-        if str(params.get('to', '')).startswith('stop_area:'):
-            # the check of an access: the outbound
-            return {'journeys': [_check_journey('20261205T082700', '20261205T073000')]}
-        if str(params.get('from', '')).startswith('stop_area:'):
+        if 'to' in params and 'from' in params:
+            # the check of an access: the outbound, then the return
+            if params['datetime_represents'] == 'departure':
+                return {
+                    'journeys': [_check_journey('20261205T082700', '20261205T073000')]
+                }
             return {'journeys': [_check_journey('20261205T190000', '20261205T175500')]}
         if 'from' in params:
             return {'journeys': [_journey('to', '20261205T082700')]}
@@ -393,14 +395,14 @@ def test_check(client, access, fakes):
     out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
     assert out == {
         'from': position,
-        'to': 'stop_area:1',
+        'to': out['to'],
         'datetime': '20261205T060000',
         'datetime_represents': 'departure',
         'max_duration': 5 * 3600,
         'max_nb_transfers': 3,
     }
     assert back == {
-        'from': 'stop_area:1',
+        'from': back['from'],
         'to': position,
         'datetime': '20261205T210000',
         'datetime_represents': 'arrival',
@@ -467,128 +469,36 @@ def test_check_one_side_without_solution(client, access, fakes):
     assert body['outbound'] is not None
 
 
-def _add_stop_areas(session, waypoint, *areas):
-    """Link stop areas (Navitia id, km) to the waypoint."""
-    for navitia_id, km in areas:
-        stoparea = Stoparea(
-            navitia_id=navitia_id,
-            stoparea_name=navitia_id,
-            line='1',
-            operator='Bus',
-            geom=POINT,
-        )
-        session.add(stoparea)
-        session.flush()
-        session.add(
-            WaypointStoparea(
-                waypoint_id=waypoint.document_id,
-                stoparea_id=stoparea.stoparea_id,
-                distance=km,
-            )
-        )
-    session.flush()
+def test_check_by_the_position_of_the_stop_area(client, access, fakes):
+    waypoint, _, _ = access
+    _propose_hub(client)
+    client.get('/itinevert/check', params=_check_params(waypoint), status=200)
+    out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
+    position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
+    for param in (out['to'], back['from']):
+        lon, lat = (float(v) for v in param.split(';'))
+        assert lon == pytest.approx(STOP[0], abs=1e-4)
+        assert lat == pytest.approx(STOP[1], abs=1e-4)
+    assert out['from'] == back['to'] == position
 
 
-def _unserved(*unserved, empty=()):
-    """Fake Navitia: the stop areas without service (404 or empty answer)."""
+def test_check_stop_area_without_service(client, access, fakes):
+    waypoint, _, _ = access
+    _propose_hub(client)
 
-    def answer(url, params=None, headers=None):
+    def nothing(url, params=None, headers=None):
         if url.endswith('/journeys'):
-            area = next(
-                v for v in (params['to'], params['from']) if v.startswith('stop_area:')
-            )
-            if area in unserved:
-                raise HTTPNotFound('no_destination')
-            if area in empty:
-                return {}
+            raise HTTPNotFound('no_destination')
         return _navitia(url, params, headers)
 
-    return answer
-
-
-def test_closest_stop_areas(access, session):
-    waypoint, _, _ = access
-    # more candidates than the limit
-    _add_stop_areas(
-        session,
-        waypoint,
-        ('stop_area:3', 1.5),
-        ('stop_area:2', 1.0),
-        ('stop_area:1', 2.0),
-        ('stop_area:4', 3.0),
-    )
-    assert search._closest_stop_areas(waypoint.document_id) == [
-        ('stop_area:1', 0.5),
-        ('stop_area:2', 1.0),
-        ('stop_area:3', 1.5),
-    ]
-    assert len(search._closest_stop_areas(waypoint.document_id, limit=10)) == 4
-    with pytest.raises(search.HTTPBadRequest):
-        search._closest_stop_areas(999999999)
-
-
-def test_check_next_candidate_when_not_served(client, access, session, fakes):
-    waypoint, _, _ = access
-    _add_stop_areas(session, waypoint, ('stop_area:2', 2.0))
-    _propose_hub(client)
-    fakes.side_effect = _unserved('stop_area:1')
-    calls = fakes.call_count
-    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
-    # the walk of the second stop area: 2 km
-    walk = search.walking_minutes(2.0)
-    assert walk > search.walking_minutes(0.5)
-    assert body['arrival'] == 8 * 60 + 27 + walk
-    assert body['departure'] == 17 * 60 + 55 - walk
-    assert body['outbound'] is not None
-    assert body['return'] is not None
-    # the coverage, then 2 requests for each direction
-    assert fakes.call_count == calls + 5
-    tried = [
-        (c.kwargs['params'].get('to'), c.kwargs['params'].get('from'))
-        for c in _check_calls(fakes)
-    ]
-    assert tried[0][0] == 'stop_area:1'
-    assert tried[1][0] == 'stop_area:2'
-    assert tried[2][1] == 'stop_area:1'
-    assert tried[3][1] == 'stop_area:2'
-
-
-def test_check_no_candidate_served(client, access, session, fakes):
-    waypoint, _, _ = access
-    _add_stop_areas(
-        session,
-        waypoint,
-        ('stop_area:2', 1.0),
-        ('stop_area:3', 1.5),
-        ('stop_area:4', 2.0),
-    )
-    _propose_hub(client)
-    fakes.side_effect = _unserved('stop_area:1', 'stop_area:2', empty=('stop_area:3',))
+    fakes.side_effect = nothing
     calls = fakes.call_count
     body = client.get('/itinevert/check', params=_check_params(waypoint)).json
     assert body['arrival'] is None
     assert body['departure'] is None
-    assert body['time_on_site'] is None
     assert body['outbound'] is None
     assert body['return'] is None
-    # the coverage, then the 3 closest candidates for each direction
-    assert fakes.call_count == calls + 7
-    assert not any(
-        'stop_area:4' in (c.kwargs['params'].get('to'), c.kwargs['params'].get('from'))
-        for c in _check_calls(fakes)
-    )
-
-
-def test_check_duplicate_navitia_id_tried_once(client, access, session, fakes):
-    waypoint, _, _ = access
-    # another row of the same Navitia id, farther
-    _add_stop_areas(session, waypoint, ('stop_area:1', 0.9))
-    _propose_hub(client)
-    fakes.side_effect = _unserved('stop_area:1')
-    calls = fakes.call_count
-    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
-    assert body['outbound'] is None
-    assert body['return'] is None
+    # one request per direction, no retry
     assert fakes.call_count == calls + 3
 
 
