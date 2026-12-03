@@ -75,6 +75,11 @@ def read_reachable(request):
         'origin': origin,
         # registered before the name was: none until proposed again
         'origin_name': hub.get('name'),
+        # where the hub is and its town, to propose its search again from the
+        # cache of the hubs of the town
+        'origin_lon': hub['lon'],
+        'origin_lat': hub['lat'],
+        'origin_insee': hub['insee'],
         'date': day.isoformat(),
         'day_class': klass.key,
         # the date the class was computed on

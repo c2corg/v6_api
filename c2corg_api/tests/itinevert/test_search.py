@@ -175,6 +175,8 @@ def test_reachable(client, access, fakes):
     calls = fakes.call_count
     body = client.get('/itinevert/reachable', params=SEARCH, status=200).json
     assert body['origin_name'] == 'Grenoble'
+    assert (body['origin_lon'], body['origin_lat']) == GRENOBLE
+    assert body['origin_insee'] == '38185'
     assert body['day_class'] == '2026:winter:saturday'
     assert body['computed_on'] == '2026-12-05'
     # 08:27 + 8 minutes of walk, 17:55 - 8 minutes

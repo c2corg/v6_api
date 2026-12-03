@@ -4,6 +4,9 @@
     "date": "str",
     "day_class": "str",
     "origin": "str",
+    "origin_insee": "str",
+    "origin_lat": "float",
+    "origin_lon": "float",
     "origin_name": "str",
     "routes": [
       {
