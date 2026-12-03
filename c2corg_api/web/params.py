@@ -64,11 +64,16 @@ Lang = Annotated[
     WithJsonSchema({'type': 'string', 'enum': list(default_langs)}),
 ]
 
+# from 0: a negative one reached the database or Elasticsearch (500)
 Offset = Annotated[
-    int, BeforeValidator(_int('offset')), WithJsonSchema({'type': 'integer'})
+    int,
+    BeforeValidator(_id('offset')),
+    WithJsonSchema({'type': 'integer', 'minimum': 0}),
 ]
 Limit = Annotated[
-    int, BeforeValidator(_int('limit')), WithJsonSchema({'type': 'integer'})
+    int,
+    BeforeValidator(_id('limit')),
+    WithJsonSchema({'type': 'integer', 'minimum': 0}),
 ]
 
 
