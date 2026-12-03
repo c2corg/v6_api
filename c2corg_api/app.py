@@ -27,6 +27,7 @@ from c2corg_api.web import (
     openapi,
     params,
     partner_outings,
+    pwned_passwords,
     route_suggestions,
     search,
     sitemaps,
@@ -130,6 +131,7 @@ def create_fastapi_app(settings, registry=None):
     users.include(app)
     navitia.include(app)
     avalanche_bulletins.include(app)
+    pwned_passwords.include(app)
     partner_outings.include(app)
     user_actions.include(app)
     favourites.include(app)
