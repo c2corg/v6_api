@@ -20,6 +20,7 @@ from c2corg_api.views.user import (
     end_other_sessions,
     is_password_strong_enough,
     is_unused_user_attribute,
+    send_account_notice,
 )
 
 log = logging.getLogger(__name__)
@@ -154,6 +155,11 @@ def update_account(request):
 
     if email_link:
         email_service.send_change_email_confirmation(user, link)
+        # the current address learns it too: the change may not be the user's
+        send_account_notice(request, user, 'send_email_change_requested')
+
+    if 'newpassword' in validated:
+        send_account_notice(request, user, 'send_password_changed')
 
     if update_search_index:
         # when user name changes, the search index has to be updated

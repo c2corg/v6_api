@@ -1,0 +1,9 @@
+Hola
+
+El compte "%(username)s" a Camptocamp.org acaba de sol·licitar canviar la seva adreça de correu electrònic per %(address)s. El canvi es farà quan s'obri l'enllaç enviat a aquesta adreça.
+
+Si heu fet vós aquesta sol·licitud, no cal que feu res.
+
+Si no, potser algú altre coneix la vostra contrasenya: demaneu-ne una de nova a %(link)s, cosa que també anul·la aquest canvi.
+
+L'equip de Camptocamp.org

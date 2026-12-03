@@ -1,0 +1,9 @@
+Ciao
+
+L'account "%(username)s" su Camptocamp.org ha appena chiesto di cambiare il proprio indirizzo email in %(address)s. Il cambio avverrà quando il link inviato a quell'indirizzo sarà aperto.
+
+Se hai fatto tu questa richiesta, non devi fare nulla.
+
+Altrimenti, qualcun altro potrebbe conoscere la tua password: richiedine una nuova su %(link)s, il che annulla anche questo cambio.
+
+L'equipe Camptocamp.org
