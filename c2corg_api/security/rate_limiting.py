@@ -242,7 +242,9 @@ def rate_limit_error(request, settings):
     if bucket is not None and _check_anonymous_rate_limit(request, settings, bucket):
         return HTTPTooManyRequests('Rate limit reached')
 
-    if request.authorization is None:
+    if request.authorization is None or request.authenticated_userid is None:
+        # anonymous, or a token whose claims are refused: the permission of
+        # the route answers
         return None
 
     user = DBSession.get(User, request.authenticated_userid)
