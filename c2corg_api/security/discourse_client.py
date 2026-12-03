@@ -78,6 +78,7 @@ class APIDiscourseClient:
         return result
 
     def logout(self, userid):
+        # Discourse closes the forum sessions of the user on all their devices
         discourse_userid = self.get_userid(userid)
         self.client.log_out(discourse_userid)
         return discourse_userid

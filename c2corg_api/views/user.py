@@ -665,14 +665,12 @@ def logout_user(request):
     userid = request.authenticated_userid
     result = {'user': userid}
     remove_token(request.authorization.token)
-    if 'discourse' in request.json:
-        try:
-            settings = request.registry.settings
-            client = get_discourse_client(settings)
-            result['logged_out_discourse_user'] = client.logout(userid)
-        except Exception:
-            # Any error with discourse should not prevent logout
-            log.warning('Error logging out of discourse for %d', userid, exc_info=True)
+    # The forum session of the browser is closed by the UI, as the forum's own
+    # sign out does: the admin log_out of Discourse would close the forum
+    # sessions of the user on all their devices. `discourse` in the body (UIs
+    # before this change) is ignored. The forum sessions are closed everywhere
+    # only when the password or the email changes, and when the last token of
+    # the user expires (jobs/purge_expired_tokens.py).
     return result
 
 
