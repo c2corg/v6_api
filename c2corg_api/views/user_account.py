@@ -107,9 +107,10 @@ def update_account(request):
     email_link = None
     if 'email' in validated and validated['email'] != user.email:
         user.email_to_validate = validated['email']
-        user.update_validation_nonce(Purpose.change_email, VALIDATION_EXPIRE_DAYS)
+        nonce = user.update_validation_nonce(
+            Purpose.change_email, VALIDATION_EXPIRE_DAYS
+        )
         email_service = get_email_service(request)
-        nonce = user.validation_nonce
         settings = request.registry.settings
         link = settings['mail.validate_change_email_url_template'].format('#', nonce)
         email_link = link
