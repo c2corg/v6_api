@@ -1427,14 +1427,50 @@ def test_a_token_without_a_claim_is_refused(client, session, settings, user_ids,
     post_json_with_token(client, '/users/renew', token, status=403)
 
 
-def test_a_short_key_is_logged(caplog):
-    from c2corg_api.security.roles import check_key
+GOOD_SECRET = 'x' * 32  # nosec B105
 
-    check_key({'jwt.private_key': 'short'})
-    assert 'jwt.private_key is shorter than 32 bytes' in caplog.text
+
+def _secrets():
+    return {
+        'jwt.private_key': GOOD_SECRET,
+        'discourse.sso_secret': GOOD_SECRET,
+        'image_backend.secret_key': GOOD_SECRET,
+    }
+
+
+@pytest.mark.parametrize(
+    'name', ['jwt.private_key', 'discourse.sso_secret', 'image_backend.secret_key']
+)
+def test_a_short_or_placeholder_secret_is_logged(caplog, name):
+    from c2corg_api.security.roles import check_secrets
+
+    check_secrets({**_secrets(), name: 'short'})
+    assert f'{name} is shorter than 32 bytes' in caplog.text
 
     caplog.clear()
-    check_key({'jwt.private_key': 'x' * 32})
+    # the placeholders of config/env.default are long enough
+    check_secrets({**_secrets(), name: 'CHANGE_ME_TO_A_REAL_SECRET______'})
+    assert f'{name} is a placeholder' in caplog.text
+
+    caplog.clear()
+    settings = _secrets()
+    del settings[name]
+    check_secrets(settings)
+    assert f'{name} is shorter than 32 bytes' in caplog.text
+
+
+def test_good_secrets_are_not_logged(caplog):
+    from c2corg_api.security.roles import check_secrets
+
+    check_secrets(_secrets())
+    assert caplog.text == ''
+
+
+def test_the_forum_secret_is_not_checked_without_a_forum(caplog):
+    from c2corg_api.security.roles import check_secrets
+
+    settings = {**_secrets(), 'discourse.sso_secret': '', 'discourse.enabled': 'false'}
+    check_secrets(settings)
     assert caplog.text == ''
 
 

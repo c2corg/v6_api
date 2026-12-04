@@ -11,6 +11,7 @@ from c2corg_api.httpexceptions import HTTPForbidden
 from c2corg_api.models import DBSession
 from c2corg_api.models.token import Token
 from c2corg_api.models.user import User
+from c2corg_api.security.discourse_client import discourse_enabled
 
 log = logging.getLogger(__name__)
 
@@ -112,18 +113,34 @@ def revoke_tokens(userid, keep=None):
 
 # the claims every token issued has: a token without one is refused
 REQUIRED_CLAIMS = ['exp', 'iat', 'sub', 'jti']
-# the shortest key for HS256 (RFC 7518, 3.2)
+# the shortest key for HS256 (RFC 7518, 3.2), and for the other secrets
 MINIMUM_KEY_BYTES = 32
+# the secrets of the API: the key of its tokens, the one it shares with the
+# forum (SSO), and the one it shares with the image service
+SECRET_SETTINGS = (
+    'jwt.private_key',
+    'discourse.sso_secret',
+    'image_backend.secret_key',
+)
 
 
-def check_key(settings):
-    """Log an error when the key of the tokens is too short for HS256."""
-    # an error, not a refusal to start: a short key in production keeps working
-    if len(settings['jwt.private_key'].encode()) < MINIMUM_KEY_BYTES:
-        log.error(
-            'jwt.private_key is shorter than %d bytes: use a longer random key',
-            MINIMUM_KEY_BYTES,
-        )
+def check_secrets(settings):
+    """Log an error for each secret that is too short or still a placeholder."""
+    # an error, not a refusal to start: a short key in production keeps working.
+    # The placeholders of config/env.default start with CHANGE_ME; the forum
+    # secret is not used without a forum
+    for name in SECRET_SETTINGS:
+        if name == 'discourse.sso_secret' and not discourse_enabled(settings):
+            continue
+        value = settings.get(name) or ''
+        if value.startswith('CHANGE_ME'):
+            log.error('%s is a placeholder: use a random key', name)
+        elif len(value.encode()) < MINIMUM_KEY_BYTES:
+            log.error(
+                '%s is shorter than %d bytes: use a longer random key',
+                name,
+                MINIMUM_KEY_BYTES,
+            )
 
 
 def create_claims(user, now, exp, auth_time=None, app=False):

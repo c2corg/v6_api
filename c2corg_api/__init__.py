@@ -10,7 +10,7 @@ from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import Route
 from c2corg_api.search import configure_es_from_config, get_queue_config
-from c2corg_api.security.roles import check_key
+from c2corg_api.security.roles import check_secrets
 from c2corg_api.views import configure_cors_policy
 
 log = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ def create_app(settings):
     engine = engine_from_config(settings, 'sqlalchemy.', hide_parameters=True)
     DBSession.configure(bind=engine)
 
-    check_key(settings)
+    check_secrets(settings)
 
     # Configure ElasticSearch
     configure_es_from_config(settings)
