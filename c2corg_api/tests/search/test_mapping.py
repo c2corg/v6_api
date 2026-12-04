@@ -22,6 +22,7 @@ from c2corg_api.search.mappings.route_mapping import SearchRoute
 from c2corg_api.search.mappings.topo_map_mapping import SearchTopoMap
 from c2corg_api.search.mappings.user_mapping import SearchUser
 from c2corg_api.search.mappings.waypoint_mapping import SearchWaypoint
+from c2corg_api.search.mappings.xreport_mapping import SearchXreport
 
 
 def test_waypoint_mapping():
@@ -158,6 +159,7 @@ def _test_mapping(search_model, model):
         (SearchTopoMap, 'm'),
         (SearchUser, 'u'),
         (SearchWaypoint, 'w'),
+        (SearchXreport, 'x'),
     ],
 )
 def test_queryable_enum_fields_are_keywords(search_model, mapping_file):

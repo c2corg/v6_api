@@ -66,8 +66,7 @@
 						"index": true
 					},
 					"image_type": {
-						"type": "text",
-						"index": false
+						"type": "keyword"
 					},
 					"quality": {
 						"type": "integer"
