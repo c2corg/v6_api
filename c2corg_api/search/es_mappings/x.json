@@ -1,8 +1,5 @@
 {
 				"properties": {
-					"activities": {
-						"type": "keyword"
-					},
 					"areas": {
 						"type": "long"
 					},
@@ -59,6 +56,9 @@
 					},
 					"elevation": {
 						"type": "integer"
+					},
+					"event_activity": {
+						"type": "keyword"
 					},
 					"event_type": {
 						"type": "keyword"
