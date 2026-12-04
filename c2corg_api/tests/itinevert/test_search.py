@@ -201,8 +201,8 @@ def test_reachable(client, access, fakes):
     (found,) = [r for r in body['routes'] if r['id'] == route.document_id]
     assert found['time_on_site'] == 17 * 60 + 47 - (8 * 60 + 35)
     assert found['arrival_waypoint_id'] == waypoint.document_id
-    # the coverage, the outbound and the return
-    assert fakes.call_count == calls + 3
+    # the outbound and the return
+    assert fakes.call_count == calls + 2
     journeys = [c for c in fakes.call_args_list if c.args[0].endswith('/journeys')]
     # from the position of the hub, in the windows of the day
     position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
@@ -225,7 +225,7 @@ def test_reachable(client, access, fakes):
     params = {**SEARCH, 'date': '2026-12-12'}
     body = client.get('/itinevert/reachable', params=params, status=200).json
     assert body['computed_on'] == '2026-12-05'
-    assert fakes.call_count == calls + 3
+    assert fakes.call_count == calls + 2
 
 
 def test_reachable_invalid(client, fakes):
@@ -420,8 +420,8 @@ def test_check(client, access, fakes):
         'outbound': {'departure': 7 * 60 + 30, 'arrival': 8 * 60 + 27, 'transfers': 1},
         'return': {'departure': 17 * 60 + 55, 'arrival': 19 * 60, 'transfers': 1},
     }
-    # the coverage (end of the timetables) and the two journeys
-    assert fakes.call_count == calls + 3
+    # the two journeys
+    assert fakes.call_count == calls + 2
     position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
     out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
     assert out == {
@@ -442,7 +442,7 @@ def test_check(client, access, fakes):
     }
     # cached: no new call
     client.get('/itinevert/check', params=_check_params(waypoint), status=200)
-    assert fakes.call_count == calls + 3
+    assert fakes.call_count == calls + 2
 
 
 def test_check_best_journeys(client, access, fakes):
@@ -530,7 +530,7 @@ def test_check_stop_area_without_service(client, access, fakes):
     assert body['outbound'] is None
     assert body['return'] is None
     # one request per direction, no retry
-    assert fakes.call_count == calls + 3
+    assert fakes.call_count == calls + 2
 
 
 def test_check_invalid(client, access, fakes):
