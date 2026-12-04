@@ -27,7 +27,7 @@ from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.search import (
     SCORE_SORT,
     create_search,
-    get_text_query_on_title,
+    get_text_query,
     search_documents,
     search_preference,
 )
@@ -82,7 +82,7 @@ def build_query(url_params, meta_params, doc_type):
     search = create_search(doc_type)
     if search_term:
         search = search.query(
-            get_text_query_on_title(search_term, meta_params.get('lang'))
+            get_text_query(search_term, doc_type, meta_params.get('lang'))
         ).params(preference=search_preference(search_term))
 
     search_model = search_documents[doc_type]

@@ -5,7 +5,7 @@ from elasticsearch_dsl.search import MultiSearch
 from c2corg_api.search import (
     SCORE_SORT,
     create_search,
-    get_text_query_on_title,
+    get_text_query,
 )
 from c2corg_api.views.document_listings import get_documents
 
@@ -59,7 +59,9 @@ def do_multi_search_for_types(search_types, search_term, limit, lang):
         (_, get_documents_config) = search_type
         search = (
             create_search(get_documents_config.document_type)
-            .query(get_text_query_on_title(search_term, lang))
+            .query(
+                get_text_query(search_term, get_documents_config.document_type, lang)
+            )
             .sort(*SCORE_SORT)
             .source(False)
             .extra(from_=0, size=limit, track_total_hits=True)

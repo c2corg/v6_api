@@ -12,7 +12,7 @@ from elasticsearch_dsl.query import (
 from c2corg_api.search import (
     SCORE_SORT,
     create_search,
-    get_text_query_on_title,
+    get_text_query,
     search_filters,
     search_preference,
 )
@@ -36,7 +36,7 @@ def test_build_query():
     query = build_query(params, meta_params, 'w')
     expected_query = (
         create_search('w')
-        .query(get_text_query_on_title('search word'))
+        .query(get_text_query('search word', 'w'))
         .sort(*SCORE_SORT)
         .filter(Term(available_locales='fr'))
         .filter(Terms(areas=[1234, 4567]))
@@ -72,7 +72,7 @@ def test_build_query_bbox():
     query = build_query(params, meta_params, 'w')
     expected_query = (
         create_search('w')
-        .query(get_text_query_on_title('search word'))
+        .query(get_text_query('search word', 'w'))
         .sort(*SCORE_SORT)
         .filter(Range(elevation={'gte': 1500}))
         .filter(
@@ -97,7 +97,7 @@ def test_build_query_limit_offset():
     query = build_query(params, meta_params, 'w')
     expected_query = (
         create_search('w')
-        .query(get_text_query_on_title('search word'))
+        .query(get_text_query('search word', 'w'))
         .sort(*SCORE_SORT)
         .source(False)
         .extra(from_=40, size=20, track_total_hits=True)
