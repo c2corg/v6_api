@@ -3,7 +3,8 @@
     "arrival": "int",
     "date": "str",
     "departure": "int",
-    "origin": "str",
+    "lat": "float",
+    "lon": "float",
     "outbound": {
       "arrival": "int",
       "departure": "int",

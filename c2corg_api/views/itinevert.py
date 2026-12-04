@@ -90,15 +90,18 @@ def read_reachable(request):
 def read_check(request):
     """Return the real arrival and departure at the access of a route.
 
-    Checked with the timetables of the date (two light Navitia calls, cached
-    an hour), not with the class of days of /itinevert/reachable. The times
-    are in minutes from the midnight of the date, the walk included.
+    Checked from the address of the search with the timetables of the date
+    (two light Navitia calls, not cached), not with the class of days of
+    /itinevert/reachable. The times are in minutes from the midnight of the
+    date, the walk included.
     """
-    origin = request.validated['origin']
-    if not STOP_AREA.match(origin):
-        raise HTTPBadRequest('invalid_origin')
+    lon, lat = _position(request)
     day = _date(request)
     waypoint = request.validated['waypoint']
     return search.check_access(
-        origin, day, waypoint, request.validated.get('return_waypoint') or waypoint
+        lon,
+        lat,
+        day,
+        waypoint,
+        request.validated.get('return_waypoint') or waypoint,
     )

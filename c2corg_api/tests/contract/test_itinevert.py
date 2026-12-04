@@ -105,11 +105,10 @@ class TestItinevert:
 
     @contract(CHECK)
     def test_check(self, browser, reachable_route):
-        browser.get('/itinevert/hubs', params=POSITION)
         response = browser.get(
             '/itinevert/check',
             params={
-                'origin': ORIGIN,
+                **POSITION,
                 'date': '2026-12-05',
                 'waypoint': reachable_route.document_id,
             },

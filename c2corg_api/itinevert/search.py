@@ -9,8 +9,8 @@ the daily budget, and the answers are cached in Redis:
   the timetables of a class of days rarely change; the check of a chosen
   route with a `journeys` request uses the current data);
 - the check of the access of a route, with the real timetables of the date
-  (two light `journeys` requests between the hub and the stop areas of the
-  access waypoints): CHECK_CACHE seconds;
+  (two light `journeys` requests between the address of the search and the
+  stop areas of the access waypoints): not cached;
 
 The date of a search is limited to ITINEVERT_MAX_DAYS_AHEAD days from today
 (the data of Navitia cover about three months): no Navitia call for it.
@@ -85,7 +85,6 @@ HUBS_CACHE_DAYS_DEFAULT = 365
 # the last day a search can ask for (setting ITINEVERT_MAX_DAYS_AHEAD, in days
 # from today): the data of Navitia cover about three months
 MAX_DAYS_AHEAD_DEFAULT = 90
-CHECK_CACHE = 3600  # seconds
 # a search being computed by another request: wait for it
 LOCK_TTL = 120  # seconds
 LOCK_WAIT = 60  # seconds
@@ -439,37 +438,29 @@ def _journey_times(day: date, journey: dict):
     }
 
 
-def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
+def check_access(
+    lon: float, lat: float, day: date, waypoint_id: int, return_waypoint_id: int
+):
     """Return the real arrival and departure at the access of a route.
 
     Two light `journeys` requests with the timetables of the date, between
-    the hub and the position of the closest stop area of the waypoints (not
-    its id: as in `reachable`, Navitia finds the served stop points around
-    the position, and the walk from them is in the times of its journey): the
-    earliest arrival of the outbound, the latest departure of the return
-    (None when Navitia finds nothing). The times are in minutes from the
-    midnight of the date, the walk from the stop area to the waypoint
-    included. One request per direction. Cached an hour.
+    the address (lon, lat) and the position of the closest stop area of the
+    waypoints (not its id: as in `reachable`, Navitia finds the served stop
+    points around the position, and the walk from them is in the times of its
+    journey): the earliest arrival of the outbound, the latest departure of
+    the return (None when Navitia finds nothing). The times are in minutes
+    from the midnight of the date, the walk from the stop area to the waypoint
+    included. One request per direction, not cached.
     """
-    hub = known_hub(origin)
     check_date(day, today_in_france())
-    coverage = coverage_of(hub['lon'], hub['lat'])
+    coverage = coverage_of(lon, lat)
     out_area, out_km = _closest_stop_area(waypoint_id)
     back_area, back_km = _closest_stop_area(return_waypoint_id)
 
     (out_start, out_end, out_seconds), (back_start, back_end, back_seconds) = windows()
     transfers = max_transfers()
-    r = redis_client()
-    key = (
-        f'{_PREFIX}:check:{origin}:{day.isoformat()}:{waypoint_id}:'
-        f'{return_waypoint_id}:{out_start[:4]}-{out_end[:4]}.'
-        f'{back_start[:4]}-{back_end[:4]}.t{transfers}'
-    )
-    cached = _get_json(r, key)
-    if cached is not None:
-        return cached
 
-    position = f'{hub["lon"]};{hub["lat"]}'
+    position = f'{lon};{lat}'
     stamp = day.strftime('%Y%m%d')
     path = f'coverage/{coverage}/journeys'
     outbound = _navitia_or_nothing(
@@ -509,7 +500,8 @@ def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
         else None
     )
     value = {
-        'origin': origin,
+        'lon': lon,
+        'lat': lat,
         'date': day.isoformat(),
         'waypoint': waypoint_id,
         'return_waypoint': return_waypoint_id,
@@ -519,7 +511,6 @@ def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
         'outbound': out_times,
         'return': back_times,
     }
-    _set_json(r, key, value, CHECK_CACHE)
     return value
 
 

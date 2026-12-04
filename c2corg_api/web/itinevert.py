@@ -90,9 +90,8 @@ def reachable(
 def check(
     request: Request,
     user: User,
-    origin: Annotated[
-        str, Query(description='The stop area of a hub of /itinevert/hubs.')
-    ],
+    lon: Lon,
+    lat: Lat,
     date: Day,
     waypoint: Annotated[
         int, Query(description='The access waypoint the route is reached from.')
@@ -104,7 +103,8 @@ def check(
 ):
     """Return the real arrival and departure at the access of a route."""
     validated = {
-        'origin': origin,
+        'lon': lon,
+        'lat': lat,
         'date': date,
         'waypoint': waypoint,
         'return_waypoint': return_waypoint,

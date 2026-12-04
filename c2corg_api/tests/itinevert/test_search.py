@@ -390,7 +390,13 @@ def test_route_listing_of_a_search(client, session, access, fakes):
 
 
 def _check_params(waypoint, **more):
-    return {**SEARCH, 'waypoint': waypoint.document_id, **more}
+    return {
+        'lon': GRENOBLE[0],
+        'lat': GRENOBLE[1],
+        'date': '2026-12-05',
+        'waypoint': waypoint.document_id,
+        **more,
+    }
 
 
 def _check_calls(fakes):
@@ -405,12 +411,12 @@ def _check_calls(fakes):
 
 def test_check(client, access, fakes):
     waypoint, _, _ = access
-    _propose_hub(client)
     calls = fakes.call_count
     body = client.get('/itinevert/check', params=_check_params(waypoint)).json
     # 08:27 + 8 minutes of walk, 17:55 - 8 minutes
     assert body == {
-        'origin': ORIGIN,
+        'lon': GRENOBLE[0],
+        'lat': GRENOBLE[1],
         'date': '2026-12-05',
         'waypoint': waypoint.document_id,
         'return_waypoint': waypoint.document_id,
@@ -420,7 +426,7 @@ def test_check(client, access, fakes):
         'outbound': {'departure': 7 * 60 + 30, 'arrival': 8 * 60 + 27, 'transfers': 1},
         'return': {'departure': 17 * 60 + 55, 'arrival': 19 * 60, 'transfers': 1},
     }
-    # the two journeys
+    # the two journeys, from and to the address
     assert fakes.call_count == calls + 2
     position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
     out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
@@ -440,14 +446,14 @@ def test_check(client, access, fakes):
         'max_duration': 5 * 3600,
         'max_nb_transfers': 3,
     }
-    # cached: no new call
+    # not cached: the same check calls Navitia again
     client.get('/itinevert/check', params=_check_params(waypoint), status=200)
-    assert fakes.call_count == calls + 2
+    assert fakes.call_count == calls + 4
+    assert not [k for k in search.redis_client().data if ':check:' in k]
 
 
 def test_check_best_journeys(client, access, fakes):
     waypoint, _, _ = access
-    _propose_hub(client)
 
     def two(url, params=None, headers=None):
         if url.endswith('/journeys'):
@@ -484,7 +490,6 @@ def test_check_best_journeys(client, access, fakes):
 
 def test_check_one_side_without_solution(client, access, fakes):
     waypoint, _, _ = access
-    _propose_hub(client)
 
     def no_return(url, params=None, headers=None):
         if url.endswith('/journeys') and params['datetime_represents'] == 'arrival':
@@ -502,7 +507,6 @@ def test_check_one_side_without_solution(client, access, fakes):
 
 def test_check_by_the_position_of_the_stop_area(client, access, fakes):
     waypoint, _, _ = access
-    _propose_hub(client)
     client.get('/itinevert/check', params=_check_params(waypoint), status=200)
     out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
     position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
@@ -515,7 +519,6 @@ def test_check_by_the_position_of_the_stop_area(client, access, fakes):
 
 def test_check_stop_area_without_service(client, access, fakes):
     waypoint, _, _ = access
-    _propose_hub(client)
 
     def nothing(url, params=None, headers=None):
         if url.endswith('/journeys'):
@@ -536,12 +539,11 @@ def test_check_stop_area_without_service(client, access, fakes):
 def test_check_invalid(client, access, fakes):
     waypoint, _, _ = access
     params = _check_params(waypoint)
-    # not a hub proposed
-    client.get('/itinevert/check', params=params, status=400)
-    _propose_hub(client)
     for invalid in (
-        {'origin': 'admin:fr:38185'},
-        {'origin': 'stop_area:elsewhere'},
+        {'lon': 181},
+        {'lon': -181},
+        {'lat': 91},
+        {'lat': -91},
         {'date': '2026-13-05'},
         {'date': '2026-12-01'},
         {'date': '2027-03-03'},
@@ -550,5 +552,34 @@ def test_check_invalid(client, access, fakes):
         {'return_waypoint': 999999999},
     ):
         client.get('/itinevert/check', params={**params, **invalid}, status=400)
+    # no position
     client.get('/itinevert/check', params=SEARCH, status=422)
+    assert not _check_calls(fakes)
+
+
+def test_check_invalid_position(client, access, fakes):
+    waypoint, _, _ = access
+    params = _check_params(waypoint, lon=200)
+    response = client.get('/itinevert/check', params=params, status=400)
+    assert response.json['errors'][0]['description'] == 'invalid_position'
+
+
+def test_check_without_coverage(client, access, fakes):
+    waypoint, _, _ = access
+    with mock.patch.object(search, 'get_coverage', return_value=None):
+        response = client.get(
+            '/itinevert/check', params=_check_params(waypoint), status=400
+        )
+    assert response.json['errors'][0]['description'] == 'no_coverage'
+    assert not _check_calls(fakes)
+
+
+def test_check_date_out_of_range(client, access, fakes):
+    waypoint, _, _ = access
+    response = client.get(
+        '/itinevert/check',
+        params=_check_params(waypoint, date='2027-03-03'),
+        status=400,
+    )
+    assert response.json['errors'][0]['description'] == 'date_out_of_range'
     assert not _check_calls(fakes)
