@@ -263,7 +263,10 @@ def truncate_text(text, max_length):
     truncated = text[:max_length]
     if not text[max_length].isspace():
         # cut before the word cut in the middle (if it is not the only one)
-        last_space = max(truncated.rfind(c) for c in (' ', '\n', '\t', '\r'))
+        last_space = next(
+            (i for i in range(len(truncated) - 1, -1, -1) if truncated[i].isspace()),
+            -1,
+        )
         if last_space > 0:
             truncated = truncated[:last_space]
     return truncated.rstrip() + '…'

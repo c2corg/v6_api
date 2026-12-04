@@ -642,6 +642,8 @@ def test_outings_listing_without_conditions(client, session, docs):
         ('a' * 10, 'a' * 10),
         ('abc def ghi', 'abc def…'),
         ('abc def\nghi', 'abc def…'),
+        # any unicode whitespace is a word boundary (here a non-breaking space)
+        ('abc\u00a0defghij', 'abc…'),
         # cut right before a space: the last word is complete
         ('abc defgh ijk', 'abc defgh…'),
         # a single word longer than the limit
