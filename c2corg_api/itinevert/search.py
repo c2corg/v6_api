@@ -11,7 +11,9 @@ the daily budget, and the answers are cached in Redis:
 - the check of the access of a route, with the real timetables of the date
   (two light `journeys` requests between the hub and the stop areas of the
   access waypoints): CHECK_CACHE seconds;
-- the validity period of the data of a coverage: a day.
+
+The date of a search is limited to ITINEVERT_MAX_DAYS_AHEAD days from today
+(the data of Navitia cover about three months): no Navitia call for it.
 """
 
 import json
@@ -19,7 +21,7 @@ import logging
 import os
 import time
 import zlib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, func, or_
@@ -80,11 +82,16 @@ MAX_TRANSFERS_DEFAULT = 3
 
 SEARCH_CACHE_DAYS_DEFAULT = 90
 HUBS_CACHE_DAYS_DEFAULT = 365
-COVERAGE_CACHE = 86400  # seconds
+# the last day a search can ask for (setting ITINEVERT_MAX_DAYS_AHEAD, in days
+# from today): the data of Navitia cover about three months
+MAX_DAYS_AHEAD_DEFAULT = 90
 CHECK_CACHE = 3600  # seconds
 # a search being computed by another request: wait for it
 LOCK_TTL = 120  # seconds
 LOCK_WAIT = 60  # seconds
+
+# the error of Navitia for a date out of its data (a 404)
+DATE_OUT_OF_BOUNDS = 'date_out_of_bounds'
 
 _PREFIX = 'itinevert'
 PARIS = ZoneInfo('Europe/Paris')
@@ -95,6 +102,15 @@ def _days_setting(name, default):
         return max(int(os.getenv(name, default)), 1)
     except ValueError:
         return default
+
+
+def max_days_ahead():
+    try:
+        return max(
+            int(os.getenv('ITINEVERT_MAX_DAYS_AHEAD', MAX_DAYS_AHEAD_DEFAULT)), 0
+        )
+    except ValueError:
+        return MAX_DAYS_AHEAD_DEFAULT
 
 
 def _window(name, default):
@@ -154,15 +170,22 @@ def _journeys(path, params):
             params=params,
             headers={'Authorization': _api_key()},
         )
-    except HTTPNotFound:
-        return
+    except HTTPNotFound as e:
+        _refuse_date_out_of_bounds(e)
+
+
+def _refuse_date_out_of_bounds(error):
+    """Re-raise a date out of the data of Navitia; nothing found is no error."""
+    if error.detail == DATE_OUT_OF_BOUNDS:
+        raise HTTPBadRequest('date_out_of_range') from error
 
 
 def _navitia_or_nothing(path, params):
     """Call Navitia, an empty answer when nothing is found (no_solution...)."""
     try:
         return _navitia(path, params) or {}
-    except HTTPNotFound:
+    except HTTPNotFound as e:
+        _refuse_date_out_of_bounds(e)
         return {}
 
 
@@ -182,21 +205,9 @@ def coverage_of(lon: float, lat: float) -> str:
     return coverage
 
 
-def coverage_end(coverage: str) -> date:
-    """Return the last day of the timetables of a coverage (a light call)."""
-    r = redis_client()
-    key = f'{_PREFIX}:coverage_end:{coverage}'
-    cached = r.get(key)
-    if cached is None:
-        region = _navitia(f'coverage/{coverage}', None)['regions'][0]
-        cached = region['end_production_date'].encode()
-        r.set(key, cached, ex=COVERAGE_CACHE)
-    return datetime.strptime(cached.decode(), '%Y%m%d').date()  # noqa: DTZ007
-
-
-def check_date(day: date, coverage: str, today: date):
-    """Refuse a date out of the timetables known by Navitia."""
-    if day < today or day > coverage_end(coverage):
+def check_date(day: date, today: date):
+    """Refuse a past date, or one too far ahead for the data of Navitia."""
+    if day < today or day > today + timedelta(days=max_days_ahead()):
         raise HTTPBadRequest('date_out_of_range')
 
 
@@ -441,8 +452,8 @@ def check_access(origin, day: date, waypoint_id: int, return_waypoint_id: int):
     included. One request per direction. Cached an hour.
     """
     hub = known_hub(origin)
+    check_date(day, today_in_france())
     coverage = coverage_of(hub['lon'], hub['lat'])
-    check_date(day, coverage, today_in_france())
     out_area, out_km = _closest_stop_area(waypoint_id)
     back_area, back_km = _closest_stop_area(return_waypoint_id)
 

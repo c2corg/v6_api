@@ -68,8 +68,7 @@ def read_reachable(request):
     day = _date(request)
     # a hub proposed by /itinevert/hubs only
     hub = search.known_hub(origin)
-    coverage = search.coverage_of(hub['lon'], hub['lat'])
-    search.check_date(day, coverage, search.today_in_france())
+    search.check_date(day, search.today_in_france())
     klass, stop_times = search.search_stop_times(origin, day)
     return {
         'origin': origin,

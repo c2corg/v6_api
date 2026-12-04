@@ -7,7 +7,7 @@ from unittest import mock
 
 import pytest
 
-from c2corg_api.httpexceptions import HTTPNotFound
+from c2corg_api.httpexceptions import HTTPBadRequest, HTTPNotFound
 from c2corg_api.itinevert import search
 from c2corg_api.models.area import Area
 from c2corg_api.models.document import DocumentLocale
@@ -74,8 +74,6 @@ def _check_journey(arrival, departure, transfers=1):
 
 def _navitia(url, params=None, headers=None):
     """Answer as Navitia, from the path of the url."""
-    if url.endswith('/coverage/fr-se'):
-        return {'regions': [{'end_production_date': '20270302'}]}
     if url.endswith('/journeys'):
         if 'to' in params and 'from' in params:
             # the check of an access: the outbound, then the return
@@ -238,7 +236,7 @@ def test_reachable_invalid(client, fakes):
         {'origin': 'admin:fr:38185'},
         {'origin': 'stop_area:elsewhere'},
         {'date': '2026-13-05'},
-        # past, after the end of the timetables
+        # past, after the last day ahead
         {'date': '2026-12-01'},
         {'date': '2027-03-03'},
     ):
@@ -315,6 +313,39 @@ def test_max_transfers(monkeypatch):
     assert search.max_transfers() == 2
     monkeypatch.setenv('ITINEVERT_MAX_TRANSFERS', 'many')
     assert search.max_transfers() == 3
+
+
+def test_max_days_ahead(monkeypatch):
+    today = date(2026, 12, 2)
+    assert search.max_days_ahead() == 90
+    search.check_date(date(2027, 3, 2), today)
+    with pytest.raises(HTTPBadRequest):
+        search.check_date(date(2027, 3, 3), today)
+    with pytest.raises(HTTPBadRequest):
+        search.check_date(date(2026, 12, 1), today)
+    monkeypatch.setenv('ITINEVERT_MAX_DAYS_AHEAD', '10')
+    assert search.max_days_ahead() == 10
+    search.check_date(date(2026, 12, 12), today)
+    with pytest.raises(HTTPBadRequest):
+        search.check_date(date(2026, 12, 13), today)
+    # an invalid setting: the default
+    monkeypatch.setenv('ITINEVERT_MAX_DAYS_AHEAD', 'far')
+    assert search.max_days_ahead() == 90
+
+
+def test_reachable_date_out_of_navitia_data(client, fakes):
+    # the safety net: Navitia refuses the date, nothing is cached
+    def refused(url, params=None, headers=None):
+        if url.endswith('/journeys'):
+            raise HTTPNotFound('date_out_of_bounds')
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = refused
+    _propose_hub(client)
+    response = client.get('/itinevert/reachable', params=SEARCH, status=400)
+    assert response.json['errors'][0]['description'] == 'date_out_of_range'
+    redis = search.redis_client()
+    assert not [k for k in redis.data if ':search:' in k]
 
 
 def test_navitia_answer_parsed_while_read(monkeypatch):
