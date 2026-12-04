@@ -27,7 +27,6 @@ from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
 from c2corg_api.schemas.user import (
     UserCreateSchema,
-    forum_username_check,
     user_create_schema,
     user_schema,
 )
@@ -150,29 +149,6 @@ def validate_unique_attribute(attrname, request, lowercase=False, **kwargs):
             request.validated[attrname] = value
         else:
             request.errors.add('body', attrname, 'already used ' + attrname)
-
-
-# https://github.com/discourse/discourse/blob/master/app/models/username_validator.rb
-def check_forum_username(value):
-    """Return why a forum username is invalid, or False."""
-    if len(value) < 3:
-        return 'Shorter than minimum length 3'
-    if len(value) > 25:
-        return 'Longer than maximum length 25'
-    return forum_username_check(value) or False
-
-
-def validate_forum_username(request, **kwargs):
-    """Check the forum username given to an SSO sync."""
-    # the other routes check it in their schema (forum_username_check)
-    attrname = 'forum_username'
-    if attrname in request.json:
-        value = request.json[attrname]
-        res = check_forum_username(value)
-        if res is False:
-            request.validated[attrname] = value
-        else:
-            request.errors.add('body', attrname, res)
 
 
 def validate_username(request, **kwargs):
