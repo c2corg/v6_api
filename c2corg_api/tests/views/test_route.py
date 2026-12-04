@@ -638,7 +638,10 @@ def test_outings_listing_without_conditions(client, session, docs):
         (None, None),
         ('', None),
         ('  \n', None),
-        (' short ', 'short'),
+        (' short ', ' short'),
+        # the indentation is markdown: kept, also when truncated
+        ('    code block', '    code…'),
+        ('  abcdefghijkl', '  abcdefgh…'),
         ('a' * 10, 'a' * 10),
         ('abc def ghi', 'abc def…'),
         ('abc def\nghi', 'abc def…'),

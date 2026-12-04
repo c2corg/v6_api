@@ -250,13 +250,12 @@ RECENT_OUTING_CONDITIONS_MAX_LENGTH = 500
 def truncate_text(text, max_length):
     """Truncate a text to `max_length` characters on a word boundary, with `…`.
 
-    Return None for an empty text.
+    Return None for an empty text. The leading whitespace is kept: it is markdown
+    (an indented code block, a nested list).
     """
-    if text is None:
+    if text is None or not text.strip():
         return None
-    text = text.strip()
-    if not text:
-        return None
+    text = text.rstrip()
     if len(text) <= max_length:
         return text
 
@@ -267,7 +266,8 @@ def truncate_text(text, max_length):
             (i for i in range(len(truncated) - 1, -1, -1) if truncated[i].isspace()),
             -1,
         )
-        if last_space > 0:
+        # not in the indentation, before the first word
+        if last_space > 0 and truncated[:last_space].strip():
             truncated = truncated[:last_space]
     return truncated.rstrip() + '…'
 
