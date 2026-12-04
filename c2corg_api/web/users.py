@@ -118,6 +118,8 @@ def token(request: Request, user: User):
 
 def _not_cached(response):
     """Answer a read that no cache may keep."""
+    # every read of this module: they answer what only the user (or a
+    # moderator) may see, which no shared cache nor the browser should keep
     if isinstance(response, Response):
         return response
     # http_cache=0 of the Pyramid view
@@ -157,12 +159,16 @@ def preferences(
 ):
     """Return the feed filter preferences of the authenticated user."""
     validated = {'lang': lang}
-    return serve_read(request, user, [typed_values(validated)], read_preferences)
+    return _not_cached(
+        serve_read(request, user, [typed_values(validated)], read_preferences)
+    )
 
 
 def mailinglists(request: Request, user: User):
     """Return the mailing list subscriptions of the authenticated user."""
-    return serve_read(request, user, [], read_mailinglists, permission='authenticated')
+    return _not_cached(
+        serve_read(request, user, [], read_mailinglists, permission='authenticated')
+    )
 
 
 def following(
@@ -171,7 +177,7 @@ def following(
     _: _checks('authenticated', JSON),
 ):
     """Return the users the authenticated user follows."""
-    return serve_read(request, user, [], read_following)
+    return _not_cached(serve_read(request, user, [], read_following))
 
 
 def partners(
@@ -180,7 +186,7 @@ def partners(
     _: _checks('authenticated', JSON),
 ):
     """Return the users of the recent outings of the authenticated user."""
-    return serve_read(request, user, [], read_partners)
+    return _not_cached(serve_read(request, user, [], read_partners))
 
 
 def is_following_user(
@@ -191,18 +197,22 @@ def is_following_user(
 ):
     """Tell whether the authenticated user follows a user."""
     validated = {'id': id}
-    return serve_read(request, user, [typed_values(validated)], read_following_user)
+    return _not_cached(
+        serve_read(request, user, [typed_values(validated)], read_following_user)
+    )
 
 
 def blocked_users(request: Request, user: User):
     """Return the blocked users."""
-    return serve_read(
-        request,
-        user,
-        [],
-        read_blocked_users,
-        permission='moderator',
-        content_types=JSON,
+    return _not_cached(
+        serve_read(
+            request,
+            user,
+            [],
+            read_blocked_users,
+            permission='moderator',
+            content_types=JSON,
+        )
     )
 
 
@@ -214,7 +224,9 @@ def is_blocked(
 ):
     """Tell whether a user is blocked."""
     validated = {'id': id}
-    return serve_read(request, user, [typed_values(validated)], read_blocked_user)
+    return _not_cached(
+        serve_read(request, user, [typed_values(validated)], read_blocked_user)
+    )
 
 
 def removals(
