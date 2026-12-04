@@ -1,4 +1,4 @@
-"""The routes of the users: account, preferences, follows, blocks, login, SSO..."""
+"""The routes of the users: account, preferences, follows, blocks, login..."""
 # The routes call the functions of views/ through web.handlers, as the
 # document routes do (#2365).
 
@@ -8,7 +8,6 @@ from typing import Annotated, Literal
 from fastapi import Depends, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from c2corg_api.views.sso import sso_login, sso_sync
 from c2corg_api.views.user import (
     discourse_redirect,
     login_user,
@@ -69,8 +68,6 @@ WRITES = [
     ('/users/account', update_account),
     ('/users/update_preferred_language', update_preferred_language),
     ('/users/discourse-redirect', discourse_redirect),
-    ('/sso_sync', sso_sync),
-    ('/sso_login', sso_login),
 ]
 
 

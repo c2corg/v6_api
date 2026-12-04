@@ -1,16 +1,11 @@
 from dataclasses import dataclass
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from c2corg_api.models.sso import SsoExternalId, SsoKey
-from c2corg_api.models.user import User
-from c2corg_api.security.roles import hash_token
 from c2corg_api.tests import extract_nonce
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.tests.contract.test_documents import POINT
-from c2corg_api.views.sso import sso_expire_from_now
 
 SEND_EMAIL = 'c2corg_api.emails.email_service.EmailService._send_email'
 
@@ -517,34 +512,3 @@ class TestFavourites:
         check_snapshot('favourites_folder_unknown', response)
         response = browser.request('DELETE', url, user='contributor', status=404)
         check_snapshot('favourites_folder_unknown', response)
-
-
-@pytest.fixture
-def external_id(session, user_ids):
-    """Add an SSO key and the external id of the contributor."""
-    session.add(SsoKey(domain='external.domain.net', key=hash_token('sso_test_key')))
-    contributor = session.get(User, user_ids['contributor'])
-    external_id = SsoExternalId(
-        domain='external.domain.net', external_id='1', user=contributor
-    )
-    session.add(external_id)
-    session.flush()
-    return external_id
-
-
-@pytest.mark.usefixtures('discourse')
-class TestSso:
-    @contract(('POST', '/sso_sync'), ('POST', '/sso_login'))
-    def test_sync_then_login(self, session, browser, external_id):
-        synced = browser.post(
-            '/sso_sync',
-            {'sso_key': 'sso_test_key', 'external_id': '1'},
-        )
-        check_snapshot('sso_sync', synced)
-        session.expire(external_id)
-        external_id.expire = sso_expire_from_now()
-        session.flush()
-        # the token is in the URL answered: the database keeps its hash
-        token = parse_qs(urlparse(synced.json['url']).query)['token'][0]
-        login = browser.post('/sso_login', {'token': token})
-        check_snapshot('sso_login', login)
