@@ -1,0 +1,610 @@
+"""The search with the database, Navitia and Redis replaced by fakes."""
+
+import io
+import json
+from datetime import date
+from unittest import mock
+
+import pytest
+
+from c2corg_api.httpexceptions import HTTPBadRequest, HTTPNotFound
+from c2corg_api.itinevert import search
+from c2corg_api.models.area import Area
+from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models.stoparea import Stoparea
+from c2corg_api.models.waypoint_stoparea import WaypointStoparea
+from c2corg_api.tests.search import reset_search_index
+from c2corg_api.tests.views.test_reachable import (
+    POINT,
+    add_route,
+    add_waypoint,
+)
+from c2corg_api.views import navitia as navitia_views
+
+DAY = date(2026, 12, 5)
+ORIGIN = 'stop_area:SNC:StopArea:OCE87747006'
+GRENOBLE = (5.7146, 45.1914)
+# POINT, the stop area of the tests, in WGS84
+STOP = (5.71293, 45.64489)
+
+
+class FakeRedis:
+    """In-memory replacement of the Redis client of the search."""
+
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def set(self, key, value, ex=None, nx=False):
+        if nx and key in self.data:
+            return False
+        self.data[key] = value if isinstance(value, bytes) else str(value).encode()
+        return True
+
+    def exists(self, key):
+        return int(key in self.data)
+
+    def delete(self, key):
+        self.data.pop(key, None)
+
+
+def _journey(place_key, moment):
+    key = 'arrival_date_time' if place_key == 'to' else 'departure_date_time'
+    return {
+        place_key: {
+            'id': 'stop_point:1',
+            'stop_point': {
+                'id': 'stop_point:1',
+                'coord': {'lon': str(STOP[0]), 'lat': str(STOP[1])},
+            },
+        },
+        key: moment,
+    }
+
+
+def _check_journey(arrival, departure, transfers=1):
+    return {
+        'departure_date_time': departure,
+        'arrival_date_time': arrival,
+        'nb_transfers': transfers,
+    }
+
+
+def _navitia(url, params=None, headers=None):
+    """Answer as Navitia, from the path of the url."""
+    if url.endswith('/journeys'):
+        if 'to' in params and 'from' in params:
+            # the check of an access: the outbound, then the return
+            if params['datetime_represents'] == 'departure':
+                return {
+                    'journeys': [_check_journey('20261205T082700', '20261205T073000')]
+                }
+            return {'journeys': [_check_journey('20261205T190000', '20261205T175500')]}
+        if 'from' in params:
+            return {'journeys': [_journey('to', '20261205T082700')]}
+        return {'journeys': [_journey('from', '20261205T175500')]}
+    if url.endswith('/stop_areas'):
+        return {
+            'stop_areas': [
+                {
+                    'id': ORIGIN,
+                    'name': 'Grenoble',
+                    'coord': {'lon': str(GRENOBLE[0]), 'lat': str(GRENOBLE[1])},
+                    'administrative_regions': [{'insee': '38185'}],
+                    'lines': [
+                        {
+                            'id': f'line:{i}',
+                            'physical_modes': [
+                                {'id': 'physical_mode:Train', 'name': 'Train'}
+                            ],
+                        }
+                        for i in range(12)
+                    ],
+                }
+            ]
+        }
+    raise AssertionError(url)
+
+
+def streamed(navitia):
+    """Fake `navitia_get_items` from a fake of `navitia_get`, counting its calls."""
+
+    def items(url, prefix, params=None, headers=None):
+        assert prefix == 'journeys.item'
+        yield from navitia(url, params=params, headers=headers)['journeys']
+
+    return items
+
+
+@pytest.fixture
+def fakes():
+    redis = FakeRedis()
+    with (
+        mock.patch.object(search, 'redis_client', return_value=redis),
+        mock.patch.object(search, 'navitia_get', side_effect=_navitia) as navitia,
+        mock.patch.object(search, 'navitia_get_items', side_effect=streamed(navitia)),
+        mock.patch.object(search, 'get_coverage', return_value='fr-se'),
+        mock.patch.object(search, 'today_in_france', return_value=date(2026, 12, 2)),
+        mock.patch('c2corg_api.web.itinevert.navitia_rate_limited', return_value=False),
+        mock.patch.dict('os.environ', {'NAVITIA_API_KEY': 'key'}),
+    ):
+        yield navitia
+
+
+@pytest.fixture
+def access(session):
+    area = Area(area_type='range', locales=[DocumentLocale(lang='fr', title='A')])
+    session.add(area)
+    session.flush()
+    waypoint = add_waypoint(session, area, 'access', 'Arret')
+    stoparea = Stoparea(
+        navitia_id='stop_area:1',
+        stoparea_name='Arret',
+        line='1',
+        operator='Bus',
+        geom=POINT,
+    )
+    session.add(stoparea)
+    session.flush()
+    # 0.5 km: 8 minutes of walk
+    session.add(
+        WaypointStoparea(
+            waypoint_id=waypoint.document_id,
+            stoparea_id=stoparea.stoparea_id,
+            distance=0.5,
+        )
+    )
+    route = add_route(session, area, 'hiking', 'Boucle', waypoint)
+    reverse = add_route(session, area, 'hiking', 'Inverse', waypoint, reverse=True)
+    session.flush()
+    return waypoint, route, reverse
+
+
+def test_stop_area_links(access):
+    waypoint, _, _ = access
+    links = search.stop_area_links()
+    (link,) = [found for found in links if found.waypoint_id == waypoint.document_id]
+    assert link.lon == pytest.approx(STOP[0], abs=1e-4)
+    assert link.lat == pytest.approx(STOP[1], abs=1e-4)
+    assert link.distance_km == 0.5
+
+
+def test_routes_of_waypoints_both_directions(access):
+    waypoint, route, reverse = access
+    routes = search.routes_of_waypoints([waypoint.document_id])
+    assert routes[route.document_id][0] == [waypoint.document_id]
+    assert routes[reverse.document_id][0] == [waypoint.document_id]
+
+
+HUB_PARAMS = {'lon': GRENOBLE[0], 'lat': GRENOBLE[1]}
+SEARCH = {'origin': ORIGIN, 'date': '2026-12-05'}
+
+
+def _propose_hub(client):
+    # a search starts from a hub proposed by /itinevert/hubs
+    client.get('/itinevert/hubs', params=HUB_PARAMS, status=200)
+
+
+def test_reachable(client, access, fakes):
+    waypoint, route, _ = access
+    _propose_hub(client)
+    calls = fakes.call_count
+    body = client.get('/itinevert/reachable', params=SEARCH, status=200).json
+    assert body['origin_name'] == 'Grenoble'
+    assert (body['origin_lon'], body['origin_lat']) == GRENOBLE
+    assert body['origin_insee'] == '38185'
+    assert body['day_class'] == '2026:winter:saturday'
+    assert body['computed_on'] == '2026-12-05'
+    # 08:27 + 8 minutes of walk, 17:55 - 8 minutes
+    assert {
+        'id': waypoint.document_id,
+        'arrival': 8 * 60 + 35,
+        'departure': 17 * 60 + 47,
+    } in body['waypoints']
+    (found,) = [r for r in body['routes'] if r['id'] == route.document_id]
+    assert found['time_on_site'] == 17 * 60 + 47 - (8 * 60 + 35)
+    assert found['arrival_waypoint_id'] == waypoint.document_id
+    # the outbound and the return
+    assert fakes.call_count == calls + 2
+    journeys = [c for c in fakes.call_args_list if c.args[0].endswith('/journeys')]
+    # from the position of the hub, in the windows of the day
+    position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
+    assert journeys[0].kwargs['params'] == {
+        'from': position,
+        'datetime': '20261205T060000',
+        'datetime_represents': 'departure',
+        'max_duration': 5 * 3600,
+        'max_nb_transfers': 3,
+    }
+    assert journeys[1].kwargs['params'] == {
+        'to': position,
+        'datetime': '20261205T210000',
+        'datetime_represents': 'arrival',
+        'max_duration': 5 * 3600,
+        'max_nb_transfers': 3,
+    }
+
+    # another Saturday of the class: from the cache
+    params = {**SEARCH, 'date': '2026-12-12'}
+    body = client.get('/itinevert/reachable', params=params, status=200).json
+    assert body['computed_on'] == '2026-12-05'
+    assert fakes.call_count == calls + 2
+
+
+def test_reachable_invalid(client, fakes):
+    # not a hub proposed
+    client.get('/itinevert/reachable', params=SEARCH, status=400)
+    _propose_hub(client)
+    for invalid in (
+        {'origin': 'admin:fr:38185'},
+        {'origin': 'stop_area:elsewhere'},
+        {'date': '2026-13-05'},
+        # past, after the last day ahead
+        {'date': '2026-12-01'},
+        {'date': '2027-03-03'},
+    ):
+        client.get('/itinevert/reachable', params={**SEARCH, **invalid}, status=400)
+    # a required parameter missing
+    client.get('/itinevert/reachable', params={'origin': ORIGIN}, status=422)
+    # no search computed
+    assert not [c for c in fakes.call_args_list if c.args[0].endswith('/journeys')]
+
+
+def test_reachable_nothing_found(client, fakes):
+    def nothing(url, params=None, headers=None):
+        if url.endswith('/journeys'):
+            raise HTTPNotFound('no_solution')
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = nothing
+    _propose_hub(client)
+    body = client.get('/itinevert/reachable', params=SEARCH, status=200).json
+    assert body['routes'] == []
+
+
+def test_hubs(client, fakes):
+    params = {**HUB_PARAMS, 'date': '2026-12-05'}
+    body = client.get('/itinevert/hubs', params=params, status=200).json
+    assert body['insee'] == '38185'
+    assert [(h['id'], h['lines'], h['cached']) for h in body['hubs']] == [
+        (ORIGIN, 12, False)
+    ]
+    # the distance to the address, in meters
+    assert body['hubs'][0]['distance'] == pytest.approx(0, abs=1)
+    calls = fakes.call_count
+    # from the cache of the town
+    client.get('/itinevert/hubs', params={**params, 'insee': '38185'}, status=200)
+    assert fakes.call_count == calls
+
+
+def test_hubs_ile_de_france_asks_the_long_distance_lines(client, fakes):
+    with mock.patch.object(search, 'get_coverage', return_value='fr-idf'):
+        client.get('/itinevert/hubs', params=HUB_PARAMS, status=200)
+    calls = [(c.args[0], c.kwargs['params']) for c in fakes.call_args_list]
+    assert [url.split('/coords')[0].split('/')[-1] for url, _ in calls] == [
+        'fr-idf',
+        'fr-ne',
+    ]
+    assert calls[0][1]['distance'] == 5000
+    # the other coverage does not know every physical mode
+    assert calls[1][1]['filter'] == 'physical_mode.id=physical_mode:Train'
+
+
+def test_hubs_one_call_elsewhere(client, fakes):
+    client.get('/itinevert/hubs', params=HUB_PARAMS, status=200)
+    assert fakes.call_count == 1
+
+
+def test_hubs_cached_search(client, access, fakes):
+    _propose_hub(client)
+    client.get('/itinevert/reachable', params=SEARCH, status=200)
+    params = {**HUB_PARAMS, 'date': '2026-12-12'}
+    body = client.get('/itinevert/hubs', params=params, status=200).json
+    assert body['hubs'][0]['cached'] is True
+
+
+def test_search_waits_for_the_one_computing(client, fakes, monkeypatch):
+    _propose_hub(client)
+    calls = fakes.call_count
+    redis = search.redis_client()
+    key = search._search_key(ORIGIN, search.day_class(DAY, '38185'))
+    redis.set(f'{key}:lock', 1)
+    monkeypatch.setattr(search, 'LOCK_WAIT', 0)
+    monkeypatch.setattr(search.time, 'sleep', lambda s: None)
+    with pytest.raises(search.HTTPServiceUnavailable):
+        search.search_stop_times(ORIGIN, DAY)
+    assert fakes.call_count == calls
+
+
+def test_windows(monkeypatch):
+    assert search.windows() == (
+        ('060000', '110000', 5 * 3600),
+        ('160000', '210000', 5 * 3600),
+    )
+    monkeypatch.setenv('ITINEVERT_OUTBOUND_WINDOW', '05:30-12:00')
+    # an invalid setting: the default
+    monkeypatch.setenv('ITINEVERT_RETURN_WINDOW', '21:00-16:00')
+    assert search.windows() == (
+        ('053000', '120000', 6 * 3600 + 1800),
+        ('160000', '210000', 5 * 3600),
+    )
+
+
+def test_max_transfers(monkeypatch):
+    assert search.max_transfers() == 3
+    monkeypatch.setenv('ITINEVERT_MAX_TRANSFERS', '2')
+    assert search.max_transfers() == 2
+    monkeypatch.setenv('ITINEVERT_MAX_TRANSFERS', 'many')
+    assert search.max_transfers() == 3
+
+
+def test_max_days_ahead(monkeypatch):
+    today = date(2026, 12, 2)
+    assert search.max_days_ahead() == 90
+    search.check_date(date(2027, 3, 2), today)
+    with pytest.raises(HTTPBadRequest):
+        search.check_date(date(2027, 3, 3), today)
+    with pytest.raises(HTTPBadRequest):
+        search.check_date(date(2026, 12, 1), today)
+    monkeypatch.setenv('ITINEVERT_MAX_DAYS_AHEAD', '10')
+    assert search.max_days_ahead() == 10
+    search.check_date(date(2026, 12, 12), today)
+    with pytest.raises(HTTPBadRequest):
+        search.check_date(date(2026, 12, 13), today)
+    # an invalid setting: the default
+    monkeypatch.setenv('ITINEVERT_MAX_DAYS_AHEAD', 'far')
+    assert search.max_days_ahead() == 90
+
+
+def test_reachable_date_out_of_navitia_data(client, fakes):
+    # the safety net: Navitia refuses the date, nothing is cached
+    def refused(url, params=None, headers=None):
+        if url.endswith('/journeys'):
+            raise HTTPNotFound('date_out_of_bounds')
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = refused
+    _propose_hub(client)
+    response = client.get('/itinevert/reachable', params=SEARCH, status=400)
+    assert response.json['errors'][0]['description'] == 'date_out_of_range'
+    redis = search.redis_client()
+    assert not [k for k in redis.data if ':search:' in k]
+
+
+def test_navitia_answer_parsed_while_read(monkeypatch):
+    body = json.dumps({'journeys': [{'id': 1}, {'id': 2}], 'links': []}).encode()
+
+    class Response:
+        ok = True
+        raw = io.BytesIO(body)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(navitia_views.requests, 'get', lambda *a, **k: Response())
+    monkeypatch.setattr(navitia_views, 'consume_navitia_budget', lambda: None)
+    items = navitia_views.navitia_get_items('url', 'journeys.item')
+    assert [item['id'] for item in items] == [1, 2]
+
+
+def test_route_listing_of_a_search(client, session, access, fakes):
+    _, route, reverse = access
+    reset_search_index(session)
+    itv = f'{ORIGIN},2026-12-05'
+    _propose_hub(client)
+    calls = fakes.call_count
+    # the search not computed yet: the listing does not call Navitia
+    client.get('/routes', params={'itv': itv}, status=400)
+    assert fakes.call_count == calls
+
+    client.get('/itinevert/reachable', params=SEARCH, status=200)
+    body = client.get('/routes', params={'itv': itv}, status=200).json
+    assert sorted(d['document_id'] for d in body['documents']) == sorted(
+        [route.document_id, reverse.document_id]
+    )
+    assert body['total'] == 2
+    # with the filters of the topoguide
+    body = client.get('/routes', params={'itv': itv, 'act': 'skitouring'}).json
+    assert body['total'] == 0
+    client.get('/routes', params={'itv': 'stop_area:1'}, status=400)
+
+
+def _check_params(waypoint, **more):
+    return {
+        'lon': GRENOBLE[0],
+        'lat': GRENOBLE[1],
+        'date': '2026-12-05',
+        'waypoint': waypoint.document_id,
+        **more,
+    }
+
+
+def _check_calls(fakes):
+    return [
+        c
+        for c in fakes.call_args_list
+        if c.args[0].endswith('/journeys')
+        and 'to' in c.kwargs['params']
+        and 'from' in c.kwargs['params']
+    ]
+
+
+def test_check(client, access, fakes):
+    waypoint, _, _ = access
+    calls = fakes.call_count
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    # 08:27 + 8 minutes of walk, 17:55 - 8 minutes
+    assert body == {
+        'lon': GRENOBLE[0],
+        'lat': GRENOBLE[1],
+        'date': '2026-12-05',
+        'waypoint': waypoint.document_id,
+        'return_waypoint': waypoint.document_id,
+        'arrival': 8 * 60 + 35,
+        'departure': 17 * 60 + 47,
+        'time_on_site': 17 * 60 + 47 - (8 * 60 + 35),
+        'outbound': {'departure': 7 * 60 + 30, 'arrival': 8 * 60 + 27, 'transfers': 1},
+        'return': {'departure': 17 * 60 + 55, 'arrival': 19 * 60, 'transfers': 1},
+    }
+    # the two journeys, from and to the address
+    assert fakes.call_count == calls + 2
+    position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
+    out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
+    assert out == {
+        'from': position,
+        'to': out['to'],
+        'datetime': '20261205T060000',
+        'datetime_represents': 'departure',
+        'max_duration': 5 * 3600,
+        'max_nb_transfers': 3,
+    }
+    assert back == {
+        'from': back['from'],
+        'to': position,
+        'datetime': '20261205T210000',
+        'datetime_represents': 'arrival',
+        'max_duration': 5 * 3600,
+        'max_nb_transfers': 3,
+    }
+    # not cached: the same check calls Navitia again
+    client.get('/itinevert/check', params=_check_params(waypoint), status=200)
+    assert fakes.call_count == calls + 4
+    assert not [k for k in search.redis_client().data if ':check:' in k]
+
+
+def test_check_best_journeys(client, access, fakes):
+    waypoint, _, _ = access
+
+    def two(url, params=None, headers=None):
+        if url.endswith('/journeys'):
+            if params['datetime_represents'] == 'departure':
+                return {
+                    'journeys': [
+                        _check_journey('20261205T093000', '20261205T080000', 0),
+                        _check_journey('20261205T090000', '20261205T074500', 2),
+                    ]
+                }
+            return {
+                'journeys': [
+                    _check_journey('20261205T190000', '20261205T170000', 0),
+                    _check_journey('20261205T200000', '20261205T180000', 3),
+                ]
+            }
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = two
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    assert body['outbound'] == {
+        'departure': 7 * 60 + 45,
+        'arrival': 9 * 60,
+        'transfers': 2,
+    }
+    assert body['return'] == {
+        'departure': 18 * 60,
+        'arrival': 20 * 60,
+        'transfers': 3,
+    }
+    assert body['arrival'] == 9 * 60 + 8
+    assert body['departure'] == 18 * 60 - 8
+
+
+def test_check_one_side_without_solution(client, access, fakes):
+    waypoint, _, _ = access
+
+    def no_return(url, params=None, headers=None):
+        if url.endswith('/journeys') and params['datetime_represents'] == 'arrival':
+            raise HTTPNotFound('no_solution')
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = no_return
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    assert body['arrival'] == 8 * 60 + 35
+    assert body['departure'] is None
+    assert body['time_on_site'] is None
+    assert body['return'] is None
+    assert body['outbound'] is not None
+
+
+def test_check_by_the_position_of_the_stop_area(client, access, fakes):
+    waypoint, _, _ = access
+    client.get('/itinevert/check', params=_check_params(waypoint), status=200)
+    out, back = [c.kwargs['params'] for c in _check_calls(fakes)]
+    position = f'{GRENOBLE[0]};{GRENOBLE[1]}'
+    for param in (out['to'], back['from']):
+        lon, lat = (float(v) for v in param.split(';'))
+        assert lon == pytest.approx(STOP[0], abs=1e-4)
+        assert lat == pytest.approx(STOP[1], abs=1e-4)
+    assert out['from'] == back['to'] == position
+
+
+def test_check_stop_area_without_service(client, access, fakes):
+    waypoint, _, _ = access
+
+    def nothing(url, params=None, headers=None):
+        if url.endswith('/journeys'):
+            raise HTTPNotFound('no_destination')
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = nothing
+    calls = fakes.call_count
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    assert body['arrival'] is None
+    assert body['departure'] is None
+    assert body['outbound'] is None
+    assert body['return'] is None
+    # one request per direction, no retry
+    assert fakes.call_count == calls + 2
+
+
+def test_check_invalid(client, access, fakes):
+    waypoint, _, _ = access
+    params = _check_params(waypoint)
+    for invalid in (
+        {'lon': 181},
+        {'lon': -181},
+        {'lat': 91},
+        {'lat': -91},
+        {'date': '2026-13-05'},
+        {'date': '2026-12-01'},
+        {'date': '2027-03-03'},
+        # a waypoint without stop area
+        {'waypoint': 999999999},
+        {'return_waypoint': 999999999},
+    ):
+        client.get('/itinevert/check', params={**params, **invalid}, status=400)
+    # no position
+    client.get('/itinevert/check', params=SEARCH, status=422)
+    assert not _check_calls(fakes)
+
+
+def test_check_invalid_position(client, access, fakes):
+    waypoint, _, _ = access
+    params = _check_params(waypoint, lon=200)
+    response = client.get('/itinevert/check', params=params, status=400)
+    assert response.json['errors'][0]['description'] == 'invalid_position'
+
+
+def test_check_without_coverage(client, access, fakes):
+    waypoint, _, _ = access
+    with mock.patch.object(search, 'get_coverage', return_value=None):
+        response = client.get(
+            '/itinevert/check', params=_check_params(waypoint), status=400
+        )
+    assert response.json['errors'][0]['description'] == 'no_coverage'
+    assert not _check_calls(fakes)
+
+
+def test_check_date_out_of_range(client, access, fakes):
+    waypoint, _, _ = access
+    response = client.get(
+        '/itinevert/check',
+        params=_check_params(waypoint, date='2027-03-03'),
+        status=400,
+    )
+    assert response.json['errors'][0]['description'] == 'date_out_of_range'
+    assert not _check_calls(fakes)

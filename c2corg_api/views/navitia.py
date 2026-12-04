@@ -8,6 +8,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import anyio
+import ijson
 import redis
 import requests
 from anyio import to_thread
@@ -837,6 +838,34 @@ def navitia_get(url, *, params=None, headers=None, timeout=30):
         # the text of the error (URL, query) stays in the logs
         log.exception('Error calling the Navitia API')
         raise HTTPInternalServerError('navitia_internal_error') from e
+
+
+def navitia_get_items(url, prefix, *, params=None, headers=None, timeout=30):
+    """Yield the items of an array of a Navitia answer, counted in the budget.
+
+    The answer is parsed while it is read (`prefix` as ijson's, e.g.
+    'journeys.item'): a journeys request without destination answers tens of
+    megabytes, which would take hundreds once decoded at once.
+    """
+    consume_navitia_budget()
+    try:
+        with requests.get(
+            url, params=params, headers=headers, timeout=timeout, stream=True
+        ) as response:
+            if not response.ok:
+                handle_navitia_response(response)
+            # gzip, as requests asks for it
+            response.raw.decode_content = True
+            yield from ijson.items(response.raw, prefix, use_float=True)
+
+    except HTTPException:
+        raise
+
+    except requests.exceptions.Timeout as e:
+        raise HTTPInternalServerError('Timeout when calling the Navitia API') from e
+
+    except (requests.exceptions.RequestException, ijson.JSONError) as e:
+        raise HTTPInternalServerError(str(e)) from e
 
 
 def configure_jobs_redis(settings):
