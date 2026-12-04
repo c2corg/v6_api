@@ -18,9 +18,11 @@ depends_on = None
 
 def upgrade():
     # the partner login of the SNGM (pro-montagne.net), last used in 2018: the
-    # accounts it created stay, as any other account
-    op.drop_table('sso_external_id', schema='users')
-    op.drop_table('sso_key', schema='users')
+    # accounts it created stay, as any other account. IF EXISTS: the
+    # anonymized and preprod dumps made before this migration have the tables
+    # dropped already (scripts/anonymize-database), at the previous revision
+    op.execute('DROP TABLE IF EXISTS users.sso_external_id')
+    op.execute('DROP TABLE IF EXISTS users.sso_key')
 
 
 def downgrade():
