@@ -216,7 +216,7 @@ def create_new_version(document, user_id, written_at=None):
     DBSession.add(meta_data)
     DBSession.add_all(versions)
     DBSession.flush()
-    update_text_references(document.locales)
+    update_text_references(document.locales, user_id)
 
 
 def update_version(document, user_id, comment, update_types, changed_langs):
@@ -257,7 +257,8 @@ def update_version(document, user_id, comment, update_types, changed_langs):
     DBSession.flush()
     # the locales whose text changed (none for a merge, a protection...)
     update_text_references(
-        locale for locale in document.locales if locale.lang in changed_langs
+        (locale for locale in document.locales if locale.lang in changed_langs),
+        user_id,
     )
 
 
@@ -282,9 +283,11 @@ def add_unchanged_version(document, user_id, comment, langs):
     DBSession.add(meta_data)
     DBSession.add_all(versions)
     DBSession.flush()
-    # a restored locale lost its embeds with its row
+    # a restored locale lost its embeds with its row (its links were not
+    # added now: no date)
     update_text_references(
-        locale for locale in document.locales if locale.lang in langs
+        (locale for locale in document.locales if locale.lang in langs),
+        record_new=False,
     )
 
 

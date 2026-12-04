@@ -43,6 +43,7 @@ from c2corg_api.models.link_check import (
     LinkCheck,
     LinkHost,
 )
+from c2corg_api.models.user import User
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Bool, OneOf, Str
 from c2corg_api.search.notify_sync import notify_es_syncer
@@ -90,6 +91,10 @@ _uncheckable = LinkHost.inconclusive >= HOST_BACKOFF_AFTER
 # the documents shown per link at most (the others are counted)
 DOCUMENTS_MAX = 20
 
+# new links: added to a collaborative text that recently (by a contributor,
+# not a moderator), and not reviewed yet
+NEW_LINKS_DAYS = 30
+
 
 def _shown_urls():
     """Select the URLs linked by collaborative documents shown (not merged)."""
@@ -117,6 +122,37 @@ def _hand_check_due(now):
             LinkCheck.reviewed_at.is_(None),
             LinkCheck.reviewed_at < now - HAND_CHECK_VALID,
         ),
+    )
+
+
+def _new_urls(now):
+    """Select the URLs added lately to collaborative texts, and when last."""
+    # by a contributor (a moderator's links, a replacement by a moderator, are
+    # not new to review); the links of a document since merged or deleted are
+    # not shown
+    return (
+        select(
+            ExternalLink.url,
+            func.max(ExternalLink.added_at).label('added_at'),
+        )
+        .join(Document, Document.document_id == ExternalLink.document_id)
+        .join(User, User.id == ExternalLink.added_by)
+        .where(
+            ExternalLink.added_at >= now - timedelta(days=NEW_LINKS_DAYS),
+            User.moderator.is_(False),
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+        .group_by(ExternalLink.url)
+        .subquery()
+    )
+
+
+def _not_reviewed():
+    """Return the condition (SQL) of a link nobody reviewed, of a site not trusted."""
+    return and_(
+        LinkCheck.review.is_(None),
+        func.coalesce(LinkHost.review, '') != TRUSTED,
     )
 
 
@@ -150,11 +186,13 @@ def _conditions(host=None, reviewed=False, q=None):
 
 
 def list_external_links(
-    statuses, host, reviewed, offset, limit, q=None, hand=False, now=None
+    statuses, host, reviewed, offset, limit, q=None, hand=False, new=False, now=None
 ):
     """Return the checked links to other sites of collaborative documents, by host."""
     # hand: the links to check by hand (again), whatever their status and
-    # review, the never checked by hand first
+    # review, the never checked by hand first. new: the links added lately
+    # (NEW_LINKS_DAYS) and not reviewed, whatever their status, the last
+    # added first.
     now = now or datetime.now(UTC)
     base = select(LinkCheck).join(
         LinkHost, LinkHost.host == LinkCheck.host, isouter=True
@@ -171,7 +209,16 @@ def list_external_links(
     hand_checks = DBSession.execute(
         base.with_only_columns(func.count()).where(*searched, _hand_check_due(now))
     ).scalar()
-    if hand:
+    new_urls = _new_urls(now)
+    with_new = base.join(new_urls, new_urls.c.url == LinkCheck.url)
+    new_links = DBSession.execute(
+        with_new.with_only_columns(func.count()).where(*searched, _not_reviewed())
+    ).scalar()
+    if new:
+        base = with_new
+        selected = [*searched, _not_reviewed()]
+        order = (new_urls.c.added_at.desc(), LinkCheck.url)
+    elif hand:
         selected = [*searched, _hand_check_due(now)]
         order = (LinkCheck.host, LinkCheck.reviewed_at.nulls_first(), LinkCheck.url)
     else:
@@ -197,11 +244,24 @@ def list_external_links(
     # import here: document_trash imports the views of the documents
     from c2corg_api.views.document_trash import _user, _users
 
-    users = _users([row.LinkCheck.reviewed_by for row in rows])
+    users = _users(
+        [row.LinkCheck.reviewed_by for row in rows]
+        + [
+            document['added_by']
+            for docs in documents.values()
+            for document in docs
+            if document['added_by'] is not None
+        ]
+    )
+    for docs in documents.values():
+        for document in docs:
+            document['added_by'] = _user(users, document['added_by'])
     return {
         'total': total,
         'counts': {status: counts.get(status, 0) for status in STATUS_ORDER},
         'hand_checks': hand_checks,
+        # the links added lately, not reviewed (see `new`)
+        'new_links': new_links,
         'links': [
             {
                 **_link(
@@ -231,6 +291,8 @@ def _documents(urls):
     """Return the collaborative documents linking each URL: {url: [doc]}."""
     if not urls:
         return {}
+    # when the link was last added to the document (any of its langs), and
+    # by whom (None: before it was recorded)
     rows = DBSession.execute(
         select(
             ExternalLink.url,
@@ -239,6 +301,13 @@ def _documents(urls):
             array_agg(
                 aggregate_order_by(ExternalLink.lang.distinct(), ExternalLink.lang)
             ),
+            func.max(ExternalLink.added_at),
+            array_agg(
+                aggregate_order_by(
+                    ExternalLink.added_by,
+                    ExternalLink.added_at.desc().nulls_last(),
+                )
+            )[1],
         )
         .join(Document, Document.document_id == ExternalLink.document_id)
         .where(
@@ -250,9 +319,15 @@ def _documents(urls):
         .order_by(ExternalLink.url, ExternalLink.document_id.desc())
     ).all()
     documents = {}
-    for url, document_id, document_type, langs in rows:
+    for url, document_id, document_type, langs, added_at, added_by in rows:
         documents.setdefault(url, []).append(
-            {'document_id': document_id, 'document_type': document_type, 'langs': langs}
+            {
+                'document_id': document_id,
+                'document_type': document_type,
+                'langs': langs,
+                'added_at': _iso(added_at),
+                'added_by': added_by,
+            }
         )
     return documents
 
@@ -306,7 +381,7 @@ def _statuses(value):
 def read_external_links(request):
     """List the checked links to other sites of collaborative documents."""
     # GET /documents/external-links?status=dead,failing&host=&reviewed=&q=&hand=
-    # &offset=&limit=
+    # &new=&offset=&limit=
     validated = request.validated
     return list_external_links(
         _statuses(validated.get('status')),
@@ -316,6 +391,7 @@ def read_external_links(request):
         min(validated.get('limit') or LIMIT_DEFAULT, LIMIT_MAX),
         q=(validated.get('q') or '').strip() or None,
         hand=bool(validated.get('hand')),
+        new=bool(validated.get('new')),
     )
 
 

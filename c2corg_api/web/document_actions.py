@@ -235,6 +235,14 @@ def external_links(
         str | None,
         Query(max_length=300, description='The links whose address contains it.'),
     ] = None,
+    new: Annotated[
+        bool | None,
+        Query(
+            description='The links added to collaborative texts in the last 30 days '
+            'by contributors and not reviewed yet, whatever their status, the last '
+            'added first.'
+        ),
+    ] = None,
     hand: Annotated[
         bool | None,
         Query(
@@ -257,6 +265,7 @@ def external_links(
         'reviewed': reviewed,
         'q': q,
         'hand': hand,
+        'new': new,
         'offset': offset,
         'limit': limit,
     }

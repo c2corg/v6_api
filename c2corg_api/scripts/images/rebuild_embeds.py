@@ -70,8 +70,10 @@ def rebuild_image_embeds(session, batch_size=1000):
     for start in range(0, len(ids), batch_size):
         batch = ids[start : start + batch_size]
         with commit_or_rollback(session):
+            # links found again, not added now: no date (the dates kept)
             update_text_references(
-                session.query(locales).filter(locales.id.in_(batch)).all()
+                session.query(locales).filter(locales.id.in_(batch)).all(),
+                record_new=False,
             )
         session.expunge_all()
         log.info(f'{start + len(batch)} / {len(ids)} locales')

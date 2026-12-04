@@ -193,8 +193,12 @@ def get_locale_references(locale):
     )
 
 
-def update_text_references(locales):
+def update_text_references(locales, user_id=None, record_new=True):
     """Store the images shown and the links of these locales."""
+    # The links to other sites keep when and by whom they were added to a
+    # text; a link new to it is added now by `user_id` (the author of the
+    # version), or with no date when not `record_new` (a restore, a rebuild:
+    # not added by anyone now).
     locales = list(locales)
     if not locales:
         return
@@ -202,6 +206,18 @@ def update_text_references(locales):
     embeds = ImageEmbed.__table__
     links = DocumentLink.__table__
     external_links = ExternalLink.__table__
+    added = {
+        (row.document_locale_id, row.url): (row.added_at, row.added_by)
+        for row in DBSession.execute(
+            select(
+                external_links.c.document_locale_id,
+                external_links.c.url,
+                external_links.c.added_at,
+                external_links.c.added_by,
+            ).where(external_links.c.document_locale_id.in_(ids))
+        )
+    }
+    now = datetime.now(UTC) if record_new else None
     for table in (embeds, links, external_links):
         DBSession.execute(table.delete().where(table.c.document_locale_id.in_(ids)))
     embed_rows = []
@@ -224,9 +240,19 @@ def update_text_references(locales):
             }
             for (target_id, target_type), is_url in sorted(locale_links.items())
         ]
-        external_rows += [
-            {**common, 'url': url, 'host': get_url_host(url)} for url in sorted(urls)
-        ]
+        for url in sorted(urls):
+            added_at, added_by = added.get(
+                (locale.id, url), (now, user_id if record_new else None)
+            )
+            external_rows.append(
+                {
+                    **common,
+                    'url': url,
+                    'host': get_url_host(url),
+                    'added_at': added_at,
+                    'added_by': added_by,
+                }
+            )
     for table, rows in (
         (embeds, embed_rows),
         (links, link_rows),
