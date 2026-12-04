@@ -4,6 +4,7 @@
     "hubs": [
       {
         "cached": "bool",
+        "distance": "int",
         "id": "str",
         "lat": "float",
         "lines": "int",
