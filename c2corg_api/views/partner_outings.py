@@ -261,8 +261,7 @@ def _partner_side(params, binds):
         SELECT p.source AS source, p.id AS row_id,
                p.external_id AS external_id, NULL::integer AS document_id,
                p.url AS url, p.title AS title, p.lang::text AS lang,
-               p.date AS date, p.author AS author,
-               p.author_url AS author_url,
+               p.date AS date, p.date AS date_start, p.author AS author,
                p.activities::text[] AS activities,
                p.source_activity AS source_activity,
                p.ski_rating_min::text AS ski_rating_min,
@@ -319,8 +318,8 @@ def _c2c_side(params, binds):
                o.document_id::text AS external_id,
                o.document_id AS document_id, NULL::text AS url,
                NULL::text AS title, NULL::text AS lang,
-               o.date_end AS date, NULL::text AS author,
-               NULL::text AS author_url, o.activities::text[] AS activities,
+               o.date_end AS date, o.date_start AS date_start,
+               NULL::text AS author, o.activities::text[] AS activities,
                NULL::text AS source_activity,
                o.ski_rating::text AS ski_rating_min,
                o.ski_rating::text AS ski_rating_max,
@@ -407,14 +406,14 @@ def _best_locales(session, document_ids, pl):
 
 
 def _authors(session, document_ids):
-    """Return {outing id: name} of the first user associated to each outing."""
+    """Return {outing id: (user id, name)} of the first user of each outing."""
     if not document_ids:
         return {}
     rows = session.execute(
         text(
             """
             SELECT DISTINCT ON (a.child_document_id)
-                   a.child_document_id AS outing_id, u.name
+                   a.child_document_id AS outing_id, u.id AS user_id, u.name
             FROM guidebook.associations a
             JOIN users."user" u ON u.id = a.parent_document_id
             WHERE a.parent_document_type = 'u'
@@ -424,7 +423,7 @@ def _authors(session, document_ids):
         ),
         {'ids': _array(document_ids)},
     )
-    return {row.outing_id: row.name for row in rows}
+    return {row.outing_id: (row.user_id, row.name) for row in rows}
 
 
 def _outing_areas(session, document_ids):
@@ -496,32 +495,60 @@ def _rating(row):
     return rating if any(v is not None for v in rating.values()) else None
 
 
-def _author(name, url):
-    return {'name': name, 'url': url} if name or url else None
+def _c2c_author(user):
+    """Return the author of a c2c outing, as in the outings: `{user_id, name}`."""
+    if not user:
+        return None
+    user_id, name = user
+    return {'user_id': user_id, 'name': name}
+
+
+def _partner_author(name):
+    """Return the author of a partner outing: a name on the partner site.
+
+    No c2c user, and its profile link on the site is not served.
+    """
+    return {'name': name} if name else None
 
 
 def _item(row, locales, authors, areas, titles):
+    """Return an item of the answer, shaped as a c2c outing.
+
+    The fields that are the same are named alike (`type`, `document_id`,
+    `title`, `date_start`, `date_end`, `author`, `activities`, `geometry`), so
+    that the clients show both alike. A partner outing has no `document_id` (it
+    is no c2c document): `id` identifies it, `source` and `url` tell its site
+    and page.
+    """
     c2c = row['source'] == C2C
     document_id = row['document_id']
     if c2c:
         lang, title = locales.get(document_id, (None, ''))
-        author = _author(authors.get(document_id), None)
+        author = _c2c_author(authors.get(document_id))
         area_ids = areas.get(document_id, [])
     else:
         lang, title = row['lang'], row['title']
-        author = _author(row['author'], row['author_url'])
+        author = _partner_author(row['author'])
         area_ids = row['area_ids'] or []
+    # a partner outing is one day; a c2c outing ends on `date`
+    start = (row['date_start'] or row['date']).isoformat()
+    end = row['date'].isoformat()
     geometry = None
     if row['geojson']:
         geometry = {'geom': row['geojson'], 'quality': row['geom_quality']}
     return {
+        'type': 'o',
         'id': f'{row["source"]}:{row["external_id"]}',
         'source': row['source'],
-        'document_id': document_id,
+        **({'document_id': document_id} if c2c else {}),
         'url': row['url'],
         'title': title,
         'lang': lang,
-        'date': row['date'].isoformat(),
+        # `date` (the last day) for the lists, `date_start` and `date_end` as
+        # the outings
+        'date': end,
+        'date_start': start,
+        'date_end': end,
         'author': author,
         'activities': row['activities'],
         'source_activity': row['source_activity'],
