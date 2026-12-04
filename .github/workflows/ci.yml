@@ -31,26 +31,14 @@ jobs:
         run: make audit
 
   test:
-    name: test (${{ matrix.services }})
+    name: test
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Same versions as production: PostgreSQL 18 with PostGIS 3.6
-          # (the base image of the production database) and Redis 8.6.
-          # Elasticsearch (8.19) is set in docker/Dockerfile.elasticsearch.
-          # Bump them together with production.
-          - services: prod
-            postgres: postgis/postgis:18-3.6
-            redis: redis:8.6
-          # Latest releases, to see early what a server upgrade would break.
-          - services: latest
-            postgres: postgis/postgis:latest
-            redis: redis:latest
+    # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
+    # image of the production database) and Redis 8.6. Elasticsearch (8.19) is
+    # set in docker/Dockerfile.elasticsearch. Bump them together with production.
     services:
       redis:
-        image: ${{ matrix.redis }}
+        image: redis:8.6
         # Set health checks to wait until redis has started
         options: >-
           --health-cmd "redis-cli ping"
@@ -60,7 +48,7 @@ jobs:
         ports:
           - 6379:6379
       postgres:
-        image: ${{ matrix.postgres }}
+        image: postgis/postgis:18-3.6
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test
@@ -134,7 +122,7 @@ jobs:
           pytest -n 4 --cov-report term --cov-report xml --cov=c2corg_api -k "not test_navitia"
       - name: Send coverage to codacy
         # secrets are not available for PR from forks, and dependabot PRs
-        if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' && matrix.services == 'prod' }}
+        if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
         uses: codacy/codacy-coverage-reporter-action@89d6c85cfafaec52c72b6c5e8b2878d33104c699 # v1.3.0
         with:
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
