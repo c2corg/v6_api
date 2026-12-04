@@ -30,8 +30,11 @@ ENV version=$VERSION
 WORKDIR /var/www/
 
 ADD project.tar .
+# the code stays root's: www-data (docker/scripts/entrypoint.sh) only reads
+# it; it writes the control socket of Gunicorn only ($HOME/.gunicorn)
 RUN chown -R root:root /var/www \
- && uv sync --frozen --no-dev --no-editable
+ && uv sync --frozen --no-dev --no-editable \
+ && install -d -o www-data -g www-data /var/www/.gunicorn
 
 EXPOSE 8080
 ENTRYPOINT ["./docker/scripts/entrypoint.sh"]

@@ -28,4 +28,12 @@ set -e
 # for the migrations run by hand: docker-compose run --rm --no-deps api alembic upgrade head
 ./scripts/env_replace config/env.default --keep-env .env < alembic.ini.in > alembic.ini
 
+# The steps above need root (/etc/resolv.conf); the API, the workers and the
+# commands run by hand (alembic) do not: they run as www-data. Gunicorn's
+# `-u www-data -g www-data` then changes nothing. HOME as in the compose file
+# of the API: libpq reads ~/.postgresql, which www-data cannot read in /root.
+if [ "$(id -u)" = 0 ]; then
+  export HOME=/var/www
+  exec setpriv --reuid=www-data --regid=www-data --init-groups -- "$@"
+fi
 exec "$@"
