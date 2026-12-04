@@ -6,6 +6,7 @@ from datetime import date
 from c2corg_api.httpexceptions import HTTPBadRequest
 from c2corg_api.itinevert import search
 from c2corg_api.itinevert.day_classes import day_class
+from c2corg_api.itinevert.hubs import order_hubs
 
 # a Navitia stop area: the origin of a search
 STOP_AREA = re.compile(r'^stop_area:[\w:.\-]{1,120}$')
@@ -34,20 +35,29 @@ def _date(request):
 
 
 def read_hubs(request):
-    """Return the transport hubs of the town at a position.
+    """Return the exit gates of the zone at a position, the best for it first.
 
-    With a date, each hub says whether its search of the class of days of the
-    date is already computed (an immediate answer, no Navitia call).
+    Each gate comes with its distance to the position (meters). With a date,
+    each says whether its search of the class of days of the date is already
+    computed (an immediate answer, no Navitia call), and such a gate comes
+    first when it is nearly as good as the best one.
     """
     lon, lat = _position(request)
     insee, hubs = search.town_hubs(lon, lat, _insee(request))
-    answer = {'insee': insee, 'hubs': [h.to_dict() for h in hubs]}
+    cached = {}
+    answer = {'insee': insee}
     if request.validated.get('date') and hubs:
-        day = _date(request)
-        klass = day_class(day, insee)
-        for hub in answer['hubs']:
-            hub['cached'] = search.cached_search(hub['id'], klass)
+        klass = day_class(_date(request), insee)
+        cached = {
+            h.stop_area_id: search.cached_search(h.stop_area_id, klass) for h in hubs
+        }
         answer['day_class'] = klass.key
+    answer['hubs'] = []
+    for hub, distance in order_hubs(hubs, lon, lat, cached):
+        item = hub.to_dict(distance)
+        if cached:
+            item['cached'] = cached[hub.stop_area_id]
+        answer['hubs'].append(item)
     return answer
 
 

@@ -3,7 +3,7 @@
 Binds the plain modules (reachability, day_classes, hubs) to Navitia, Redis
 and the database. Every Navitia call goes through `navitia_get`, counted in
 the daily budget, and the answers are cached in Redis:
-- the hubs of a town: ITINEVERT_HUBS_CACHE_DAYS (the hubs rarely change);
+- the exit gates of a zone: ITINEVERT_HUBS_CACHE_DAYS (they rarely change);
 - the stop times of a search, by origin and class of days:
   ITINEVERT_SEARCH_CACHE_DAYS (the data of Navitia is reloaded every day, but
   the timetables of a class of days rarely change; the check of a chosen
@@ -210,18 +210,30 @@ def check_date(day: date, today: date):
         raise HTTPBadRequest('date_out_of_range')
 
 
-def _stop_areas_around(lon, lat, with_filter):
-    params = {
-        'distance': hubs_module.SEARCH_RADIUS,
-        'depth': 3,
-        'count': 300,
-    }
-    if with_filter:
-        params['filter'] = hubs_module.hub_modes_filter()
+def _stop_areas_around(lon, lat, radius, modes=None, coverage=None):
+    params = {'distance': radius, 'depth': 3, 'count': 300}
+    if modes:
+        params['filter'] = hubs_module.modes_filter(modes)
+    coverage = coverage or coverage_of(lon, lat)
     answer = _navitia_or_nothing(
-        f'coverage/{coverage_of(lon, lat)}/coords/{lon};{lat}/stop_areas', params
+        f'coverage/{coverage}/coords/{lon};{lat}/stop_areas', params
     )
     return answer.get('stop_areas', [])
+
+
+def _gates_around(lon, lat, radius):
+    """Return the stop areas of the exit gates around a point.
+
+    The long-distance lines of a coverage without them (Ile-de-France) come
+    from another coverage: a second call there only.
+    """
+    stop_areas = _stop_areas_around(lon, lat, radius, hubs_module.GATE_MODES)
+    supplement = hubs_module.SUPPLEMENTS.get(coverage_of(lon, lat))
+    if supplement:
+        # that coverage does not know every physical mode: Train only
+        extra = _stop_areas_around(lon, lat, radius, ('Train',), supplement)
+        stop_areas = stop_areas + hubs_module.supplement_stop_areas(extra)
+    return stop_areas
 
 
 def _town_of(stop_areas, lon, lat):
@@ -246,31 +258,39 @@ def _town_of(stop_areas, lon, lat):
 
 
 def town_hubs(lon: float, lat: float, insee: str | None = None):
-    """Return the hubs of the town at a point: (insee, hubs).
+    """Return the exit gates of the zone at a point: (insee, hubs).
 
-    One light Navitia call, two for a small town served by buses only.
+    One light Navitia call, two in Ile-de-France (the long-distance lines),
+    more for a zone without any gate (a wider radius, then its bus stops).
     """
     r = redis_client()
-    key = f'{_PREFIX}:hubs:{insee}' if insee else None
+    key = f'{_PREFIX}:gates:{insee}' if insee else None
     if key:
         cached = _get_json(r, key)
         if cached is not None:
             return insee, [hubs_module.Hub(**h) for h in cached]
 
     centre = (lon, lat)
-    stop_areas = _stop_areas_around(lon, lat, with_filter=True)
-    insee = insee or _town_of(stop_areas, lon, lat)
-    ranked = hubs_module.rank_hubs(stop_areas, insee, centre) if insee else []
-    if not ranked:
-        # a small town without train, tramway or coach: its bus stops
-        stop_areas = _stop_areas_around(lon, lat, with_filter=False)
+    selected = []
+    for radius in (hubs_module.GATE_RADIUS, hubs_module.GATE_WIDE_RADIUS):
+        stop_areas = _gates_around(lon, lat, radius)
         insee = insee or _town_of(stop_areas, lon, lat)
-        ranked = hubs_module.rank_hubs(stop_areas, insee, centre) if insee else []
-    selected = hubs_module.select_hubs(ranked)
+        selected = hubs_module.select_gates(hubs_module.rank_hubs(stop_areas, centre))
+        if selected:
+            break
+    if not selected:
+        # a small town without train or coach: its bus stops
+        stop_areas = _stop_areas_around(lon, lat, hubs_module.SEARCH_RADIUS)
+        insee = insee or _town_of(stop_areas, lon, lat)
+        selected = hubs_module.select_hubs(
+            hubs_module.rank_hubs(stop_areas, centre, insee, modes=None)
+            if insee
+            else []
+        )
     if insee:
         days = _days_setting('ITINEVERT_HUBS_CACHE_DAYS', HUBS_CACHE_DAYS_DEFAULT)
         _set_json(
-            r, f'{_PREFIX}:hubs:{insee}', [vars(h) for h in selected], days * 86400
+            r, f'{_PREFIX}:gates:{insee}', [vars(h) for h in selected], days * 86400
         )
         # the hubs a search can start from: the ones proposed
         for hub in selected:

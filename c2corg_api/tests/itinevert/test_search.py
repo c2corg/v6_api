@@ -94,7 +94,12 @@ def _navitia(url, params=None, headers=None):
                     'coord': {'lon': str(GRENOBLE[0]), 'lat': str(GRENOBLE[1])},
                     'administrative_regions': [{'insee': '38185'}],
                     'lines': [
-                        {'id': f'line:{i}', 'physical_modes': [{'name': 'Train'}]}
+                        {
+                            'id': f'line:{i}',
+                            'physical_modes': [
+                                {'id': 'physical_mode:Train', 'name': 'Train'}
+                            ],
+                        }
                         for i in range(12)
                     ],
                 }
@@ -266,10 +271,30 @@ def test_hubs(client, fakes):
     assert [(h['id'], h['lines'], h['cached']) for h in body['hubs']] == [
         (ORIGIN, 12, False)
     ]
+    # the distance to the address, in meters
+    assert body['hubs'][0]['distance'] == pytest.approx(0, abs=1)
     calls = fakes.call_count
     # from the cache of the town
     client.get('/itinevert/hubs', params={**params, 'insee': '38185'}, status=200)
     assert fakes.call_count == calls
+
+
+def test_hubs_ile_de_france_asks_the_long_distance_lines(client, fakes):
+    with mock.patch.object(search, 'get_coverage', return_value='fr-idf'):
+        client.get('/itinevert/hubs', params=HUB_PARAMS, status=200)
+    calls = [(c.args[0], c.kwargs['params']) for c in fakes.call_args_list]
+    assert [url.split('/coords')[0].split('/')[-1] for url, _ in calls] == [
+        'fr-idf',
+        'fr-ne',
+    ]
+    assert calls[0][1]['distance'] == 5000
+    # the other coverage does not know every physical mode
+    assert calls[1][1]['filter'] == 'physical_mode.id=physical_mode:Train'
+
+
+def test_hubs_one_call_elsewhere(client, fakes):
+    client.get('/itinevert/hubs', params=HUB_PARAMS, status=200)
+    assert fakes.call_count == 1
 
 
 def test_hubs_cached_search(client, access, fakes):
