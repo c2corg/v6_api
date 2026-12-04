@@ -1,19 +1,16 @@
 {
 				"properties": {
 					"activities": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"areas": {
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"avalanche_signs": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"condition_rating": {
 						"type": "integer"

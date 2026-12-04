@@ -1,23 +1,19 @@
 {
 				"properties": {
 					"activities": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"areas": {
 						"type": "long"
 					},
 					"article_categories": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"article_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"description_ca": {
 						"type": "text",
