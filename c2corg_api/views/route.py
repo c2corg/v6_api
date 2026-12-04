@@ -54,7 +54,7 @@ from c2corg_api.views.document_associations import get_first_column
 from c2corg_api.views.document_info import document_info
 from c2corg_api.views.document_listings import get_documents_for_ids
 from c2corg_api.views.document_schemas import (
-    outing_documents_config,
+    recent_outing_documents_config,
     route_documents_config,
     route_schema_adaptor,
 )
@@ -196,7 +196,7 @@ def set_recent_outings(route, lang):
     )
 
     route.associations['recent_outings'] = get_documents_for_ids(
-        recent_outing_ids, lang, outing_documents_config, total
+        recent_outing_ids, lang, recent_outing_documents_config, total
     )
 
 

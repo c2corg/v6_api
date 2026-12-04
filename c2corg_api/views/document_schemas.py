@@ -15,7 +15,7 @@ from c2corg_api.models.common.fields_user_profile import fields_user_profile
 from c2corg_api.models.common.fields_waypoint import fields_waypoint
 from c2corg_api.models.common.fields_xreport import fields_xreport
 from c2corg_api.models.image import IMAGE_TYPE, Image
-from c2corg_api.models.outing import OUTING_TYPE, Outing
+from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
 from c2corg_api.models.topo_map import MAP_TYPE, TopoMap
 from c2corg_api.models.user_profile import (
@@ -61,6 +61,8 @@ class GetDocumentsConfig:
         include_img_count=False,
         set_custom_fields=None,
         load_fields=(),
+        adapt_json=None,
+        cache_key_type=None,
     ):
         self.document_type = document_type
         self.clazz = clazz
@@ -70,6 +72,10 @@ class GetDocumentsConfig:
         self.include_areas = include_areas
         self.include_img_count = include_img_count
         self.set_custom_fields = set_custom_fields
+        # called with each document as json dict, before it is cached
+        self.adapt_json = adapt_json
+        # distinguishes the cached listing values of configs of the same type
+        self.cache_key_type = cache_key_type or document_type
 
         self._set_load_only_fields(fields, listing_fields)
         # read to compute a field of the listings (set_custom_fields), not given as such
@@ -232,6 +238,69 @@ outing_documents_config = GetDocumentsConfig(
     adapt_schema=outing_listing_schema_adaptor,
     set_custom_fields=set_author,
     include_img_count=True,
+)
+
+
+# `associations.recent_outings` of routes and waypoints: the outing listing,
+# plus the conditions (truncated), only there (c2corg/v6_api#2849)
+
+RECENT_OUTING_CONDITIONS_MAX_LENGTH = 500
+
+
+def truncate_text(text, max_length):
+    """Truncate a text to `max_length` characters on a word boundary, with `…`.
+
+    Return None for an empty text.
+    """
+    if text is None:
+        return None
+    text = text.strip()
+    if not text:
+        return None
+    if len(text) <= max_length:
+        return text
+
+    truncated = text[:max_length]
+    if not text[max_length].isspace():
+        # cut before the word cut in the middle (if it is not the only one)
+        last_space = max(truncated.rfind(c) for c in (' ', '\n', '\t', '\r'))
+        if last_space > 0:
+            truncated = truncated[:last_space]
+    return truncated.rstrip() + '…'
+
+
+def adapt_recent_outing_schema_for_activities(activities, field_list_type):
+    """Get the listing schema of `adapt_outing_schema_for_activities` + conditions."""
+    fields = get_all_fields(
+        fields_outing, activities or attributes.activities, field_list_type
+    )
+    return outing_schema.restrict(fields | {'locales.conditions'})
+
+
+recent_outing_schema_adaptor = make_schema_adaptor(
+    adapt_recent_outing_schema_for_activities, 'activities', 'listing'
+)
+
+
+def truncate_recent_outing_conditions(outing):
+    for locale in outing.get('locales') or []:
+        locale['conditions'] = truncate_text(
+            locale.get('conditions'), RECENT_OUTING_CONDITIONS_MAX_LENGTH
+        )
+
+
+recent_outing_documents_config = GetDocumentsConfig(
+    OUTING_TYPE,
+    Outing,
+    outing_schema,
+    clazz_locale=OutingLocale,
+    listing_fields=get_all_fields(fields_outing, attributes.activities, 'listing')
+    | {'locales.conditions'},
+    adapt_schema=recent_outing_schema_adaptor,
+    set_custom_fields=set_author,
+    include_img_count=True,
+    adapt_json=truncate_recent_outing_conditions,
+    cache_key_type=f'{OUTING_TYPE}-recent',
 )
 
 

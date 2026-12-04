@@ -17,7 +17,11 @@ from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
-from c2corg_api.models.cache_version import CacheVersion, get_cache_key
+from c2corg_api.models.cache_version import (
+    CacheVersion,
+    get_cache_key,
+    update_cache_version,
+)
 from c2corg_api.models.common.attributes import quality_types
 from c2corg_api.models.document import (
     DOCUMENT_TYPE,
@@ -633,9 +637,59 @@ def test_get(client, docs):
         recent_outings['documents'][1].get('document_id'),
     }
     assert 'type' in recent_outings['documents'][0]
+    # no conditions given
+    assert recent_outings['documents'][0]['locales'][0]['conditions'] is None
 
     locale_en = get_locale(body.get('locales'), 'en')
     assert 1 == locale_en.get('topic_id')
+
+
+def _recent_outings_by_id(client, waypoint_id, headers=None):
+    response = client.get(f'/waypoints/{waypoint_id}?l=en', headers=headers or {})
+    outings = response.json['associations']['recent_outings']['documents']
+    return response, {o['document_id']: o['locales'][0] for o in outings}
+
+
+def test_get_recent_outings_conditions(client, session, docs):
+    docs.outing1.locales[0].conditions = 'Hard snow, *crampons* useful.'
+    docs.outing3.locales[0].conditions = 'Powder ' * 100
+    session.flush()
+    update_cache_version(docs.outing1)
+    update_cache_version(docs.outing3)
+
+    _, locales = _recent_outings_by_id(client, docs.waypoint.document_id)
+    assert locales[docs.outing1.document_id]['conditions'] == (
+        'Hard snow, *crampons* useful.'
+    )
+    conditions3 = locales[docs.outing3.document_id]['conditions']
+    assert len(conditions3) <= 501
+    assert conditions3.endswith('Powder…')
+
+
+def test_get_recent_outings_conditions_etag(client, session, docs):
+    """The waypoint changes (ETag) when the conditions of an outing change."""
+    response, locales = _recent_outings_by_id(client, docs.waypoint.document_id)
+    assert locales[docs.outing1.document_id]['conditions'] is None
+    etag = response.headers.get('ETag')
+    assert etag is not None
+
+    client.get(
+        f'/waypoints/{docs.waypoint.document_id}?l=en',
+        headers={'If-None-Match': etag},
+        status=304,
+    )
+
+    docs.outing1.locales[0].conditions = 'Powder'
+    session.flush()
+    # as done when the outing is updated (`put_document`)
+    update_cache_version(docs.outing1)
+
+    response, locales = _recent_outings_by_id(
+        client, docs.waypoint.document_id, headers={'If-None-Match': etag}
+    )
+    assert response.status_code == 200
+    assert response.headers.get('ETag') != etag
+    assert locales[docs.outing1.document_id]['conditions'] == 'Powder'
 
 
 def test_get_with_empty_arrays(client, docs):
