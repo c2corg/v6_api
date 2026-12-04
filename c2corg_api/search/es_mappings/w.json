@@ -7,12 +7,10 @@
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"best_periods": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"capacity": {
 						"type": "integer"
@@ -21,16 +19,13 @@
 						"type": "integer"
 					},
 					"children_proof": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"climbing_indoor_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"climbing_outdoor_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"climbing_rating_max": {
 						"type": "integer"
@@ -42,12 +37,10 @@
 						"type": "integer"
 					},
 					"climbing_styles": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"custodianship": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"description_ca": {
 						"type": "text",
@@ -120,44 +113,37 @@
 						"type": "boolean"
 					},
 					"orientations": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"paragliding_rating": {
 						"type": "integer"
 					},
 					"product_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"prominence": {
 						"type": "integer"
 					},
 					"public_transportation_rating": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"public_transportation_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"quality": {
 						"type": "integer"
 					},
 					"rain_proof": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"rock_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"routes_quantity": {
 						"type": "integer"
 					},
 					"snow_clearance_rating": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"summary_ca": {
 						"type": "text",
@@ -335,12 +321,10 @@
 						}
 					},
 					"waypoint_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"weather_station_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"title_sl": {
 						"type": "text",

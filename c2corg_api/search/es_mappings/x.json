@@ -1,15 +1,13 @@
 {
 				"properties": {
 					"activities": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"areas": {
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"avalanche_level": {
 						"type": "integer"
@@ -63,8 +61,7 @@
 						"type": "integer"
 					},
 					"event_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"geom": {
 						"type": "geo_point",

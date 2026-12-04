@@ -1,19 +1,16 @@
 {
 				"properties": {
 					"activities": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"areas": {
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"categories": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"date_time": {
 						"type": "date",
