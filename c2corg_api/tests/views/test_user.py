@@ -1469,7 +1469,8 @@ def test_good_secrets_are_not_logged(caplog):
 def test_the_forum_secret_is_not_checked_without_a_forum(caplog):
     from c2corg_api.security.roles import check_secrets
 
-    settings = {**_secrets(), 'discourse.sso_secret': '', 'discourse.enabled': 'false'}
+    # no secret without a forum
+    settings = {**_secrets(), 'discourse.sso_secret': '', 'discourse.enabled': 'false'}  # nosec B105
     check_secrets(settings)
     assert caplog.text == ''
 
