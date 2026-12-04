@@ -1,7 +1,7 @@
 from sqlalchemy.sql.schema import Column, ForeignKey, Index
-from sqlalchemy.sql.sqltypes import Integer, String, Text
+from sqlalchemy.sql.sqltypes import DateTime, Integer, String, Text
 
-from c2corg_api.models import Base, schema
+from c2corg_api.models import Base, schema, users_schema
 
 
 class ExternalLink(Base):
@@ -33,8 +33,18 @@ class ExternalLink(Base):
 
     lang = Column(String(2), nullable=False)
 
+    # when and by whom the link was added to this text (the author of the
+    # version that added it), kept while the text keeps it; None for the links
+    # added before it was recorded, or found again by rebuild_image_embeds
+    added_at = Column(DateTime(timezone=True))
+    added_by = Column(
+        Integer,
+        ForeignKey(users_schema + '.user.id', ondelete='SET NULL'),
+    )
+
     __table_args__ = (
         Index('ix_guidebook_external_links_url', 'url'),
+        Index('ix_guidebook_external_links_added_at', 'added_at'),
         Index('ix_guidebook_external_links_host', 'host'),
         Index('ix_guidebook_external_links_document_id', 'document_id'),
         {'schema': schema},
