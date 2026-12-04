@@ -36,12 +36,13 @@ class Data:
     c_empty: int
     c_old: int
     outing_user: str
+    outing_user_id: int
 
 
 def _outing(session, title_by_lang, day, geom=None, **fields):
     outing = Outing(
         activities=fields.pop('activities', ['skitouring']),
-        date_start=day,
+        date_start=fields.pop('date_start', day),
         date_end=day,
         locales=[
             OutingLocale(lang=lang, title=title)
@@ -95,6 +96,8 @@ def data(session, user_ids) -> Data:
         ski_rating='3.2',
         height_diff_up=900,
         elevation_max=2500,
+        # two days: the item ends on its last
+        date_start=date(2026, 11, 19),
     )
     c2 = _outing(
         session, {'fr': 'C2 fr'}, date(2026, 11, 22), '5000 5000', ski_rating='4.2'
@@ -199,7 +202,9 @@ def data(session, user_ids) -> Data:
     )
     _partner(session, 'skitour', 'old', date(2026, 9, 1))
     session.flush()
-    return Data(area_a, area_b, c1, c2, c3, c4, c_redirect, c_empty, c_old, author)
+    return Data(
+        area_a, area_b, c1, c2, c3, c4, c_redirect, c_empty, c_old, author, first
+    )
 
 
 C2C_ORDER = ['c1', 'c2', 'c3', 'c4']
@@ -453,6 +458,7 @@ class TestItems:
             if i['id'] == c2c_id(data.c1)
         )
         assert item == {
+            'type': 'o',
             'id': c2c_id(data.c1),
             'source': 'c2c',
             'document_id': data.c1,
@@ -460,7 +466,9 @@ class TestItems:
             'title': 'C1 en',
             'lang': 'en',
             'date': '2026-11-20',
-            'author': {'name': data.outing_user, 'url': None},
+            'date_start': '2026-11-19',
+            'date_end': '2026-11-20',
+            'author': {'user_id': data.outing_user_id, 'name': data.outing_user},
             'activities': ['skitouring'],
             'source_activity': None,
             'rating': {
@@ -530,15 +538,19 @@ class TestItems:
         item = next(
             i for i in listing(client).json['items'] if i['id'] == 'skitour:ext1'
         )
+        # no document: no document_id, and the author's profile on the site is
+        # not served
         assert item == {
+            'type': 'o',
             'id': 'skitour:ext1',
             'source': 'skitour',
-            'document_id': None,
             'url': 'https://skitour.example/ext1',
             'title': 'P1 Etendard',
             'lang': 'fr',
             'date': '2026-11-22',
-            'author': {'name': 'jdoe', 'url': 'https://skitour.example/u/jdoe'},
+            'date_start': '2026-11-22',
+            'date_end': '2026-11-22',
+            'author': {'name': 'jdoe'},
             'activities': ['skitouring'],
             'source_activity': None,
             'rating': {

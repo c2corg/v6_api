@@ -188,7 +188,12 @@ curl -s 'localhost:6543/health'                                      # "harvest"
 
 Notes:
 
-- The answer is `{total, items, sources}`. The default window is the last 14 days. The anonymized database
+- The answer is `{total, items, sources}`. An item is shaped as a c2c outing where the fields are the same, so that a
+  client shows both alike: `type` (`o`), `title`, `date_start`, `date_end`, `activities`, `geometry` (`geom`, GeoJSON in
+  EPSG:3857, and its `quality`), `author` (`{user_id, name}` for a c2c outing). A partner outing is no document: it has
+  no `document_id` (`id`, `<source>:<id on the source>`, identifies it), its `author` is `{name}` on the partner site,
+  and `source` and `url` tell its site and page. `date` (the last day) stays for the lists. The default window is the
+  last 14 days. The anonymized database
   has no recent c2c outings (the newest are months old), so the default window shows partner rows only: ask for an
   old window with `date=<from>,<to>` (31 days at most) to see c2c rows, and `sources=c2c` or `sources=skitour,gulliver`
   to select a side.

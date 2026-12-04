@@ -157,17 +157,30 @@ _PARTNER_CREDIT = {
 _PARTNER_OUTING = {
     'title': 'PartnerOuting',
     'type': 'object',
-    'description': 'An outing of a partner site, or of c2c (`source` `c2c`).',
-    'required': ['id', 'source', 'title', 'date', 'activities', 'credit'],
+    'description': 'An outing of a partner site, or of c2c (`source` `c2c`), shaped as '
+    'a c2c outing where the fields are the same.',
+    'required': [
+        'type',
+        'id',
+        'source',
+        'title',
+        'date',
+        'date_start',
+        'date_end',
+        'activities',
+        'credit',
+    ],
     'properties': {
+        'type': {'type': 'string', 'enum': ['o'], 'description': 'An outing.'},
         'id': {
             'type': 'string',
             'description': '`<source>:<id on the source>`, `c2c:<document_id>`.',
         },
         'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
         'document_id': {
-            'type': ['integer', 'null'],
-            'description': 'The outing, for a c2c outing only.',
+            'type': 'integer',
+            'description': 'The c2c outing; absent for a partner outing, which is no '
+            'document (`id` identifies it).',
         },
         'url': {
             'type': ['string', 'null'],
@@ -175,12 +188,16 @@ _PARTNER_OUTING = {
         },
         'title': {'type': 'string'},
         'lang': {'type': ['string', 'null']},
-        'date': {'type': 'string', 'format': 'date'},
+        'date': {'type': 'string', 'format': 'date', 'description': 'The last day.'},
+        'date_start': {'type': 'string', 'format': 'date'},
+        'date_end': {'type': 'string', 'format': 'date'},
         'author': {
             'type': ['object', 'null'],
+            'description': '`{user_id, name}` for a c2c outing, `{name}` (on the '
+            'partner site) for a partner outing.',
             'properties': {
-                'name': {'type': ['string', 'null']},
-                'url': {'type': ['string', 'null']},
+                'user_id': {'type': 'integer'},
+                'name': {'type': 'string'},
             },
         },
         'activities': {'type': 'array', 'items': {'type': 'string'}},

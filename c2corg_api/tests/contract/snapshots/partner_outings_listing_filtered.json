@@ -13,15 +13,15 @@
           }
         ],
         "author": {
-          "name": "str",
-          "url": "null"
+          "name": "str"
         },
         "credit": {
           "site": "str",
           "site_url": "str"
         },
         "date": "str",
-        "document_id": "null",
+        "date_end": "str",
+        "date_start": "str",
         "elevation_max": "int",
         "geometry": {
           "geom": "str",
@@ -49,6 +49,7 @@
         "source_activity": "null",
         "steep": "bool",
         "title": "str",
+        "type": "str",
         "url": "str"
       }
     ],
