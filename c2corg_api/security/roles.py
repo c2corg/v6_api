@@ -115,9 +115,10 @@ def revoke_tokens(userid, keep=None):
 REQUIRED_CLAIMS = ['exp', 'iat', 'sub', 'jti']
 # the shortest key for HS256 (RFC 7518, 3.2), and for the other secrets
 MINIMUM_KEY_BYTES = 32
-# the secrets of the API: the key of its tokens, the one it shares with the
-# forum (SSO), and the one it shares with the image service
-SECRET_SETTINGS = (
+# the settings checked: the key of the tokens, the one the API shares with the
+# forum (SSO), and the one it shares with the image service. Only their names
+# are logged, never their values
+CHECKED_SETTINGS = (
     'jwt.private_key',
     'discourse.sso_secret',
     'image_backend.secret_key',
@@ -129,18 +130,21 @@ def check_secrets(settings):
     # an error, not a refusal to start: a short key in production keeps working.
     # The placeholders of config/env.default start with CHANGE_ME; the forum
     # secret is not used without a forum
-    for name in SECRET_SETTINGS:
-        if name == 'discourse.sso_secret' and not discourse_enabled(settings):
+    for setting in CHECKED_SETTINGS:
+        if setting == 'discourse.sso_secret' and not discourse_enabled(settings):
             continue
-        value = settings.get(name) or ''
-        if value.startswith('CHANGE_ME'):
-            log.error('%s is a placeholder: use a random key', name)
-        elif len(value.encode()) < MINIMUM_KEY_BYTES:
-            log.error(
-                '%s is shorter than %d bytes: use a longer random key',
-                name,
-                MINIMUM_KEY_BYTES,
-            )
+        problem = _weakness(settings.get(setting) or '')
+        if problem:
+            log.error('%s %s', setting, problem)
+
+
+def _weakness(value):
+    # what is wrong with the value of a setting, without the value
+    if value.startswith('CHANGE_ME'):
+        return 'is a placeholder: use a random key'
+    if len(value.encode()) < MINIMUM_KEY_BYTES:
+        return f'is shorter than {MINIMUM_KEY_BYTES} bytes: use a longer random key'
+    return None
 
 
 def create_claims(user, now, exp, auth_time=None, app=False):
