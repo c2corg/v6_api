@@ -1,4 +1,4 @@
-FROM docker.elastic.co/elasticsearch/elasticsearch:8.19.18
+FROM docker.elastic.co/elasticsearch/elasticsearch:9.5.7
 
 # The optional build secret `ca_bundle` (PEM, several certificates) is trusted for the plugin download, in a
 # truststore which is not kept in the image: for builds behind a TLS-intercepting proxy (Claude Code cloud
