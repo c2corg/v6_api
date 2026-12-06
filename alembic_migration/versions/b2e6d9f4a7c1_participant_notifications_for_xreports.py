@@ -28,7 +28,9 @@ def _rename(old_table, new_table, old_column, new_column):
         (f'{old_table}_{old_column}', f'{new_table}_{new_column}'),
         (f'{old_table}_due_at', f'{new_table}_due_at'),
     ):
-        op.execute(f'ALTER INDEX guidebook.ix_guidebook_{old} RENAME TO ix_guidebook_{new}')
+        op.execute(
+            f'ALTER INDEX guidebook.ix_guidebook_{old} RENAME TO ix_guidebook_{new}'
+        )
     for old, new in (
         (f'{old_table}_pkey', f'{new_table}_pkey'),
         (f'{old_table}_user_id_fkey', f'{new_table}_user_id_fkey'),
@@ -39,8 +41,7 @@ def _rename(old_table, new_table, old_column, new_column):
             f'ALTER TABLE guidebook.{new_table} RENAME CONSTRAINT {old} TO {new}'
         )
     op.execute(
-        f'ALTER SEQUENCE guidebook.{old_table}_id_seq '
-        f'RENAME TO {new_table}_id_seq'
+        f'ALTER SEQUENCE guidebook.{old_table}_id_seq RENAME TO {new_table}_id_seq'
     )
 
 

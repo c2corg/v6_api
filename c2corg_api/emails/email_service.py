@@ -155,9 +155,7 @@ class EmailService:
             body=self._(lang, f'{key}_body') % values,
         )
 
-    def send_participant(
-        self, address, lang, template, values, watching=False, **ids
-    ):
+    def send_participant(self, address, lang, template, values, watching=False, **ids):
         """Tell a user that someone added them to an outing or an xreport."""
         # template: outing_participant or xreport_participant; values: the
         # %(name)s of the templates; watching: they now watch its comments (a

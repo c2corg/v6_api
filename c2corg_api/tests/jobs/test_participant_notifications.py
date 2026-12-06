@@ -516,9 +516,7 @@ def test_the_scheduler_runs_the_job(settings):
 def test_templates(email_service, send_email, watching, template, values):
     localizator = EmailLocalizator()
     for lang in default_langs:
-        email_service.send_participant(
-            'a@b', lang, template, values, watching=watching
-        )
+        email_service.send_participant('a@b', lang, template, values, watching=watching)
         subject = send_email.call_args.kwargs['subject']
         text = send_email.call_args.kwargs['body']
         assert '\n' not in subject
