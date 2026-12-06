@@ -15,6 +15,7 @@ from c2corg_api.models.cache_version import update_cache_version_direct
 from c2corg_api.models.common import document_types
 from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_topic import DocumentTopic
+from c2corg_api.models.participant_notification import PARTICIPANT_DOCUMENT_TYPES
 from c2corg_api.models.user import User
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int, Str
@@ -395,12 +396,12 @@ def create_topic(request):
         update_cache_version_direct(locale.document_id)
         DBSession.flush()
 
-        if locale.type == document_types.OUTING_TYPE:
+        if locale.type in PARTICIPANT_DOCUMENT_TYPES:
             try:
                 watch_by_participants(client, locale, topic_id)
             except Exception:
                 log.error(
-                    f'Watching by the participants of outing {locale.document_id} '
+                    f'Watching by the participants of document {locale.document_id} '
                     'failed',
                     exc_info=True,
                 )
@@ -409,11 +410,11 @@ def create_topic(request):
 
 
 def watch_by_participants(client, locale, topic_id):
-    """Make the participants of an outing watch its comment topic."""
+    """Make the participants of an outing or an xreport watch its comment topic."""
     # They are notified of each comment, and of nothing while the topic is empty
     # (an invitation used to notify them as soon as the topic was created).
-    # The users added to the outing later watch it too, a minute after
-    # (jobs.outing_participants).
+    # The users added to the document later watch it too, a minute after
+    # (jobs.participant_notifications).
     participants = (
         DBSession.query(User.forum_username)
         .join(Association, Association.parent_document_id == User.id)

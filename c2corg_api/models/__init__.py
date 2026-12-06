@@ -69,7 +69,7 @@ from c2corg_api.models import harvest  # noqa
 from c2corg_api.models import avalanche_bulletin  # noqa
 from c2corg_api.models import region_weather  # noqa
 from c2corg_api.models import partner_outing  # noqa
-from c2corg_api.models import outing_participant_notification  # noqa
+from c2corg_api.models import participant_notification  # noqa
 
 document_types = {
     xreport.XREPORT_TYPE: xreport.Xreport,
