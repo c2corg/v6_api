@@ -12,7 +12,7 @@ from c2corg_api.models.book import BOOK_TYPE
 from c2corg_api.models.document import Document
 from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
-from c2corg_api.models.outing_participant_notification import (
+from c2corg_api.models.participant_notification import (
     schedule_participant_notification,
 )
 from c2corg_api.models.route import ROUTE_TYPE

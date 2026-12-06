@@ -1,16 +1,16 @@
-"""What tells the users added to an outing about it.
+"""What tells the users added to an outing or an xreport about it.
 
-The association writes an `OutingParticipantNotification`, due a minute later
+The association writes a `ParticipantNotification`, due a minute later
 (`schedule_participant_notification`). Once due, if the association still
 exists (one removed meanwhile, a mistake, does nothing), this job:
 
-- makes the user watch the comment topics the outing already has, as the
+- makes the user watch the comment topics the document already has, as the
   participants are when its first topic is created (views.forum): notified
   of each new comment;
 - emails them, in their language, if someone else added them (saying they
   will be notified of the comments if they now watch a topic).
 
-Then it deletes the rows. Several for the same user and outing (removed and
+Then it deletes the rows. Several for the same user and document (removed and
 added again) do it once, once the last addition is due, as it says (an email
 only if someone else made it).
 """
@@ -23,11 +23,11 @@ from sqlalchemy import exists, tuple_
 from c2corg_api.emails.email_service import get_email_service_from_settings
 from c2corg_api.models import DBSession, commit_or_rollback
 from c2corg_api.models.association import Association
-from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models.common.document_types import OUTING_TYPE, XREPORT_TYPE
+from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_topic import DocumentTopic
-from c2corg_api.models.outing import Outing
-from c2corg_api.models.outing_participant_notification import (
-    OutingParticipantNotification as Notification,
+from c2corg_api.models.participant_notification import (
+    ParticipantNotification as Notification,
 )
 from c2corg_api.models.user import User
 from c2corg_api.security.discourse_client import get_discourse_client
@@ -35,20 +35,28 @@ from c2corg_api.views import get_best_locale
 
 log = logging.getLogger(__name__)
 
+# the documents told about: {type: (their path in the UI, the email templates)}
+DOCUMENTS = {
+    OUTING_TYPE: ('outings', 'outing_participant'),
+    XREPORT_TYPE: ('xreports', 'xreport_participant'),
+}
 
-def outing_url(settings, outing_id):
-    return '{}/outings/{}'.format(settings['ui.url'].rstrip('/'), outing_id)
+
+def document_url(settings, document):
+    path, _ = DOCUMENTS[document.type]
+    ui_url = settings['ui.url'].rstrip('/')
+    return f'{ui_url}/{path}/{document.document_id}'
 
 
-def outing_title(outing, lang):
-    """Return the title of the outing in the language of the user, or another."""
-    locales = {locale.lang: locale for locale in outing.locales}
+def document_title(document, lang):
+    """Return the title of the document in the language of the user, or another."""
+    locales = {locale.lang: locale for locale in document.locales}
     locale = get_best_locale(locales, lang)
     return locale.title if locale is not None else ''
 
 
 def notify_added_participants(settings, now=None):
-    """Tell the users added to an outing (the due ones); return the emails sent."""
+    """Tell the users added to a document (the due ones); return the emails sent."""
     now = now or datetime.datetime.now(datetime.UTC)
     try:
         with commit_or_rollback(DBSession):
@@ -63,7 +71,7 @@ def notify_added_participants(settings, now=None):
             pairs = _last_additions(due, now)
             if pairs:
                 DBSession.query(Notification).filter(
-                    tuple_(Notification.user_id, Notification.outing_id).in_(
+                    tuple_(Notification.user_id, Notification.document_id).in_(
                         list(pairs)
                     )
                 ).delete(synchronize_session=False)
@@ -82,19 +90,19 @@ def notify_added_participants(settings, now=None):
 
 def _last_additions(due, now):
     """Return the last row of each pair of the due rows, if due too."""
-    # {(user_id, outing_id): row}; a pair added again since (a row not due
+    # {(user_id, document_id): row}; a pair added again since (a row not due
     # yet) waits for it: it may still be a mistake, or made by someone else
-    keys = {(n.user_id, n.outing_id) for n in due}
+    keys = {(n.user_id, n.document_id) for n in due}
     if not keys:
         return {}
     rows = (
         DBSession.query(Notification)
-        .filter(tuple_(Notification.user_id, Notification.outing_id).in_(keys))
+        .filter(tuple_(Notification.user_id, Notification.document_id).in_(keys))
         .order_by(Notification.id)
         .with_for_update(skip_locked=True)
         .all()
     )
-    last = {(n.user_id, n.outing_id): n for n in rows}
+    last = {(n.user_id, n.document_id): n for n in rows}
     return {pair: n for pair, n in last.items() if n.due_at <= now}
 
 
@@ -103,34 +111,40 @@ def _todo(notification, settings):
     still_associated = DBSession.query(
         exists().where(
             Association.parent_document_id == notification.user_id,
-            Association.child_document_id == notification.outing_id,
+            Association.child_document_id == notification.document_id,
         )
     ).scalar()
     if not still_associated:
         return None
     user = DBSession.get(User, notification.user_id)
-    outing = DBSession.get(Outing, notification.outing_id)
-    # a merged outing: its associations went to the target, and are not
+    # the Outing or the Xreport (polymorphic)
+    document = DBSession.get(Document, notification.document_id)
+    # a merged document: its associations went to the target, and are not
     # found above; a deleted one: its rows went with it
-    if user is None or outing is None or user.blocked:
+    if (
+        user is None
+        or document is None
+        or document.type not in DOCUMENTS
+        or user.blocked
+    ):
         return None
     topic_ids = [
         topic_id
         for (topic_id,) in DBSession.query(DocumentTopic.topic_id)
         .join(DocumentLocale, DocumentTopic.document_locale_id == DocumentLocale.id)
-        .filter(DocumentLocale.document_id == outing.document_id)
+        .filter(DocumentLocale.document_id == document.document_id)
         .order_by(DocumentTopic.topic_id)
     ]
     return {
         'user_id': user.id,
-        'outing_id': outing.document_id,
+        'document_id': document.document_id,
         'forum_username': user.forum_username,
         'topic_ids': topic_ids,
-        'email': _email(notification, user, outing, settings),
+        'email': _email(notification, user, document, settings),
     }
 
 
-def _email(notification, user, outing, settings):
+def _email(notification, user, document, settings):
     """Return the email to send, or None: added by themselves, no address."""
     if notification.added_by == user.id:
         return None
@@ -139,22 +153,27 @@ def _email(notification, user, outing, settings):
     adder = DBSession.get(User, notification.added_by)
     if adder is None:
         return None
+    _, template = DOCUMENTS[document.type]
+    values = {
+        'name': adder.name,
+        'title': document_title(document, user.lang),
+        'url': document_url(settings, document),
+    }
+    if document.type == OUTING_TYPE:
+        # an xreport may have no date: not in its email
+        values['date'] = _dates(document)
     return {
         'address': user.email,
         'lang': user.lang,
+        'template': template,
         'user_id': user.id,
-        'outing_id': outing.document_id,
-        'values': {
-            'name': adder.name,
-            'title': outing_title(outing, user.lang),
-            'date': _dates(outing),
-            'url': outing_url(settings, outing.document_id),
-        },
+        'document_id': document.document_id,
+        'values': values,
     }
 
 
 def _watch_topics(settings, todo):
-    """Make the users watch the comment topics their outing already has."""
+    """Make the users watch the comment topics their document already has."""
     # item['watching']: all are watched (the email says the comments are
     # notified)
     if not any(item['topic_ids'] for item in todo):
@@ -192,16 +211,16 @@ def _send_emails(settings, todo):
     sent = 0
     for email in emails:
         try:
-            service.send_outing_participant(**email)
+            service.send_participant(**email)
             sent += 1
         except Exception:
             log.exception(
-                'Sending the email of the outing %d to %d failed',
-                email['outing_id'],
+                'Sending the email of the document %d to %d failed',
+                email['document_id'],
                 email['user_id'],
             )
     if sent:
-        log.info('Sent %d emails to users added to an outing', sent)
+        log.info('Sent %d emails to users added to an outing or an xreport', sent)
     return sent
 
 

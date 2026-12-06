@@ -5,20 +5,21 @@ import pytest
 
 from c2corg_api.emails.email_service import EmailLocalizator
 from c2corg_api.jobs import configure_scheduler_from_config
-from c2corg_api.jobs.outing_participants import notify_added_participants
+from c2corg_api.jobs.participant_notifications import notify_added_participants
 from c2corg_api.models.association import Association
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.document_topic import DocumentTopic
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
-from c2corg_api.models.outing_participant_notification import (
+from c2corg_api.models.participant_notification import (
     PARTICIPANT_NOTIFICATION_DELAY,
 )
-from c2corg_api.models.outing_participant_notification import (
-    OutingParticipantNotification as Notification,
+from c2corg_api.models.participant_notification import (
+    ParticipantNotification as Notification,
 )
 from c2corg_api.models.route import Route
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
+from c2corg_api.models.xreport import XREPORT_TYPE, Xreport, XreportLocale
 from c2corg_api.security.discourse_client import (
     get_discourse_client,
     set_discourse_client,
@@ -77,8 +78,34 @@ def outing(session, user_ids):
     return outing
 
 
-def association_body(user_id, outing):
-    return {'parent_document_id': user_id, 'child_document_id': outing.document_id}
+@pytest.fixture
+def xreport(session, user_ids):
+    # created by contributor, who may then change its associations
+    xreport = Xreport(
+        event_activity='skitouring',
+        date=datetime.date(2016, 1, 1),
+        locales=[
+            XreportLocale(lang='fr', title='Chute de séracs'),
+            XreportLocale(lang='en', title='Serac fall'),
+        ],
+    )
+    session.add(xreport)
+    session.flush()
+    create_new_version(xreport, user_ids['contributor'])
+    session.add(
+        Association(
+            parent_document_id=user_ids['contributor'],
+            parent_document_type=USERPROFILE_TYPE,
+            child_document_id=xreport.document_id,
+            child_document_type=XREPORT_TYPE,
+        )
+    )
+    session.flush()
+    return xreport
+
+
+def association_body(user_id, document):
+    return {'parent_document_id': user_id, 'child_document_id': document.document_id}
 
 
 def add_topic(session, outing, lang, topic_id):
@@ -88,7 +115,7 @@ def add_topic(session, outing, lang, topic_id):
 
 
 def notifications(session):
-    return [(n.user_id, n.outing_id, n.added_by) for n in session.query(Notification)]
+    return [(n.user_id, n.document_id, n.added_by) for n in session.query(Notification)]
 
 
 def test_new_outing_emails_the_other_participants(
@@ -264,7 +291,7 @@ def test_not_validated_or_blocked_users_get_no_email(
         session.add(
             Notification(
                 user_id=user.id,
-                outing_id=outing.document_id,
+                document_id=outing.document_id,
                 added_by=user_ids['contributor'],
                 due_at=datetime.datetime.now(datetime.UTC),
             )
@@ -392,6 +419,81 @@ def test_forum_disabled_still_sends_the_email(
     assert COMMENT not in send_email.call_args.kwargs['body']
 
 
+def test_new_xreport_emails_the_other_users(
+    client, session, user_ids, send_email, settings
+):
+    body = {
+        'event_activity': 'skitouring',
+        'locales': [{'lang': 'en', 'title': 'Serac fall'}],
+        'associations': {
+            'users': [
+                {'document_id': user_ids['contributor']},
+                {'document_id': user_ids['contributor2']},
+            ],
+        },
+    }
+    headers = auth_headers(username='contributor')
+    res = send_json(client, 'post', '/xreports', body, headers=headers)
+    xreport_id = res.json['document_id']
+
+    assert sorted(notifications(session)) == sorted(
+        [
+            (user_ids['contributor'], xreport_id, user_ids['contributor']),
+            (user_ids['contributor2'], xreport_id, user_ids['contributor']),
+        ]
+    )
+    assert notify_added_participants(settings) == 0
+
+    assert notify_added_participants(settings, now=later()) == 1
+    send_email.assert_called_once()
+    address = send_email.call_args.args[0]
+    subject = send_email.call_args.kwargs['subject']
+    text = send_email.call_args.kwargs['body']
+    assert address == 'contributor2@camptocamp.org'
+    assert subject == "Vous avez été ajouté(e) au rapport d'incident « Serac fall »"
+    assert "Contributor vous a ajouté(e) au rapport d'incident" in text
+    assert f'{settings["ui.url"]}/xreports/{xreport_id}\n' in text
+    assert notifications(session) == []
+
+
+def test_added_to_an_xreport(
+    client, session, user_ids, xreport, send_email, settings, discourse
+):
+    add_topic(session, xreport, 'fr', 201)
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], xreport)
+    send_json(client, 'post', '/associations', body, headers=headers)
+
+    assert notifications(session) == [
+        (user_ids['contributor2'], xreport.document_id, user_ids['contributor'])
+    ]
+    session.get(User, user_ids['contributor2']).lang = 'en'
+    session.flush()
+
+    assert notify_added_participants(settings, now=later()) == 1
+    subject = send_email.call_args.kwargs['subject']
+    text = send_email.call_args.kwargs['body']
+    assert subject == 'You were added to the incident report "Serac fall"'
+    assert 'Contributor added you to the incident / accident report' in text
+    assert f'{settings["ui.url"]}/xreports/{xreport.document_id}\n' in text
+    # it watches the comments of the xreport, and the email says so
+    discourse.watch_topic.assert_called_once_with('contributor2', 201)
+    assert 'You will get a forum notification' in text
+
+
+def test_removed_from_an_xreport_before_the_delay(
+    client, session, user_ids, xreport, send_email, settings
+):
+    headers = auth_headers(username='contributor')
+    body = association_body(user_ids['contributor2'], xreport)
+    send_json(client, 'post', '/associations', body, headers=headers)
+    client.delete_json('/associations', body, headers=headers, status=200)
+
+    assert notify_added_participants(settings, now=later()) == 0
+    send_email.assert_not_called()
+    assert notifications(session) == []
+
+
 def test_the_scheduler_runs_the_job(settings):
     with patch('c2corg_api.jobs.BackgroundScheduler') as scheduler:
         configure_scheduler_from_config(settings)
@@ -400,11 +502,21 @@ def test_the_scheduler_runs_the_job(settings):
 
 
 @pytest.mark.parametrize('watching', [False, True])
-def test_templates(email_service, send_email, watching):
-    values = {'name': 'N', 'title': 'T', 'date': 'D', 'url': 'http://u'}
+@pytest.mark.parametrize(
+    ('template', 'values'),
+    [
+        (
+            'outing_participant',
+            {'name': 'N', 'title': 'T', 'date': 'D', 'url': 'http://u'},
+        ),
+        # an xreport may have no date
+        ('xreport_participant', {'name': 'N', 'title': 'T', 'url': 'http://u'}),
+    ],
+)
+def test_templates(email_service, send_email, watching, template, values):
     localizator = EmailLocalizator()
     for lang in default_langs:
-        email_service.send_outing_participant('a@b', lang, values, watching=watching)
+        email_service.send_participant('a@b', lang, template, values, watching=watching)
         subject = send_email.call_args.kwargs['subject']
         text = send_email.call_args.kwargs['body']
         assert '\n' not in subject
@@ -412,7 +524,7 @@ def test_templates(email_service, send_email, watching):
         assert '%' not in text
         for value in values.values():
             assert value in text, lang
-        line = localizator.get_translation(lang, 'outing_participant_comments')
+        line = localizator.get_translation(lang, f'{template}_comments')
         assert '\n' not in line
         if watching:
             assert f'\nhttp://u\n\n{line}\n\n' in text, lang
