@@ -40,13 +40,13 @@ Other containers named `c2c-db` / `c2c-es` may already exist in the environment:
 - Do not use `ghcr.io/c2corg/c2corg-dev-es` in place of the build: it is no longer published, and its last
   image is Elasticsearch 2.4, which the API's client refuses (`elasticsearch.UnsupportedProductError` in
   `make init-elastic`, `"es": "error"` in `/health`, HTTP 500 on the lists with a `bbox`).
-- An `es_data` volume filled by that image cannot be read by Elasticsearch 8: recreate only that service and
-  its volume, then build the index (`$DC`: see [Daily commands](#daily-commands)):
+- An `es_data` volume filled by that image cannot be read by Elasticsearch 8: remove only that service and its
+  volume (`$DC`: see [Daily commands](#daily-commands)), then run `scripts/sandbox-up.sh` again. It rebuilds the
+  image (with its CA bundle fallback), starts the whole stack, and its `setup.sh` builds the index:
 
   ```bash
   $DC rm -sf elasticsearch && docker volume rm v6-api-dev_es_data
-  $DC up -d --build --no-deps --wait elasticsearch
-  $DC exec app bash -lc 'cd /workspace && make ES_INDEX_URL=http://elasticsearch:9200/c2corg init-elastic'
+  scripts/sandbox-up.sh
   ```
 
 ## The `.env` file
