@@ -1,0 +1,127 @@
+from c2corg_api.models.document import Document
+from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
+from c2corg_api.tests import auth_headers
+from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
+from c2corg_api.views.markdown import update_text_references
+from c2corg_api.views.site_addresses import (
+    REWRITE_COMMENT,
+    _text_rewrite,
+    make_resolver,
+)
+
+
+def _write(session, document, text):
+    locale = document.locales[0]
+    locale.description = text
+    session.flush()
+    update_text_references([locale])
+    session.flush()
+
+
+def _list(client, username='moderator', status=200):
+    return client.get(
+        '/documents/site-addresses',
+        headers=auth_headers(username=username),
+        status=status,
+    )
+
+
+def _rewrite(client, document_id, username='moderator', status=200):
+    return client.post_json(
+        '/documents/site-addresses/rewrite',
+        {'document_id': document_id},
+        headers=auth_headers(username=username),
+        status=status,
+    )
+
+
+def test_unsafe_in_code(docs):  # noqa: F811
+    resolve = make_resolver({docs.route2.document_id})
+    url = f'https://www.camptocamp.org/routes/{docs.route2.document_id}'
+    assert _text_rewrite(f'see [r]({url})', resolve)[0] == (
+        f'see [[routes/{docs.route2.document_id}|r]]'
+    )
+    # in a code span: not a link, left as it is
+    assert _text_rewrite(f'`[r]({url})`', resolve) is None
+
+
+def test_list_and_rewrite(client, session, docs, user_ids):  # noqa: F811
+    waypoint = docs.waypoint1.document_id
+    outing = docs.outing1.document_id
+    _write(
+        session,
+        docs.route1,
+        f'[s](https://www.camptocamp.org/summits/{waypoint}/fr/x) '
+        f'[o](https://www.camptocamp.org/outings/{outing}?a=1) '
+        f'[h](https://www.camptocamp.org/routes/{waypoint}/history/fr) '
+        '[m](https://www.camptocamp.org/routes/999999)',
+    )
+    # an outing writing one: left to its author
+    _write(
+        session, docs.outing1, f'[s](https://www.camptocamp.org/waypoints/{waypoint})'
+    )
+
+    body = _list(client).json
+    assert body['total'] == 1
+    entry = body['documents'][0]
+    assert entry['document_id'] == docs.route1.document_id
+    assert {(r['address'].split('/')[3], r['link']) for r in entry['rewrites']} == {
+        ('summits', f'waypoints/{waypoint}'),
+        ('outings', f'outings/{outing}'),
+    }
+    assert entry['unsafe'] == []
+
+    answer = _rewrite(client, docs.route1.document_id).json
+    assert (answer['rewritten'], answer['unsafe']) == (2, [])
+    session.expire_all()
+    route = session.get(Document, docs.route1.document_id)
+    text = route.locales[0].description
+    assert f'[[waypoints/{waypoint}|s]]' in text
+    assert f'[[outings/{outing}|o]]' in text
+    # the other pages and the missing documents as they were
+    assert f'/routes/{waypoint}/history/fr' in text
+    assert '/routes/999999' in text
+    # a version by the moderator, with its comment: in the recent changes as
+    # any edit (the activity feed shows no edit of a route)
+    meta = (
+        session.query(HistoryMetaData)
+        .join(
+            DocumentVersion, DocumentVersion.history_metadata_id == HistoryMetaData.id
+        )
+        .filter(DocumentVersion.document_id == docs.route1.document_id)
+        .order_by(HistoryMetaData.id.desc())
+        .first()
+    )
+    assert (meta.comment, meta.user_id) == (REWRITE_COMMENT, user_ids['moderator'])
+    # nothing left to rewrite (only the other pages and the missing one)
+    entry = _list(client).json['documents'][0]
+    assert entry['rewrites'] == []
+    _rewrite(client, docs.route1.document_id, status=400)
+
+
+def test_refused(client, docs):  # noqa: F811
+    _rewrite(client, docs.outing1.document_id, status=400)
+    _rewrite(client, 999999, status=400)
+    _rewrite(client, docs.route1.document_id, username='contributor', status=403)
+    _list(client, username='contributor', status=403)
+
+
+def test_document_link(client, session, docs):  # noqa: F811
+    waypoint = docs.waypoint1
+    body = client.get(
+        f'/documents/link/{waypoint.document_id}?lang=fr', status=200
+    ).json
+    assert body['link'] == f'waypoints/{waypoint.document_id}'
+    assert body['document_type'] == 'w'
+    assert body['title'] == waypoint.locales[0].title
+
+    # a merged document: its target
+    docs.route2.redirects_to = docs.route3.document_id
+    session.flush()
+    body = client.get(f'/documents/link/{docs.route2.document_id}', status=200).json
+    assert (body['document_id'], body['link']) == (
+        docs.route3.document_id,
+        f'routes/{docs.route3.document_id}',
+    )
+
+    client.get('/documents/link/99999999', status=404)

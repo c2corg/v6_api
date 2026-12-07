@@ -1,0 +1,278 @@
+"""Links to documents of the site written as full addresses (moderation).
+
+guidebook.document_links records them (is_url): the moderators list the
+collaborative documents that write some, with the [[type/id|label]] each one
+would become (markdown.site_links), and rewrite a document at once: a new
+version by the moderator, in the feed as any edit. The links written in
+outings and personal documents are left to their authors.
+"""
+
+from collections import Counter
+
+from sqlalchemy import func, select
+
+from c2corg_api.httpexceptions import HTTPBadRequest, HTTPNotFound
+from c2corg_api.markdown import get_text_references
+from c2corg_api.markdown.site_links import rewrite_site_links, site_links
+from c2corg_api.models import DBSession
+from c2corg_api.models.cache_version import update_cache_version
+from c2corg_api.models.document import Document, DocumentLocale
+from c2corg_api.models.document_link import LINK_TYPE_NAMES, DocumentLink
+from c2corg_api.models.feed import update_feed_document_update
+from c2corg_api.schemas.base import Schema, body_validator
+from c2corg_api.schemas.types import Int
+from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.views.document import update_version
+from c2corg_api.views.document_links import collaborative
+from c2corg_api.views.image_embeds import (
+    LIMIT_DEFAULT,
+    LIMIT_MAX,
+    document_locales,
+    title_fields,
+)
+from c2corg_api.views.markdown import markdown_keys
+from c2corg_api.views.resource import write
+
+REWRITE_COMMENT = 'Links to the site written [[type/id|label]]'
+
+
+def make_resolver(ids):
+    """Return `document_id -> (link type, id)` for these documents (one query)."""
+    # a merged document leads to its target; a document that does not exist
+    # (any more), or of a type a [[...]] does not show: None
+    ids = set(ids)
+    if not ids:
+        return lambda document_id: None
+    rows = DBSession.execute(
+        select(Document.document_id, Document.type, Document.redirects_to).where(
+            Document.document_id.in_(ids)
+        )
+    ).all()
+    targets = {row.redirects_to for row in rows if row.redirects_to}
+    target_types = (
+        dict(
+            DBSession.execute(
+                select(Document.document_id, Document.type).where(
+                    Document.document_id.in_(targets),
+                    Document.redirects_to.is_(None),
+                )
+            ).all()
+        )
+        if targets
+        else {}
+    )
+    links = {}
+    for document_id, document_type, redirects_to in rows:
+        if redirects_to:
+            document_id_shown = redirects_to
+            document_type = target_types.get(redirects_to)
+        else:
+            document_id_shown = document_id
+        name = LINK_TYPE_NAMES.get(document_type)
+        if name:
+            links[document_id] = (name, document_id_shown)
+    return links.get
+
+
+def _text_rewrite(text, resolve):
+    """Rewrite the site links of a text; (text, rewritten) or None if unsafe."""
+    # Unsafe: the text would not then link the same documents (a link in a
+    # code block, an odd markdown...), its images and other links unchanged.
+    new_text, rewritten = rewrite_site_links(text, resolve)
+    if not rewritten:
+        return None
+    images, links, urls = get_text_references(text)
+    new_images, new_links, new_urls = get_text_references(new_text)
+    expected = Counter(links)
+    for url, link in rewritten:
+        written = site_links(f'[x]({url})')[0]
+        link_type, link_id = link.split('#')[0].split('/')
+        expected[(written[0], written[1], True)] -= 1
+        expected[(link_type, int(link_id), False)] += 1
+    if (
+        +expected != Counter(new_links)
+        or new_images != images
+        or sorted(new_urls) != sorted(urls)
+    ):
+        return None
+    return new_text, rewritten
+
+
+def document_rewrites(document, resolve):
+    """Return the rewrites of the texts of a document: {(lang, key): result}."""
+    # result: (new text, [(address, link)]), or None when not safe
+    rewrites = {}
+    for locale in document.locales:
+        for key in markdown_keys(locale):
+            text = getattr(locale, key)
+            if isinstance(text, str) and site_links(text):
+                rewrites[(locale.lang, key)] = _text_rewrite(text, resolve)
+    return rewrites
+
+
+def _documents_ids(offset, limit):
+    """Return (total, ids) of the collaborative documents writing site addresses."""
+    base = (
+        select(DocumentLink.document_id)
+        .join(Document, Document.document_id == DocumentLink.document_id)
+        .where(
+            DocumentLink.is_url,
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+        .distinct()
+    )
+    total = DBSession.execute(
+        select(func.count()).select_from(base.subquery())
+    ).scalar()
+    ids = (
+        DBSession.execute(
+            base.order_by(DocumentLink.document_id.desc()).offset(offset).limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+    return total, ids
+
+
+def list_site_addresses(offset, limit):
+    """List the collaborative documents writing links to the site as addresses."""
+    total, ids = _documents_ids(offset, limit)
+    documents = [DBSession.get(Document, document_id) for document_id in ids]
+    linked = {
+        document_id
+        for document in documents
+        for locale in document.locales
+        for key in markdown_keys(locale)
+        for _, document_id in site_links(getattr(locale, key))
+    }
+    resolve = make_resolver(linked)
+    titles = document_locales(ids)
+    entries = []
+    for document in documents:
+        rewrites = document_rewrites(document, resolve)
+        entries.append(
+            {
+                'document_id': document.document_id,
+                'document_type': document.type,
+                **title_fields(titles, document.document_id),
+                # the links each text would get; unsafe: a text left as it is
+                # (to edit by hand); none: other pages of the site only
+                'rewrites': [
+                    {'lang': lang, 'field': key, 'address': address, 'link': link}
+                    for (lang, key), result in sorted(rewrites.items())
+                    if result
+                    for address, link in result[1]
+                ],
+                'unsafe': sorted(
+                    {lang for (lang, _), result in rewrites.items() if result is None}
+                ),
+            }
+        )
+    return {'total': total, 'documents': entries}
+
+
+def read_site_addresses(request):
+    """List the collaborative documents writing links to the site as addresses."""
+    # GET /documents/site-addresses?offset=0&limit=30
+    validated = request.validated
+    return list_site_addresses(
+        validated.get('offset') or 0,
+        min(validated.get('limit') or LIMIT_DEFAULT, LIMIT_MAX),
+    )
+
+
+def read_document_link(request):
+    """Return a document as a [[type/id|label]] links it: its link and title."""
+    # GET /documents/link/{id}?lang=fr: for an editor turning an address of
+    # the site into a [[...]]: the real type (an address may have an old one:
+    # /summits/12), the target of a merge, the title in that lang if any
+    document_id = request.validated['id']
+    link = make_resolver({document_id})(document_id)
+    if link is None:
+        raise HTTPNotFound('no such document')
+    link_type, target_id = link
+    lang = request.validated.get('lang')
+    title = (
+        DBSession.execute(
+            select(DocumentLocale.title).where(
+                DocumentLocale.document_id == target_id, DocumentLocale.lang == lang
+            )
+        ).scalar()
+        if lang
+        else None
+    )
+    titles = document_locales([target_id])
+    default_title, prefix = titles.get(target_id, (None, None))
+    target = DBSession.get(Document, target_id)
+    return {
+        'document_id': target_id,
+        'link': f'{link_type}/{target_id}',
+        'document_type': target.type,
+        'title': title or default_title,
+        'title_prefix': prefix,
+    }
+
+
+class RewriteSchema(Schema):
+    document_id: Int
+
+
+def _validate_document(request, **kwargs):
+    """Check that the document is collaborative and shown (not merged)."""
+    document_id = request.validated.get('document_id')
+    if document_id is None:
+        return
+    document = DBSession.get(Document, document_id)
+    if (
+        document is None
+        or document.redirects_to
+        or not DBSession.execute(
+            select(Document.document_id).where(
+                Document.document_id == document_id, collaborative(Document)
+            )
+        ).first()
+    ):
+        request.errors.add('body', 'document_id', 'not a collaborative document')
+
+
+@write(
+    validators=[body_validator(RewriteSchema), _validate_document],
+    permission='moderator',
+    json=True,
+)
+def rewrite_site_addresses(request):
+    """Rewrite the links to the site of a document [[type/id|label]]."""
+    # `POST` `/documents/site-addresses/rewrite` {'document_id': ...}
+    # A new version by the moderator, in the feed; the texts where it is not
+    # safe are left as they are (listed in `unsafe`).
+    document = DBSession.get(Document, request.validated['document_id'])
+    linked = {
+        document_id
+        for locale in document.locales
+        for key in markdown_keys(locale)
+        for _, document_id in site_links(getattr(locale, key))
+    }
+    rewrites = document_rewrites(document, make_resolver(linked))
+    if not any(rewrites.values()):
+        raise HTTPBadRequest('no link to rewrite')
+    old_versions = document.get_versions()
+    for locale in document.locales:
+        for key in markdown_keys(locale):
+            result = rewrites.get((locale.lang, key))
+            if result:
+                setattr(locale, key, result[0])
+    DBSession.flush()
+    update_types, changed_langs = document.get_update_type(old_versions)
+    user_id = request.authenticated_userid
+    update_version(document, user_id, REWRITE_COMMENT, update_types, changed_langs)
+    update_feed_document_update(document, user_id, update_types)
+    update_cache_version(document)
+    notify_es_syncer(request.registry.queue_config)
+    return {
+        'document_id': document.document_id,
+        'rewritten': sum(len(result[1]) for result in rewrites.values() if result),
+        'unsafe': sorted(
+            {lang for (lang, _), result in rewrites.items() if result is None}
+        ),
+    }

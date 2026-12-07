@@ -90,6 +90,8 @@ DELETED_DOCUMENT_ROUTES = [
     ('GET', '/images/orphans'),
     ('GET', '/images/broken-embeds'),
     ('GET', '/documents/broken-links'),
+    ('GET', '/documents/site-addresses'),
+    ('POST', '/documents/site-addresses/rewrite'),
     ('GET', '/images/duplicates'),
     ('POST', '/images/duplicates/dismiss'),
     ('GET', '/documents/external-links'),
@@ -173,6 +175,29 @@ def test_external_host_unknown(browser):
         status=400,
     )
     check_snapshot('documents_external_links_unknown_host', response)
+
+
+@contract(('GET', '/documents/site-addresses'))
+def test_site_addresses(browser):
+    response = browser.get('/documents/site-addresses', user='moderator')
+    check_snapshot('documents_site_addresses', response)
+
+
+@contract(('POST', '/documents/site-addresses/rewrite'))
+def test_site_addresses_rewrite_unknown(browser):
+    response = browser.post(
+        '/documents/site-addresses/rewrite',
+        {'document_id': 9999999},
+        user='moderator',
+        status=400,
+    )
+    check_snapshot('documents_site_addresses_rewrite_unknown', response)
+
+
+@contract(('GET', '/documents/link/{id}'))
+def test_document_link_unknown(browser):
+    response = browser.get('/documents/link/9999999', status=404)
+    check_snapshot('documents_link_unknown', response)
 
 
 @contract(('GET', '/images/duplicates'))

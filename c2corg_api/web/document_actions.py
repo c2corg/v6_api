@@ -39,6 +39,11 @@ from c2corg_api.views.image_duplicates import (
 from c2corg_api.views.image_embeds import read_broken_embeds
 from c2corg_api.views.image_orphans import read_orphan_images
 from c2corg_api.views.image_rotate import rotate_image
+from c2corg_api.views.site_addresses import (
+    read_document_link,
+    read_site_addresses,
+    rewrite_site_addresses,
+)
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -47,6 +52,7 @@ from c2corg_api.web.params import (
     DocType,
     Id,
     ImageType,
+    Lang,
     Limit,
     Offset,
     day,
@@ -74,6 +80,7 @@ WRITES = [
     ('/documents/external-links/review-host', 'POST', review_external_host),
     ('/documents/external-links/recheck', 'POST', recheck_external_link),
     ('/documents/external-links/replace', 'POST', replace_external_link),
+    ('/documents/site-addresses/rewrite', 'POST', rewrite_site_addresses),
 ]
 
 
@@ -85,6 +92,8 @@ def include(app):
         ('/images/orphans', orphan_images),
         ('/images/broken-embeds', broken_embeds),
         ('/documents/broken-links', broken_links),
+        ('/documents/site-addresses', site_addresses),
+        ('/documents/link/{id:int}', document_link),
         ('/documents/external-links', external_links),
         ('/images/duplicates', duplicate_images),
         ('/documents/delete/{id:int}/images', images_of_deletion),
@@ -272,6 +281,38 @@ def external_links(
     return serve_read(request, user, [typed_values(validated)], read_external_links)
 
 
+def site_addresses(
+    request: Request,
+    user: User,
+    _: Moderator,
+    offset: Annotated[
+        Offset | None, Query(description='The first document, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the collaborative documents writing links to the site as addresses."""
+    validated = {'offset': offset, 'limit': limit}
+    return serve_read(request, user, [typed_values(validated)], read_site_addresses)
+
+
+def document_link(
+    request: Request,
+    user: User,
+    id: Id,
+    lang: Annotated[
+        Lang | None, Query(description='The language of the title.')
+    ] = None,
+):
+    """Return a document as a [[type/id|label]] links it: its link and title."""
+    validated = {'id': id, 'lang': lang}
+    return serve_read(request, user, [typed_values(validated)], read_document_link)
+
+
+document_link.described = True
+
+
 def duplicate_images(
     request: Request,
     user: User,
@@ -322,6 +363,7 @@ for _endpoint in (
     broken_embeds,
     broken_links,
     external_links,
+    site_addresses,
     duplicate_images,
 ):
     _endpoint.permission = 'moderator'
