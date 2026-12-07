@@ -168,7 +168,8 @@ def _conditions(host=None, reviewed=False, q=None):
     # reviewed: a link said genuine, or one of a trusted host (no takeover);
     # a link taken over stays listed until removed. A review does not keep a
     # link the review does not credit from being listed either way: dead,
-    # failing, parked, gone, and suspect (but reviewed genuine since)
+    # failing, parked, gone, and suspect (but reviewed genuine since); nor a
+    # link redirected to an address it may be replaced by (still to do)
     is_reviewed = or_(
         func.coalesce(LinkCheck.review, '') == GENUINE,
         func.coalesce(LinkHost.review, '') == TRUSTED,
@@ -180,6 +181,7 @@ def _conditions(host=None, reviewed=False, q=None):
             func.coalesce(LinkCheck.review, '') != GENUINE,
         ),
         func.coalesce(LinkCheck.review, '') == GONE,
+        replace.replaceable(),
     )
     conditions.append(is_reviewed if reviewed else or_(~is_reviewed, failed))
     return conditions
@@ -238,6 +240,7 @@ def list_external_links(
         .limit(limit)
     ).all()
     documents = _documents([row.LinkCheck.url for row in rows])
+    added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
     )
@@ -274,10 +277,25 @@ def list_external_links(
                 'host_uncheckable': row.uncheckable,
                 'hand_check_due': row.uncheckable
                 and _is_hand_check_due(row.LinkCheck, now),
+                # one of the new links (see `new`), whatever the list
+                'new': row.LinkCheck.url in added_lately
+                and row.LinkCheck.review is None
+                and row.host_review != TRUSTED,
             }
             for row in rows
         ],
     }
+
+
+def _added_lately(urls, new_urls):
+    """Return the URLs among some added lately by a contributor (see _new_urls)."""
+    if not urls:
+        return set()
+    return set(
+        DBSession.execute(
+            select(new_urls.c.url).where(new_urls.c.url.in_(urls))
+        ).scalars()
+    )
 
 
 def _is_hand_check_due(check, now):

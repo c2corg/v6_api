@@ -11,6 +11,8 @@ address is written exactly so (see replace_in_text).
 import re
 from urllib.parse import urlsplit, urlunsplit
 
+from sqlalchemy import and_, func, or_
+
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.models.link_check import (
     GENUINE,
@@ -19,6 +21,7 @@ from c2corg_api.models.link_check import (
     OFFSITE,
     OK,
     TAKEN_OVER,
+    LinkCheck,
 )
 
 # the characters that end an address in a text (see rel._URL_RE)
@@ -44,6 +47,20 @@ def can_replace(check):
         return False
     return check.status in (OK, MOVED) or (
         check.status == OFFSITE and check.review == GENUINE
+    )
+
+
+def replaceable():
+    """Return the condition (SQL) of the links can_replace accepts."""
+    # final_url is only kept when it differs from the address (checker.apply)
+    review = func.coalesce(LinkCheck.review, '')
+    return and_(
+        LinkCheck.final_url.isnot(None),
+        review.notin_((GONE, TAKEN_OVER)),
+        or_(
+            LinkCheck.status.in_((OK, MOVED)),
+            and_(LinkCheck.status == OFFSITE, review == GENUINE),
+        ),
     )
 
 

@@ -144,8 +144,15 @@ def test_new_links(client, session, docs, user_ids):  # noqa: F811
     assert document['document_id'] == docs.route1.document_id
     assert document['added_by']['user_id'] == contributor
     assert document['added_at'] is not None
-    # counted in the other lists too, for the toggle
-    assert _list(client, '')['new_links'] == 1
+    assert body['links'][0]['new'] is True
+    # counted in the other lists too, for the toggle, and tagged there
+    every = _list(client, '?status=ok')
+    assert every['new_links'] == 1
+    assert {link['url']: link['new'] for link in every['links']} == {
+        'http://new.example/': True,
+        'http://old.example/': False,
+        'http://moderator.example/': False,
+    }
 
     # reviewed: no longer new
     client.post_json(
