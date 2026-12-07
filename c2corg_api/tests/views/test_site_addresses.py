@@ -155,3 +155,32 @@ def test_document_link_title_and_prefix_of_one_lang(client, session, docs):  # n
         f'/documents/link/{route.document_id}?lang={locale.lang}', status=200
     ).json
     assert (body['title'], body['title_prefix']) == (locale.title, locale.title_prefix)
+
+
+def test_bare_addresses_rewritten_with_titles(client, session, docs):  # noqa: F811
+    # the route is written in English: the title of its lang, else another
+    granier = docs.waypoint3
+    next(lo for lo in granier.locales if lo.lang == 'fr').title = 'Le Granier'
+    crolles = docs.waypoint1.document_id
+    _write(
+        session,
+        docs.route1,
+        f'Voir https://www.camptocamp.org/summits/{granier.document_id}/fr/x, '
+        f'(www.camptocamp.org/waypoints/{crolles}) '
+        'et https://www.camptocamp.org/routes/999999.',
+    )
+
+    entry = _list(client).json['documents'][0]
+    assert {r['link'] for r in entry['rewrites']} == {
+        f'waypoints/{granier.document_id}',
+        f'waypoints/{crolles}',
+    }
+
+    assert _rewrite(client, docs.route1.document_id).json['rewritten'] == 2
+    session.expire_all()
+    text = session.get(Document, docs.route1.document_id).locales[0].description
+    assert text == (
+        f'Voir [[waypoints/{granier.document_id}|Mont Granier]], '
+        f'([[waypoints/{crolles}|Dent de Crolles]]) '
+        'et https://www.camptocamp.org/routes/999999.'
+    )
