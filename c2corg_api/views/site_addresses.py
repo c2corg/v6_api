@@ -16,6 +16,7 @@ from c2corg_api.markdown import get_text_references
 from c2corg_api.markdown.site_links import rewrite_site_links, site_links
 from c2corg_api.models import DBSession
 from c2corg_api.models.cache_version import update_cache_version
+from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_link import LINK_TYPE_NAMES, DocumentLink
 from c2corg_api.models.feed import update_feed_document_update
@@ -78,20 +79,54 @@ def make_resolver(ids):
     return links.get
 
 
-def _text_rewrite(text, resolve):
+def make_titles(ids):
+    """Return `(document_id, lang) -> title` for these documents (one query)."""
+    # the title of a document as a label: in that lang if it has one, else in
+    # the first of the default langs; a route's with its prefix (its main
+    # waypoint), as the UI shows it; None: no title
+    by_document = {}
+    if ids:
+        for document_id, lang, title, prefix in DBSession.execute(
+            select(
+                DocumentLocale.document_id,
+                DocumentLocale.lang,
+                DocumentLocale.title,
+                _routes_locales.c.title_prefix,
+            )
+            .outerjoin(_routes_locales, _routes_locales.c.id == DocumentLocale.id)
+            .where(DocumentLocale.document_id.in_(set(ids)))
+        ):
+            if title:
+                shown = f'{prefix} : {title}' if prefix else title
+                by_document.setdefault(document_id, {})[lang] = shown
+
+    def title(document_id, lang):
+        titles = by_document.get(document_id) or {}
+        if lang in titles:
+            return titles[lang]
+        return next((titles[other] for other in default_langs if other in titles), None)
+
+    return title
+
+
+def _targets(resolve, linked):
+    """Return the documents the links lead to (merge targets)."""
+    return {target[1] for target in map(resolve, linked) if target}
+
+
+def _text_rewrite(text, resolve, title=None):
     """Rewrite the site links of a text; (text, rewritten), None if unsafe, False."""
     # False: nothing to rewrite (links to missing documents only...). Unsafe:
     # the text would not then link the same documents (a link in a code block,
     # an odd markdown...), its images and other links unchanged: each link
     # rewritten replaces a link of the text, none added.
-    new_text, rewritten = rewrite_site_links(text, resolve)
+    new_text, rewritten = rewrite_site_links(text, resolve, title)
     if not rewritten:
         return False
     images, links, urls = get_text_references(text)
     new_images, new_links, new_urls = get_text_references(new_text)
     expected = Counter(links)
-    for url, link in rewritten:
-        written = site_links(f'[x]({url})')[0]
+    for _, link, written in rewritten:
         link_type, link_id = link.split('#')[0].split('/')
         expected[(written[0], written[1], True)] -= 1
         expected[(link_type, int(link_id), False)] += 1
@@ -105,15 +140,22 @@ def _text_rewrite(text, resolve):
     return new_text, rewritten
 
 
-def document_rewrites(document, resolve):
+def document_rewrites(document, resolve, titles=None):
     """Return the rewrites of the texts of a document: {(lang, key): result}."""
-    # result: (new text, [(address, link)]), or None when not safe
+    # result: (new text, [(address, link, written)]), or None when not safe;
+    # titles (make_titles): the labels of the addresses written alone, in the
+    # lang of the text
     rewrites = {}
     for locale in document.locales:
         for key in markdown_keys(locale):
             text = getattr(locale, key)
             if isinstance(text, str) and site_links(text):
-                result = _text_rewrite(text, resolve)
+                title = (
+                    (lambda target_id, lang=locale.lang: titles(target_id, lang))
+                    if titles
+                    else None
+                )
+                result = _text_rewrite(text, resolve, title)
                 if result is not False:
                     rewrites[(locale.lang, key)] = result
     return rewrites
@@ -156,10 +198,11 @@ def list_site_addresses(offset, limit):
         for _, document_id in site_links(getattr(locale, key))
     }
     resolve = make_resolver(linked)
+    labels = make_titles(_targets(resolve, linked))
     titles = document_locales(ids)
     entries = []
     for document in documents:
-        rewrites = document_rewrites(document, resolve)
+        rewrites = document_rewrites(document, resolve, labels)
         entries.append(
             {
                 'document_id': document.document_id,
@@ -171,7 +214,7 @@ def list_site_addresses(offset, limit):
                     {'lang': lang, 'field': key, 'address': address, 'link': link}
                     for (lang, key), result in sorted(rewrites.items())
                     if result
-                    for address, link in result[1]
+                    for address, link, _ in result[1]
                 ],
                 'unsafe': sorted(
                     {lang for (lang, _), result in rewrites.items() if result is None}
@@ -266,7 +309,10 @@ def rewrite_site_addresses(request):
         for key in markdown_keys(locale)
         for _, document_id in site_links(getattr(locale, key))
     }
-    rewrites = document_rewrites(document, make_resolver(linked))
+    resolve = make_resolver(linked)
+    rewrites = document_rewrites(
+        document, resolve, make_titles(_targets(resolve, linked))
+    )
     if not rewrites:
         raise HTTPBadRequest('no link to rewrite')
     unsafe = sorted({lang for (lang, _), result in rewrites.items() if result is None})
