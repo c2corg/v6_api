@@ -515,8 +515,8 @@ def _get_external_urls(cleaned_html):
     # (no javascript: link...). The full URLs of the documents of the site
     # are document links (see wikilinks.C2CLinkCollector); the other URLs of
     # the site (forum, media...) are kept. {url: label}: each URL once, in
-    # order, with its label (see link_label): the first one, None when the URL
-    # is written alone everywhere.
+    # order, with its label (see link_label, better_label): the first text,
+    # None when the URL is written alone everywhere.
     urls = {}
     for link in _LINK_PATTERN.finditer(cleaned_html):
         href = _URL_HREF_PATTERN.search(link.group(1))
@@ -529,9 +529,16 @@ def _get_external_urls(cleaned_html):
             or not get_url_host(url)
         ):
             continue
-        if urls.get(url) is None:
-            urls[url] = link_label(url, link.group(2))
+        urls[url] = better_label(urls.get(url), link_label(url, link.group(2)))
     return urls
+
+
+def better_label(kept, label):
+    """Return the label to keep of a link: the first text, else an image ('')."""
+    # a label (text) wins over an image alone (''), which wins over none
+    if kept or (kept == '' and not label):
+        return kept
+    return label
 
 
 def link_label(url, content):

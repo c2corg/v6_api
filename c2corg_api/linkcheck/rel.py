@@ -12,6 +12,7 @@ the documents showing a link (when the checker or a review changes it) use
 this same rule.
 """
 
+import html
 import re
 from datetime import timedelta
 
@@ -91,10 +92,10 @@ def text_urls(texts):
     urls = set()
     for value in texts:
         if isinstance(value, str):
-            urls.update(
-                bare_url_href(match.rstrip('.,;:!?'))
-                for match in _URL_RE.findall(value)
-            )
+            for match in _URL_RE.findall(value):
+                url = bare_url_href(match.rstrip('.,;:!?'))
+                # as written, and as the link has it (&amp; is &)
+                urls.update((url, html.unescape(url)))
     return urls
 
 

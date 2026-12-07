@@ -23,9 +23,11 @@ from markdown.util import AtomicString
 # character, inline raw HTML)
 _END = '\\s<>"\'\\[\\]()|`\x02\x03'
 
-# an address: parentheses only in pairs (https://fr.wikipedia.org/wiki/A_(b)),
-# so that `(see https://example.com)` ends before the parenthesis
-URL_PATTERN = rf'(?:https?://|www\.)(?:[^{_END}]|\([^{_END}]*\))+'
+# an address: parentheses only in pairs, two levels deep
+# (https://fr.wikipedia.org/wiki/A_(b), https://example.com/a(b(c))), so that
+# `(see https://example.com)` ends before the parenthesis
+_PAIR = rf'\((?:[^{_END}]|\([^{_END}]*\))*\)'
+URL_PATTERN = rf'(?:https?://|www\.)(?:[^{_END}]|{_PAIR})+'
 
 # not in the middle of a word, an email address (a@www.example.com), a path
 # or another address, nor a value (the old [url=https://...]label[/url])
@@ -45,7 +47,16 @@ _SKIPPED = frozenset({'a', 'code', 'pre'})
 # a placeholder of inline raw HTML (markdown.util.HTML_PLACEHOLDER): its tags
 # are stashed one by one, the text between them is in the tree
 _RAW_HTML_RE = re.compile('\x02wzxhzdk:(\\d+)\x03')
+# the tag a stashed piece of raw HTML is: its name only (not a tag written in
+# its attributes, nor in a comment: `<!-- <code> -->` opens nothing)
 _RAW_TAG_RE = re.compile(r'<(/?)(a|code|pre)\b', re.IGNORECASE)
+# a stashed ampersand (&amp;, &#38;): a character of the text, of an address
+# too (https://example.com/?a=1&amp;b=2)
+_AMPERSANDS = frozenset({'&amp;', '&#38;', '&#x26;', '&#X26;'})
+
+# a scheme-less address with a user part: the end of an email address
+# (alice+www.example.com@example.org), not an address
+_USER_PART_RE = re.compile(r'www\.[^/?#]*@', re.IGNORECASE)
 
 
 def bare_url_href(address):
@@ -61,7 +72,7 @@ def _links(text):
     start = 0
     for match in BARE_URL_RE.finditer(text):
         address = match.group(0).rstrip(_PUNCTUATION)
-        if not _HOST_RE.match(address):
+        if not _HOST_RE.match(address) or _USER_PART_RE.match(address):
             continue
         link = ElementTree.Element('a')
         link.set('href', bare_url_href(address))
@@ -82,6 +93,9 @@ class BareUrlTreeprocessor(Treeprocessor):
             text = parent.text if child is None else child.tail
             if not text or isinstance(text, AtomicString):
                 continue
+            # an ampersand written &amp; is stashed: put back as a character
+            # (written &amp; again), so that an address holding one is whole
+            text = _RAW_HTML_RE.sub(self._ampersand, text)
             pieces = ['']
             # the text between the raw HTML tags, linked out of a raw <a>...
             for index, part in enumerate(_RAW_HTML_RE.split(text)):
@@ -105,14 +119,18 @@ class BareUrlTreeprocessor(Treeprocessor):
                 self._slots(child, slots)
             slots.append((element, child))
 
+    def _ampersand(self, match):
+        raw = self.md.htmlStash.rawHtmlBlocks[int(match.group(1))]
+        return '&' if isinstance(raw, str) and raw in _AMPERSANDS else match.group(0)
+
     @staticmethod
     def _depth(depth, raw):
         """Return how deep in raw <a>, <code>, <pre> after a piece of raw HTML."""
-        if not isinstance(raw, str):
+        # inline raw HTML is stashed one tag at a time
+        match = _RAW_TAG_RE.match(raw.strip()) if isinstance(raw, str) else None
+        if match is None or raw.rstrip().endswith('/>'):
             return depth
-        for match in _RAW_TAG_RE.finditer(raw):
-            depth = max(0, depth - 1) if match.group(1) else depth + 1
-        return depth
+        return max(0, depth - 1) if match.group(1) else depth + 1
 
     @staticmethod
     def _replace(parent, child, pieces):
