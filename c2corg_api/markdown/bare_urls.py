@@ -11,6 +11,7 @@ not in the tree).
 """
 
 import re
+from functools import partial
 from xml.etree import ElementTree  # nosec
 
 from markdown.extensions import Extension
@@ -47,12 +48,14 @@ _SKIPPED = frozenset({'a', 'code', 'pre'})
 # a placeholder of inline raw HTML (markdown.util.HTML_PLACEHOLDER): its tags
 # are stashed one by one, the text between them is in the tree
 _RAW_HTML_RE = re.compile('\x02wzxhzdk:(\\d+)\x03')
-# the tag a stashed piece of raw HTML is: its name only (not a tag written in
-# its attributes, nor in a comment: `<!-- <code> -->` opens nothing)
-_RAW_TAG_RE = re.compile(r'<(/?)(a|code|pre)\b', re.IGNORECASE)
+# the name of a tag of raw HTML, after its `<`
+_RAW_TAG_NAME_RE = re.compile(r'(/?)([a-z][\w:-]*)', re.IGNORECASE)
 # a stashed ampersand (&amp;, &#38;): a character of the text, of an address
 # too (https://example.com/?a=1&amp;b=2)
 _AMPERSANDS = frozenset({'&amp;', '&#38;', '&#x26;', '&#X26;'})
+# what stands for a stashed ampersand while the addresses are found: a
+# character of an address (not in _END), never in a text of the tree
+_AMPERSAND = '\x01'
 
 # a scheme-less address with a user part: the end of an email address
 # (alice+www.example.com@example.org), not an address
@@ -82,6 +85,54 @@ def _links(text):
     return [*pieces, text[start:]]
 
 
+def _raw_tags(raw):
+    """Yield (closing, name) for the tags of raw HTML, but self-closing ones."""
+    # read once, in linear time: a tag written in a comment (`<!-- <code>
+    # -->`) or in an attribute of another (`<span title="<code>">`) is not
+    # one; an unclosed comment, quote or tag ends the reading
+    index = raw.find('<')
+    while index != -1:
+        if raw.startswith('<!--', index):
+            end = raw.find('-->', index + 4)
+            if end == -1:
+                return
+            index = raw.find('<', end + 3)
+            continue
+        name = _RAW_TAG_NAME_RE.match(raw, index + 1)
+        if name is None:
+            index = raw.find('<', index + 1)
+            continue
+        position = name.end()
+        while position < len(raw) and raw[position] != '>':
+            if raw[position] in '"\'':
+                position = raw.find(raw[position], position + 1)
+                if position == -1:
+                    return
+            position += 1
+        if position == len(raw):
+            return
+        if not raw[name.end() : position].rstrip().endswith('/'):
+            yield bool(name.group(1)), name.group(2).lower()
+        index = raw.find('<', position + 1)
+
+
+def _restored(pieces, ampersands):
+    """Return the pieces with their stashed ampersands back, in order."""
+    # in a text, the stashed ampersand again; in an address, the character
+    stashed = iter(ampersands)
+    restored = []
+    for piece in pieces:
+        if isinstance(piece, str):
+            piece = re.sub(_AMPERSAND, lambda _: next(stashed), piece)
+        else:
+            for _ in range(piece.text.count(_AMPERSAND)):
+                next(stashed)
+            piece.set('href', piece.get('href').replace(_AMPERSAND, '&'))
+            piece.text = AtomicString(piece.text.replace(_AMPERSAND, '&'))
+        restored.append(piece)
+    return restored
+
+
 class BareUrlTreeprocessor(Treeprocessor):
     def run(self, root):
         # the texts in the order of the document: a raw <a> opened in one is
@@ -93,9 +144,11 @@ class BareUrlTreeprocessor(Treeprocessor):
             text = parent.text if child is None else child.tail
             if not text or isinstance(text, AtomicString):
                 continue
-            # an ampersand written &amp; is stashed: put back as a character
-            # (written &amp; again), so that an address holding one is whole
-            text = _RAW_HTML_RE.sub(self._ampersand, text)
+            # an ampersand written &amp; is stashed: a character for the
+            # addresses, so that one holding it is whole; the text around
+            # keeps it stashed (`&amp;copy;` is not an entity)
+            ampersands = []
+            text = _RAW_HTML_RE.sub(partial(self._ampersand, ampersands), text)
             pieces = ['']
             # the text between the raw HTML tags, linked out of a raw <a>...
             for index, part in enumerate(_RAW_HTML_RE.split(text)):
@@ -108,7 +161,7 @@ class BareUrlTreeprocessor(Treeprocessor):
                 pieces[-1] += cut[0]
                 pieces += cut[1:]
             if len(pieces) > 1:
-                self._replace(parent, child, pieces)
+                self._replace(parent, child, _restored(pieces, ampersands))
 
     def _slots(self, element, slots):
         """Append the texts of an element to slots, in the order of the document."""
@@ -119,18 +172,24 @@ class BareUrlTreeprocessor(Treeprocessor):
                 self._slots(child, slots)
             slots.append((element, child))
 
-    def _ampersand(self, match):
+    def _ampersand(self, ampersands, match):
         raw = self.md.htmlStash.rawHtmlBlocks[int(match.group(1))]
-        return '&' if isinstance(raw, str) and raw in _AMPERSANDS else match.group(0)
+        if isinstance(raw, str) and raw in _AMPERSANDS:
+            ampersands.append(match.group(0))
+            return _AMPERSAND
+        return match.group(0)
 
     @staticmethod
     def _depth(depth, raw):
         """Return how deep in raw <a>, <code>, <pre> after a piece of raw HTML."""
-        # inline raw HTML is stashed one tag at a time
-        match = _RAW_TAG_RE.match(raw.strip()) if isinstance(raw, str) else None
-        if match is None or raw.rstrip().endswith('/>'):
+        # inline raw HTML is stashed one tag at a time, a block whole: a
+        # complete <pre>...</pre> leaves the depth as it was
+        if not isinstance(raw, str):
             return depth
-        return max(0, depth - 1) if match.group(1) else depth + 1
+        for closing, name in _raw_tags(raw):
+            if name in _SKIPPED:
+                depth = max(0, depth - 1) if closing else depth + 1
+        return depth
 
     @staticmethod
     def _replace(parent, child, pieces):
