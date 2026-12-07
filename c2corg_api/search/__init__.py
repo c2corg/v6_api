@@ -4,7 +4,7 @@ import re
 from elasticsearch import Elasticsearch
 from elasticsearch_dsl import Search
 from elasticsearch_dsl.connections import connections
-from elasticsearch_dsl.query import Bool, MultiMatch
+from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Term
 from kombu import Exchange, Queue, pools
 from kombu.connection import Connection
 
@@ -292,6 +292,53 @@ def get_text_query_on_title(search_term, search_lang=None):
             )
 
     return Bool(should=should, minimum_should_match=1)
+
+
+# Weight of a waypoint in a text search, by waypoint type (1 when not listed).
+# Many titles share a name ("la Meije" is a summit, a pass, a glacier, a hut,
+# a shop...) and match the search term about equally well: the type then
+# decides, the most searched ones first. The weights stay close to 1, so a
+# better title match still wins: with a summit at 1.5 and a lake at 1.15,
+# "Aiguille du Lac Blanc" ranked above the lakes named "Lac Blanc".
+WAYPOINT_TYPE_WEIGHTS = {
+    'summit': 1.2,
+    'hut': 1.12,
+    'pass': 1.12,
+    'climbing_outdoor': 1.12,
+    'access': 1.05,
+    'lake': 1.05,
+    'shelter': 1.05,
+    'bivouac': 1.05,
+    'gite': 1.05,
+    'locality': 0.9,
+    'virtual': 0.9,
+    'local_product': 0.8,
+    'camp_site': 0.8,
+    'weather_station': 0.8,
+    'webcam': 0.8,
+    'misc': 0.8,
+}
+
+
+def get_text_query(search_term, doc_type, search_lang=None):
+    """Build the text query of a document type: the title query, weighted.
+
+    Only waypoints are weighted, by type (see WAYPOINT_TYPE_WEIGHTS).
+    """
+    query = get_text_query_on_title(search_term, search_lang)
+    if doc_type != WAYPOINT_TYPE:
+        return query
+    return FunctionScore(
+        query=query,
+        functions=[
+            {'filter': Term(waypoint_type=waypoint_type), 'weight': weight}
+            for waypoint_type, weight in WAYPOINT_TYPE_WEIGHTS.items()
+        ],
+        # a waypoint has one type, so at most one function applies; none
+        # (a type not listed) leaves the score as it is
+        score_mode='first',
+        boost_mode='multiply',
+    )
 
 
 search_documents = {
