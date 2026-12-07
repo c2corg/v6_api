@@ -131,9 +131,9 @@ def _rebuild_field_links(session, batch_size):
             column = getattr(model, field)
             ids.update(
                 session.execute(
-                    select(model.document_id).where(
-                        column.isnot(None), column.like('%://%')
-                    )
+                    # any value: a bare domain (refuge.example) is a link too
+                    # (views.markdown.field_url); a text is skipped there
+                    select(model.document_id).where(column.isnot(None), column != '')
                 ).scalars()
             )
     ids.update(

@@ -117,11 +117,17 @@ def test_field_links_by_the_api_and_the_rebuild(client, session, docs, user_ids)
     waypoint2_id = docs.waypoint2.document_id
     docs.waypoint2.waypoint_type = 'gite'
     docs.waypoint2.url = 'https://sql.example/'
+    # a bare domain set by SQL: found too, as https
+    book_id = docs.book1.document_id
+    docs.book1.url = 'editions.example'
     session.query(ExternalLink).filter_by(document_id=hut_id).delete()
     session.flush()
     rebuild_image_embeds(session, batch_size=1)
     assert _fields(session, waypoint2_id) == {
         'url': ('https://sql.example/', None, False)
+    }
+    assert _fields(session, book_id) == {
+        'url': ('https://editions.example', None, False)
     }
     assert _fields(session, hut_id) == {'url': ('https://hut.example/', None, False)}
 
