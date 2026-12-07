@@ -5,7 +5,9 @@ from datetime import UTC, datetime
 from c2corg_api.linkcheck import checker, rel
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck, LinkHost
+from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
 from c2corg_api.tests import auth_headers
+from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_external_links_field import _checked
 
 
@@ -101,3 +103,43 @@ def test_credited_when_known(client, session):
         in cooked
     )
     assert cooked.count('rel="nofollow ugc"') == 1
+
+
+def test_label_text_wins_over_an_image():
+    from c2corg_api.markdown import get_text_references
+
+    text = (
+        '[![](https://i.example/a.png)](https://t.example/) '
+        '[le topo](https://t.example/) https://t.example/'
+    )
+    assert get_text_references(text)[2] == {'https://t.example/': 'le topo'}
+
+
+def test_credited_with_an_ampersand(client, session):
+    article_id = _article(client, 'Voir https://refuge.example/?a=1&amp;b=2')
+    assert _labels(session, article_id) == {'https://refuge.example/?a=1&b=2': None}
+    _checked(session, 'https://refuge.example/?a=1&b=2')
+    rel.invalidate(session, ['https://refuge.example/?a=1&b=2'])
+    cooked = client.get(f'/articles/{article_id}?cook=fr', status=200).json['cooked'][
+        'description'
+    ]
+    assert 'rel=' not in cooked
+
+
+def test_rebuild_reads_uppercase_www(session, docs):  # noqa: F811
+    route_id = docs.route1.document_id
+    locale = docs.route1.locales[0]
+    locale.description = 'Voir WWW.Refuge.example/page'
+    session.flush()
+    session.query(ExternalLink).delete()
+    session.flush()
+
+    # (the rebuild detaches the documents read)
+    rebuild_image_embeds(session, batch_size=10)
+
+    assert [
+        link.url
+        for link in session.query(ExternalLink).filter(
+            ExternalLink.document_id == route_id
+        )
+    ] == ['https://WWW.Refuge.example/page']

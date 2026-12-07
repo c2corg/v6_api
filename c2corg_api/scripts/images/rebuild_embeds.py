@@ -104,12 +104,18 @@ def _candidate_locale_ids():
             joined = joined.outerjoin(table, table.c.id == base.c.id)
         # the texts cooked, as views.markdown.get_locale_references reads them
         conditions += [
-            column.like(pattern)
+            condition
             for column in table.columns
             if isinstance(column.type, String)
             and column.key not in NOT_MARKDOWN_PROPERTY
             and column.key != 'type'
-            for pattern in ('%[img=%', '%[[%', '%://%', '%www.%')
+            for condition in (
+                column.like('%[img=%'),
+                column.like('%[[%'),
+                column.like('%://%'),
+                # as the parser: WWW. too
+                column.ilike('%www.%'),
+            )
         ]
     with_tags = select(base.c.id).select_from(joined).where(or_(*conditions))
     embeds = select(ImageEmbed.document_locale_id)
