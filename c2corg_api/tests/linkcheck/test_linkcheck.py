@@ -311,6 +311,17 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             c.SUSPECT,
         ),
         (_answer('http://a.example/', title='Sexten Dolomiten'), None, c.OK),
+        # a spam word already in the title of reference: no takeover
+        (
+            _answer('http://a.example/', title='Coups de poker dans la face nord'),
+            'Coups de poker dans la face nord',
+            c.OK,
+        ),
+        (
+            _answer('http://a.example/', title='Coups de poker, Bionnassay'),
+            'Bionnassay, la face nord',
+            c.SUSPECT,
+        ),
         (
             _answer('http://a.example/', title='Achat rapide'),
             'Topo du Vercors',
@@ -410,6 +421,27 @@ def test_genuine_until_the_page_changes():
     assert check.review == GENUINE
     checker.apply(check, c.SUSPECT, _answer(check.url, title='Casino'), NOW)
     assert (check.status, check.review, check.reviewed_by) == (SUSPECT, None, None)
+    assert check.error == c.TITLE_CHANGED
+
+
+def test_suspect_reason():
+    assert c.suspect_reason('Achat rapide', 'Topo du Vercors') == c.TITLE_CHANGED
+    assert c.suspect_reason('Topo du Vercors, casino', 'Topo du Vercors') == (
+        c.SPAM_TITLE
+    )
+    assert c.suspect_reason('Best online casino', None) == c.SPAM_TITLE
+    assert c.suspect_reason('Coups de poker', 'Coups de poker') is None
+    assert c.suspect_reason('Topo du Vercors', 'Topo du Vercors') is None
+
+
+def test_genuine_spam_word_kept():
+    # a spam word in the title seen at the review: genuine, checked again ok
+    title = 'Coups de poker dans la face nord de Bionnassay'
+    check = _check(first_title=title, review=GENUINE, reviewed_by=1, reviewed_at=NOW)
+    answer = _answer(check.url, title=title)
+    outcome = c.classify(check.url, answer, check.first_title)
+    checker.apply(check, outcome, answer, NOW)
+    assert (check.status, check.review, check.error) == (OK, GENUINE, None)
 
 
 def _robots(network, text, host='example.com'):

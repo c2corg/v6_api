@@ -243,11 +243,16 @@ def apply(check, outcome, answer, now):
         check.last_ok_at = now
         if check.first_title is None:
             check.first_title = answer.title
-    elif outcome == c.SUSPECT and check.review == GENUINE:
-        # reviewed genuine until the page changes completely
-        check.review = None
-        check.reviewed_by = None
-        check.reviewed_at = None
+    elif outcome == c.SUSPECT:
+        # why: its title changed completely, or a spam word appeared in it
+        check.error = c.suspect_reason(answer.title, check.first_title)
+        if check.review == GENUINE:
+            # reviewed genuine until the page changes (the title of reference
+            # is the one seen at the review: a spam word already there is no
+            # change)
+            check.review = None
+            check.reviewed_by = None
+            check.reviewed_at = None
 
 
 def check_link(session, check, host_row, now):

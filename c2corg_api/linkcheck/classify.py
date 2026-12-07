@@ -32,6 +32,10 @@ MALFORMED = 'malformed'
 UNUSABLE = (LOCAL_FILE, MALFORMED)
 INCONCLUSIVE = 'inconclusive'
 BLOCKED = 'blocked'
+# why a page is suspect (kept as the error of its check): its title has
+# nothing in common with the one of reference, or a spam word appeared in it
+TITLE_CHANGED = 'title_changed'
+SPAM_TITLE = 'spam_title'
 
 # errors that say the page is not there (counted, dead after a few)
 _FAILURE_ERRORS = {f.DNS, f.PRIVATE, f.REFUSED, f.TLS}
@@ -226,6 +230,19 @@ def title_changed(reference, title):
     return bool(before) and bool(now) and not before & now
 
 
+def suspect_reason(title, reference):
+    """Return why a page with this title is suspect (None: it is not)."""
+    if title_changed(reference, title):
+        return TITLE_CHANGED
+    # a spam word already in the title of reference is no takeover: "Coups de
+    # poker dans la face nord" (seen like that at first, or reviewed genuine)
+    if _SPAM_TITLE_RE.search(title or '') and not _SPAM_TITLE_RE.search(
+        reference or ''
+    ):
+        return SPAM_TITLE
+    return None
+
+
 def classify(url, answer, reference_title=None):
     """Return the outcome of an answer (fetch.Answer) for a link to `url`."""
     if answer.error:
@@ -261,7 +278,7 @@ def classify(url, answer, reference_title=None):
             return LOGIN
     # a spam title, a page that changed completely: suspect, on another site
     # too (a link reviewed genuine there loses its review)
-    if _SPAM_TITLE_RE.search(title) or title_changed(reference_title, title):
+    if suspect_reason(title, reference_title):
         return SUSPECT
     if not same_site(host, final_host) and not same_page_elsewhere(
         url, answer.final_url
