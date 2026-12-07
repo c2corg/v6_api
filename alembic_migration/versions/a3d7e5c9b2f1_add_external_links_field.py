@@ -6,7 +6,7 @@ a surrogate key, a nullable locale and lang, the field. The rows go with
 their document (foreign key, cascade).
 
 Revision ID: a3d7e5c9b2f1
-Revises: f8c2a6d4e1b9
+Revises: b2e6d9f4a7c1
 Create Date: 2026-12-04 16:00:00.000000
 
 """
@@ -16,7 +16,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = 'a3d7e5c9b2f1'
-down_revision = 'f8c2a6d4e1b9'
+down_revision = 'b2e6d9f4a7c1'
 branch_labels = None
 depends_on = None
 
