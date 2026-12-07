@@ -297,9 +297,47 @@ def _check_link(session, check, host_row, now):
     answer = fetch(check.url)
     requests += 1
     outcome = c.classify(check.url, answer, check.first_title)
+    if outcome in (c.OK, c.MOVED) and https_upgrade(answer):
+        requests += 1
     apply(check, outcome, answer, now)
     host_row.next_request_at = host_backoff(host_row, outcome, now)
     return requests
+
+
+def _content_kind(answer):
+    return answer.content_type.split(';')[0].strip().lower()
+
+
+def https_upgrade(answer, pause=True):
+    """Try the https address of a page that answers over http; whether it does."""
+    # Many links are http:// to sites that answer over https too (browsers
+    # often go there themselves: HSTS, "https first"). The same page over https
+    # (2xx, valid certificate, not redirected, same title, same kind of
+    # content) is then the address to write: answer.upgraded. One request
+    # more, after a second (pause), to the same host.
+    final = answer.final_url
+    if (
+        answer.error
+        or answer.http_status is None
+        or not 200 <= answer.http_status < 300
+        or not final.lower().startswith('http://')
+    ):
+        return False
+    secure = 'https://' + final[len('http://') :]
+    if pause:
+        time.sleep(1)
+    other = fetch(secure)
+    if (
+        other.error
+        or other.http_status is None
+        or not 200 <= other.http_status < 300
+        or other.final_url != secure
+        or (other.title or None) != (answer.title or None)
+        or _content_kind(other) != _content_kind(answer)
+    ):
+        return False
+    answer.upgraded = secure
+    return True
 
 
 def _postpone(session, url, host, now):
