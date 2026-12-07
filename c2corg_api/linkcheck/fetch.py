@@ -74,16 +74,24 @@ class Answer:
     # the start of the body, decoded (pages only)
     text: str = ''
     title: str | None = None
+    # the https address of the last page (http), answering as it: the address
+    # to write in its place (see checker.https_upgrade)
+    upgraded: str | None = None
 
     @property
     def final_url(self):
+        if self.upgraded:
+            return self.upgraded
         return self.urls[-1] if self.urls else self.url
 
     @property
     def permanently_moved(self):
         """Whether it was redirected, by permanent redirections only (301, 308)."""
+        # the same page over https (upgraded): as permanent as its redirections
         redirections = self.statuses[:-1]
-        return bool(redirections) and all(s in (301, 308) for s in redirections)
+        if not redirections:
+            return bool(self.upgraded)
+        return all(s in (301, 308) for s in redirections)
 
 
 class FetchError(Exception):

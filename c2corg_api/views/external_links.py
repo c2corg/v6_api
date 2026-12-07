@@ -628,6 +628,8 @@ def replace_external_link(request):
     if not allowed:
         raise HTTPBadRequest(replace.NOT_ALLOWED)
     answer = checker.fetch(check.url)
+    # the same page over https: its address to write (not waiting: one request)
+    checker.https_upgrade(answer, pause=False)
     try:
         url = replace.new_address(check, answer, request.validated['temporary'])
     except ValueError as e:

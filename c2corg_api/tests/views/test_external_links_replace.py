@@ -44,7 +44,11 @@ def moved(session, docs, monkeypatch):  # noqa: F811
     host.robots_fetched_at = datetime.now(UTC)
     session.flush()
     answers = {OLD: _answer([301, 200], [OLD, NEW])}
-    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: answers[url])
+    monkeypatch.setattr(
+        checker,
+        'fetch',
+        lambda url, read_body=True: answers.get(url) or f.Answer(url=url, error='dns'),
+    )
     return answers
 
 

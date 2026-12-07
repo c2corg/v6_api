@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 
 from c2corg_api.jobs import link_checker
-from c2corg_api.linkcheck import checker
+from c2corg_api.linkcheck import checker, replace
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.models import DBSession
@@ -720,3 +720,59 @@ def test_requests_per_run_setting(monkeypatch, settings, budget):
     monkeypatch.setattr(link_checker, 'run', lambda bind, n: calls.append(n))
     link_checker.check_links(settings)
     assert calls == [budget]
+
+
+def test_https_upgrade(network):
+    # the same page over https: its address to write, as if permanently moved
+    network['http://example.com/a'] = _page('Topo')
+    network['https://example.com/a'] = _page('Topo')
+    answer = f.fetch('http://example.com/a')
+    assert checker.https_upgrade(answer, pause=False)
+    assert answer.final_url == 'https://example.com/a'
+    assert answer.permanently_moved
+
+    # after a temporary redirection: temporary still
+    network['http://example.com/b'] = _redirect('http://example.com/a', status=302)
+    answer = f.fetch('http://example.com/b')
+    assert checker.https_upgrade(answer, pause=False)
+    assert answer.final_url == 'https://example.com/a'
+    assert not answer.permanently_moved
+
+
+@pytest.mark.parametrize(
+    'secure',
+    [
+        None,  # no https: the fake network answers 404
+        _page('Another site'),
+        _redirect('https://other.example/'),
+        FakeResponse(200, {'Content-Type': 'application/pdf'}, b'%PDF'),
+    ],
+)
+def test_no_https_upgrade(network, secure):
+    network['http://example.com/a'] = _page('Topo')
+    if secure is not None:
+        network['https://example.com/a'] = secure
+    answer = f.fetch('http://example.com/a')
+    assert not checker.https_upgrade(answer, pause=False)
+    assert answer.final_url == 'http://example.com/a'
+
+
+def test_https_upgrade_when_checked(network, session, monkeypatch):
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    _robots(network, '')
+    network['http://example.com/a'] = _page('Topo')
+    network['https://example.com/a'] = _page('Topo')
+    session.add(LinkHost(host='example.com'))
+    check = _check()
+    check.url, check.host = 'http://example.com/a', 'example.com'
+    session.add(check)
+    session.flush()
+    host = session.get(LinkHost, 'example.com')
+    # robots.txt, the page, its https address
+    assert checker.check_link(session, check, host, NOW) == 3
+    assert (check.status, check.final_url, check.permanent) == (
+        OK,
+        'https://example.com/a',
+        True,
+    )
+    assert replace.can_replace(check)
