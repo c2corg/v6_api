@@ -49,6 +49,9 @@ def test_rewritten(text, expected):
         '[x](https://www.camptocamp.org/routes?bbox=1,2,3,4)',
         '[x](https://forum.camptocamp.org/t/1)',
         '[x](https://www.camptocamp.org.example.com/routes/1)',
+        # not a type of document of the site, an image
+        '[x](https://www.camptocamp.org/notadocument/1)',
+        '![x](https://www.camptocamp.org/routes/1)',
         # an uppercase anchor: no [[...]] for it
         '[x](https://www.camptocamp.org/routes/1#Acces)',
         # no label (a bare address: another topic), raw HTML, a title

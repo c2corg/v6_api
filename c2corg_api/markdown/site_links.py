@@ -14,12 +14,33 @@ written alone (no label: see the bare addresses), nor raw HTML.
 
 import re
 
-# [label](address): the label without brackets nor line breaks, the address
-# of a page of a document of the site
+# the types of the pages of documents of the site, and those of v5 it
+# redirects (/summits/12 to /waypoints/12): not other pages (/notadocument/12)
+SITE_TYPES = (
+    'areas',
+    'articles',
+    'books',
+    'images',
+    'maps',
+    'outings',
+    'profiles',
+    'routes',
+    'waypoints',
+    'xreports',
+    'huts',
+    'parkings',
+    'products',
+    'sites',
+    'summits',
+    'users',
+)
+
+# [label](address), not an image ![label](address): the label without
+# brackets nor line breaks, the address of a page of a document of the site
 _SITE_LINK_RE = re.compile(
-    r'\[(?P<label>[^\[\]\n]+)\]'
+    r'(?<!!)\[(?P<label>[^\[\]\n]+)\]'
     r'\((?P<url>https?://(?:www\.|m\.)?camptocamp\.org/'
-    r'(?P<type>[a-z]+)/(?P<id>\d+)'
+    r'(?P<type>' + '|'.join(SITE_TYPES) + r')/(?P<id>\d+)'
     r'(?:/[a-z]{2}(?:/[a-z0-9\-]+)?)?'
     r'/?'
     r'(?:\?[^\s#()]*)?'

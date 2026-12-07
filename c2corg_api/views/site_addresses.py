@@ -19,6 +19,7 @@ from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_link import LINK_TYPE_NAMES, DocumentLink
 from c2corg_api.models.feed import update_feed_document_update
+from c2corg_api.models.route import RouteLocale
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int
 from c2corg_api.search.notify_sync import notify_es_syncer
@@ -34,6 +35,9 @@ from c2corg_api.views.markdown import markdown_keys
 from c2corg_api.views.resource import write
 
 REWRITE_COMMENT = 'Links to the site written [[type/id|label]]'
+
+# the table (not the subclass of DocumentLocale): the prefix of a route
+_routes_locales = RouteLocale.__table__
 
 
 def make_resolver(ids):
@@ -75,12 +79,14 @@ def make_resolver(ids):
 
 
 def _text_rewrite(text, resolve):
-    """Rewrite the site links of a text; (text, rewritten) or None if unsafe."""
-    # Unsafe: the text would not then link the same documents (a link in a
-    # code block, an odd markdown...), its images and other links unchanged.
+    """Rewrite the site links of a text; (text, rewritten), None if unsafe, False."""
+    # False: nothing to rewrite (links to missing documents only...). Unsafe:
+    # the text would not then link the same documents (a link in a code block,
+    # an odd markdown...), its images and other links unchanged: each link
+    # rewritten replaces a link of the text, none added.
     new_text, rewritten = rewrite_site_links(text, resolve)
     if not rewritten:
-        return None
+        return False
     images, links, urls = get_text_references(text)
     new_images, new_links, new_urls = get_text_references(new_text)
     expected = Counter(links)
@@ -90,7 +96,8 @@ def _text_rewrite(text, resolve):
         expected[(written[0], written[1], True)] -= 1
         expected[(link_type, int(link_id), False)] += 1
     if (
-        +expected != Counter(new_links)
+        any(count < 0 for count in expected.values())
+        or +expected != Counter(new_links)
         or new_images != images
         or sorted(new_urls) != sorted(urls)
     ):
@@ -106,7 +113,9 @@ def document_rewrites(document, resolve):
         for key in markdown_keys(locale):
             text = getattr(locale, key)
             if isinstance(text, str) and site_links(text):
-                rewrites[(locale.lang, key)] = _text_rewrite(text, resolve)
+                result = _text_rewrite(text, resolve)
+                if result is not False:
+                    rewrites[(locale.lang, key)] = result
     return rewrites
 
 
@@ -193,23 +202,27 @@ def read_document_link(request):
         raise HTTPNotFound('no such document')
     link_type, target_id = link
     lang = request.validated.get('lang')
-    title = (
+    # the title and the prefix of a route (its main waypoint) of one locale:
+    # in that lang if it has a title, else the first of the default langs
+    asked = (
         DBSession.execute(
-            select(DocumentLocale.title).where(
-                DocumentLocale.document_id == target_id, DocumentLocale.lang == lang
-            )
-        ).scalar()
+            select(DocumentLocale.title, _routes_locales.c.title_prefix)
+            .outerjoin(_routes_locales, _routes_locales.c.id == DocumentLocale.id)
+            .where(DocumentLocale.document_id == target_id, DocumentLocale.lang == lang)
+        ).first()
         if lang
         else None
     )
-    titles = document_locales([target_id])
-    default_title, prefix = titles.get(target_id, (None, None))
+    if asked and asked.title:
+        title, prefix = asked.title, asked.title_prefix
+    else:
+        title, prefix = document_locales([target_id]).get(target_id, (None, None))
     target = DBSession.get(Document, target_id)
     return {
         'document_id': target_id,
         'link': f'{link_type}/{target_id}',
         'document_type': target.type,
-        'title': title or default_title,
+        'title': title,
         'title_prefix': prefix,
     }
 
@@ -254,8 +267,12 @@ def rewrite_site_addresses(request):
         for _, document_id in site_links(getattr(locale, key))
     }
     rewrites = document_rewrites(document, make_resolver(linked))
-    if not any(rewrites.values()):
+    if not rewrites:
         raise HTTPBadRequest('no link to rewrite')
+    unsafe = sorted({lang for (lang, _), result in rewrites.items() if result is None})
+    if not any(rewrites.values()):
+        # every candidate unsafe: said, no version
+        return {'document_id': document.document_id, 'rewritten': 0, 'unsafe': unsafe}
     old_versions = document.get_versions()
     for locale in document.locales:
         for key in markdown_keys(locale):
@@ -272,7 +289,5 @@ def rewrite_site_addresses(request):
     return {
         'document_id': document.document_id,
         'rewritten': sum(len(result[1]) for result in rewrites.values() if result),
-        'unsafe': sorted(
-            {lang for (lang, _), result in rewrites.items() if result is None}
-        ),
+        'unsafe': unsafe,
     }

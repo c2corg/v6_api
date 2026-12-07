@@ -41,8 +41,16 @@ def test_unsafe_in_code(docs):  # noqa: F811
     assert _text_rewrite(f'see [r]({url})', resolve)[0] == (
         f'see [[routes/{docs.route2.document_id}|r]]'
     )
-    # in a code span: not a link, left as it is
+    # in a code span: not a link, left as it is (unsafe)
     assert _text_rewrite(f'`[r]({url})`', resolve) is None
+    # a link to a missing document only: nothing to rewrite, not unsafe
+    missing = 'https://www.camptocamp.org/routes/99999999'
+    assert _text_rewrite(f'[m]({missing})', resolve) is False
+    # a link and an image of the same document: the image is not rewritten,
+    # and the check accepts no link that was not there
+    assert _text_rewrite(f'[r]({url}) ![i]({url})', resolve)[0] == (
+        f'[[routes/{docs.route2.document_id}|r]] ![i]({url})'
+    )
 
 
 def test_list_and_rewrite(client, session, docs, user_ids):  # noqa: F811
@@ -125,3 +133,25 @@ def test_document_link(client, session, docs):  # noqa: F811
     )
 
     client.get('/documents/link/99999999', status=404)
+
+
+def test_rewrite_all_unsafe(client, session, docs):  # noqa: F811
+    url = f'https://www.camptocamp.org/routes/{docs.route2.document_id}'
+    _write(session, docs.route1, f'`[r]({url})`')
+    version = docs.route1.locales[0].version
+    # an address in a code span only: said unsafe, no version
+    answer = _rewrite(client, docs.route1.document_id).json
+    assert (answer['rewritten'], answer['unsafe']) == (0, [docs.route1.locales[0].lang])
+    session.expire_all()
+    assert session.get(Document, docs.route1.document_id).locales[0].version == version
+
+
+def test_document_link_title_and_prefix_of_one_lang(client, session, docs):  # noqa: F811
+    route = docs.route1
+    locale = route.locales[0]
+    locale.title_prefix = 'Prefix ' + locale.lang
+    session.flush()
+    body = client.get(
+        f'/documents/link/{route.document_id}?lang={locale.lang}', status=200
+    ).json
+    assert (body['title'], body['title_prefix']) == (locale.title, locale.title_prefix)
