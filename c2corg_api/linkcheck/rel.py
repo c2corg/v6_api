@@ -17,6 +17,7 @@ from datetime import timedelta
 
 from sqlalchemy import and_, func, or_, select, text
 
+from c2corg_api.markdown.bare_urls import URL_PATTERN, bare_url_href
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
     DEAD,
@@ -42,8 +43,9 @@ NOT_CREDITED = (DEAD, FAILING, PARKED, SUSPECT)
 NOT_CREDITED_REVIEWS = (TAKEN_OVER, GONE)
 
 # the http(s) addresses of a text, loosely: the URLs to look up (a link whose
-# address is not found this way keeps rel="nofollow ugc")
-_URL_RE = re.compile(r'https?://[^\s<>"\'\]\[)(|`]+', re.IGNORECASE)
+# address is not found this way keeps rel="nofollow ugc"); written alone too,
+# with www. (markdown.bare_urls)
+_URL_RE = re.compile(URL_PATTERN, re.IGNORECASE)
 
 
 def is_credited(check, host_review, now):
@@ -89,7 +91,10 @@ def text_urls(texts):
     urls = set()
     for value in texts:
         if isinstance(value, str):
-            urls.update(match.rstrip('.,;:!?') for match in _URL_RE.findall(value))
+            urls.update(
+                bare_url_href(match.rstrip('.,;:!?'))
+                for match in _URL_RE.findall(value)
+            )
     return urls
 
 

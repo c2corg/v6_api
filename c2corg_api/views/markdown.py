@@ -39,7 +39,7 @@ NOT_MARKDOWN_PROPERTY = {
 
 # a text that may show images or have links: parsed to know (a loose
 # pattern; the parser finds the links, see markdown.get_text_references)
-_REFERENCES_HINT_RE = re.compile(r'\[img=|\[\[|https?://', re.IGNORECASE)
+_REFERENCES_HINT_RE = re.compile(r'\[img=|\[\[|https?://|www\.', re.IGNORECASE)
 
 # loose pattern of the ids of the [[type/id|label]] links, before parsing
 WIKILINK_ID_RE = re.compile(r'\[\[[a-z]+/(\d+)')
@@ -173,17 +173,20 @@ def get_locale_references(locale):
     # the texts cook() cooks: the string columns of the locale, but the ones
     # that are not markdown and the polymorphic type. The links are
     # (type as written, id, written as a URL), see get_text_references, the
-    # urls the links to other sites.
+    # urls the links to other sites, with their label: {url: label}, the
+    # first label of the texts (None: the URL alone everywhere).
     image_ids = set()
     links = {}
-    urls = set()
+    urls = {}
     for key in markdown_keys(locale):
         value = getattr(locale, key)
         # no image tag nor link: skip the parser, the costly part
         if isinstance(value, str) and _REFERENCES_HINT_RE.search(value):
             ids, text_links, text_urls = get_text_references(value)
             image_ids.update(ids)
-            urls.update(text_urls)
+            for url, label in text_urls.items():
+                if urls.get(url) is None:
+                    urls[url] = label
             for target_type, target_id, is_url in text_links:
                 # a link written both ways counts as [[type/id|label]]
                 link = (target_id, target_type)
@@ -252,6 +255,7 @@ def update_text_references(locales, user_id=None, record_new=True):
                     **common,
                     'url': url,
                     'host': get_url_host(url),
+                    'label': urls[url],
                     'added_at': added_at,
                     'added_by': added_by,
                 }

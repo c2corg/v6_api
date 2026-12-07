@@ -60,7 +60,7 @@ def test_parse_code_too_long(quick_pool):
 
 
 def test_text_references_too_long(quick_pool):
-    assert get_text_references(SLOW_TEXT) == ([], [], [])
+    assert get_text_references(SLOW_TEXT) == ([], [], {})
 
 
 def test_child_parses_as_this_process(quick_pool, monkeypatch):
