@@ -55,7 +55,7 @@ from c2corg_api.views.image_embeds import (
     document_locales,
     title_fields,
 )
-from c2corg_api.views.markdown import get_locale_references, markdown_keys
+from c2corg_api.views.markdown import field_url, get_locale_references, markdown_keys
 from c2corg_api.views.resource import write
 
 # a status of the list (not of the checks): a link a moderator said gone
@@ -298,9 +298,14 @@ def _documents(urls):
             ExternalLink.url,
             ExternalLink.document_id,
             Document.type,
+            # the langs of its texts linking it, and its fields (`url`: the
+            # site of a hut...) holding it
             array_agg(
                 aggregate_order_by(ExternalLink.lang.distinct(), ExternalLink.lang)
-            ),
+            ).filter(ExternalLink.lang.isnot(None)),
+            array_agg(
+                aggregate_order_by(ExternalLink.field.distinct(), ExternalLink.field)
+            ).filter(ExternalLink.field.isnot(None)),
             func.max(ExternalLink.added_at),
             array_agg(
                 aggregate_order_by(
@@ -319,12 +324,13 @@ def _documents(urls):
         .order_by(ExternalLink.url, ExternalLink.document_id.desc())
     ).all()
     documents = {}
-    for url, document_id, document_type, langs, added_at, added_by in rows:
+    for url, document_id, document_type, langs, fields, added_at, added_by in rows:
         documents.setdefault(url, []).append(
             {
                 'document_id': document_id,
                 'document_type': document_type,
-                'langs': langs,
+                'langs': langs or [],
+                'fields': fields or [],
                 'added_at': _iso(added_at),
                 'added_by': added_by,
             }
@@ -546,10 +552,26 @@ def _replace_in_locale(locale, old, new):
     return False
 
 
+def _replace_in_field(document, field, old, new):
+    """Replace the address of a field of a document; whether it was replaced."""
+    # only when it holds that address (as the UI links it: a bare domain is
+    # https://) and the new one fits in the column; else left as it was, to
+    # edit by hand
+    column = getattr(type(document), field).property.columns[0]
+    length = getattr(column.type, 'length', None)
+    if field_url(getattr(document, field)) != old:
+        return False
+    if length is not None and len(new) > length:
+        return False
+    setattr(document, field, new)
+    return True
+
+
 def _replace_in_documents(old, new, user_id):
     """Replace an address in the collaborative documents; (changed, skipped)."""
+    # the texts (by lang) and the address fields (the site of a hut...)
     rows = DBSession.execute(
-        select(ExternalLink.document_id, ExternalLink.lang)
+        select(ExternalLink.document_id, ExternalLink.lang, ExternalLink.field)
         .join(Document, Document.document_id == ExternalLink.document_id)
         .where(
             ExternalLink.url == old,
@@ -558,11 +580,15 @@ def _replace_in_documents(old, new, user_id):
         )
     ).all()
     langs = defaultdict(set)
-    for document_id, lang in rows:
-        langs[document_id].add(lang)
+    fields = defaultdict(set)
+    for document_id, lang, field in rows:
+        if field:
+            fields[document_id].add(field)
+        else:
+            langs[document_id].add(lang)
     changed, skipped = [], []
     comment = _comment(old, new)
-    for document_id in sorted(langs):
+    for document_id in sorted(set(langs) | set(fields)):
         document = DBSession.get(Document, document_id)
         old_versions = document.get_versions()
         for locale in document.locales:
@@ -570,6 +596,9 @@ def _replace_in_documents(old, new, user_id):
                 locale, old, new
             ):
                 skipped.append({'document_id': document_id, 'lang': locale.lang})
+        for field in sorted(fields[document_id]):
+            if not _replace_in_field(document, field, old, new):
+                skipped.append({'document_id': document_id, 'field': field})
         DBSession.flush()
         update_types, changed_langs = document.get_update_type(old_versions)
         if update_types:

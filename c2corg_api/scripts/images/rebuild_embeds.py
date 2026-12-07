@@ -19,12 +19,17 @@ from sqlalchemy.orm import with_polymorphic
 from sqlalchemy.sql.sqltypes import String
 
 from c2corg_api.config import get_appsettings, setup_logging
-from c2corg_api.models import DBSession, commit_or_rollback
-from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models import DBSession, commit_or_rollback, document_types
+from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_link import DocumentLink
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.image_embed import ImageEmbed
-from c2corg_api.views.markdown import NOT_MARKDOWN_PROPERTY, update_text_references
+from c2corg_api.views.markdown import (
+    FIELD_LINKS,
+    NOT_MARKDOWN_PROPERTY,
+    update_field_links,
+    update_text_references,
+)
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +82,7 @@ def rebuild_image_embeds(session, batch_size=1000):
             )
         session.expunge_all()
         log.info(f'{start + len(batch)} / {len(ids)} locales')
+    _rebuild_field_links(session, batch_size)
     embeds = session.query(ImageEmbed).count()
     links = session.query(DocumentLink).count()
     external = session.query(ExternalLink).count()
@@ -108,8 +114,43 @@ def _candidate_locale_ids():
     with_tags = select(base.c.id).select_from(joined).where(or_(*conditions))
     embeds = select(ImageEmbed.document_locale_id)
     links = select(DocumentLink.document_locale_id)
-    external = select(ExternalLink.document_locale_id)
+    # (the links of the address fields have no locale)
+    external = select(ExternalLink.document_locale_id).where(
+        ExternalLink.document_locale_id.isnot(None)
+    )
     return union(with_tags, embeds, links, external)
+
+
+def _rebuild_field_links(session, batch_size):
+    """Store the links of the address fields (the site of a hut...), no date."""
+    # the documents of the types with such fields that have one, or had one
+    ids = set()
+    for document_type in FIELD_LINKS:
+        model = document_types[document_type]
+        for field in FIELD_LINKS[document_type]:
+            column = getattr(model, field)
+            ids.update(
+                session.execute(
+                    # any value: a bare domain (refuge.example) is a link too
+                    # (views.markdown.field_url); a text is skipped there
+                    select(model.document_id).where(column.isnot(None), column != '')
+                ).scalars()
+            )
+    ids.update(
+        session.execute(
+            select(ExternalLink.document_id).where(ExternalLink.field.isnot(None))
+        ).scalars()
+    )
+    ids = sorted(ids)
+    log.info(f'{len(ids)} documents with an address field to read')
+    for start in range(0, len(ids), batch_size):
+        batch = ids[start : start + batch_size]
+        with commit_or_rollback(session):
+            update_field_links(
+                session.query(Document).filter(Document.document_id.in_(batch)).all(),
+                record_new=False,
+            )
+        session.expunge_all()
 
 
 if __name__ == '__main__':
