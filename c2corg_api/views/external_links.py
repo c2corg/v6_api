@@ -306,6 +306,12 @@ def _documents(urls):
             array_agg(
                 aggregate_order_by(ExternalLink.field.distinct(), ExternalLink.field)
             ).filter(ExternalLink.field.isnot(None)),
+            # the labels of the link in its texts, and whether a text writes
+            # the address alone
+            array_agg(
+                aggregate_order_by(ExternalLink.label.distinct(), ExternalLink.label)
+            ).filter(ExternalLink.label.isnot(None)),
+            func.bool_or(ExternalLink.label.is_(None) & ExternalLink.field.is_(None)),
             func.max(ExternalLink.added_at),
             array_agg(
                 aggregate_order_by(
@@ -324,13 +330,25 @@ def _documents(urls):
         .order_by(ExternalLink.url, ExternalLink.document_id.desc())
     ).all()
     documents = {}
-    for url, document_id, document_type, langs, fields, added_at, added_by in rows:
+    for (
+        url,
+        document_id,
+        document_type,
+        langs,
+        fields,
+        labels,
+        bare,
+        added_at,
+        added_by,
+    ) in rows:
         documents.setdefault(url, []).append(
             {
                 'document_id': document_id,
                 'document_type': document_type,
                 'langs': langs or [],
                 'fields': fields or [],
+                'labels': labels or [],
+                'bare': bool(bare),
                 'added_at': _iso(added_at),
                 'added_by': added_by,
             }
@@ -536,7 +554,7 @@ def _replace_in_locale(locale, old, new):
     # only where the texts then link the new address instead of the old one,
     # the other links unchanged: else (an address written otherwise, escaped
     # in markdown...) the locale is left as it was, to edit by hand
-    before = get_locale_references(locale)[2]
+    before = set(get_locale_references(locale)[2])
     originals = {}
     for key in markdown_keys(locale):
         value = getattr(locale, key)
@@ -545,7 +563,8 @@ def _replace_in_locale(locale, old, new):
             if count:
                 originals[key] = value
                 setattr(locale, key, replaced)
-    if originals and get_locale_references(locale)[2] == (before - {old}) | {new}:
+    after = set(get_locale_references(locale)[2])
+    if originals and after == (before - {old}) | {new}:
         return True
     for key, value in originals.items():
         setattr(locale, key, value)

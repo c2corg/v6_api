@@ -48,6 +48,11 @@ class ExternalLink(Base):
 
     lang = Column(String(2))
 
+    # the text of the link (300 characters at most), '' for an image alone;
+    # None: the URL written alone (a bare address made a link, <https://...>)
+    # or a field. The first label of the locale's texts, if any.
+    label = Column(String(300))
+
     # when and by whom the link was added to this text (the author of the
     # version that added it), kept while the text keeps it; None for the links
     # added before it was recorded, or found again by rebuild_image_embeds

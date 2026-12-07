@@ -10,6 +10,7 @@ import nh3
 from markdown.extensions.nl2br import Nl2BrExtension
 
 from .alerts import AlertExtension
+from .bare_urls import C2CBareUrlExtension
 from .emojis import C2CEmojiExtension
 from .header import C2CHeaderExtension
 from .img import C2CImageExtension
@@ -34,6 +35,13 @@ _HOST_PATTERN = re.compile(r'^https?://(?:[^@]*@)?([^:]*)', re.IGNORECASE)
 _EXTERNAL_LINK_REL = 'nofollow ugc'
 # the whole URL of a link of the cleaned HTML
 _URL_HREF_PATTERN = re.compile(r'\bhref="(https?://[^"]*)"', re.IGNORECASE)
+# a link of the cleaned HTML and its content (links do not nest)
+_LINK_PATTERN = re.compile(
+    r'<a\s((?:[^>"]|"[^"]*")*)>(.*?)</a>', re.IGNORECASE | re.DOTALL
+)
+_TAG_PATTERN = re.compile(r'<[^>]*>')
+# the label of a link to another site kept (characters)
+MAX_LINK_LABEL_LENGTH = 300
 # longer URLs (in bytes) are not tracked: an index entry has a size limit
 MAX_TRACKED_URL_LENGTH = 2000
 
@@ -289,6 +297,7 @@ def _get_markdown_parser():
     if not _markdown_parser:
         extensions = [
             C2CWikiLinkExtension(),
+            C2CBareUrlExtension(),
             C2CImageExtension(
                 url_secret_attribute=_img_url_secret_attribute,
                 width_secret_attribute=_img_width_secret_attribute,
@@ -458,13 +467,13 @@ def get_text_references(text):
     # links are the [[type/id|label]] and the full URLs of the site that it
     # turns into links (see wikilinks.C2CLinkCollector): (type as written,
     # id, written as a URL), in order. The urls are the other http(s) links
-    # of the cooked text (see _get_external_urls).
+    # of the cooked text, with their label (see _get_external_urls).
     try:
         return _run(_get_text_references, text)
     except ParseTimeoutError:
         # as when the parsing fails: parse_code() shows an error message
         logger.warning('Markdown parsing too long (%d characters)', len(text))
-        return [], [], []
+        return [], [], {}
 
 
 def _get_text_references(text):
@@ -482,7 +491,7 @@ def _get_text_references(text):
         except Exception as e:
             # parse_code() shows an error message instead of the text
             logger.exception('While parsing markdown', exc_info=e)
-            return [], [], []
+            return [], [], {}
         finally:
             parser.c2c_embedded_image_ids = None
             parser.c2c_linked_documents = None
@@ -501,14 +510,16 @@ def get_url_host(url):
 
 
 def _get_external_urls(cleaned_html):
-    """Return the URLs of the links of the cooked HTML, but the documents."""
+    """Return the URLs of the links of the cooked HTML, but the documents, labelled."""
     # As the reader gets them: markdown and raw HTML links, after the cleaner
     # (no javascript: link...). The full URLs of the documents of the site
     # are document links (see wikilinks.C2CLinkCollector); the other URLs of
-    # the site (forum, media...) are kept. Each URL once, in order.
-    urls = []
-    for tag in _LINK_TAG_PATTERN.finditer(cleaned_html):
-        href = _URL_HREF_PATTERN.search(tag.group(1))
+    # the site (forum, media...) are kept. {url: label}: each URL once, in
+    # order, with its label (see link_label): the first one, None when the URL
+    # is written alone everywhere.
+    urls = {}
+    for link in _LINK_PATTERN.finditer(cleaned_html):
+        href = _URL_HREF_PATTERN.search(link.group(1))
         if not href:
             continue
         url = html.unescape(href.group(1))
@@ -516,8 +527,19 @@ def _get_external_urls(cleaned_html):
             len(url.encode()) > MAX_TRACKED_URL_LENGTH
             or SITE_URL_RE.match(url)
             or not get_url_host(url)
-            or url in urls
         ):
             continue
-        urls.append(url)
+        if urls.get(url) is None:
+            urls[url] = link_label(url, link.group(2))
     return urls
+
+
+def link_label(url, content):
+    """Return the label of a link (its HTML content), or None: the URL alone."""
+    # the text of the link, its spaces collapsed, cut; an image alone: ''.
+    # The URL itself, written alone (made a link, <https://...>) or as a
+    # label: None.
+    label = ' '.join(html.unescape(_TAG_PATTERN.sub('', content)).split())
+    if label in (url, url.removeprefix('https://'), url.removeprefix('http://')):
+        return None
+    return label[:MAX_LINK_LABEL_LENGTH]

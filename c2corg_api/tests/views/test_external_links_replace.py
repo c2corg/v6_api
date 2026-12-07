@@ -90,13 +90,14 @@ def test_replace(client, session, docs, moved, user_ids):  # noqa: F811
     assert meta.user_id == user_ids['moderator']
     assert meta.comment == f'Link moved: {OLD} -> {NEW}'
     assert _cache_version(session, docs.route1) > cache
-    # the links of the texts, the new address checked: fine, credited
+    # the links of the texts (the other address, written alone, too), the new
+    # address checked: fine, credited
     urls = session.execute(
         select(ExternalLink.url).where(
             ExternalLink.document_id == docs.route1.document_id
         )
     ).scalars()
-    assert set(urls) == {NEW}
+    assert set(urls) == {NEW, f'{OLD}/sub'}
     check = session.get(LinkCheck, NEW)
     assert (check.status, check.last_title, check.final_url) == ('ok', 'Topo', None)
     assert check.last_ok_at is not None

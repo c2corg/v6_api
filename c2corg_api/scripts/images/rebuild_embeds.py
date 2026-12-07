@@ -66,7 +66,7 @@ def main(argv=sys.argv):
 def rebuild_image_embeds(session, batch_size=1000):
     """Store the embeds and links of every locale; return the counts."""
     # (locales read, embeds, document links and external links stored). The
-    # locales read: the ones whose texts have "[img=", "[[" or "://", and the
+    # locales read: the ones whose texts have "[img=", "[[", "://" or "www.", and the
     # ones that have embeds or links stored (their texts may have lost them).
     # Each batch is a transaction, recomputed from the texts as they are then.
     ids = sorted(session.execute(_candidate_locale_ids()).scalars())
@@ -109,7 +109,7 @@ def _candidate_locale_ids():
             if isinstance(column.type, String)
             and column.key not in NOT_MARKDOWN_PROPERTY
             and column.key != 'type'
-            for pattern in ('%[img=%', '%[[%', '%://%')
+            for pattern in ('%[img=%', '%[[%', '%://%', '%www.%')
         ]
     with_tags = select(base.c.id).select_from(joined).where(or_(*conditions))
     embeds = select(ImageEmbed.document_locale_id)
