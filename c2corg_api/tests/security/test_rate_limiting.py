@@ -246,3 +246,39 @@ def test_blocked(_send_email, client, session, settings, user_ids, clock, limits
         ),
     )
     writer.update(status=403)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_rate_limited_count_resets(
+    _send_email, client, session, settings, user_ids, clock, limits
+):
+    """Check the count of rate limited windows starts again after a quiet time."""
+    reset_after = int(settings['rate_limiting.max_times_reset_after'])
+    user = session.get(User, user_ids['contributor'])
+    writer = _Writer(client, 'contributor')
+    writer.create()
+
+    def exceed_limit():
+        _wait(clock, limits)
+        for _ in range(limits.limit):
+            writer.update()
+        writer.update(status=429)
+        session.refresh(user)
+
+    # rate limited as many times as allowed: not blocked yet
+    for n in range(limits.max_times):
+        exceed_limit()
+        assert user.ratelimit_times == n + 1
+    assert not user.blocked
+
+    # a quiet time long enough: the count starts again
+    clock.advance(reset_after)
+    exceed_limit()
+    assert user.ratelimit_times == 1
+    assert not user.blocked
+
+    # windows close to each other still add up and block the user
+    for n in range(1, limits.max_times + 1):
+        exceed_limit()
+        assert user.ratelimit_times == n + 1
+    assert user.blocked

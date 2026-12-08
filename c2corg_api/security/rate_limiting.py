@@ -294,6 +294,14 @@ def rate_limit_error(request, settings):
         # and block them if too many.
         current_window = user.ratelimit_reset
         if user.ratelimit_last_blocked_window != current_window:
+            # the count starts again from 0 when the last rate limited window
+            # ended long enough ago: only repeated excesses block a user
+            reset_after = datetime.timedelta(
+                seconds=int(settings.get('rate_limiting.max_times_reset_after', 86400))
+            )
+            last_window = user.ratelimit_last_blocked_window
+            if last_window is None or last_window + reset_after < current_window:
+                user.ratelimit_times = 0
             user.ratelimit_last_blocked_window = current_window
             user.ratelimit_times += 1
 
