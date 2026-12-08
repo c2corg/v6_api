@@ -83,10 +83,7 @@ class TestVersion:
         assert openapi.version({'cache_version': 'abc123'}) == '6.1.0'
 
     def test_cache_version(self, monkeypatch):
-        # the placeholder of pyproject.toml, or no package: the commit
-        monkeypatch.setattr(openapi.metadata, 'version', lambda name: '0.0')
-        assert openapi.version({'cache_version': 'abc123'}) == 'abc123'
-
+        # no installed package: the commit
         def missing(name):
             raise openapi.metadata.PackageNotFoundError(name)
 

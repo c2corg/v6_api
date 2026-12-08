@@ -449,20 +449,17 @@ DESCRIPTION = (
     'Only part of the routes are described yet. See the '
     '[documentation of the API](https://github.com/c2corg/v6_api/tree/master/docs).'
 )
-# the version of pyproject.toml, which says nothing of the code
-_PLACEHOLDER_VERSION = '0.0'
 
 
 def version(settings):
     """Return the version of the API: of the package, else of the cache."""
+    # the version of pyproject.toml; without an installed package (sources
+    # run as they are), the commit (cache_version, `version` of
+    # config/env.default)
     try:
-        package = metadata.version('c2corg_api')
+        return metadata.version('c2corg_api')
     except metadata.PackageNotFoundError:
-        package = None
-    if package and package != _PLACEHOLDER_VERSION:
-        return package
-    # the commit (cache_version, `version` of config/env.default)
-    return str(settings.get('cache_version') or '0')
+        return str(settings.get('cache_version') or '0')
 
 
 def servers(settings):

@@ -37,4 +37,4 @@ In a deployment, set `api_openapi="true"` (and `api_openapi_server_url`) in the 
   an invalid `Authorization` header gets the usual 401, CORS headers are added for the allowed origins. Browsers send
   no `Authorization` header to fetch these pages; Swagger UI sends one only on the requests of "Try it out", once
   authorized.
-- `info.version` is the version of the package, or the commit (`cache_version`) while `pyproject.toml` says `0.0`.
+- `info.version` is the version of the package (`version` in `pyproject.toml`), or the commit (`cache_version`) when the package is not installed.
