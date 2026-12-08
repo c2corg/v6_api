@@ -152,22 +152,28 @@ titles of the demo (production has about 25 times more: about 1.5 s, only on run
 
 When a site gives the route of a report an identity of its own, the adapter adds it to the outing
 (`HarvestedOuting.routes`, `partners/model.py` `HarvestedRoute`), and the job (`jobs/partner_routes.py`, after the
-upsert of the outings) stores it in `guidebook.partner_routes`, one row per `(source, external_id)`: the outings of the
-same route share the row. `guidebook.partner_outing_routes` links each outing to its route(s) (`position` 0 for the
-main one; deleted with the outing or the route).
+upsert of the outings) stores it in `guidebook.partner_routes`, one row per `(source, external_id)`, shared by the
+outings of the route, and never purged (not with its outings). `guidebook.partner_outing_routes` links each outing to
+its route(s) (`position` 0 for the main one; deleted with the outing or the route).
 
-| Source | Route | `external_id` | Url | Position |
-| --- | --- | --- | --- | --- |
-| skitour.fr | the topos linked to the outing (`topos[]` of `/api/sorties?c=1`; 0, 1 or several) | topo id | `skitour.fr/topos/<id>` | none (the summit is the head of the name) |
-| gulliver.it | the itinerary of the report (`comment_post_ID`, its `routes?id=` lookup) | post id | the report link without its date and id | start point |
-| bivouak.net | the topo of the breadcrumb of the detail page | topo id | `topos/topo-<id>-...html` | the summit (map centre) |
-| gipfelbuch.ch | the route named under the summit in the listing | `name:<summit>\|<altitude>\|<route>` (folded): the route id (`/routen/<id>`) is only on the report page, read once per summit | when the page read for the summit is about the same route | the summit |
-| skitourenportal.eu, on-ice.it | no route concept (a free title only): no row | | | |
+| Source | Route | `external_id` | Url | Summit point `geom` | Start `start_geom` |
+| --- | --- | --- | --- | --- | --- |
+| skitour.fr | the topos linked to the outing (`topos[]` of `/api/sorties?c=1`) | topo id | `skitour.fr/topos/<id>` | no | `depart` of the outing, when it links one topo |
+| gulliver.it | the itinerary of the report (`comment_post_ID`) | post id | the report link without its date and id | no | its start point |
+| bivouak.net | the topo of the breadcrumb of the detail page | topo id | `topos/topo-<id>-...html` | the map centre | no |
+| gipfelbuch.ch | the route named under the summit in the listing | the id of `/routen/<id>` when the page read for the summit is about the same route, else `name:<summit>\|<altitude>\|<route>` (folded: a route can exist under both until a page is read) | the page read for the summit | the summit | no |
+| skitourenportal.eu, on-ice.it | no route concept: no row | | | | |
 
-A route seen again updates its title and keeps the url, summit, elevation and position a new sighting lacks; the links
-of an outing are replaced only when it names routes in the run (a bivouak outing whose detail page was not read keeps
-its links). `GET /partner-outings` adds `routes: [{title, url}]` to each item (`[]` for c2c). The partner routes are
-not linked to the c2c routes or waypoints.
+Columns: `lang` (of the title, the source's), `activities` (the union of those of its outings, no GIN index: PostgreSQL
+9.6 has no operator class for enum arrays), `area_ids` (the areas of `geom`, else of `start_geom`: `assign_areas`, as the
+outings). A route seen again updates its title and keeps what the new sighting lacks; the links of an outing are replaced
+only when it names routes in the run.
+
+`GET /partner-outings` gives each item `routes: [{id, source, document_id, url, title, summit_name, lang}]` for both
+sides: `id` is `<source>:<external id>` (`c2c:<id>` for the routes the c2c outing is associated with, `url` null).
+`GET /partner-routes` lists the partner routes (`a`, `bbox`, `act`, `sources`, `limit`, `offset`, `pl`; the latest outing
+first): the same reference plus `activities`, `elevation_max`, `geometry` (`summit`, or `start`), `areas`, `outing_count`,
+`last_outing_date` and `credit`.
 
 ## Local demo
 
