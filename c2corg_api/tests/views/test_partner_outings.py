@@ -39,13 +39,14 @@ class Data:
     outing_user_id: int
 
 
-def _outing(session, title_by_lang, day, geom=None, **fields):
+def _outing(session, title_by_lang, day, geom=None, conditions=None, **fields):
+    conditions = conditions or {}
     outing = Outing(
         activities=fields.pop('activities', ['skitouring']),
         date_start=fields.pop('date_start', day),
         date_end=day,
         locales=[
-            OutingLocale(lang=lang, title=title)
+            OutingLocale(lang=lang, title=title, conditions=conditions.get(lang))
             for lang, title in title_by_lang.items()
         ],
         **fields,
@@ -98,9 +99,16 @@ def data(session, user_ids) -> Data:
         elevation_max=2500,
         # two days: the item ends on its last
         date_start=date(2026, 11, 19),
+        # those of the locale of the title
+        conditions={'en': 'Powder **on the glacier**\n', 'it': '  '},
     )
     c2 = _outing(
-        session, {'fr': 'C2 fr'}, date(2026, 11, 22), '5000 5000', ski_rating='4.2'
+        session,
+        {'fr': 'C2 fr'},
+        date(2026, 11, 22),
+        '5000 5000',
+        ski_rating='4.2',
+        conditions={'fr': 'neige ' * 100},
     )
     c3 = _outing(
         session,
@@ -505,6 +513,7 @@ class TestItems:
                 'site': 'camptocamp.org',
                 'site_url': 'https://www.camptocamp.org',
             },
+            'conditions': 'Powder **on the glacier**',
         }
 
     def test_c2c_titles_use_the_best_locale(self, client, data):
@@ -524,6 +533,22 @@ class TestItems:
             'Belledonne Range',
             'France',
         ]
+
+    def test_c2c_conditions(self, client, data):
+        def conditions(document_id, **params):
+            items = listing(client, sources='c2c', **params).json['items']
+            return next(i for i in items if i['document_id'] == document_id)[
+                'conditions'
+            ]
+
+        # those of the locale of the title, None when blank or missing
+        assert conditions(data.c1, pl='en') == 'Powder **on the glacier**'
+        assert conditions(data.c1, pl='it') is None
+        assert conditions(data.c3) is None
+        # truncated to 500 characters on a word boundary, then "…"
+        truncated = conditions(data.c2)
+        assert truncated == ('neige ' * 83).rstrip() + '…'
+        assert len(truncated) <= 501
 
     def test_c2c_without_author_geometry_rating(self, client, data):
         items = {i['id']: i for i in listing(client).json['items']}
@@ -579,6 +604,8 @@ class TestItems:
                 }
             ],
             'credit': {'site': 'skitour.fr', 'site_url': 'https://skitour.fr'},
+            # its texts are not served
+            'conditions': None,
         }
 
     def test_texts_are_never_served(self, client, data):

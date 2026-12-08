@@ -16,6 +16,12 @@
           "name": "str",
           "user_id": "int"
         },
+        "conditions": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
         "credit": {
           "site": "str",
           "site_url": "str"

@@ -246,6 +246,12 @@ _PARTNER_OUTING = {
             },
         },
         'credit': _PARTNER_CREDIT,
+        'conditions': {
+            'type': ['string', 'null'],
+            'description': 'The conditions (markdown) of a c2c outing, in the locale '
+            'of its title, truncated to 500 characters on a word boundary then '
+            '`…`; `null` when empty, and for a partner outing.',
+        },
     },
 }
 _PARTNER_SOURCE = {
