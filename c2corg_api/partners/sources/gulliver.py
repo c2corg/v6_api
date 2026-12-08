@@ -632,9 +632,9 @@ class _Run:
             values['title'] if values['title'] != report['id'] else None,
             url=route_url(permalink),
             elevation_max=route.get('alt_top'),
-            lon=lng,
-            lat=lat,
-            geom_quality='start',
+            start_lon=lng,
+            start_lat=lat,
+            lang='it',
         )
         if partner_route is not None:
             values['routes'] = (partner_route,)

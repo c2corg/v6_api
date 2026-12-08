@@ -172,6 +172,32 @@ class BivouakAdapter:
         'liste_des_sorties': {CARD: 3},
     }
 
+    # the details phase (jobs/partner_route_details.py): the page of the topo; the
+    # site asks for 10 s between requests, so few a run
+    ROUTE_DETAILS_PER_RUN: ClassVar[int] = 2
+
+    @staticmethod
+    def route_details_url(external_id, url):
+        return url
+
+    @staticmethod
+    def parse_route_details(markup):
+        """Return `{'elevation_max', 'summit_name'}` of a topo page, or None.
+
+        Read from the labelled list of the page ('Sommet', 'Altitude'); None when
+        it has neither.
+        """
+        values = {}
+        for term in htmlparse.parse(markup).select('dl dt'):
+            label = htmlparse.text_of(term).strip().lower()
+            definition = term.find_next_sibling('dd')
+            text = htmlparse.text_of(definition) if definition else ''
+            if label == 'altitude' and _int(text):
+                values['elevation_max'] = _int(text)
+            elif label == 'sommet' and text:
+                values['summit_name'] = normalise.clean_text(text, 200)
+        return values or None
+
     def fetch(self, ctx: FetchContext) -> FetchResult:
         result = FetchResult(outings=[], skipped=Counter())
         _Run(ctx, result).harvest()
@@ -464,7 +490,7 @@ def _route(detail):
         summit_name=summit,
         lon=detail.get('lng') if summit else None,
         lat=detail.get('lat') if summit else None,
-        geom_quality='summit',
+        lang='fr',
     )
 
 

@@ -1,47 +1,36 @@
 {
  "2355191.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355201.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355342.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355344.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355347.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355353.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355384.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355394.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355399.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355403.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355404.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "2355428.html": {
   "#map-container-inner": "str",
@@ -56,8 +45,7 @@
   ".page-title h2 a[href^=\"/routen/\"]": "str"
  },
  "2355583.html": {
-  "#map-container-inner": "str",
-  ".page-title h2 a[href^=\"/routen/\"]": "str"
+  "#map-container-inner": "str"
  },
  "uebersicht.html": {
   "article.list-item[id^=\"conditions\"] .autor-infos span": "str",

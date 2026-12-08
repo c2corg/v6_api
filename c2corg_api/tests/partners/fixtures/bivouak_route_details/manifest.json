@@ -1,0 +1,14 @@
+{
+  "source": "bivouak_route_details",
+  "recorded_at": "2026-12-08",
+  "synthetic": false,
+  "note": "The topo page of the walk 'Mont Revard' (topo 4653), trimmed to the Sommet and Altitude of its list (`dl dt`), for the route details phase.",
+  "entries": [
+    {
+      "url": "https://www.bivouak.net/topos/topo-4653-mont-revard-par-golet-pierre-retour-par-cremaillere-sport-2.html",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "topo_4653_mont_revard.html"
+    }
+  ]
+}
