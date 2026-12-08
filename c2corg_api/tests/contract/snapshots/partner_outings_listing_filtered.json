@@ -15,6 +15,7 @@
         "author": {
           "name": "str"
         },
+        "conditions": "null",
         "credit": {
           "site": "str",
           "site_url": "str"

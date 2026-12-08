@@ -16,6 +16,10 @@ from c2corg_api import caching
 from c2corg_api.caching import cache_partner_outings, get_or_create
 from c2corg_api.models.common import attributes
 from c2corg_api.partners.sources import REGISTRY, SOURCE_NAMES
+from c2corg_api.views.document_schemas import (
+    RECENT_OUTING_CONDITIONS_MAX_LENGTH,
+    truncate_text,
+)
 
 C2C = 'c2c'
 
@@ -386,14 +390,21 @@ def _lang_priority(pl):
 
 
 def _best_locales(session, document_ids, pl):
-    """Return {document_id: (lang, title)}: `pl` first, then the usual order."""
+    """Return {document_id: (lang, title, conditions)} of the c2c outings.
+
+    `pl` first, then the usual order. The conditions of that locale are
+    truncated as in the recent outings of the routes (`truncate_text`), None
+    when empty.
+    """
     if not document_ids:
         return {}
     rows = session.execute(
         text(
             """
-            SELECT DISTINCT ON (l.document_id) l.document_id, l.lang, l.title
+            SELECT DISTINCT ON (l.document_id) l.document_id, l.lang, l.title,
+                   ol.conditions
             FROM guidebook.documents_locales l
+            LEFT JOIN guidebook.outings_locales ol ON ol.id = l.id
             WHERE l.document_id = ANY(CAST(:ids AS integer[]))
             ORDER BY l.document_id,
                      array_position(CAST(:priority AS text[]), l.lang::text)
@@ -402,7 +413,14 @@ def _best_locales(session, document_ids, pl):
         ),
         {'ids': _array(document_ids), 'priority': _lang_priority(pl)},
     )
-    return {row.document_id: (row.lang, row.title) for row in rows}
+    return {
+        row.document_id: (
+            row.lang,
+            row.title,
+            truncate_text(row.conditions, RECENT_OUTING_CONDITIONS_MAX_LENGTH),
+        )
+        for row in rows
+    }
 
 
 def _authors(session, document_ids):
@@ -523,11 +541,13 @@ def _item(row, locales, authors, areas, titles):
     c2c = row['source'] == C2C
     document_id = row['document_id']
     if c2c:
-        lang, title = locales.get(document_id, (None, ''))
+        lang, title, conditions = locales.get(document_id, (None, '', None))
         author = _c2c_author(authors.get(document_id))
         area_ids = areas.get(document_id, [])
     else:
         lang, title = row['lang'], row['title']
+        # the texts of the partner sites are never served (`texts`)
+        conditions = None
         author = _partner_author(row['author'])
         area_ids = row['area_ids'] or []
     # a partner outing is one day; a c2c outing ends on `date`
@@ -564,6 +584,9 @@ def _item(row, locales, authors, areas, titles):
         'geometry': geometry,
         'areas': [titles[i] for i in sorted(area_ids) if i in titles],
         'credit': _credit(row['source']),
+        # c2c outings: the conditions (markdown, truncated) of the locale of the
+        # title, as in the recent outings of the routes; None otherwise
+        'conditions': conditions,
     }
 
 

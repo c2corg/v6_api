@@ -38,7 +38,13 @@ def rows(session, user_ids, monkeypatch):
         date_end=DAY,
         ski_rating='3.2',
         elevation_max=2500,
-        locales=[OutingLocale(lang='fr', title='Pointe du Grand Rocher')],
+        locales=[
+            OutingLocale(
+                lang='fr',
+                title='Pointe du Grand Rocher',
+                conditions='Neige **dure** le matin',
+            )
+        ],
         geometry=DocumentGeometry(geom='SRID=3857;POINT(100 100)'),
     )
     session.add(outing)
