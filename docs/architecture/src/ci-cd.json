@@ -116,7 +116,7 @@
       "type": "backend",
       "label": "audit + test",
       "sublabel": "uv audit, ruff, pytest",
-      "tag": "PG 9.6 and latest, ES 2.4",
+      "tag": "PG 18 + PostGIS 3.6, ES 8.19",
       "sources": [
         {
           "path": ".github/workflows/ci.yml",

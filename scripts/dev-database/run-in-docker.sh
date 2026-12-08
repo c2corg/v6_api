@@ -2,25 +2,24 @@
 # Builds the dev database in a throwaway PostgreSQL container, so that nothing has to be installed
 # or loaded on the host. The container and its volume are removed at the end.
 #
-#   run-in-docker.sh <96|18> <production dump> <output directory>
+#   run-in-docker.sh 18 <production dump> <output directory>
 #
-#   96  PostgreSQL 9.6 (legacy). The resulting dump can be restored by 9.6 and by 18.
-#   18  PostgreSQL 18. The resulting dump can only be restored by 18 (pg_dump is not backward compatible).
+#   18  PostgreSQL 18, as production. The resulting dump can only be restored by 18 (pg_dump is not backward
+#       compatible).
 #
 # The production dump (custom format, as made by the nightly backup) is only read, never modified.
-# Variables: MEM (memory limit of the container, default 4g), PG96_IMAGE, PG18_IMAGE, KEEP=1 to keep the
+# Variables: MEM (memory limit of the container, default 4g), PG18_IMAGE, KEEP=1 to keep the
 # container and its data when the build ends (to inspect a failure).
 
 set -euo pipefail
 
-VERSION=${1:?usage: run-in-docker.sh <96|18> <production dump> <output directory>}
-DUMP=${2:?usage: run-in-docker.sh <96|18> <production dump> <output directory>}
-OUTDIR=${3:?usage: run-in-docker.sh <96|18> <production dump> <output directory>}
+VERSION=${1:?usage: run-in-docker.sh 18 <production dump> <output directory>}
+DUMP=${2:?usage: run-in-docker.sh 18 <production dump> <output directory>}
+OUTDIR=${3:?usage: run-in-docker.sh 18 <production dump> <output directory>}
 
 case "$VERSION" in
-  96) IMAGE=${PG96_IMAGE:-c2corg/c2corg_pgsql:9.6.1-postgis2.3} ;;
   18) IMAGE=${PG18_IMAGE:-postgis/postgis:18-3.6} ;;
-  *) echo "unknown version: $VERSION (expected 96 or 18)" >&2; exit 1 ;;
+  *) echo "unknown version: $VERSION (expected 18, as production)" >&2; exit 1 ;;
 esac
 
 # docker needs absolute paths (native ones with Git Bash on Windows)
@@ -48,7 +47,7 @@ trap cleanup EXIT
 
 docker volume create "$VOLUME" > /dev/null
 # Settings for a one-off bulk load: no durability needed, the whole container is thrown away.
-# PGDATA is explicit because the image layouts differ between 9.6 and 18.
+# PGDATA is explicit: the layout of the data directory of the PostgreSQL 18 images.
 docker run -d --name "$NAME" --memory "${MEM:-4g}" --shm-size 512m \
   -e POSTGRES_PASSWORD=build -e PGDATA=/var/lib/postgresql/data/pgdata \
   -v "$VOLUME":/var/lib/postgresql/data \
