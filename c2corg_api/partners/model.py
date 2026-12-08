@@ -57,9 +57,14 @@ class HarvestedRoute:
     url: str | None = None  # the route page on the partner site
     summit_name: str | None = None
     elevation_max: int | None = None
-    lon: float | None = None  # WGS 84
+    # the summit of the route, WGS 84
+    lon: float | None = None
     lat: float | None = None
-    # what lon / lat are: 'summit', 'start' or 'none' (as GeomQuality)
+    # the start (parking) of the route, when the partner gives one
+    start_lon: float | None = None
+    start_lat: float | None = None
+    lang: str | None = None  # of the title
+    # 'summit' when lon / lat are, else 'none'
     geom_quality: GeomQuality = 'none'
 
 

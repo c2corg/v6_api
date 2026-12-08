@@ -126,9 +126,12 @@ class PartnerOuting(Base):
     )
 
 
-# how the position of a partner route is known: given by the partner, at the
-# summit or at the start of the route, or unknown
-ROUTE_GEOM_QUALITIES = ('summit', 'start', 'none')
+# how the position of a partner route is known: the summit, as the partner gives
+# it, or unknown (the start of the route is `start_geom`)
+ROUTE_GEOM_QUALITIES = ('summit', 'none')
+# the state of the details page of a route: read (`ok`), to try again (`failed`),
+# or not usable (`invalid`), see jobs/partner_route_details.py
+DETAILS_STATUSES = ('ok', 'failed', 'invalid')
 
 
 class PartnerRoute(Base):
@@ -137,8 +140,8 @@ class PartnerRoute(Base):
     One row per route of a partner site that gives its routes an identity
     (skitour.fr topos, gulliver.it itineraries, bivouak.net topos, gipfelbuch.ch
     routes), upserted with the outings that follow it: several outings of the
-    same route share the row. Not linked to the c2c routes or waypoints (yet):
-    the partner's own identity of the route only.
+    same route share the row. Kept for good (never purged with its outings).
+    Not matched to the c2c documents (yet).
     """
 
     __tablename__ = 'partner_routes'
@@ -150,6 +153,12 @@ class PartnerRoute(Base):
             _in_list('geom_quality', ROUTE_GEOM_QUALITIES),
             name='partner_routes_geom_quality_check',
         ),
+        CheckConstraint(
+            _in_list('details_status', DETAILS_STATUSES),
+            name='partner_routes_details_status_check',
+        ),
+        Index('partner_routes_geom_idx', 'geom', postgresql_using='gist'),
+        Index('partner_routes_area_ids_idx', 'area_ids', postgresql_using='gin'),
         {'schema': schema},
     )
 
@@ -159,14 +168,41 @@ class PartnerRoute(Base):
     # when the site gives no id where it is read (gipfelbuch: 'name:...')
     external_id = Column(String(128), nullable=False)
     title = Column(String(300), nullable=False)
+    # the language of the title: the default one of the source
+    lang = Column(String(2))
     # the route page on the partner site, when known
     url = Column(String(500))
     summit_name = Column(String(200))
     elevation_max = Column(SmallInteger)
+    # the union of the activities of its outings. No GIN index: PostgreSQL 9.6
+    # has no default operator class for enum arrays (as partner_outings).
+    activities = Column(
+        ArrayOfEnum(enums.activity_type),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'"),
+    )
+    # the summit (or route) point, when the partner gives it
     geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
     geom_quality = Column(
         String(16), nullable=False, default='none', server_default='none'
     )
+    # the start (parking) point, when the partner gives it
+    start_geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
+    # the areas (all types) containing geom
+    area_ids = Column(
+        ARRAY(Integer),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'"),
+    )
+    # the details page of the route (NULL: never read); `details_fetched_at` is
+    # the last attempt
+    details_status = Column(String(16))
+    details_attempts = Column(
+        SmallInteger, nullable=False, default=0, server_default=text('0')
+    )
+    details_fetched_at = Column(DateTime(timezone=True))
     first_seen_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

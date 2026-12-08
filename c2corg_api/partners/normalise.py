@@ -209,13 +209,15 @@ def route(
     elevation_max=None,
     lon=None,
     lat=None,
-    geom_quality='none',
+    start_lon=None,
+    start_lat=None,
+    lang=None,
 ):
     """Return a `HarvestedRoute`, or None without an id or a title.
 
     The title and the summit are cleaned (HTML, spaces), the id is stripped;
-    unusable coordinates are dropped (the quality then is 'none'), as is an
-    elevation that is not plausible.
+    unusable coordinates are dropped, as is an elevation that is not plausible.
+    `lon` / `lat` are the summit (quality 'summit'), `start_*` the start.
     """
     external_id = str(external_id).strip() if external_id is not None else ''
     title = clean_text(title, 300)
@@ -224,7 +226,8 @@ def route(
     elevation = to_int(elevation_max)
     if not valid_lonlat(lon, lat):
         lon = lat = None
-        geom_quality = 'none'
+    if not valid_lonlat(start_lon, start_lat):
+        start_lon = start_lat = None
     return HarvestedRoute(
         external_id=external_id,
         title=title,
@@ -233,5 +236,8 @@ def route(
         elevation_max=elevation if elevation and 0 < elevation < 9000 else None,
         lon=lon,
         lat=lat,
-        geom_quality=geom_quality,
+        start_lon=start_lon,
+        start_lat=start_lat,
+        lang=lang,
+        geom_quality='summit' if lon is not None else 'none',
     )
