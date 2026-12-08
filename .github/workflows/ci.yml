@@ -145,13 +145,26 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the whole history and the tags, for git describe
+          fetch-depth: 0
+      - name: Describe the commit
+        # shown by /health next to the version (the SHA): where the commit
+        # sits relative to the releases (v6.45.0-12-gabc1234), and its date
+        id: git_info
+        run: |
+          echo "describe=$(git describe --tags --always "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          echo "commit_date=$(git log -1 --format=%cI "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - name: Docker meta
         id: docker_meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/c2corg/v6_api
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          labels: |
+            org.c2corg.git.describe=${{ steps.git_info.outputs.describe }}
+            org.c2corg.git.commit-date=${{ steps.git_info.outputs.commit_date }}
       - run: git archive --format=tar --output project.tar "$GITHUB_SHA"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -165,3 +178,5 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.sha }}
+            GIT_DESCRIBE=${{ steps.git_info.outputs.describe }}
+            COMMIT_DATE=${{ steps.git_info.outputs.commit_date }}
