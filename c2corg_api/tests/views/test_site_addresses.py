@@ -184,3 +184,45 @@ def test_bare_addresses_rewritten_with_titles(client, session, docs):  # noqa: F
         f'([[waypoints/{crolles}|Dent de Crolles]]) '
         'et https://www.camptocamp.org/routes/999999.'
     )
+
+
+def test_manual_addresses(client, session, docs):  # noqa: F811
+    route = docs.route2.document_id
+    site = 'https://www.camptocamp.org'
+    _write(
+        session,
+        docs.route1,
+        f'[ok]({site}/routes/{route}/fr/slug)\n\n'
+        # markdown accepts spaces in the parentheses, not the rewrite
+        f'[space]({site}/routes/{route}/fr/slug )\n\n'
+        # an address glued to another one, another page of the site
+        f'[glued]({site}/routes/{route}/fr/face-ehttp://)\n\n'
+        f'[history]({site}/routes/{route}/history/fr).\n\n'
+        f'[missing]({site}/routes/99999999)\n\n'
+        # other hosts and pages: not documents
+        '[forum](https://forum.camptocamp.org/t/topic/12) '
+        '[v5](http://www.camptocamp.org/forums/viewtopic.php?pid=2199073)',
+    )
+    entry = _list(client).json['documents'][0]
+    assert [r['link'] for r in entry['rewrites']] == [f'routes/{route}']
+    assert [(m['address'], m['reason']) for m in entry['manual']] == [
+        (f'{site}/routes/{route}/fr/slug', 'not_understood'),
+        (f'{site}/routes/{route}/fr/face-ehttp://', 'not_understood'),
+        (f'{site}/routes/{route}/history/fr', 'not_understood'),
+        (f'{site}/routes/99999999', 'missing'),
+    ]
+    assert {(m['lang'], m['field']) for m in entry['manual']} == {
+        (docs.route1.locales[0].lang, 'description')
+    }
+
+
+def test_manual_addresses_unsafe(client, session, docs):  # noqa: F811
+    url = f'https://www.camptocamp.org/routes/{docs.route2.document_id}'
+    # a link, and the same address in a code span: the text is left as it is
+    _write(session, docs.route1, f'[r]({url}) `[c]({url})`')
+    entry = _list(client).json['documents'][0]
+    assert entry['unsafe'] == [docs.route1.locales[0].lang]
+    assert [(m['address'], m['reason']) for m in entry['manual']] == [
+        (url, 'unsafe'),
+        (url, 'unsafe'),
+    ]
