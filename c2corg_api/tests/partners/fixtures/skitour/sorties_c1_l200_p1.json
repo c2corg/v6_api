@@ -50,7 +50,12 @@
    "lat": "45.423",
    "lng": "6.3596"
   },
-  "topos": [{"id": "565", "nom": "Roc Rouge, De St François Longchamp"}]
+  "topos": [
+   {
+    "id": "565",
+    "nom": "Roc Rouge, De St François Longchamp"
+   }
+  ]
  },
  {
   "id": "188898",
@@ -106,7 +111,8 @@
   "depart": {
    "lat": "45.2651",
    "lng": "6.01509"
-  }
+  },
+  "gpx": "/sorties/gpx/188895.gpx"
  },
  {
   "id": "188893",
@@ -145,7 +151,16 @@
    "lat": "45.1259",
    "lng": "5.87897"
   },
-  "topos": [{"id": "42", "nom": "Grand Van, de Chamrousse"}, {"id": "215", "nom": "Croix de Chamrousse, par les pistes"}]
+  "topos": [
+   {
+    "id": "42",
+    "nom": "Grand Van, de Chamrousse"
+   },
+   {
+    "id": "215",
+    "nom": "Croix de Chamrousse, par les pistes"
+   }
+  ]
  },
  {
   "id": "188892",
@@ -183,7 +198,8 @@
   "depart": {
    "lat": "45.5584",
    "lng": "6.60555"
-  }
+  },
+  "gpx": "/sorties/gpx/188892.gpx"
  },
  {
   "id": "188891",
@@ -305,7 +321,8 @@
   "depart": {
    "lat": "45.2651",
    "lng": "6.01509"
-  }
+  },
+  "gpx": "/sorties/gpx/188887.gpx"
  },
  {
   "id": "188886",
@@ -332,7 +349,21 @@
    "lat": "45.1683",
    "lng": "6.0948"
   },
-  "topos": [{"id": "198", "nom": "Côte Belle, face NW"}, {"id": "812", "nom": "Col du Sabot, versant SW"}, {"id": "9136", "nom": "Col du Sabot"}]
+  "topos": [
+   {
+    "id": "198",
+    "nom": "Côte Belle, face NW"
+   },
+   {
+    "id": "812",
+    "nom": "Col du Sabot, versant SW"
+   },
+   {
+    "id": "9136",
+    "nom": "Col du Sabot"
+   }
+  ],
+  "gpx": "/sorties/gpx/188886.gpx"
  },
  {
   "id": "188885",
@@ -351,7 +382,12 @@
    "lat": "45.1259",
    "lng": "5.87897"
   },
-  "topos": [{"id": "215", "nom": "Croix de Chamrousse, par les pistes"}]
+  "topos": [
+   {
+    "id": "215",
+    "nom": "Croix de Chamrousse, par les pistes"
+   }
+  ]
  },
  {
   "id": "188884",
@@ -439,7 +475,8 @@
   "depart": {
    "lat": "45.2766",
    "lng": "6.82036"
-  }
+  },
+  "gpx": "/sorties/gpx/188880.gpx"
  },
  {
   "id": "188879",
@@ -465,7 +502,8 @@
   "depart": {
    "lat": "45.0955",
    "lng": "6.06973"
-  }
+  },
+  "gpx": "/sorties/gpx/188879.gpx"
  },
  {
   "id": "188878",
@@ -562,7 +600,12 @@
    "lat": "45.2954",
    "lng": "6.5861"
   },
-  "topos": [{"id": "5204", "nom": "Mont de Gébroulaz"}]
+  "topos": [
+   {
+    "id": "5204",
+    "nom": "Mont de Gébroulaz"
+   }
+  ]
  },
  {
   "id": "188872",
@@ -580,7 +623,8 @@
   "depart": {
    "lat": "45.7115",
    "lng": "6.933"
-  }
+  },
+  "gpx": "/sorties/gpx/188872.gpx"
  },
  {
   "id": "188871",
@@ -606,7 +650,8 @@
   "depart": {
    "lat": "45.5086",
    "lng": "6.68538"
-  }
+  },
+  "gpx": "/sorties/gpx/188871.gpx"
  },
  {
   "id": "188869",
@@ -632,7 +677,8 @@
   "depart": {
    "lat": "45.5584",
    "lng": "6.60555"
-  }
+  },
+  "gpx": "/sorties/gpx/188869.gpx"
  },
  {
   "id": "188867",

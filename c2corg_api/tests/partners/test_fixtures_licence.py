@@ -33,9 +33,10 @@ FORBIDDEN_KEYS = {
     'participants',
     'gpx',
 }
-# not in it: skitour `topos`, the topos linked to an outing, of which only the id
-# and the name are read (`REQUIRED_PATHS`: topo-guide data, CC BY-SA, not the
-# texts of the topo)
+# `gpx` is in it, but a recording only holds the link of the file of a skitour
+# outing there (`/sorties/gpx/<id>.gpx`, see `_harmless`). Not in it: skitour
+# `topos`, the topos linked to an outing, of which only the id and the name are
+# read (`REQUIRED_PATHS`: topo-guide data, CC BY-SA, not the texts of the topo)
 
 
 def _keys(node):
@@ -89,6 +90,10 @@ def _harmless(key, value, source, endpoint, path):
 
     Placeholders only, a GPX link (tracks) or a trimmed page (embedded HTML).
     """
+    if key == 'gpx':  # skitour: the path of the GPX file of an outing, a link
+        return value is None or (
+            isinstance(value, str) and re.fullmatch(r'/\w+/gpx/\d+\.gpx', value)
+        )
     if key == 'tracks':
         return value is None or (
             isinstance(value, list)
@@ -190,7 +195,11 @@ def test_required_paths_are_never_free_text_keys(source):
         redacted = contract.redact_paths(source, endpoint)
         embedded = contract.embedded_html(source, endpoint)
         for path in paths:
-            if path in redacted or path in embedded or path.endswith('tracks[].guid'):
+            if (
+                path in redacted
+                or path in embedded
+                or path.endswith(('tracks[].guid', '[].gpx'))
+            ):
                 continue
             assert FORBIDDEN_KEYS.isdisjoint(contract._TOKEN.findall(path)), path
 

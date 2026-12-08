@@ -9,6 +9,7 @@ HTML entities, invalid coordinates...). The synthetic one is flagged
 
 import datetime
 import json
+import re
 import types
 from collections import Counter
 from pathlib import Path
@@ -741,9 +742,73 @@ def test_real_dates_are_paris_midnights(real):
 
 def test_real_recording_holds_no_licensed_text(real):
     text = (FIXTURES / 'skitour' / 'sorties_c1_l200_p1.json').read_text()
-    for key in ('recit', 'cond', 'photos', 'participants', 'gpx', 'cle'):
+    for key in ('recit', 'cond', 'photos', 'participants', 'encoded', 'cle'):
         assert f'"{key}"' not in text
+    # the GPX link of an outing, nothing of the file
+    links = [i['gpx'] for i in json.loads(text) if 'gpx' in i]
+    assert links
+    assert all(re.fullmatch(r'/sorties/gpx/\d+\.gpx', link) for link in links)
     # the linked topos: their id and name only (topo-guide data, CC BY-SA)
     for item in json.loads(text):
         assert all(set(t) == {'id', 'nom'} for t in item.get('topos', []))
     assert 'test-key' not in text
+
+
+# --- the GPX files of the outings (step: skitour tracks) ---
+
+
+def test_the_tracks_phase_is_on_with_the_licence_of_the_site():
+    # the personal data of skitour.fr (outings, their GPX files) are CC BY-NC-ND
+    assert SkitourAdapter.TRACK_LICENCE == 'CC BY-NC-ND'
+    assert '[].gpx' in SkitourAdapter.REQUIRED_PATHS['sorties']
+
+
+def test_real_gpx_links(real):
+    links = {o.external_id: o.gpx_url for o in real.outings if o.gpx_url}
+    assert len(links) == 9
+    assert links['188895'] == 'https://skitour.fr/sorties/gpx/188895.gpx'
+    assert all(
+        url == f'https://skitour.fr/sorties/gpx/{external_id}.gpx'
+        for external_id, url in links.items()
+    )
+    # an outing the author attached no file to has none
+    assert by_id(real)['188899'].gpx_url is None
+
+
+def test_the_request_does_not_filter_on_gpx(real):
+    # `g=1` would keep only the outings that have a file (verified live)
+    assert all('g' not in params for _, params, _ in real.transport.calls)
+
+
+@pytest.mark.parametrize(
+    ('value', 'url'),
+    [
+        ('/sorties/gpx/1.gpx', 'https://skitour.fr/sorties/gpx/1.gpx'),
+        (' /sorties/gpx/1.GPX ', 'https://skitour.fr/sorties/gpx/1.GPX'),
+        (
+            'https://skitour.fr/sorties/gpx/2.gpx',
+            'https://skitour.fr/sorties/gpx/2.gpx',
+        ),
+        (
+            'https://www.skitour.fr/sorties/gpx/3.gpx',
+            'https://www.skitour.fr/sorties/gpx/3.gpx',
+        ),
+        ('', None),
+        (None, None),
+        (12, None),
+        ('/sorties/gpx/1.kml', None),
+        ('/sorties/gpx/1', None),
+        ('http://skitour.fr/sorties/gpx/1.gpx', None),
+        ('https://evil.example/sorties/gpx/1.gpx', None),
+        ('https://skitour.fr.evil.example/1.gpx', None),
+        ('https://user@skitour.fr/sorties/gpx/1.gpx', None),
+        ('https://skitour.fr:8443/sorties/gpx/1.gpx', None),
+        ('https://skitour.fr:bad/1.gpx', None),
+        ('//evil.example/1.gpx', None),
+        ('/sorties/gpx/' + 'x' * 500 + '.gpx', None),
+    ],
+)
+def test_gpx_link_is_validated(value, url):
+    item = {'id': 1, 'titre': 'x', 'date': '1795417920', 'gpx': value}
+    o = SkitourAdapter().fetch(ctx(stub([item]))).outings[0]
+    assert o.gpx_url == url

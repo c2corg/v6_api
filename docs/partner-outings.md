@@ -31,7 +31,8 @@ harvest_tick (c2corg_api/harvest) -> PartnerHarvester partners.<name> (jobs/harv
   kind: `narrative`, `conditions`, `access`, `snow`, `equipment`; `TEXT_KINDS` in `partners/model.py`), for later uses
   (search, statistics) under the partners' agreement. They are never in an answer of the API (`GET /partner-outings`
   selects its columns, a test checks no text leaks), and never real in a fixture (see the recording). `gpx_url` is the
-  link to the public GPX file of the report (gulliver.it: its first track); the points of the file are read by a slower
+  link to the public GPX file of the report (gulliver.it: its first track; skitour.fr: `gpx`, only when the author
+  attached a file); the points of the file are read by a slower
   second phase ([GPX tracks](#gpx-tracks)).
 - **Backfill.** The harvest only reads the latest reports. Importing the history of a site is not done
   ([c2corg/v6_api#2763](https://github.com/c2corg/v6_api/issues/2763)); the design allows it: rows are upserted by
@@ -47,9 +48,9 @@ budget makes the run `down`). Every request carries our User-Agent.
 
 | Source | Interface | Requests of a run | Delay, budget | Position |
 | --- | --- | --- | --- | --- |
-| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`), header `cle: $SKITOUR_API_KEY` | pages of 200 outings | 1.1 s, 10 | coordinates in the answer |
+| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings | 1.1 s, 10 | coordinates in the answer |
 | gulliver.it | WordPress REST JSON `wp-json/gulliver/`: `mobile/commentglobal?page=1..5`, `mobile/comments?id=` (≤ 15), `mobile/routes?id=` (≤ 24 new, cached); the HTML fragment `front_page/comments?sorting=id` for the reports the paging misses | 5 + 1 + 15 + 24 at most | 2 s, 45 | start point of the route; Cloudflare challenge from datacenter addresses (`blocked`) |
-| gulliver.it GPX | public `https://` `.gpx` files on gulliver.it (`gpx_url`), second phase `jobs/partner_tracks.py` | `partners.tracks_per_run` (3) | `partners.tracks_interval_seconds` (10 s at least) | the track, in `partner_tracks` |
+| gulliver.it and skitour.fr GPX | public `https://` `.gpx` files (`gpx_url`; skitour.fr: `/sorties/gpx/<id>.gpx`, no key needed), second phase `jobs/partner_tracks.py` | `partners.tracks_per_run` (3) | `partners.tracks_interval_seconds` (10 s at least) | the track, in `partner_tracks` |
 | bivouak.net | RSS feed `rss/outings/outings.rss` (change detector), then HTML scraping: `topos/liste_des_sorties.php?id_sport=1\|2\|8\|4\|16` (only the sports new in the feed, all every 3 h), then `sortie-<id>-*.html` detail pages (≤ 10 new, cached) | 1 when nothing is new; 1 + 5 + 10 at most | 10 s (`robots.txt`), 16 | `data-lat`/`data-lng` of the detail page, else hints |
 | gipfelbuch.ch | HTML scraping: `/verhaeltnisse/uebersicht`, then the page of a report for its map, once per summit (≤ 15 new, cached) | 1 + 15 (+ 2 spare) | 2 s, 18 | `data-lat`/`data-lon` of the map, else hints |
 | skitourenportal.eu | HTML scraping: the portal pages of 5 Austrian states (`/salzburg`...), 2 pages each (`?page=2`); no detail page | 10 at most | 3 s, 12 | map markers of the pages, else region (`regions/skitourenportal.json`) and hints |
@@ -566,7 +567,12 @@ The trip reports ("gite") of the WordPress API of the site (`/wp-json/gulliver/`
 
 The points of the GPX file of a partner outing (`gpx_url`), stored in `guidebook.partner_tracks` and served as a
 GeoJSON Feature. Only the sources whose adapter declares a licence for their tracks (`TRACK_LICENCE`) have them:
-gulliver.it, `CC BY-NC-ND` (shown as-is, with the author and the site as credit).
+gulliver.it and skitour.fr, `CC BY-NC-ND` for both (shown as-is, with the author and the site as credit). The GPX
+files of the outings of skitour.fr are personal data of their authors, under the licence the site gives them
+(skitour.fr/api: topo-guide data CC BY-SA, personal data CC BY-NC-ND): the product decision is to store and serve them
+like gulliver's, credited, linked and never modified beyond the display simplification below. The listing carries the
+link (`gpx`, a path `/sorties/gpx/<id>.gpx`, present with `c=1` only when the author attached a file: about a quarter of
+the outings), the file is public (no key); the key is never sent to it.
 
 - **A second phase of a run** (`jobs/partner_tracks.py`): after the outings of a source are stored, at most
   `partners.tracks_per_run` files (3) are read, **newest outings first** (date, then id, descending), one every
@@ -581,6 +587,12 @@ gulliver.it, `CC BY-NC-ND` (shown as-is, with the author and the site as credit)
   beyond; at most 200 000 points) keeps the longitude and latitude of the points of the tracks and routes only; the
   waypoints, the times, the extensions and the metadata are never stored. Elevations are not stored (2D, as the c2c
   geometries).
+- **Big files.** The limit is 5 MiB (5 242 880 bytes), read in a stream and cut beyond it: a bigger file is `invalid`
+  (`too large`) and not tried again. skitour.fr authors attach exports of Strava and the like, with a time and a
+  heart rate for each point: one real file of 5.2 MB (16 075 points, 0.4 s to read, 1 868 points kept) is under the
+  limit by 40 kB only, so a slightly bigger one is refused. The limit was left as it is (one cap for every source,
+  and a file that big is mostly times and sensor data the reader drops); raise `gpx.MAX_BYTES` if the `invalid` files
+  of skitour turn out to be common (`partner_tracks.detail`).
 - **Size.** A track of more than 2000 points is simplified (Douglas-Peucker, the tolerance doubled from 2 m until it
   fits; `simplified: true`). This reduces the display size only: the licence allows no derivative work, so the
   original file stays linked (`gpx_url`) and credited.
@@ -599,9 +611,9 @@ gulliver.it, `CC BY-NC-ND` (shown as-is, with the author and the site as credit)
                   "licence": "CC BY-NC-ND", "point_count": 60, "simplified": false}}
   ```
 
-- **Fixtures.** `fixtures/gulliver_tracks/` (`synthetic: true`) holds made-up GPX files at the links of the three newest
-  reports with a GPX of the gulliver recording, so the demo shows tracks (with `partners_allow_synthetic="true"`, as
-  in `env.dev`); real files of the users are never committed. Without that directory, or with synthetic fixtures not
+- **Fixtures.** `fixtures/gulliver_tracks/` and `fixtures/skitour_tracks/` (`synthetic: true`) hold made-up GPX files at
+  the links of the three newest reports (outings) with a GPX of the recording, so the demo shows tracks (with
+  `partners_allow_synthetic="true"`, as in `env.dev`); real files of the users are never committed. Without that directory, or with synthetic fixtures not
   allowed, fixture mode has no track phase.
 - **Backfill.** Nothing more is needed to read the tracks of older outings: each run takes the newest outings
   without a track, so the older ones come as the budget allows (or with a bigger `partners.tracks_per_run` for a

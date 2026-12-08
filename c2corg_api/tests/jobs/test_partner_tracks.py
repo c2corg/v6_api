@@ -12,6 +12,7 @@ from c2corg_api.jobs import partner_tracks as tracks
 from c2corg_api.models.partner_outing import PartnerOuting, PartnerTrack
 from c2corg_api.partners.adapter import SourceBlocked, SourceDown
 from c2corg_api.partners.model import HarvestedOuting, RateLimit
+from c2corg_api.partners.sources.bivouak import BivouakAdapter
 from c2corg_api.partners.sources.gulliver import GulliverAdapter
 from c2corg_api.partners.sources.skitour import SkitourAdapter
 from c2corg_api.partners.transport import FixtureTransport, HttpResponse
@@ -94,7 +95,11 @@ def test_settings_and_transport(tmp_path):
     assert http.max_bytes == tracks.gpx.MAX_BYTES
     assert (http.rate.min_interval_s, http.rate.max_requests_per_run) == (10.0, 3)
     # only the sources with a licence for their tracks
-    assert tracks.track_transport(SkitourAdapter, SETTINGS, FIXTURES) is None
+    assert tracks.track_transport(BivouakAdapter, SETTINGS, FIXTURES) is None
+    assert tracks.has_tracks(SkitourAdapter)
+    assert not tracks.has_tracks(BivouakAdapter)
+    skitour = tracks.track_transport(SkitourAdapter, SETTINGS, FIXTURES)
+    assert isinstance(skitour, FixtureTransport)
     off = {**SETTINGS, 'partners.tracks_per_run': '0'}
     assert tracks.track_transport(GulliverAdapter, off, FIXTURES) is None
     fixtures = tracks.track_transport(GulliverAdapter, SETTINGS, FIXTURES)
@@ -242,6 +247,49 @@ def test_the_harvester_runs_the_phase_after_the_outings(db, db_connection):
         .where(PartnerOuting.gpx_url.is_not(None))
     )
     assert count == 7
+
+
+def test_the_harvester_reads_the_skitour_tracks_in_fixture_mode(db, client):
+    """skitour.fr: the GPX links of the recording, the synthetic files, the credit."""
+    settings = {
+        'harvest.partners.skitour.enabled': 'true',
+        'partners.transport': 'fixtures',
+        'partners.fixtures_dir': '',
+        'partners.allow_synthetic': 'true',
+        'partners.tracks_per_run': '3',
+    }
+    job.harvest_partner_outings(settings, now=NOW)
+    rows = stored(db)
+    # newest first (date, then id): 3 of the 9 outings with a GPX link
+    assert {k: v.status for k, v in rows.items()} == {
+        '188895': 'ok',
+        '188892': 'ok',
+        '188887': 'ok',
+    }
+    assert rows['188892'].point_count == 60
+    assert rows['188892'].gpx_url == 'https://skitour.fr/sorties/gpx/188892.gpx'
+    linked = db.scalar(
+        select(func.count())
+        .select_from(PartnerOuting)
+        .where(PartnerOuting.source == 'skitour', PartnerOuting.gpx_url.is_not(None))
+    )
+    assert linked == 9
+    db.commit()
+    # without the synthetic fixtures allowed, no track phase in fixture mode
+    strict = {**settings, 'partners.allow_synthetic': 'false'}
+    assert tracks.track_transport(SkitourAdapter, strict, FIXTURES) is None
+
+    feature = client.get('/partner-outings/skitour:188892/track', status=200).json
+    props = feature['properties']
+    assert (props['source'], props['licence']) == ('skitour', 'CC BY-NC-ND')
+    assert props['gpx_url'] == 'https://skitour.fr/sorties/gpx/188892.gpx'
+    assert props['url'] == 'https://skitour.fr/sorties/188892'
+    assert props['attribution'] == f'© {props["author"]} / skitour.fr — CC BY-NC-ND'
+    assert props['author'].startswith('user')  # pseudonymised in the recording
+    assert len(feature['geometry']['coordinates'][0]) == 60
+    # the fake time, heart rate and author of the synthetic file never come out
+    for word in ('Synthetic', '2000-01-01', 'hr', 'ele'):
+        assert word not in str(feature)
 
 
 # -- the API ----------------------------------------------------------------

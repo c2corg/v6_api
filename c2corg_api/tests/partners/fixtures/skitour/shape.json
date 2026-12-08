@@ -11,6 +11,7 @@
     "lng": "str"
    },
    "dif_ski": "str",
+   "gpx": "str",
    "id": "str",
    "massif": {
     "nom": "str"

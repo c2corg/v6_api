@@ -77,7 +77,7 @@ directories so that `record skitour` never overwrites them.
 
 `skitour/` is a real recording (2026-11-25, `python -m c2corg_api.partners record
 skitour`, 1 request, trimmed to `REQUIRED_PATHS`: no `recit`, `cond`, `photos`,
-`participants`, `topos`, `gpx`; the `cle` header is never recorded). Real format:
+`participants`, `encoded`; of the GPX file of an outing only its link, `gpx`; the `cle` header is never recorded). Real format:
 every value is a string, `date` an epoch at 00:00 Paris time, coordinates
 `lat`/`lng`, the start point `depart`, `sommets` may be missing or null.
 The author pseudos are replaced by `user1`, `user2`... (`PSEUDONYMISE_PATHS`); the titles are what the adapter reads.
@@ -111,6 +111,12 @@ by hand for the block tests (also used by the bivouak tests).
 `gulliver_synthetic/` (`synthetic: true`, note starts with `SYNTHETIC EDGE CASES`) is hand-written in the same format
 for what the recording does not hold: a steep grade, an empty route skeleton, unsafe GPX links, broken items, a failing
 route, an empty report detail. It is only used by `tests/partners/test_gulliver.py`; never re-record it.
+
+## skitour_tracks: synthetic GPX files
+
+`skitour_tracks/` (`synthetic: true`) is the same for skitour.fr: made-up loops at the GPX links
+(`https://skitour.fr/sorties/gpx/<id>.gpx`) of the three newest outings with a GPX of the `skitour/` recording, one of
+them with a fake author, time and heart rate. The real files of the authors are never committed.
 
 ## gulliver_tracks: synthetic GPX files
 

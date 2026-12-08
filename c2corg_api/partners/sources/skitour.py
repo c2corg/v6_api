@@ -1,8 +1,9 @@
 """skitour.fr: the `/api/sorties` listing (design sections 5 and 6).
 
-Only the structured fields are read. `cond` (conditions), `recit` and `photos`
-(and the participants, topos, gpx...) are under a licence that forbids reusing
-them out of context, so they are never looked at.
+Only the structured fields are read. `cond` (conditions), `recit`, `photos`
+and the participants are under a licence that forbids reusing them out of
+context, so they are never looked at; nor is `encoded` (the polyline of the
+outing: its GPX file is the track).
 
 The real format (recorded 2026-11-25): every value is a string, even the ids,
 the altitudes and the coordinates. `date` is an epoch at 00:00 Paris time,
@@ -13,12 +14,17 @@ the altitudes and the coordinates. `date` is an epoch at 00:00 Paris time,
 (1 to 5) is a skier level, not a route rating: not read. `topos` is the list
 (or null) of the topos (routes of the topo-guide, CC BY-SA) the outing is linked
 to, `{id, nom}`: they give the outing its routes (`HarvestedOuting.routes`).
+`gpx` is the link (`/sorties/gpx/<id>.gpx`, only when the author attached a
+file) of the GPX file of the outing: `gpx_url`, read by the tracks phase
+(`TRACK_LICENCE`). Do not ask for `g=1`: it filters the listing to the outings
+that have a file.
 """
 
 import logging
 import re
 from collections import Counter
 from typing import Any, ClassVar
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from c2corg_api.partners import normalise
@@ -32,10 +38,13 @@ from c2corg_api.partners.model import (
 
 log = logging.getLogger(__name__)
 
+SITE_URL = 'https://skitour.fr'
 API_URL = 'https://skitour.fr/api/sorties'
 OUTING_URL = 'https://skitour.fr/sorties/{}'
 TOPO_URL = 'https://skitour.fr/topos/{}'
 TIMEZONE = 'Europe/Paris'
+GPX_HOSTS = ('skitour.fr', 'www.skitour.fr')
+GPX_URL_MAX_LENGTH = 500  # partner_outings.gpx_url
 
 # massif name -> country, for the massifs wholly in one country. The massifs that
 # straddle a border (Mont Blanc, Alpes Grees N, Alpes Cozie, Mercantour - Alpes
@@ -76,6 +85,11 @@ class SkitourAdapter:
     required_secrets: ClassVar[tuple[str, ...]] = ('SKITOUR_API_KEY',)
     # the API allows 60 requests/min and 1000/day
     rate: ClassVar[RateLimit] = RateLimit(1.1, 10, 20)
+    # The GPX files of the outings are personal data of their authors, under
+    # CC BY-NC-ND (skitour.fr/api): stored for display, credited and linked, never
+    # modified (the display simplification of `partners.gpx` aside). Having a
+    # licence is what gives the adapter the tracks phase (jobs/partner_tracks.py).
+    TRACK_LICENCE: ClassVar[str] = 'CC BY-NC-ND'
 
     # file stem (endpoint) -> EVERY JSON path read from it (`[]` = list items).
     # Checked by `python -m c2corg_api.partners shapes` and the live tests, and
@@ -95,6 +109,7 @@ class SkitourAdapter:
             '[].sommets[].lng',
             '[].depart.lat',
             '[].depart.lng',
+            '[].gpx',
             '[].orientation',
             '[].denivele',
             '[].dif_ski',
@@ -227,6 +242,7 @@ class SkitourAdapter:
             elevation_max=max(altitudes) if altitudes else None,
             height_diff_up=normalise.to_int(item.get('denivele')),
             orientations=normalise.orientations(item.get('orientation')),
+            gpx_url=_gpx_url(item.get('gpx')),
             lon=lon,
             lat=lat,
             geom_quality=quality,
@@ -262,6 +278,34 @@ def _coordinate(value) -> float | None:
         return float(value)
     except TypeError, ValueError:
         return None
+
+
+def _gpx_url(value) -> str | None:
+    """Return the absolute link of the GPX file of an outing, if it is a sound one.
+
+    The listing gives a path (`/sorties/gpx/189464.gpx`); an absolute link is
+    accepted too. https only, on skitour.fr, a `.gpx` path, at most 500
+    characters: anything else is dropped (a link is only ever fetched by the
+    tracks phase, which never follows a link to another host).
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    url = urljoin(SITE_URL, value.strip())
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if (
+        parts.scheme == 'https'
+        and (parts.hostname or '').lower() in GPX_HOSTS
+        and port in (None, 443)
+        and not parts.username
+        and parts.path.lower().endswith('.gpx')
+        and len(url) <= GPX_URL_MAX_LENGTH
+    ):
+        return url
+    return None
 
 
 def _summit_name(summits) -> str | None:
