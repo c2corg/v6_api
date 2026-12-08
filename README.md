@@ -146,6 +146,7 @@ make run-background-jobs   # scheduled jobs
 ```
 
 Each one stays in the foreground: use one terminal per command. Check <http://localhost:6543/health>.
+Browse the API documentation (Swagger UI) at <http://localhost:6543/docs>, see [docs/openapi.md](docs/openapi.md).
 
 ### Code layout
 

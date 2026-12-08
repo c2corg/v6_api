@@ -1,0 +1,95 @@
+"""The API documentation: Swagger UI at /docs, ReDoc at /redoc (#2878)."""
+
+from starlette.testclient import TestClient
+
+from c2corg_api.app import create_fastapi_app
+from c2corg_api.tests.client import Client
+from c2corg_api.web import openapi
+
+ON = {'api.openapi': 'true'}
+
+
+def _client(settings=None):
+    return Client(create_fastapi_app(settings or {}))
+
+
+class TestDocs:
+    def test_swagger_ui(self):
+        response = _client(ON).get('/docs')
+        assert response.content_type == 'text/html'
+        assert "url: '/openapi.json'" in response.text
+        assert 'swagger-ui' in response.text
+        # the token is an Authorization header: no OAuth2 redirection
+        assert 'oauth2RedirectUrl' not in response.text
+        _client(ON).get('/docs/oauth2-redirect', status=404)
+
+    def test_redoc(self):
+        response = _client(ON).get('/redoc')
+        assert response.content_type == 'text/html'
+        assert 'spec-url="/openapi.json"' in response.text
+
+    def test_root_path(self):
+        # behind a proxy serving the API under a path, the UI reads the
+        # document there
+        client = TestClient(create_fastapi_app(ON), root_path='/api')
+        assert "url: '/api/openapi.json'" in client.get('/api/docs').text
+
+    def test_off(self):
+        # as without the documentation: the 404 of the API
+        for settings in ({}, {'api.openapi': 'false'}):
+            for path in ('/docs', '/redoc', '/openapi.json'):
+                response = _client(settings).get(path, status=404)
+                assert response.json['errors'][0]['description'] == path
+
+    def test_out_of_the_document(self):
+        document = _client(ON).get('/openapi.json').json
+        for path in ('/docs', '/redoc', '/openapi.json'):
+            assert path not in document['paths']
+
+    def test_cors(self):
+        # the document is read from the allowed origins (a client generator in
+        # the browser), as any route
+        origin = 'http://localhost:6553'
+        response = _client(ON).get('/openapi.json', headers={'Origin': origin})
+        assert response.headers['Access-Control-Allow-Origin'] == origin
+
+
+class TestDocument:
+    def test_info(self):
+        info = _client(ON).get('/openapi.json').json['info']
+        assert info['title'] == 'camptocamp.org API'
+        assert info['version'] == openapi.version({})
+        assert 'github.com/c2corg/v6_api' in info['description']
+
+    def test_no_servers(self):
+        document = _client(ON).get('/openapi.json').json
+        assert 'servers' not in document
+        settings = {**ON, 'api.openapi.server_url': ''}
+        assert 'servers' not in _client(settings).get('/openapi.json').json
+
+    def test_servers(self):
+        settings = {**ON, 'api.openapi.server_url': 'https://api.camptocamp.org'}
+        document = _client(settings).get('/openapi.json').json
+        assert document['servers'] == [{'url': 'https://api.camptocamp.org'}]
+        # the setting only, whatever the root path of the server
+        client = TestClient(create_fastapi_app(settings), root_path='/api')
+        document = client.get('/api/openapi.json').json()
+        assert document['servers'] == [{'url': 'https://api.camptocamp.org'}]
+
+
+class TestVersion:
+    def test_package(self, monkeypatch):
+        monkeypatch.setattr(openapi.metadata, 'version', lambda name: '6.1.0')
+        assert openapi.version({'cache_version': 'abc123'}) == '6.1.0'
+
+    def test_cache_version(self, monkeypatch):
+        # the placeholder of pyproject.toml, or no package: the commit
+        monkeypatch.setattr(openapi.metadata, 'version', lambda name: '0.0')
+        assert openapi.version({'cache_version': 'abc123'}) == 'abc123'
+
+        def missing(name):
+            raise openapi.metadata.PackageNotFoundError(name)
+
+        monkeypatch.setattr(openapi.metadata, 'version', missing)
+        assert openapi.version({'cache_version': 'abc123'}) == 'abc123'
+        assert openapi.version({}) == '0'

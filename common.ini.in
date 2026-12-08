@@ -20,8 +20,12 @@ sqlalchemy.max_overflow=10
 server.threads = {server_threads}
 
 # serve the OpenAPI document of the routes with typed parameters at
-# /openapi.json (#2512)
-# api.openapi = false
+# /openapi.json, with Swagger UI at /docs and ReDoc at /redoc (#2512, #2878)
+api.openapi = {api_openapi}
+# the public URL of the API in the document (its `servers`), where the "Try it
+# out" of Swagger UI sends the requests, e.g. https://api.camptocamp.org;
+# empty: the server that serves the document
+api.openapi.server_url = {api_openapi_server_url}
 
 elasticsearch.host = {elasticsearch_host}
 elasticsearch.port = {elasticsearch_port}
