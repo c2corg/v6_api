@@ -1,5 +1,6 @@
 import functools
 import os
+import re
 
 import requests
 
@@ -54,6 +55,18 @@ from c2corg_api.views.validation import (
 PROXY_CACHE_CONTROL = 'public, max-age=86400'
 
 
+# A thumbnail key of the image service: <seconds>_<random><suffix>.<ext>, the
+# suffixes in capitals (BI, MI, SI). Deleting an image deletes its file and
+# the thumbnails named after it: a thumbnail of another image taken as the
+# file of an image would be deleted with it.
+THUMBNAIL_KEY = re.compile(r'^\d+_\d+[A-Z]+\.')
+
+
+def is_thumbnail_key(filename):
+    """Tell if a filename is the key of a thumbnail on the image service."""
+    return THUMBNAIL_KEY.match(filename) is not None
+
+
 def check_filename_unique(image, request):
     """Check that the filename of a new image is used by no other image."""
     # The image service names a file at its upload, and the client sends the
@@ -62,6 +75,9 @@ def check_filename_unique(image, request):
     if 'filename' not in image:
         return
     filename = image['filename']
+    if is_thumbnail_key(filename):
+        request.errors.add('body', 'filename', 'Invalid filename')
+        return
     used = (
         DBSession.query(Image.document_id).filter(Image.filename == filename).first()
         or DBSession.query(ArchiveImage.id)
@@ -84,6 +100,9 @@ def validate_filename_update(request, **kwargs):
     filename = document['filename']
     image = DBSession.get(Image, document_id)
     if image is None or image.filename == filename:
+        return
+    if is_thumbnail_key(filename):
+        request.errors.add('body', 'document.filename', 'Invalid filename')
         return
     used = (
         DBSession.query(Image.document_id)

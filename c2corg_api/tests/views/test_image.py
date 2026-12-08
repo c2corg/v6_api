@@ -508,6 +508,14 @@ class TestImageRest:
         errors = body.get('errors')
         assert errors[0].get('description') == 'Unique'
 
+    def test_post_thumbnail_filename(self, client, docs):
+        # deleting the new image would delete the thumbnail of another one
+        body_post = _post_success_document(docs)
+        body_post['filename'] = '1790000000_123MI.jpg'
+        body = scenarios.post_error(client, IMAGES, body_post)
+        errors = body.get('errors')
+        assert errors[0].get('description') == 'Invalid filename'
+
     def test_post_filename_of_an_older_version(self, client, session, docs, user_ids):
         # the file an image showed before (e.g. before a rotation) is still its own
         docs.image.filename = 'image_rotated.jpg'
@@ -773,6 +781,13 @@ class TestImageRest:
         assert session.get(Image, docs.image4.document_id).filename == (
             'new_version.jpg'
         )
+
+    def test_put_thumbnail_filename(self, client, docs):
+        response, post = self._put_filename(client, docs, '1790000000_123MI.jpg', 400)
+        error = response.json['errors'][0]
+        assert error['name'] == 'document.filename'
+        assert error['description'] == 'Invalid filename'
+        post.assert_not_called()
 
     def test_put_filename_of_another_image(self, client, docs):
         response, post = self._put_filename(client, docs, docs.image2.filename, 400)
