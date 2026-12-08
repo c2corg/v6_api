@@ -15,10 +15,26 @@ if __name__ == "__main__":
 
     env_files = sys.argv[1:]
 
+    # NAME_FILE=/run/secrets/x: the value of NAME is the content of the file (the
+    # convention of Docker secrets, also checked by c2corg_api_preflight). Read
+    # before the env files, which would give NAME its default; a NAME set in the
+    # environment wins.
+    from_files = {}
+    for k, path in os.environ.items():
+        name = k[: -len("_FILE")]
+        if k.endswith("_FILE") and path and name and not os.environ.get(name):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    from_files[name] = f.read().strip()
+            except OSError:
+                # not ours (PIP_CONFIG_FILE...), or reported by the preflight
+                pass
+
     for env_file in env_files:
         load_dotenv(env_file, override=override_env)
 
     env = dict(**os.environ)
+    env.update(from_files)
     # Because on Windows, environment variables are upper cased by default
     if os.name == "nt":
         for k, v in list(env.items()):
