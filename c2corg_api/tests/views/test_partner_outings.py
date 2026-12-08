@@ -14,6 +14,7 @@ from c2corg_api.models.partner_outing import (
     PartnerOuting,
     PartnerOutingRoute,
     PartnerRoute,
+    PartnerRouteDocument,
     PartnerSource,
 )
 from c2corg_api.models.route import Route, RouteLocale
@@ -855,6 +856,8 @@ class TestRequest:
             ('limit', 'x'),
             ('offset', '-1'),
             ('offset', 'x'),
+            ('r', '0'),
+            ('w', 'x'),
         ],
     )
     def test_invalid_parameters(self, client, name, value):
@@ -964,6 +967,19 @@ class TestRoutes:
                 ),
                 PartnerOutingRoute(outing_id=ids['skitour', 'ext1'], route_id=main.id),
                 PartnerOutingRoute(outing_id=ids['skitour', 'ext2'], route_id=main.id),
+                PartnerRouteDocument(
+                    route_id=main.id,
+                    role='route',
+                    document_id=c2c_route.document_id,
+                    method='name',
+                    score=1,
+                ),
+                PartnerRouteDocument(
+                    route_id=main.id,
+                    role='summit',
+                    document_id=summit.document_id,
+                    method='name',
+                ),
             ]
         )
         session.flush()
@@ -974,7 +990,7 @@ class TestRoutes:
         main = {
             'id': 'skitour:12',
             'source': 'skitour',
-            'document_id': None,  # not matched to a c2c route yet
+            'document_id': routes['route'],  # the c2c route it matches
             'url': 'https://skitour.example/topos/12',
             'title': 'Etendard, Combe NE',
             'summit_name': 'Etendard',
@@ -997,13 +1013,30 @@ class TestRoutes:
             }
         ]
 
+    @pytest.mark.parametrize('name', ['route', 'summit'])
+    def test_filter_by_c2c_route_or_waypoint(self, client, data, routes, name):
+        # the partner outings of the routes matched to it, the c2c outings of it
+        # (the summit: of its routes)
+        param = {'route': 'r', 'summit': 'w'}[name]
+        response = listing(client, **{param: routes[name]})
+        assert set(ids(response)) == {
+            c2c_id(data.c1),
+            'skitour:ext1',
+            'skitour:ext2',
+        }
+        assert listing(client, **{param: routes[name] + 1000}).json['total'] == 0
+
     def test_listing(self, client, data, routes):
         items = client.get('/partner-routes', status=200).json['items']
         # the latest outing first (both on the 22nd), then by source
         assert [i['id'] for i in items] == ['gulliver:13', 'skitour:12']
         main = items[1]
         assert (main['outing_count'], main['last_outing_date']) == (2, '2026-11-22')
-        assert main['document_id'] is None
+        assert main['document_id'] == routes['route']
+        assert main['documents'] == [
+            {'document_id': routes['route'], 'role': 'route', 'method': 'name'},
+            {'document_id': routes['summit'], 'role': 'summit', 'method': 'name'},
+        ]
         assert main['geometry'] == {
             'geom': '{"type":"Point","coordinates":[110,110]}',
             'quality': 'summit',
@@ -1016,6 +1049,7 @@ class TestRoutes:
         }
         # a route known by its start only
         assert items[0]['geometry']['quality'] == 'start'
+        assert items[0]['documents'] == [] and items[0]['document_id'] is None
 
     @pytest.mark.parametrize(
         ('params', 'expected'),
@@ -1025,6 +1059,8 @@ class TestRoutes:
             ({'sources': 'c2c'}, []),
             ({'bbox': '0,0,200,200'}, ['skitour:12']),
             ({'bbox': '8000,8000,10000,10000'}, ['gulliver:13']),  # its start
+            ({'w': 'summit'}, ['skitour:12']),
+            ({'r': 'route'}, ['skitour:12']),
             ({'a': 'area'}, ['skitour:12']),
             ({'a': '999999'}, []),
         ],
@@ -1039,6 +1075,6 @@ class TestRoutes:
         page = client.get('/partner-routes', params={'limit': 1, 'offset': 1})
         assert page.json['total'] == 2
         assert [i['id'] for i in page.json['items']] == ['skitour:12']
-        for name, value in (('limit', '0'), ('act', 'x')):
+        for name, value in (('limit', '0'), ('w', 'x')):
             response = client.get('/partner-routes', params={name: value}, status=400)
             assert response.json['errors'][0]['name'] == name

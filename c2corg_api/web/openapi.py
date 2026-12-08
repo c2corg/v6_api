@@ -165,8 +165,8 @@ _PARTNER_ROUTE_REF = {
         'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
         'document_id': {
             'type': ['integer', 'null'],
-            'description': 'The c2c route for a c2c route, `null` for a partner '
-            'route (not matched to the c2c routes yet).',
+            'description': 'The c2c route: the route itself for c2c, the one a '
+            'partner route is matched to (or `null`).',
         },
         'url': {
             'type': ['string', 'null'],
@@ -302,6 +302,22 @@ _PARTNER_ROUTE = {
         'areas': _PARTNER_OUTING['properties']['areas'],
         'outing_count': {'type': 'integer', 'description': 'The partner outings.'},
         'last_outing_date': {'type': ['string', 'null'], 'format': 'date'},
+        'documents': {
+            'type': 'array',
+            'description': 'The c2c documents it is matched to: the `route`, the '
+            'highest `summit`, the `access` waypoints (parkings).',
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'document_id': {'type': 'integer'},
+                    'role': {'type': 'string', 'enum': ['route', 'summit', 'access']},
+                    'method': {
+                        'type': 'string',
+                        'enum': ['manual', 'name', 'geom', 'name_geom'],
+                    },
+                },
+            },
+        },
         'credit': _PARTNER_CREDIT,
     },
 }

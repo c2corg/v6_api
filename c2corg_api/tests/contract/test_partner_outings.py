@@ -11,9 +11,11 @@ from c2corg_api.models.partner_outing import (
     PartnerOuting,
     PartnerOutingRoute,
     PartnerRoute,
+    PartnerRouteDocument,
     PartnerSource,
     PartnerTrack,
 )
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests.contract import check_snapshot, contract
 
 LISTING = ('GET', '/partner-outings')
@@ -101,8 +103,20 @@ def rows(session, user_ids, monkeypatch):
         geom_quality='summit',
         area_ids=[area.document_id],
     )
-    session.add(route)
+    summit = Waypoint(
+        waypoint_type='summit',
+        locales=[WaypointLocale(lang='fr', title="Pic de l'Etendard")],
+    )
+    session.add_all([route, summit])
     session.flush()
+    session.add(
+        PartnerRouteDocument(
+            route_id=route.id,
+            role='summit',
+            document_id=summit.document_id,
+            method='name',
+        )
+    )
     session.add(
         PartnerOutingRoute(
             outing_id=session.query(PartnerOuting.id)
