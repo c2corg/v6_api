@@ -19,6 +19,7 @@ from c2corg_api.tests.contract import check_snapshot, contract
 LISTING = ('GET', '/partner-outings')
 SOURCES = ('GET', '/partner-outings/sources')
 TRACK = ('GET', '/partner-outings/{id}/track')
+ROUTES = ('GET', '/partner-routes')
 
 DAY = date(2026, 11, 22)
 
@@ -93,6 +94,12 @@ def rows(session, user_ids, monkeypatch):
         external_id='4213',
         title="Pic de l'Etendard, Combe NE",
         url='https://skitour.fr/topos/4213',
+        summit_name="Pic de l'Etendard",
+        lang='fr',
+        activities=['skitouring'],
+        geom='SRID=3857;POINT(100 100)',
+        geom_quality='summit',
+        area_ids=[area.document_id],
     )
     session.add(route)
     session.flush()
@@ -159,6 +166,14 @@ class TestPartnerOutings:
     def test_head(self, browser):
         response = browser.request('HEAD', '/partner-outings')
         assert response.status_int == 200
+
+
+class TestPartnerRoutes:
+    @contract(ROUTES)
+    def test_listing(self, browser):
+        response = browser.get('/partner-routes', params={'sources': 'skitour'})
+        check_snapshot('partner_routes_listing', response)
+        assert [i['id'] for i in response.json['items']] == ['skitour:4213']
 
 
 class TestPartnerOutingsSources:

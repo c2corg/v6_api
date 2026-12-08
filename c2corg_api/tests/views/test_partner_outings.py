@@ -16,7 +16,9 @@ from c2corg_api.models.partner_outing import (
     PartnerRoute,
     PartnerSource,
 )
+from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 
 TODAY = date(2026, 11, 24)
 
@@ -522,47 +524,6 @@ class TestItems:
             'conditions': 'Powder **on the glacier**',
         }
 
-    def test_partner_routes(self, client, data, session):
-        def outing_id(external_id):
-            return (
-                session.query(PartnerOuting.id)
-                .filter_by(source='skitour', external_id=external_id)
-                .scalar()
-            )
-
-        main = PartnerRoute(
-            source='skitour',
-            external_id='12',
-            title='Etendard, Combe NE',
-            url='https://skitour.example/topos/12',
-        )
-        other = PartnerRoute(source='skitour', external_id='13', title='Col, S')
-        session.add_all([main, other])
-        session.flush()
-        session.add_all(
-            [
-                PartnerOutingRoute(
-                    outing_id=outing_id('ext1'), route_id=other.id, position=1
-                ),
-                PartnerOutingRoute(
-                    outing_id=outing_id('ext1'), route_id=main.id, position=0
-                ),
-                PartnerOutingRoute(outing_id=outing_id('ext2'), route_id=main.id),
-            ]
-        )
-        session.flush()
-        items = {i['id']: i for i in listing(client).json['items']}
-        # the main route first; one route can have several outings
-        assert items['skitour:ext1']['routes'] == [
-            {'title': 'Etendard, Combe NE', 'url': 'https://skitour.example/topos/12'},
-            {'title': 'Col, S', 'url': None},
-        ]
-        assert items['skitour:ext2']['routes'] == [
-            {'title': 'Etendard, Combe NE', 'url': 'https://skitour.example/topos/12'}
-        ]
-        assert items['gulliver:g1']['routes'] == []
-        assert items[c2c_id(data.c1)]['routes'] == []
-
     def test_c2c_titles_use_the_best_locale(self, client, data):
         def title(**params):
             items = listing(client, sources='c2c', **params).json['items']
@@ -943,3 +904,141 @@ class TestSql:
             'merge into',
         ):
             assert newer not in source, newer
+
+
+class TestRoutes:
+    """The routes of the outings, the filters `r` and `w`, GET /partner-routes."""
+
+    @pytest.fixture
+    def routes(self, data, session):
+        summit = Waypoint(
+            waypoint_type='summit',
+            elevation=3464,
+            locales=[WaypointLocale(lang='fr', title='Etendard')],
+        )
+        session.add(summit)
+        session.flush()
+        c2c_route = Route(
+            activities=['skitouring'],
+            main_waypoint_id=summit.document_id,
+            locales=[RouteLocale(lang='fr', title='Combe NE', title_prefix='Etendard')],
+        )
+        session.add(c2c_route)
+        session.flush()
+        session.add(
+            Association(
+                parent_document_id=c2c_route.document_id,
+                parent_document_type='r',
+                child_document_id=data.c1,
+                child_document_type='o',
+            )
+        )
+        main = PartnerRoute(
+            source='skitour',
+            external_id='12',
+            title='Etendard, Combe NE',
+            url='https://skitour.example/topos/12',
+            summit_name='Etendard',
+            lang='fr',
+            activities=['skitouring'],
+            geom='SRID=3857;POINT(110 110)',
+            geom_quality='summit',
+            area_ids=[data.area_range],
+        )
+        other = PartnerRoute(
+            source='gulliver',
+            external_id='13',
+            title='Col',
+            activities=['hiking'],
+            start_geom='SRID=3857;POINT(9000 9000)',
+        )
+        session.add_all([main, other])
+        session.flush()
+        ids = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        session.add_all(
+            [
+                PartnerOutingRoute(
+                    outing_id=ids['skitour', 'ext1'], route_id=other.id, position=1
+                ),
+                PartnerOutingRoute(outing_id=ids['skitour', 'ext1'], route_id=main.id),
+                PartnerOutingRoute(outing_id=ids['skitour', 'ext2'], route_id=main.id),
+            ]
+        )
+        session.flush()
+        return {'route': c2c_route.document_id, 'summit': summit.document_id}
+
+    def test_both_sides_give_their_routes_the_same_way(self, client, data, routes):
+        items = {i['id']: i for i in listing(client).json['items']}
+        main = {
+            'id': 'skitour:12',
+            'source': 'skitour',
+            'document_id': None,  # not matched to a c2c route yet
+            'url': 'https://skitour.example/topos/12',
+            'title': 'Etendard, Combe NE',
+            'summit_name': 'Etendard',
+            'lang': 'fr',
+        }
+        other = {**main, 'id': 'gulliver:13', 'source': 'gulliver', 'url': None}
+        other.update(document_id=None, title='Col', summit_name=None, lang=None)
+        assert items['skitour:ext1']['routes'] == [main, other]
+        assert items['skitour:ext2']['routes'] == [main]
+        assert items['gulliver:g1']['routes'] == []
+        assert items[c2c_id(data.c1)]['routes'] == [
+            {
+                'id': f'c2c:{routes["route"]}',
+                'source': 'c2c',
+                'document_id': routes['route'],
+                'url': None,
+                'title': 'Combe NE',
+                'summit_name': 'Etendard',
+                'lang': 'fr',
+            }
+        ]
+
+    def test_listing(self, client, data, routes):
+        items = client.get('/partner-routes', status=200).json['items']
+        # the latest outing first (both on the 22nd), then by source
+        assert [i['id'] for i in items] == ['gulliver:13', 'skitour:12']
+        main = items[1]
+        assert (main['outing_count'], main['last_outing_date']) == (2, '2026-11-22')
+        assert main['document_id'] is None
+        assert main['geometry'] == {
+            'geom': '{"type":"Point","coordinates":[110,110]}',
+            'quality': 'summit',
+        }
+        assert [a['title'] for a in main['areas']] == ['Belledonne']
+        assert main['activities'] == ['skitouring']
+        assert main['credit'] == {
+            'site': 'skitour.fr',
+            'site_url': 'https://skitour.fr',
+        }
+        # a route known by its start only
+        assert items[0]['geometry']['quality'] == 'start'
+
+    @pytest.mark.parametrize(
+        ('params', 'expected'),
+        [
+            ({'act': 'hiking'}, ['gulliver:13']),
+            ({'sources': 'skitour'}, ['skitour:12']),
+            ({'sources': 'c2c'}, []),
+            ({'bbox': '0,0,200,200'}, ['skitour:12']),
+            ({'bbox': '8000,8000,10000,10000'}, ['gulliver:13']),  # its start
+            ({'a': 'area'}, ['skitour:12']),
+            ({'a': '999999'}, []),
+        ],
+    )
+    def test_filters(self, client, data, routes, params, expected):
+        values = {'area': data.area_range, **routes}
+        params = {k: values.get(v, v) for k, v in params.items()}
+        items = client.get('/partner-routes', params=params, status=200).json['items']
+        assert sorted(i['id'] for i in items) == sorted(expected)
+
+    def test_paging_and_invalid_parameters(self, client, data, routes):
+        page = client.get('/partner-routes', params={'limit': 1, 'offset': 1})
+        assert page.json['total'] == 2
+        assert [i['id'] for i in page.json['items']] == ['skitour:12']
+        for name, value in (('limit', '0'), ('act', 'x')):
+            response = client.get('/partner-routes', params={name: value}, status=400)
+            assert response.json['errors'][0]['name'] == name

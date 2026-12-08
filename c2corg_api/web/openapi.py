@@ -154,6 +154,29 @@ _PARTNER_CREDIT = {
     'required': ['site', 'site_url'],
     'properties': {'site': {'type': 'string'}, 'site_url': {'type': 'string'}},
 }
+_PARTNER_ROUTE_REF = {
+    'title': 'PartnerRouteRef',
+    'type': 'object',
+    'description': 'A route, the same for both sides: `id` is `<source>:<id on the '
+    'source>`, `c2c:<document_id>`.',
+    'required': ['id', 'source', 'title'],
+    'properties': {
+        'id': {'type': 'string'},
+        'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
+        'document_id': {
+            'type': ['integer', 'null'],
+            'description': 'The c2c route for a c2c route, `null` for a partner '
+            'route (not matched to the c2c routes yet).',
+        },
+        'url': {
+            'type': ['string', 'null'],
+            'description': 'The route on the partner site, `null` for c2c.',
+        },
+        'title': {'type': 'string'},
+        'summit_name': {'type': ['string', 'null']},
+        'lang': {'type': ['string', 'null']},
+    },
+}
 _PARTNER_OUTING = {
     'title': 'PartnerOuting',
     'type': 'object',
@@ -227,17 +250,11 @@ _PARTNER_OUTING = {
         },
         'routes': {
             'type': 'array',
-            'description': 'The route(s) of the outing on the partner site (a '
-            'skitour.fr topo, a gulliver.it itinerary...), the main one first; '
-            'empty for c2c and for the sites without routes.',
-            'items': {
-                'type': 'object',
-                'required': ['title'],
-                'properties': {
-                    'title': {'type': 'string'},
-                    'url': {'type': ['string', 'null']},
-                },
-            },
+            'description': 'The route(s) of the outing: those of the partner site '
+            '(a skitour.fr topo, a gulliver.it itinerary...), the main one first, '
+            'with the c2c route they match as `document_id`; the routes the c2c '
+            'outing is associated with.',
+            'items': {'$ref': '#/components/schemas/PartnerRouteRef'},
         },
         'region': {'type': ['string', 'null']},
         'geometry': {
@@ -265,6 +282,38 @@ _PARTNER_OUTING = {
             'description': 'The conditions (markdown) of a c2c outing, in the locale '
             'of its title, truncated to 500 characters on a word boundary then '
             '`…`; `null` when empty, and for a partner outing.',
+        },
+    },
+}
+_PARTNER_ROUTE = {
+    'title': 'PartnerRoute',
+    'description': 'A route of a partner site: the reference, and what is known of it.',
+    'allOf': [{'$ref': '#/components/schemas/PartnerRouteRef'}],
+    'required': ['activities', 'credit', 'outing_count'],
+    'properties': {
+        'activities': {'type': 'array', 'items': {'type': 'string'}},
+        'elevation_max': {'type': ['integer', 'null']},
+        'geometry': {
+            'type': ['object', 'null'],
+            'description': '`geom` is a GeoJSON string (EPSG:3857); `quality`: '
+            '`summit`, or `start` when only the start is known.',
+            'properties': {'geom': {'type': 'string'}, 'quality': {'type': 'string'}},
+        },
+        'areas': _PARTNER_OUTING['properties']['areas'],
+        'outing_count': {'type': 'integer', 'description': 'The partner outings.'},
+        'last_outing_date': {'type': ['string', 'null'], 'format': 'date'},
+        'credit': _PARTNER_CREDIT,
+    },
+}
+_PARTNER_ROUTES = {
+    'title': 'PartnerRoutes',
+    'type': 'object',
+    'required': ['total', 'items'],
+    'properties': {
+        'total': {'type': 'integer'},
+        'items': {
+            'type': 'array',
+            'items': {'$ref': '#/components/schemas/PartnerRoute'},
         },
     },
 }
@@ -362,6 +411,9 @@ _PARTNER_TRACK = {
 RESPONSES = {
     'PartnerTrack': _PARTNER_TRACK,
     'PartnerOuting': _PARTNER_OUTING,
+    'PartnerRouteRef': _PARTNER_ROUTE_REF,
+    'PartnerRoute': _PARTNER_ROUTE,
+    'PartnerRoutes': _PARTNER_ROUTES,
     'PartnerSource': _PARTNER_SOURCE,
     'PartnerOutings': _PARTNER_OUTINGS,
     'PartnerSources': _PARTNER_SOURCES,
