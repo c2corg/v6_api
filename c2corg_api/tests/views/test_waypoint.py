@@ -1002,6 +1002,30 @@ def test_post_url_scheme(client):
     assert_error(errors_of(body), 'url', 'Only http and https URLs')
 
 
+@pytest.mark.parametrize(
+    'waypoint_type', ['paragliding_takeoff', 'paragliding_landing']
+)
+def test_post_paragliding_url(client, waypoint_type):
+    # a take-off or a landing has a website (the page of the site, its club)
+    body_post = {
+        'geometry': {
+            'geom': '{"type": "Point", "coordinates": [635956, 5723604]}',
+        },
+        'waypoint_type': waypoint_type,
+        'elevation': 1500,
+        'url': 'https://site.example/',
+        'locales': [{'lang': 'fr', 'title': 'Planfait'}],
+    }
+    document_id = client.post_json(
+        WAYPOINTS.prefix,
+        body_post,
+        headers=auth_headers(username='contributor'),
+        status=200,
+    ).json['document_id']
+    body = client.get(f'{WAYPOINTS.prefix}/{document_id}', status=200).json
+    assert body['url'] == 'https://site.example/'
+
+
 def test_post_empty_assoc_in_new_w_document(client, session):
     body = {
         'document_id': 0,
