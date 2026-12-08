@@ -8,7 +8,7 @@ outings of one route share a row, and links each outing to its routes
 (`partner_outing_routes`).
 """
 
-from sqlalchemy import delete, func, null, select, tuple_
+from sqlalchemy import delete, func, literal_column, null, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 
 from c2corg_api.models.partner_outing import (
@@ -19,46 +19,66 @@ from c2corg_api.models.partner_outing import (
 
 BATCH_SIZE = 500
 # the fields of a route a later sighting fills when an earlier one had none
-_OPTIONAL = ('url', 'summit_name', 'elevation_max', 'lon', 'lat')
+_OPTIONAL = (
+    'url',
+    'summit_name',
+    'elevation_max',
+    'lon',
+    'lat',
+    'start_lon',
+    'start_lat',
+    'lang',
+)
+# the union of the activities of the outings of the route, sorted
+_ACTIVITIES = (
+    'ARRAY(SELECT DISTINCT a FROM unnest(guidebook.partner_routes.activities'
+    ' || EXCLUDED.activities) a ORDER BY a)'
+)
 
 
-def _merge(routes):
+def _merge(sightings):
     """Return one dict per route, the fields of all its sightings in the run.
 
-    The first sighting gives the title; a field it lacks is taken from a later
-    one (the url of a gipfelbuch route is only on some of its reports).
+    `sightings` are `(outing, route)`. The first one gives the title; a field it
+    lacks is taken from a later one (the url of a gipfelbuch route is only on
+    some of its reports). The activities are those of all the outings.
     """
     merged = {}
-    for source, route in routes:
-        key = (source, route.external_id)
+    for outing, route in sightings:
+        key = (outing.source, route.external_id)
         values = merged.get(key)
         if values is None:
-            merged[key] = {
-                'source': source,
+            values = merged[key] = {
+                'source': outing.source,
                 'external_id': route.external_id,
                 'title': route.title,
-                'geom_quality': route.geom_quality,
+                'activities': set(),
                 **{name: getattr(route, name) for name in _OPTIONAL},
             }
-            continue
+        values['activities'].update(outing.activities)
         for name in _OPTIONAL:
-            if values[name] is None and getattr(route, name) is not None:
+            if values[name] is None:
                 values[name] = getattr(route, name)
-                if name == 'lon':
-                    values['geom_quality'] = route.geom_quality
     return list(merged.values())
+
+
+def _point(lon, lat):
+    if lon is None or lat is None:
+        return null()
+    return func.ST_Transform(func.ST_SetSRID(func.ST_MakePoint(lon, lat), 4326), 3857)
 
 
 def _row(values, now):
     lon, lat = values.pop('lon'), values.pop('lat')
-    if lon is not None and lat is not None:
-        geom = func.ST_Transform(
-            func.ST_SetSRID(func.ST_MakePoint(lon, lat), 4326), 3857
-        )
-    else:
-        geom = null()
-        values['geom_quality'] = 'none'
-    return {**values, 'geom': geom, 'fetched_at': now}
+    start = _point(values.pop('start_lon'), values.pop('start_lat'))
+    return {
+        **values,
+        'geom_quality': 'none' if lon is None or lat is None else 'summit',
+        'activities': sorted(values['activities']),
+        'geom': _point(lon, lat),
+        'start_geom': start,
+        'fetched_at': now,
+    }
 
 
 def _upsert_batch(session, routes, now):
@@ -70,6 +90,9 @@ def _upsert_batch(session, routes, now):
         constraint='uq_partner_routes_source_external_id',
         set_={
             'title': excluded.title,
+            'lang': func.coalesce(excluded.lang, stored.lang),
+            'activities': literal_column(_ACTIVITIES),
+            'start_geom': func.coalesce(excluded.start_geom, stored.start_geom),
             'url': func.coalesce(excluded.url, stored.url),
             'summit_name': func.coalesce(excluded.summit_name, stored.summit_name),
             'elevation_max': func.coalesce(
@@ -100,17 +123,19 @@ def upsert_routes(session, outings, now):
 
     The outings must be stored already. A known route keeps its id and
     `first_seen_at`; its title is updated, and a field the new sighting lacks
-    (url, summit, elevation, position) keeps its stored value. The links of an
-    outing that names routes are replaced by those of this run; an outing that
-    names none this run keeps its links (its detail page may just not have been
-    read this time). Returns the number of routes upserted. Does not commit.
+    (url, summit, elevation, positions) keeps its stored value; its activities
+    are merged with those of the outing. The links of an outing that names
+    routes are replaced by those of this run; an outing that names none this
+    run keeps its links (its detail page may just not have been read this
+    time). A route is never deleted. Returns the ids of the routes upserted. Does
+    not commit.
     """
     # one statement cannot update a row twice: the last occurrence wins, as in
     # upsert_outings
     unique = {(o.source, o.external_id): o for o in outings if o.routes}
     if not unique:
-        return 0
-    routes = _merge((o.source, route) for o in unique.values() for route in o.routes)
+        return []
+    routes = _merge((o, route) for o in unique.values() for route in o.routes)
     route_ids = {}
     for start in range(0, len(routes), BATCH_SIZE):
         route_ids.update(
@@ -143,4 +168,4 @@ def upsert_routes(session, outings, now):
                 ]
             )
         )
-    return len(route_ids)
+    return list(route_ids.values())
