@@ -220,7 +220,10 @@ def test_items_carry_credit_rating_and_areas(client, world):
     assert by_id['gulliver:350553']['gpx_url'] == (
         'https://www.gulliver.it/wp-content/uploads/2026/11/2026-11-22-10-05-42.gpx'
     )
-    assert by_id['skitour:188880']['gpx_url'] is None
+    # skitour.fr lists the GPX of some outings too
+    assert by_id['skitour:188880']['gpx_url'] == (
+        'https://skitour.fr/sorties/gpx/188880.gpx'
+    )
 
 
 def test_texts_are_stored_never_served(client, session, world):
