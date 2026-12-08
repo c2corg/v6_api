@@ -30,6 +30,27 @@ jobs:
       - name: Check the locked dependencies for known vulnerabilities
         run: make audit
 
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the history, to find the migrations added by the pull request
+          fetch-depth: 0
+      - name: Check the migrations (single head, no unannounced drop or rename)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # standard library only. The destructive changes are only checked in
+          # pull requests: the base is the branch they target
+          if [ -n "$BASE_REF" ]; then
+            python3 scripts/check_migrations.py --base "origin/$BASE_REF"
+          else
+            python3 scripts/check_migrations.py
+          fi
+
   test:
     name: test
     runs-on: ubuntu-latest
@@ -130,7 +151,7 @@ jobs:
 
   Docker:
     # only publish if tests passed
-    needs: test
+    needs: [test, migrations]
     # secrets are not available for PR from forks, and dependabot PRs, we don't want to build them
     if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest

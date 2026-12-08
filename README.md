@@ -219,6 +219,30 @@ app container: commit from the dev container (VS Code does), or install `pre-com
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
 
+## Continuous deployment
+
+The image is deployed alone (the infra repository pulls it): it says what it needs, and CI keeps the
+migrations compatible with the version still serving.
+
+- `c2corg_api_preflight [--check-es-mapping] [config_uri]`, run in the image before `alembic upgrade head`.
+  It lists the environment variables that are missing (`REQUIREMENTS` in `c2corg_api/scripts/preflight.py`:
+  the ones whose default in `config/env.default` is wrong in a deployed API, like `jwt_secret_key` or
+  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets). Exit status: 0 ok,
+  1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
+  is not the one of the image. `--check-es-mapping` is the last two checks.
+- The mapping of the Elasticsearch indices has a version, `ES_MAPPING_VERSION` in
+  `c2corg_api/search/index_meta.py`, written in the `_meta` of the indices when they are created (next to the
+  progress of the syncer, `c2corg_last_sync`: both are always written by merging into the existing `_meta`,
+  Elasticsearch replaces it entirely otherwise). **Bump it in a PR that changes the mappings in a way that needs
+  a reindex** (field added, removed, new type or analyzer), the deployment then stops until `reindex_es` ran.
+  `es_mapping_version <config_uri>` shows it; `es_mapping_version <config_uri> --bootstrap` records the version
+  of the code in indices that have none (created before), without a reindex.
+- `scripts/check_migrations.py --base origin/master` (CI, job `migrations`): a single alembic head, and no
+  drop or rename (`drop_table`, `drop_column`, `rename_table`, `alter_column(new_column_name=...)`, `DROP
+  TABLE|COLUMN|SCHEMA` or `RENAME` in the SQL of `upgrade()`) in the migrations added by the PR. The contract
+  step of an expand/contract change, once no deployed version uses the column, is allowed by a comment in the
+  migration: `# cd: allow-destructive <reason>`.
+
 ## Versions
 
 Production and the dev stack run the same versions:
