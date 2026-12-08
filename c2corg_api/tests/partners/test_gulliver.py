@@ -217,16 +217,12 @@ def test_skimo_outing_with_coordinates_and_grade():
         lon=7.432798186508176,
         lat=45.4089357705333,
         geom_quality='start',
-        # the route of the report (`comment_post_ID`): its start is the point
+        # the route of the report (`comment_post_ID`)
         routes=(
             HarvestedRoute(
                 external_id='10191',
                 title='Cialma (la) o Punta Cia da Carello',
                 url='https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/',
-                elevation_max=2196,
-                start_lon=7.432798186508176,
-                start_lat=45.4089357705333,
-                lang='it',
             ),
         ),
     )
@@ -577,16 +573,17 @@ def test_routes_of_the_fixtures():
     for o in outings:
         route = o.routes[0]
         assert route.url and o.url.startswith(route.url)
-        # the position is the start of the route, never its summit
-        assert (route.lon, route.lat) == (None, None)
-        assert (route.start_lon, route.start_lat) == (
-            (o.lon, o.lat) if o.geom_quality == 'start' else (None, None)
-        )
 
 
-def test_route_url():
+def test_route_url_cannot_be_built_from_the_id():
+    # a WordPress post id: the page is the one derived from the link of a report,
+    # stored with the outing
+    assert gulliver.GulliverAdapter.route_url('10191') is None
+
+
+def test_route_page():
     assert (
-        gulliver.route_url(
+        gulliver.route_page(
             'https://www.gulliver.it/itinerari/cima-bianca/2026/11/26/350636/'
         )
         == 'https://www.gulliver.it/itinerari/cima-bianca/'
@@ -597,4 +594,4 @@ def test_route_url():
         'https://example.org/itinerari/cima-bianca/2026/11/26/350636/',
         None,
     ):
-        assert gulliver.route_url(link) is None
+        assert gulliver.route_page(link) is None

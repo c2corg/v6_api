@@ -9,19 +9,14 @@ from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import (
     PartnerOuting,
-    PartnerOutingRoute,
-    PartnerRoute,
-    PartnerRouteDocument,
     PartnerSource,
     PartnerTrack,
 )
-from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests.contract import check_snapshot, contract
 
 LISTING = ('GET', '/partner-outings')
 SOURCES = ('GET', '/partner-outings/sources')
 TRACK = ('GET', '/partner-outings/{id}/track')
-ROUTES = ('GET', '/partner-routes')
 
 DAY = date(2026, 11, 22)
 
@@ -84,6 +79,7 @@ def rows(session, user_ids, monkeypatch):
             snow={'top_cm': 40},
             gpx_url='https://skitour.fr/sorties/123456.gpx',
             texts={'narrative': 'A partner narrative, never served'},
+            routes=[{'id': '4213', 'title': "Pic de l'Etendard, Combe NE"}],
             elevation_max=3464,
             geom='SRID=3857;POINT(110 110)',
             geom_quality='summit',
@@ -91,40 +87,6 @@ def rows(session, user_ids, monkeypatch):
         )
     )
     session.flush()
-    route = PartnerRoute(
-        source='skitour',
-        external_id='4213',
-        title="Pic de l'Etendard, Combe NE",
-        url='https://skitour.fr/topos/4213',
-        summit_name="Pic de l'Etendard",
-        lang='fr',
-        activities=['skitouring'],
-        geom='SRID=3857;POINT(100 100)',
-        geom_quality='summit',
-        area_ids=[area.document_id],
-    )
-    summit = Waypoint(
-        waypoint_type='summit',
-        locales=[WaypointLocale(lang='fr', title="Pic de l'Etendard")],
-    )
-    session.add_all([route, summit])
-    session.flush()
-    session.add(
-        PartnerRouteDocument(
-            route_id=route.id,
-            role='summit',
-            document_id=summit.document_id,
-            method='name',
-        )
-    )
-    session.add(
-        PartnerOutingRoute(
-            outing_id=session.query(PartnerOuting.id)
-            .filter_by(source='skitour', external_id='123456')
-            .scalar(),
-            route_id=route.id,
-        )
-    )
     session.add(
         PartnerTrack(
             source='skitour',
@@ -180,14 +142,6 @@ class TestPartnerOutings:
     def test_head(self, browser):
         response = browser.request('HEAD', '/partner-outings')
         assert response.status_int == 200
-
-
-class TestPartnerRoutes:
-    @contract(ROUTES)
-    def test_listing(self, browser):
-        response = browser.get('/partner-routes', params={'sources': 'skitour'})
-        check_snapshot('partner_routes_listing', response)
-        assert [i['id'] for i in response.json['items']] == ['skitour:4213']
 
 
 class TestPartnerOutingsSources:

@@ -221,18 +221,11 @@ def test_located_ski_outing():
         geom_quality='summit',
         summit_name='Vallée Blanche',
         country='FR',
-        # the topo of the breadcrumb, located at the summit (the map centre)
+        # the topo of the breadcrumb (its page is built from its id)
         routes=(
             HarvestedRoute(
                 external_id='73',
                 title="Vallée Blanche - Depuis l'Aiguille du Midi.",
-                url='https://www.bivouak.net/topos/'
-                'topo-73-vallee-blanche-depuis-aiguille-midi-sport-1.html',
-                summit_name='Vallée Blanche',
-                lon=6.896746,
-                lat=45.873075,
-                lang='fr',
-                geom_quality='summit',
             ),
         ),
     )
@@ -911,15 +904,25 @@ def test_extract_detail():
 
 def test_routes_of_the_fixtures():
     outings = by_id(run()[0])
-    routes = {i: [r.external_id for r in o.routes] for i, o in outings.items()}
+    routes = {i: [r.external_id for r in o.routes or ()] for i, o in outings.items()}
     assert {i: r for i, r in routes.items() if r} == {
         '30061': ['73'],
         '30885': ['4653'],
         '30888': ['6834'],  # no map: no position
     }
-    assert outings['30888'].routes[0].lon is None
-    walk = outings['30885'].routes[0]
-    assert (walk.lon, walk.lat, walk.geom_quality) == (5.9743, 45.6815, 'summit')
+    assert outings['30888'].routes[0].url is None
+    # an outing whose detail page was not read (over the lookup cap) says nothing
+    # of its routes (None: the stored ones are kept); one that was read without a
+    # topo has none (())
+    assert {i for i, o in outings.items() if o.routes is None} == {'30871', '30884'}
+    assert outings['30886'].routes == ()
+
+
+def test_route_url_is_built_from_the_id():
+    # no request: the slug of the page is ignored by the site
+    assert (
+        BivouakAdapter.route_url('73') == 'https://www.bivouak.net/topos/topo-73.html'
+    )
 
 
 def test_extract_detail_topo():
@@ -928,11 +931,7 @@ def test_extract_detail_topo():
         '</li><li><a href="../topos/topo-73-un-sommet-par-ici-sport-1.html">'
         'Par ici.</a></li></ol>'
     )
-    assert detail['topo'] == {
-        'id': '73',
-        'title': 'Par ici.',
-        'url': 'https://www.bivouak.net/topos/topo-73-un-sommet-par-ici-sport-1.html',
-    }
+    assert detail['topo'] == {'id': '73', 'title': 'Par ici.'}
     assert bivouak._route(detail).title == 'Un Sommet - Par ici.'
     # a link without an id, or without a text, is no topo; the details cached
     # before the topos were read have no `topo`
@@ -947,12 +946,3 @@ def test_extract_detail_topo():
             is None
         )
     assert bivouak._route({'lat': 45.5, 'lng': 6.5, 'summit': 'S'}) is None
-
-
-def test_route_details_of_the_recorded_topo_page():
-    page = (FIXTURES / 'bivouak_route_details/topo_4653_mont_revard.html').read_text()
-    assert BivouakAdapter.parse_route_details(page) == {
-        'elevation_max': 1410,
-        'summit_name': 'Mont Revard',
-    }
-    assert BivouakAdapter.parse_route_details('<p>no list</p>') is None

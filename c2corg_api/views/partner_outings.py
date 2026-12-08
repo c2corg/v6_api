@@ -199,15 +199,12 @@ _PARSERS = {
     'trat': _trat,
     'steep': _steep,
     'sources': _sources,
-    # the c2c route, the c2c waypoint (summit or access) of the outings
-    'r': _id('r'),
+    # the c2c waypoint of the outings
     'w': _id('w'),
     'pl': _lang,
     'limit': _limit,
     'offset': _offset,
 }
-# the filters of the listing of the partner routes
-ROUTE_PARAMS = ('a', 'bbox', 'act', 'sources', 'r', 'w', 'pl', 'limit', 'offset')
 
 
 def parse_params(raw, names=None):
@@ -249,15 +246,6 @@ def _array(values):
     return '{' + ','.join(str(v) for v in values) + '}'
 
 
-def _matched(outing_id, condition):
-    # the partner outings with a route matched to a c2c document
-    return (
-        'EXISTS (SELECT 1 FROM guidebook.partner_outing_routes l'
-        ' JOIN guidebook.partner_route_documents d ON d.route_id = l.route_id'
-        f' WHERE l.outing_id = {outing_id} AND {condition})'
-    )
-
-
 def _partner_side(params, binds):
     where = ['p.date BETWEEN :start AND :end']
     if params['a']:
@@ -290,14 +278,9 @@ def _partner_side(params, binds):
         partners = [s for s in params['sources'] if s != C2C]
         binds['sources'] = _array(partners)
         where.append('p.source = ANY(CAST(:sources AS text[]))')
-    if params['r']:
-        binds['r'] = params['r']
-        where.append(_matched('p.id', "d.role = 'route' AND d.document_id = :r"))
     if params['w']:
-        binds['w'] = params['w']
-        where.append(
-            _matched('p.id', "d.role IN ('summit', 'access') AND d.document_id = :w")
-        )
+        # the partner outings are linked to no c2c waypoint yet
+        where.append('FALSE')
     return f"""
         SELECT p.source AS source, p.id AS row_id,
                p.external_id AS external_id, NULL::integer AS document_id,
@@ -311,7 +294,7 @@ def _partner_side(params, binds):
                p.steep AS steep, p.elevation_max::integer AS elevation_max,
                p.height_diff_up::integer AS height_diff_up,
                p.orientations::text[] AS orientations, p.snow AS snow,
-               p.gpx_url AS gpx_url,
+               p.gpx_url AS gpx_url, p.routes AS partner_routes,
                EXISTS (SELECT 1 FROM guidebook.partner_tracks t
                        WHERE t.source = p.source
                          AND t.external_id = p.external_id
@@ -343,13 +326,6 @@ def _c2c_side(params, binds):
         last = ratings.index(high) if high else len(ratings) - 1
         binds['trat'] = _array(ratings[first : last + 1])
         where.append('o.ski_rating = ANY(CAST(:trat AS guidebook.ski_rating[]))')
-    if params['r']:
-        binds['r'] = params['r']
-        where.append(
-            'EXISTS (SELECT 1 FROM guidebook.associations ar'
-            " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
-            ' AND ar.child_document_id = o.document_id AND ar.parent_document_id = :r)'
-        )
     if params['w']:
         binds['w'] = params['w']
         # the outings of the routes of the waypoint: its main waypoint, or an
@@ -392,7 +368,8 @@ def _c2c_side(params, binds):
                {steep} AS steep, o.elevation_max::integer AS elevation_max,
                o.height_diff_up::integer AS height_diff_up,
                NULL::text[] AS orientations, NULL::jsonb AS snow,
-               NULL::text AS gpx_url, false AS has_track,
+               NULL::text AS gpx_url, NULL::jsonb AS partner_routes,
+               false AS has_track,
                NULL::text AS region, g.geom AS geom,
                CASE WHEN g.geom IS NOT NULL THEN 'start' ELSE 'none' END
                    AS geom_quality, NULL::integer[] AS area_ids
@@ -554,58 +531,42 @@ def _area_titles(session, area_ids, pl):
     }
 
 
-def _ref(source, external_id, document_id, url, title, summit_name, lang):
+def _ref(source, external_id, url, title):
     """Return a route reference: the same shape for a partner route and c2c's."""
     return {
         'id': f'{source}:{external_id}',
         'source': source,
-        'document_id': document_id,
         'url': url,
         'title': title,
-        'summit_name': summit_name,
-        'lang': lang,
     }
 
 
-def _partner_routes(session, row_ids):
-    """Return {(False, partner outing id): [route reference]}, in order followed."""
-    if not row_ids:
-        return {}
-    rows = session.execute(
-        text(
-            """
-            SELECT l.outing_id, r.source, r.external_id, d.document_id, r.url,
-                   r.title, r.summit_name, r.lang
-            FROM guidebook.partner_outing_routes l
-            JOIN guidebook.partner_routes r ON r.id = l.route_id
-            LEFT JOIN guidebook.partner_route_documents d
-                ON d.route_id = r.id AND d.role = 'route'
-            WHERE l.outing_id = ANY(CAST(:ids AS integer[]))
-            ORDER BY l.outing_id, l.position, r.id"""
-        ),
-        {'ids': _array(row_ids)},
-    )
-    routes = {}
-    for row in rows:
-        routes.setdefault((False, row.outing_id), []).append(
-            _ref(
-                row.source,
-                row.external_id,
-                row.document_id,
-                row.url,
-                row.title,
-                row.summit_name,
-                row.lang,
-            )
+def _partner_routes(row):
+    """Return the route references of a partner outing, the main one first.
+
+    They are the routes the outing itself stored (`partner_outings.routes`):
+    each outing has its own copy, a route is no row of its own. The `url` is
+    the stored one, else the one the adapter builds from the id (`route_url`,
+    no request), else null.
+    """
+    build = getattr(REGISTRY.get(row['source']), 'route_url', lambda _id: None)
+    return [
+        _ref(
+            row['source'],
+            r['id'],
+            r.get('url') or build(r['id']),
+            r.get('title'),
         )
-    return routes
+        for r in row['partner_routes'] or []
+        if isinstance(r, dict) and r.get('id')
+    ]
 
 
 def _c2c_routes(session, document_ids, pl):
-    """Return {(True, c2c outing id): [route reference]}: its associated routes.
+    """Return {c2c outing id: [route reference]}: its associated routes.
 
-    One query for the page; the title and prefix (the summit) of each route in
-    its best locale, as `_best_locales`.
+    One query for the page; the title of each route in its best locale, as
+    `_best_locales`.
     """
     if not document_ids:
         return {}
@@ -613,14 +574,12 @@ def _c2c_routes(session, document_ids, pl):
         text(
             """
             SELECT DISTINCT ON (a.child_document_id, r.document_id)
-                   a.child_document_id AS outing_id, r.document_id, l.lang,
-                   l.title, rl.title_prefix
+                   a.child_document_id AS outing_id, r.document_id, l.title
             FROM guidebook.associations a
             JOIN guidebook.routes r ON r.document_id = a.parent_document_id
             JOIN guidebook.documents d
                 ON d.document_id = r.document_id AND d.redirects_to IS NULL
             JOIN guidebook.documents_locales l ON l.document_id = r.document_id
-            LEFT JOIN guidebook.routes_locales rl ON rl.id = l.id
             WHERE a.parent_document_type = 'r' AND a.child_document_type = 'o'
               AND a.child_document_id = ANY(CAST(:ids AS integer[]))
             ORDER BY a.child_document_id, r.document_id,
@@ -632,16 +591,8 @@ def _c2c_routes(session, document_ids, pl):
     )
     routes = {}
     for row in rows:
-        routes.setdefault((True, row.outing_id), []).append(
-            _ref(
-                C2C,
-                row.document_id,
-                row.document_id,
-                None,
-                row.title,
-                row.title_prefix,
-                row.lang,
-            )
+        routes.setdefault(row.outing_id, []).append(
+            _ref(C2C, row.document_id, None, row.title)
         )
     return routes
 
@@ -680,7 +631,7 @@ def _partner_author(name):
     return {'name': name} if name else None
 
 
-def _item(row, locales, authors, areas, titles, routes):
+def _item(row, locales, authors, areas, titles, c2c_routes):
     """Return an item of the answer, shaped as a c2c outing.
 
     The fields that are the same are named alike (`type`, `document_id`,
@@ -732,7 +683,7 @@ def _item(row, locales, authors, areas, titles, routes):
         'gpx_url': row['gpx_url'],
         'has_track': bool(row['has_track']),
         # the route(s) of the outing, the same shape for both sides
-        'routes': routes.get((c2c, row['row_id']), []),
+        'routes': c2c_routes.get(row['row_id'], []) if c2c else _partner_routes(row),
         'region': row['region'],
         'geometry': geometry,
         'areas': [titles[i] for i in sorted(area_ids) if i in titles],
@@ -789,10 +740,7 @@ def _list(session, params):
     area_ids = {i for ids in areas.values() for i in ids}
     area_ids.update(i for r in rows for i in r['area_ids'] or [])
     titles = _area_titles(session, area_ids, pl)
-    routes = {
-        **_partner_routes(session, [r['row_id'] for r in rows if r['source'] != C2C]),
-        **_c2c_routes(session, c2c_ids, pl),
-    }
+    routes = _c2c_routes(session, c2c_ids, pl)
     return {
         'total': total,
         'items': [_item(row, locales, authors, areas, titles, routes) for row in rows],
@@ -814,146 +762,6 @@ def list_partner_outings(session, params):
         cache_partner_outings,
         cache_key(params),
         lambda: _list(session, params),
-        expiration_time=CACHE_EXPIRATION,
-    )
-
-
-# the partner routes
-
-# the point of a route: its summit, else its start
-_ROUTE_POINT = 'COALESCE(p.geom, p.start_geom)'
-
-
-def _route_where(params, binds):
-    where = ['TRUE']
-    if params['a']:
-        binds['a'] = _array(params['a'])
-        where.append('p.area_ids && CAST(:a AS integer[])')
-    if params['bbox']:
-        binds.update(zip(('xmin', 'ymin', 'xmax', 'ymax'), params['bbox'], strict=True))
-        # the GiST index serves the summit; a route without one has its start
-        envelope = 'ST_MakeEnvelope(:xmin, :ymin, :xmax, :ymax, 3857)'
-        where.append(
-            f'(p.geom && {envelope} OR (p.geom IS NULL AND p.start_geom && {envelope}))'
-        )
-    if params['act']:
-        binds['act'] = _array(params['act'])
-        where.append('p.activities && CAST(:act AS guidebook.activity_type[])')
-    if params['sources']:
-        binds['sources'] = _array([s for s in params['sources'] if s != C2C])
-        where.append('p.source = ANY(CAST(:sources AS text[]))')
-    for name, roles in (('r', "('route')"), ('w', "('summit', 'access')")):
-        if params[name]:
-            binds[name] = params[name]
-            where.append(
-                'EXISTS (SELECT 1 FROM guidebook.partner_route_documents d'
-                f' WHERE d.route_id = p.id AND d.role IN {roles}'
-                f' AND d.document_id = :{name})'
-            )
-    return ' AND '.join(where)
-
-
-def _route_documents(session, route_ids):
-    rows = session.execute(
-        text(
-            """
-            SELECT route_id, document_id, role, method
-            FROM guidebook.partner_route_documents
-            WHERE route_id = ANY(CAST(:ids AS integer[]))
-            ORDER BY route_id, role, score NULLS LAST, document_id"""
-        ),
-        {'ids': _array(route_ids)},
-    )
-    documents = {}
-    for row in rows:
-        documents.setdefault(row.route_id, []).append(
-            {'document_id': row.document_id, 'role': row.role, 'method': row.method}
-        )
-    return documents
-
-
-def _list_routes(session, params):
-    binds = {}
-    where = _route_where(params, binds)
-    total = session.execute(
-        text(f'SELECT count(*) FROM guidebook.partner_routes p WHERE {where}'),  # nosec B608
-        binds,
-    ).scalar_one()
-    binds.update(limit=params['limit'], offset=params['offset'])
-    rows = (
-        session.execute(
-            text(
-                f"""
-            SELECT p.id, p.source, p.external_id, p.url, p.title, p.lang,
-                   p.summit_name, p.activities::text[] AS activities,
-                   p.elevation_max::integer AS elevation_max, p.area_ids,
-                   CASE WHEN p.geom IS NOT NULL THEN 'summit'
-                        WHEN p.start_geom IS NOT NULL THEN 'start' END AS quality,
-                   ST_AsGeoJSON({_ROUTE_POINT}, 1, 0) AS geojson,
-                   n.outing_count, n.last_outing_date
-            FROM guidebook.partner_routes p
-            CROSS JOIN LATERAL (
-                SELECT count(*) AS outing_count, max(o.date) AS last_outing_date
-                FROM guidebook.partner_outing_routes l
-                JOIN guidebook.partner_outings o ON o.id = l.outing_id
-                WHERE l.route_id = p.id) n
-            WHERE {where}
-            ORDER BY n.last_outing_date DESC NULLS LAST, p.source, p.id
-            LIMIT :limit OFFSET :offset"""  # nosec B608 (constant SQL, values bound)
-            ),
-            binds,
-        )
-        .mappings()
-        .all()
-    )
-    documents = _route_documents(session, [r['id'] for r in rows])
-    titles = _area_titles(
-        session, {i for r in rows for i in r['area_ids'] or []}, params['pl']
-    )
-    items = []
-    for row in rows:
-        last = row['last_outing_date']
-        items.append(
-            {
-                **_ref(
-                    row['source'],
-                    row['external_id'],
-                    next(
-                        (
-                            d['document_id']
-                            for d in documents.get(row['id'], [])
-                            if d['role'] == 'route'
-                        ),
-                        None,
-                    ),
-                    row['url'],
-                    row['title'],
-                    row['summit_name'],
-                    row['lang'],
-                ),
-                'activities': row['activities'],
-                'elevation_max': row['elevation_max'],
-                'geometry': (
-                    {'geom': row['geojson'], 'quality': row['quality']}
-                    if row['geojson']
-                    else None
-                ),
-                'areas': [titles[i] for i in sorted(row['area_ids']) if i in titles],
-                'outing_count': row['outing_count'],
-                'last_outing_date': last.isoformat() if last else None,
-                'documents': documents.get(row['id'], []),
-                'credit': _credit(row['source']),
-            }
-        )
-    return {'total': total, 'items': items}
-
-
-def list_partner_routes(session, params):
-    """Return {total, items}: the routes of the partner sites, cached as the listing."""
-    return get_or_create(
-        cache_partner_outings,
-        cache_key(params, 'routes'),
-        lambda: _list_routes(session, params),
         expiration_time=CACHE_EXPIRATION,
     )
 

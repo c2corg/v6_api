@@ -13,11 +13,9 @@ from c2corg_api.views.partner_outings import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     MAX_SPAN_DAYS,
-    ROUTE_PARAMS,
     TRACK_CACHE_SECONDS,
     InvalidParam,
     list_partner_outings,
-    list_partner_routes,
     list_sources,
     parse_params,
     read_track,
@@ -36,7 +34,6 @@ def include(app):
     for path, endpoint in (
         ('/partner-outings', partner_outings),
         ('/partner-outings/sources', partner_outings_sources),
-        ('/partner-routes', partner_routes),
         ('/partner-outings/{id}/track', partner_outing_track),
     ):
         app.add_api_route(
@@ -73,19 +70,11 @@ def partner_outings(
         Text,
         Query(description='Sources, comma separated, `c2c` included: all by default.'),
     ] = None,
-    r: Annotated[
-        Text,
-        Query(
-            description='A c2c route id: its outings, and the partner '
-            'outings of the partner routes matched to it.'
-        ),
-    ] = None,
     w: Annotated[
         Text,
         Query(
-            description='A c2c waypoint id: the outings of its routes, '
-            'and the partner outings of the partner routes matched to it (summit '
-            'or access).'
+            description='A c2c waypoint id: the outings of its routes (c2c), and '
+            'the partner outings linked to it.'
         ),
     ] = None,
     pl: Annotated[
@@ -111,7 +100,6 @@ def partner_outings(
         'trat': trat,
         'steep': steep,
         'sources': sources,
-        'r': r,
         'w': w,
         'pl': pl,
         'limit': limit,
@@ -123,54 +111,6 @@ def partner_outings(
         return _invalid(e.name)
     with request_session() as session:
         answer = list_partner_outings(session, params)
-    response.headers['Cache-Control'] = CACHE_CONTROL
-    return answer
-
-
-def partner_routes(
-    response: Response,
-    a: Annotated[Text, Query(description='Area ids, comma separated.')] = None,
-    bbox: Annotated[
-        Text, Query(description='`xmin,ymin,xmax,ymax` in EPSG:3857.')
-    ] = None,
-    act: Annotated[Text, Query(description='Activities, comma separated.')] = None,
-    sources: Annotated[
-        Text, Query(description='Partner sources, comma separated: all by default.')
-    ] = None,
-    r: Annotated[Text, Query(description='A c2c route id the routes match.')] = None,
-    w: Annotated[
-        Text, Query(description='A c2c waypoint id (summit, access) they match.')
-    ] = None,
-    pl: Annotated[Text, Query(description='The language of the areas.')] = None,
-    limit: Annotated[
-        Text, Query(description=f'1 to {MAX_LIMIT}: {DEFAULT_LIMIT} by default.')
-    ] = None,
-    offset: Annotated[Text, Query(description='The first result, from 0.')] = None,
-):
-    """Return the routes of the partner sites, the latest outing first.
-
-    Partner routes only (the c2c routes are the documents): each item is the
-    route reference of the outings, with its activities, geometry, areas, the
-    number and date of its outings, and the c2c documents it is matched to.
-    Cached as `/partner-outings`.
-    """
-    raw = {
-        'a': a,
-        'bbox': bbox,
-        'act': act,
-        'sources': sources,
-        'r': r,
-        'w': w,
-        'pl': pl,
-        'limit': limit,
-        'offset': offset,
-    }
-    try:
-        params = parse_params(raw, ROUTE_PARAMS)
-    except InvalidParam as e:
-        return _invalid(e.name)
-    with request_session() as session:
-        answer = list_partner_routes(session, params)
     response.headers['Cache-Control'] = CACHE_CONTROL
     return answer
 
@@ -209,8 +149,6 @@ def _invalid(name):
 
 partner_outings.described = True
 partner_outings.response_schema = 'PartnerOutings'
-partner_routes.described = True
-partner_routes.response_schema = 'PartnerRoutes'
 partner_outings_sources.described = True
 partner_outings_sources.response_schema = 'PartnerSources'
 partner_outing_track.described = True

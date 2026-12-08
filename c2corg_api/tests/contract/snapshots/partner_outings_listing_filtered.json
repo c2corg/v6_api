@@ -45,11 +45,8 @@
         "region": "str",
         "routes": [
           {
-            "document_id": "null",
             "id": "str",
-            "lang": "str",
             "source": "str",
-            "summit_name": "str",
             "title": "str",
             "url": "str"
           }

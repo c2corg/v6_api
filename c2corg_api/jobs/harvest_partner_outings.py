@@ -30,12 +30,6 @@ from sqlalchemy.orm import Session
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.jobs.partner_locations import resolve_locations
-from c2corg_api.jobs.partner_route_details import (
-    details_transport,
-    harvest_route_details,
-)
-from c2corg_api.jobs.partner_route_matching import match_routes
-from c2corg_api.jobs.partner_routes import upsert_routes
 from c2corg_api.jobs.partner_tracks import harvest_tracks, track_transport
 from c2corg_api.models import DBSession, schema
 from c2corg_api.models.partner_outing import (
@@ -170,6 +164,23 @@ class DbLookupCache:
         )
 
 
+def _route_entries(outing):
+    """Return the `routes` JSON of an outing: `{id, title}`, + `url` if not buildable.
+
+    The page of a route is built from its id by the adapter (`route_url`, also
+    called by the API): only a source that cannot (gulliver.it, a gipfelbuch
+    route keyed by its names) has the link stored with the entry.
+    """
+    build = getattr(REGISTRY.get(outing.source), 'route_url', lambda _id: None)
+    entries = []
+    for route in outing.routes:
+        entry = {'id': route.external_id, 'title': route.title}
+        if route.url and build(route.external_id) is None:
+            entry['url'] = route.url
+        entries.append(entry)
+    return entries
+
+
 def _outing_values(outing, now, area_ids=None):
     if outing.lon is not None and outing.lat is not None:
         geom = func.ST_Transform(
@@ -200,6 +211,9 @@ def _outing_values(outing, now, area_ids=None):
         'snow': dict(outing.snow) if outing.snow else None,
         'gpx_url': outing.gpx_url,
         'texts': dict(outing.texts) if outing.texts else None,
+        # None (not read this run) is SQL NULL (not the JSON null a None would
+        # be), and the upsert keeps the stored routes
+        'routes': null() if outing.routes is None else _route_entries(outing),
         'geom': geom,
         'geom_quality': outing.geom_quality,
         # recomputed by assign_areas from the point, unless given (the outings
@@ -234,6 +248,11 @@ def upsert_outings(session, outings, now, area_ids=None):
             for column in PartnerOuting.__table__.columns
             if column.name not in keep
         }
+        # an outing that did not read its routes this run keeps the stored ones
+        # (`[]`, read and none, does overwrite)
+        update['routes'] = func.coalesce(
+            statement.excluded.routes, PartnerOuting.__table__.c.routes
+        )
         statement = statement.on_conflict_do_update(
             constraint='uq_partner_outings_source_external_id', set_=update
         ).returning(PartnerOuting.id)
@@ -241,22 +260,18 @@ def upsert_outings(session, outings, now, area_ids=None):
     return ids
 
 
-def assign_areas(session, ids=None, table='partner_outings'):
+def assign_areas(session, ids=None):
     """Set `area_ids` to the areas containing the point of the outings.
 
     All the outings when `ids` is None. Redirected areas are ignored. The
     outings placed at the centroid of their region keep the areas of the
-    region (`partner_locations`): the centroid is not where they are. With
-    `table='partner_routes'`, the same for the routes, by their summit point
-    (their start point when they have no summit). Does not commit.
+    region (`partner_locations`): the centroid is not where they are. Does not
+    commit.
     """
-    if table == 'partner_routes':
-        point, where = 'COALESCE(p.geom, p.start_geom)', 'TRUE'
-    else:
-        point, where = 'p.geom', "p.geom_quality <> 'area_centroid'"
+    point, where = 'p.geom', "p.geom_quality <> 'area_centroid'"
     # ST_Intersects: the predicate of area_association.update_areas_for_document
     sql = f"""
-        UPDATE {schema}.{table} p SET area_ids = COALESCE((
+        UPDATE {schema}.partner_outings p SET area_ids = COALESCE((
             SELECT array_agg(g.document_id ORDER BY g.document_id)
             FROM {schema}.documents_geometries g
             JOIN {schema}.areas a ON a.document_id = g.document_id
@@ -517,10 +532,7 @@ def _store(session, result, shift, now, settings, skipped, lookups):
     if located:
         log.info('Partner outings located from their hints: %s', dict(located))
     ids = upsert_outings(session, kept, now, area_ids)
-    route_ids = upsert_routes(session, kept, now)
     assign_areas(session, ids)
-    assign_areas(session, route_ids, 'partner_routes')
-    match_routes(session, route_ids)
     return len(ids)
 
 
@@ -602,9 +614,6 @@ class PartnerHarvester(Harvester):
                 tracks = self._tracks(session, now)
                 if tracks is not None:
                     summary['tracks'] = tracks
-                details = self._route_details(session, now)
-                if details is not None:
-                    summary['route_details'] = details
         if status in FAILURE_STATUSES:
             raise PartnerRunFailed(f'{status}: {summary["status_detail"]}')
         return Payload(json.dumps(summary, sort_keys=True).encode(), 'application/json')
@@ -623,28 +632,6 @@ class PartnerHarvester(Harvester):
             )
         except Exception:
             log.exception('Partner tracks %s failed', self.adapter_cls.name)
-            session.rollback()
-            return None
-
-    def _route_details(self, session, now):
-        """Run the third phase: a few route pages (partner_routes). Never raises."""
-        try:
-            directory = self.settings.get('partners.fixtures_dir') or (
-                DEFAULT_FIXTURES_DIR
-            )
-            transport = details_transport(self.adapter_cls, self.settings, directory)
-            if transport is None:
-                return None
-            counts, read = harvest_route_details(
-                session, self.adapter_cls, transport, now
-            )
-            if read:
-                assign_areas(session, read, 'partner_routes')
-                match_routes(session, read)
-                session.commit()
-            return counts
-        except Exception:
-            log.exception('Partner route details %s failed', self.adapter_cls.name)
             session.rollback()
             return None
 

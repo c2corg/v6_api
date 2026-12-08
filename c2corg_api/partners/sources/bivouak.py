@@ -50,6 +50,7 @@ log = logging.getLogger(__name__)
 
 BASE_URL = 'https://www.bivouak.net'
 LIST_URL = f'{BASE_URL}/topos/liste_des_sorties.php'
+TOPO_URL = f'{BASE_URL}/topos/topo-{{}}.html'
 FEED_URL = f'{BASE_URL}/rss/outings/outings.rss'
 # the sports, in the order they are listed and looked up: bit -> code
 SPORTS = {1: 'ski', 2: 'rando', 8: 'raquettes', 4: 'vtt', 16: 'parapente'}
@@ -172,31 +173,10 @@ class BivouakAdapter:
         'liste_des_sorties': {CARD: 3},
     }
 
-    # the details phase (jobs/partner_route_details.py): the page of the topo; the
-    # site asks for 10 s between requests, so few a run
-    ROUTE_DETAILS_PER_RUN: ClassVar[int] = 2
-
     @staticmethod
-    def route_details_url(external_id, url):
-        return url
-
-    @staticmethod
-    def parse_route_details(markup):
-        """Return `{'elevation_max', 'summit_name'}` of a topo page, or None.
-
-        Read from the labelled list of the page ('Sommet', 'Altitude'); None when
-        it has neither.
-        """
-        values = {}
-        for term in htmlparse.parse(markup).select('dl dt'):
-            label = htmlparse.text_of(term).strip().lower()
-            definition = term.find_next_sibling('dd')
-            text = htmlparse.text_of(definition) if definition else ''
-            if label == 'altitude' and _int(text):
-                values['elevation_max'] = _int(text)
-            elif label == 'sommet' and text:
-                values['summit_name'] = normalise.clean_text(text, 200)
-        return values or None
+    def route_url(route_id) -> str | None:
+        """Return the page of a topo, built from its id (the site ignores the slug)."""
+        return TOPO_URL.format(route_id)
 
     def fetch(self, ctx: FetchContext) -> FetchResult:
         result = FetchResult(outings=[], skipped=Counter())
@@ -422,9 +402,9 @@ class _Run:
             if detail.get('massif'):
                 values['region'] = detail['massif']
             lat, lng = detail.get('lat'), detail.get('lng')
+            # the page was read: the outing has this topo, or none
             route = _route(detail)
-            if route is not None:
-                values['routes'] = (route,)
+            values['routes'] = (route,) if route is not None else ()
             if normalise.valid_lonlat(lng, lat):
                 values.update(
                     lon=lng,
@@ -475,8 +455,7 @@ def _route(detail):
     """Return the route (the topo of the outing) of a detail dict, or None.
 
     The breadcrumb names the way only ("Depuis l'Aiguille du Midi."): the title
-    is '<summit> - <way>' when the topo has a summit. The map is centred on the
-    summit of the topo when there is one: it is the position of the route then.
+    is '<summit> - <way>' when the topo has a summit.
     """
     topo = detail.get('topo')
     if not isinstance(topo, dict):
@@ -486,11 +465,6 @@ def _route(detail):
     return normalise.route(
         topo.get('id'),
         f'{summit} - {way}' if summit and way else way,
-        url=topo.get('url'),
-        summit_name=summit,
-        lon=detail.get('lng') if summit else None,
-        lat=detail.get('lat') if summit else None,
-        lang='fr',
     )
 
 
@@ -509,11 +483,7 @@ def _extract_detail(text):
     match = _TOPO.search(str(topo.get('href', ''))) if topo is not None else None
     title = normalise.clean_text(htmlparse.text_of(topo), 300) if match else ''
     if match and title:
-        detail['topo'] = {
-            'id': match.group(1),
-            'title': title,
-            'url': urljoin(LIST_URL, topo['href']),
-        }
+        detail['topo'] = {'id': match.group(1), 'title': title}
     if viewer is not None:
         lat, lng = _float(viewer.get('data-lat')), _float(viewer.get('data-lng'))
         if normalise.valid_lonlat(lng, lat):

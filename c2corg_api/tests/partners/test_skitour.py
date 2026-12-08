@@ -190,6 +190,7 @@ def test_full_outing_with_summit_geometry(result):
         author='montagnard38',
         author_url=None,
         lang='fr',
+        routes=(),
         region='Vanoise',
         country='FR',
         summit_name='Pointe de la Sana',
@@ -235,6 +236,7 @@ def test_outing_without_rating_massif_or_summits(result):
         activities=('skitouring',),
         author='lea.ski',
         lang='fr',
+        routes=(),
     )
     assert o.geom_quality == 'none'
     assert (o.lon, o.lat) == (None, None)
@@ -639,16 +641,10 @@ def test_real_outing_with_a_summit(real):
         lon=6.3402,
         lat=45.435,
         geom_quality='summit',
-        # one topo: the start of the outing is the start of the route
+        # one topo (its page is built from its id: `route_url`)
         routes=(
             HarvestedRoute(
-                external_id='565',
-                title='Roc Rouge, De St François Longchamp',
-                url='https://skitour.fr/topos/565',
-                summit_name='Roc Rouge',
-                start_lon=6.3596,
-                start_lat=45.423,
-                lang='fr',
+                external_id='565', title='Roc Rouge, De St François Longchamp'
             ),
         ),
     )
@@ -663,9 +659,14 @@ def test_real_routes(real):
         '188893': ['42', '215'],
         '188899': ['565'],
     }
-    several = by_id(real)['188886'].routes
-    assert all((r.start_lon, r.start_lat) == (None, None) for r in several)
-    assert by_id(real)['188874'].routes[0].summit_name is None  # no comma in its name
+    # the listing is read every run: an outing without a topo has none, not "unknown"
+    assert by_id(real)['188898'].routes == ()
+    assert all(o.routes is not None for o in real.outings)
+    assert all(r.url is None for o in real.outings for r in o.routes)
+
+
+def test_route_url_is_built_from_the_id():
+    assert SkitourAdapter.route_url('565') == 'https://skitour.fr/topos/565'
 
 
 def test_routes_of_odd_topos():
@@ -679,9 +680,7 @@ def test_routes_of_odd_topos():
             'not a topo',
         ]
     )
-    assert [(r.external_id, r.title, r.summit_name) for r in routes] == [
-        ('12', 'Pic & Col, Nord', 'Pic & Col')
-    ]
+    assert [(r.external_id, r.title) for r in routes] == [('12', 'Pic & Col, Nord')]
     assert skitour._routes(None) == () == skitour._routes({'id': '1'})
 
 

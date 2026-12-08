@@ -201,43 +201,13 @@ def to_int(value):
 ROUTE_ID_MAX_LENGTH = 128
 
 
-def route(
-    external_id,
-    title,
-    url=None,
-    summit_name=None,
-    elevation_max=None,
-    lon=None,
-    lat=None,
-    start_lon=None,
-    start_lat=None,
-    lang=None,
-):
+def route(external_id, title, url=None):
     """Return a `HarvestedRoute`, or None without an id or a title.
 
-    The title and the summit are cleaned (HTML, spaces), the id is stripped;
-    unusable coordinates are dropped, as is an elevation that is not plausible.
-    `lon` / `lat` are the summit (quality 'summit'), `start_*` the start.
+    The title is cleaned (HTML, spaces), the id is stripped.
     """
     external_id = str(external_id).strip() if external_id is not None else ''
     title = clean_text(title, 300)
     if not external_id or len(external_id) > ROUTE_ID_MAX_LENGTH or not title:
         return None
-    elevation = to_int(elevation_max)
-    if not valid_lonlat(lon, lat):
-        lon = lat = None
-    if not valid_lonlat(start_lon, start_lat):
-        start_lon = start_lat = None
-    return HarvestedRoute(
-        external_id=external_id,
-        title=title,
-        url=url or None,
-        summit_name=clean_text(summit_name, 200) or None,
-        elevation_max=elevation if elevation and 0 < elevation < 9000 else None,
-        lon=lon,
-        lat=lat,
-        start_lon=start_lon,
-        start_lat=start_lat,
-        lang=lang,
-        geom_quality='summit' if lon is not None else 'none',
-    )
+    return HarvestedRoute(external_id=external_id, title=title, url=url or None)

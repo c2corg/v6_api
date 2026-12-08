@@ -184,7 +184,7 @@ def title_from_slug(permalink):
     return text[:1].upper() + text[1:]
 
 
-def route_url(permalink):
+def route_page(permalink):
     """Return the page of the route of a report link, None if it is not one.
 
     A report is a WordPress comment of its route (`comment_post_ID`), its link
@@ -372,6 +372,16 @@ class GulliverAdapter:
     TRACK_LICENCE = 'CC BY-NC-ND'
     # 5 pages + 1 front page + 15 reports + 24 routes = 45 at most
     rate = RateLimit(2.0, 45, 20)
+
+    @staticmethod
+    def route_url(route_id) -> str | None:
+        """None: the id is a WordPress post id, with no verified page to build.
+
+        The route page derived from the link of a report is stored with each
+        outing instead (`route_page`).
+        """
+        return None
+
     # two endpoints end with `/comments`
     ENDPOINTS: ClassVar[dict[str, str]] = {
         '/front_page/comments': 'front_page_comments'
@@ -630,11 +640,7 @@ class _Run:
         partner_route = normalise.route(
             _int(report['route_id']),
             values['title'] if values['title'] != report['id'] else None,
-            url=route_url(permalink),
-            elevation_max=route.get('alt_top'),
-            start_lon=lng,
-            start_lat=lat,
-            lang='it',
+            url=route_page(permalink),
         )
         if partner_route is not None:
             values['routes'] = (partner_route,)

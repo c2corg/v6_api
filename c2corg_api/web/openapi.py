@@ -158,23 +158,20 @@ _PARTNER_ROUTE_REF = {
     'title': 'PartnerRouteRef',
     'type': 'object',
     'description': 'A route, the same for both sides: `id` is `<source>:<id on the '
-    'source>`, `c2c:<document_id>`.',
+    'source>`, `c2c:<document_id>`. A partner route is no document: it is the '
+    'copy each outing keeps of it (read the most recent outing of an `id` for '
+    'its up-to-date title and link).',
     'required': ['id', 'source', 'title'],
     'properties': {
         'id': {'type': 'string'},
         'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
-        'document_id': {
-            'type': ['integer', 'null'],
-            'description': 'The c2c route: the route itself for c2c, the one a '
-            'partner route is matched to (or `null`).',
-        },
         'url': {
             'type': ['string', 'null'],
-            'description': 'The route on the partner site, `null` for c2c.',
+            'description': 'The route on the partner site (built from its id, or '
+            'the one stored with the outing), `null` when the site has none we '
+            'know, and for c2c.',
         },
         'title': {'type': 'string'},
-        'summit_name': {'type': ['string', 'null']},
-        'lang': {'type': ['string', 'null']},
     },
 }
 _PARTNER_OUTING = {
@@ -251,9 +248,8 @@ _PARTNER_OUTING = {
         'routes': {
             'type': 'array',
             'description': 'The route(s) of the outing: those of the partner site '
-            '(a skitour.fr topo, a gulliver.it itinerary...), the main one first, '
-            'with the c2c route they match as `document_id`; the routes the c2c '
-            'outing is associated with.',
+            '(a skitour.fr topo, a gulliver.it itinerary...), the main one first; '
+            'the routes the c2c outing is associated with.',
             'items': {'$ref': '#/components/schemas/PartnerRouteRef'},
         },
         'region': {'type': ['string', 'null']},
@@ -282,54 +278,6 @@ _PARTNER_OUTING = {
             'description': 'The conditions (markdown) of a c2c outing, in the locale '
             'of its title, truncated to 500 characters on a word boundary then '
             '`…`; `null` when empty, and for a partner outing.',
-        },
-    },
-}
-_PARTNER_ROUTE = {
-    'title': 'PartnerRoute',
-    'description': 'A route of a partner site: the reference, and what is known of it.',
-    'allOf': [{'$ref': '#/components/schemas/PartnerRouteRef'}],
-    'required': ['activities', 'credit', 'outing_count'],
-    'properties': {
-        'activities': {'type': 'array', 'items': {'type': 'string'}},
-        'elevation_max': {'type': ['integer', 'null']},
-        'geometry': {
-            'type': ['object', 'null'],
-            'description': '`geom` is a GeoJSON string (EPSG:3857); `quality`: '
-            '`summit`, or `start` when only the start is known.',
-            'properties': {'geom': {'type': 'string'}, 'quality': {'type': 'string'}},
-        },
-        'areas': _PARTNER_OUTING['properties']['areas'],
-        'outing_count': {'type': 'integer', 'description': 'The partner outings.'},
-        'last_outing_date': {'type': ['string', 'null'], 'format': 'date'},
-        'documents': {
-            'type': 'array',
-            'description': 'The c2c documents it is matched to: the `route`, the '
-            'highest `summit`, the `access` waypoints (parkings).',
-            'items': {
-                'type': 'object',
-                'properties': {
-                    'document_id': {'type': 'integer'},
-                    'role': {'type': 'string', 'enum': ['route', 'summit', 'access']},
-                    'method': {
-                        'type': 'string',
-                        'enum': ['manual', 'name', 'geom', 'name_geom'],
-                    },
-                },
-            },
-        },
-        'credit': _PARTNER_CREDIT,
-    },
-}
-_PARTNER_ROUTES = {
-    'title': 'PartnerRoutes',
-    'type': 'object',
-    'required': ['total', 'items'],
-    'properties': {
-        'total': {'type': 'integer'},
-        'items': {
-            'type': 'array',
-            'items': {'$ref': '#/components/schemas/PartnerRoute'},
         },
     },
 }
@@ -428,8 +376,6 @@ RESPONSES = {
     'PartnerTrack': _PARTNER_TRACK,
     'PartnerOuting': _PARTNER_OUTING,
     'PartnerRouteRef': _PARTNER_ROUTE_REF,
-    'PartnerRoute': _PARTNER_ROUTE,
-    'PartnerRoutes': _PARTNER_ROUTES,
     'PartnerSource': _PARTNER_SOURCE,
     'PartnerOutings': _PARTNER_OUTINGS,
     'PartnerSources': _PARTNER_SOURCES,

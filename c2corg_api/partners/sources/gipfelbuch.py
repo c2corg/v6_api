@@ -11,13 +11,10 @@ HTML is read by labelled elements (`REQUIRED_SELECTORS`), never by position.
 The report text, the route notes and the photos are never read.
 
 The route of a report: the listing gives its name under the summit ("Normalroute
-ab PP bei Vordere Fildrich"); the route has an id (`/routen/<id>-<slug>`) only on
-the page of a report, which is read once per summit. When the page read for the
-summit links a route of the same name, the route is that one: `external_id` is
-its numeric id and it gets its page link. Otherwise it is keyed by its names
-(`name:<summit>|<altitude>|<route>`, folded). Trade-off: a route can exist under
-both keys until a page is read for its summit (acceptable: the matcher links both
-rows to the same c2c route).
+ab PP bei Vordere Fildrich"), and is read every run, so an outing without one
+has none. The route is keyed by its names (`name:<summit>|<altitude>|<route>`,
+folded: stable whether or not a page was read); when the page read for the
+summit links a route of the same name, the route also gets that page link.
 """
 
 import datetime
@@ -63,7 +60,6 @@ _AUTHOR = re.compile(r'^Autor:\s*')
 MAX_ALTITUDE = 9000
 ROUTE_LINK = '.page-title h2 a[href^="/routen/"]'
 _ROUTE_PATH = re.compile(r'^/routen/(\d+)-')
-_ROUTE_URL_ID = re.compile(r'/routen/(\d+)-')
 
 
 def _slug(text):
@@ -196,19 +192,14 @@ class GipfelbuchAdapter:
         'detail': ['#map-container-inner', ROUTE_LINK],
     }
 
-    # the details phase (jobs/partner_route_details.py): the page of a route
-    # with the id of the site only
     @staticmethod
-    def route_details_url(external_id, url):
-        return url if str(external_id).isdigit() else None
+    def route_url(route_id) -> str | None:
+        """Return the page of a route with a numeric id (no slug needed), else None.
 
-    @staticmethod
-    def parse_route_details(markup):
-        """Return `{'lon', 'lat'}` (the summit, the map of the route page) or None."""
-        place = parse_detail(markup)
-        if not place or place['lon'] is None:
-            return None
-        return {'lon': place['lon'], 'lat': place['lat']}
+        The routes are keyed by their names (`name:...`) and have no page we
+        can build: their link is the one read on the page of a report, when any.
+        """
+        return f'{SITE_URL}/routen/{route_id}' if str(route_id).isdigit() else None
 
     # the author (its text and tooltip): "user1", "user2"... in a recording
     PSEUDONYMISE_SELECTORS: ClassVar[dict[str, list[str]]] = {
@@ -320,8 +311,7 @@ class _Run:
         if located:
             values.update(lon=place['lon'], lat=place['lat'], geom_quality='summit')
         route = self._route(article, values, place)
-        if route is not None:
-            values['routes'] = (route,)
+        values['routes'] = (route,) if route is not None else ()
         return HarvestedOuting(**values)
 
     @staticmethod
@@ -336,25 +326,16 @@ class _Run:
         summit = values['summit_name']
         if not name or not summit:
             return None
-        place = place or {}
-        page = place.get('route')
-        url = external_id = None
+        page = (place or {}).get('route')
+        url = None
         if isinstance(page, dict) and places.full_key(
             page.get('name')
         ) == places.full_key(name):
             url = page.get('url')
-            found = _ROUTE_URL_ID.search(url or '')
-            external_id = found.group(1) if found else None
-        altitude = values['elevation_max']
         return normalise.route(
-            external_id or route_key(summit, altitude, name),
+            route_key(summit, values['elevation_max'], name),
             f'{summit}: {name}',
             url=url,
-            summit_name=summit,
-            elevation_max=altitude,
-            lon=place.get('lon'),
-            lat=place.get('lat'),
-            lang='de',
         )
 
     @staticmethod

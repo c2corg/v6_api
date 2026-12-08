@@ -1,13 +1,11 @@
 from geoalchemy2 import Geometry
 from sqlalchemy import (
     ARRAY,
-    REAL,
     Boolean,
     CheckConstraint,
     Column,
     Date,
     DateTime,
-    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -108,6 +106,12 @@ class PartnerOuting(Base):
     # 'conditions', 'access'...: see HarvestedOuting.texts). Stored, NEVER
     # served by the API (the partners' licences forbid republishing them).
     texts = Column(JSONB)
+    # The routes (itineraries, topos) the outing followed, the main one first:
+    # [{"id": "<the id of the route on the site, or a key made of its names>",
+    # "title": "...", "url": "..."}] (see HarvestedRoute). NULL: not known (the
+    # run did not read them: the stored value is kept); [] : read, none. The
+    # route data lives here, on each outing: a route has no row of its own.
+    routes = Column(JSONB)
     geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
     geom_quality = Column(
         String(16), nullable=False, default='none', server_default='none'
@@ -123,174 +127,6 @@ class PartnerOuting(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     fetched_at = Column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-
-
-# how the position of a partner route is known: the summit, as the partner gives
-# it, or unknown (the start of the route is `start_geom`)
-ROUTE_GEOM_QUALITIES = ('summit', 'none')
-# the state of the details page of a route: read (`ok`), to try again (`failed`),
-# or not usable (`invalid`), see jobs/partner_route_details.py
-DETAILS_STATUSES = ('ok', 'failed', 'invalid')
-# what a partner route is matched to: the c2c route, the highest summit, a
-# parking / access waypoint, and how
-MATCH_ROLES = ('route', 'summit', 'access')
-MATCH_METHODS = ('manual', 'name', 'geom', 'name_geom')
-
-
-class PartnerRoute(Base):
-    """The route (itinerary, "topo") of partner outings, as the partner names it.
-
-    One row per route of a partner site that gives its routes an identity
-    (skitour.fr topos, gulliver.it itineraries, bivouak.net topos, gipfelbuch.ch
-    routes), upserted with the outings that follow it: several outings of the
-    same route share the row. Kept for good (never purged with its outings).
-    Matched to the c2c documents in `partner_route_documents`.
-    """
-
-    __tablename__ = 'partner_routes'
-    __table_args__ = (
-        UniqueConstraint(
-            'source', 'external_id', name='uq_partner_routes_source_external_id'
-        ),
-        CheckConstraint(
-            _in_list('geom_quality', ROUTE_GEOM_QUALITIES),
-            name='partner_routes_geom_quality_check',
-        ),
-        CheckConstraint(
-            _in_list('details_status', DETAILS_STATUSES),
-            name='partner_routes_details_status_check',
-        ),
-        Index('partner_routes_geom_idx', 'geom', postgresql_using='gist'),
-        Index('partner_routes_area_ids_idx', 'area_ids', postgresql_using='gin'),
-        {'schema': schema},
-    )
-
-    id = Column(Integer, primary_key=True)
-    source = Column(String(32), nullable=False)
-    # the id of the route on the site ('4213'), or a key made of its names
-    # when the site gives no id where it is read (gipfelbuch: 'name:...')
-    external_id = Column(String(128), nullable=False)
-    title = Column(String(300), nullable=False)
-    # the language of the title: the default one of the source
-    lang = Column(String(2))
-    # the route page on the partner site, when known
-    url = Column(String(500))
-    summit_name = Column(String(200))
-    elevation_max = Column(SmallInteger)
-    # the union of the activities of its outings. No GIN index: PostgreSQL 9.6
-    # has no default operator class for enum arrays (as partner_outings).
-    activities = Column(
-        ArrayOfEnum(enums.activity_type),
-        nullable=False,
-        default=list,
-        server_default=text("'{}'"),
-    )
-    # the summit (or route) point, when the partner gives it
-    geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
-    geom_quality = Column(
-        String(16), nullable=False, default='none', server_default='none'
-    )
-    # the start (parking) point, when the partner gives it
-    start_geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
-    # the areas (all types) containing geom
-    area_ids = Column(
-        ARRAY(Integer),
-        nullable=False,
-        default=list,
-        server_default=text("'{}'"),
-    )
-    # the details page of the route (NULL: never read); `details_fetched_at` is
-    # the last attempt
-    details_status = Column(String(16))
-    details_attempts = Column(
-        SmallInteger, nullable=False, default=0, server_default=text('0')
-    )
-    details_fetched_at = Column(DateTime(timezone=True))
-    first_seen_at = Column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-    fetched_at = Column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )
-
-
-class PartnerOutingRoute(Base):
-    """The link of a partner outing to the route(s) it followed.
-
-    Usually one route per outing; a skitour.fr outing can link several topos
-    (`position` keeps their order, 0 for the main one). Deleted with the outing
-    or the route.
-    """
-
-    __tablename__ = 'partner_outing_routes'
-    __table_args__ = (
-        Index('partner_outing_routes_route_id_idx', 'route_id'),
-        {'schema': schema},
-    )
-
-    outing_id = Column(
-        Integer,
-        ForeignKey(f'{schema}.partner_outings.id', ondelete='CASCADE'),
-        primary_key=True,
-    )
-    route_id = Column(
-        Integer,
-        ForeignKey(f'{schema}.partner_routes.id', ondelete='CASCADE'),
-        primary_key=True,
-    )
-    position = Column(SmallInteger, nullable=False, default=0, server_default=text('0'))
-
-
-class PartnerRouteDocument(Base):
-    """The match of a partner route to a c2c document.
-
-    `role`: the c2c route, the highest summit waypoint, or a parking / access
-    waypoint of the route. A `manual` match is never replaced nor deleted by the
-    matcher (jobs/partner_route_matching.py). `score`: the title similarity
-    (`name`) or the distance in metres (`geom`).
-    """
-
-    __tablename__ = 'partner_route_documents'
-    __table_args__ = (
-        CheckConstraint(
-            _in_list('role', MATCH_ROLES), name='partner_route_documents_role_check'
-        ),
-        CheckConstraint(
-            _in_list('method', MATCH_METHODS),
-            name='partner_route_documents_method_check',
-        ),
-        Index(
-            'partner_route_documents_one_route_idx',
-            'route_id',
-            unique=True,
-            postgresql_where=text("role = 'route'"),
-        ),
-        Index(
-            'partner_route_documents_one_summit_idx',
-            'route_id',
-            unique=True,
-            postgresql_where=text("role = 'summit'"),
-        ),
-        Index('partner_route_documents_document_id_idx', 'document_id'),
-        {'schema': schema},
-    )
-
-    route_id = Column(
-        Integer,
-        ForeignKey(f'{schema}.partner_routes.id', ondelete='CASCADE'),
-        primary_key=True,
-    )
-    role = Column(String(16), primary_key=True)
-    document_id = Column(
-        Integer,
-        ForeignKey(f'{schema}.documents.document_id', ondelete='CASCADE'),
-        primary_key=True,
-    )
-    method = Column(String(16), nullable=False)
-    score = Column(REAL)
-    matched_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 

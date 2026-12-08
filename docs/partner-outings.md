@@ -152,54 +152,45 @@ titles of the demo (production has about 25 times more: about 1.5 s, only on run
 ## Partner routes
 
 When a site gives the route of a report an identity of its own, the adapter adds it to the outing
-(`HarvestedOuting.routes`, `partners/model.py` `HarvestedRoute`), and the job (`jobs/partner_routes.py`, after the
-upsert of the outings) stores it in `guidebook.partner_routes`, one row per `(source, external_id)`, shared by the
-outings of the route, and never purged (not with its outings). `guidebook.partner_outing_routes` links each outing to
-its route(s) (`position` 0 for the main one; deleted with the outing or the route).
+(`HarvestedOuting.routes`, `partners/model.py` `HarvestedRoute`: `external_id`, `title`, and a `url` only for a source
+that cannot build it), and the job stores it **on the outing**, in `guidebook.partner_outings.routes` (JSONB): a list in
+the order followed, the main route first (a skitour.fr outing can link several topos).
 
-| Source | Route | `external_id` | Url | Summit point `geom` | Start `start_geom` |
-| --- | --- | --- | --- | --- | --- |
-| skitour.fr | the topos linked to the outing (`topos[]` of `/api/sorties?c=1`) | topo id | `skitour.fr/topos/<id>` | no | `depart` of the outing, when it links one topo |
-| gulliver.it | the itinerary of the report (`comment_post_ID`) | post id | the report link without its date and id | no | its start point |
-| bivouak.net | the topo of the breadcrumb of the detail page | topo id | `topos/topo-<id>-...html` | the map centre | no |
-| gipfelbuch.ch | the route named under the summit in the listing | the id of `/routen/<id>` when the page read for the summit is about the same route, else `name:<summit>\|<altitude>\|<route>` (folded: a route can exist under both until a page is read) | the page read for the summit | the summit | no |
-| skitourenportal.eu, on-ice.it | no route concept: no row | | | | |
+```json
+[{"id": "565", "title": "Roc Rouge, De St François Longchamp"},
+ {"id": "10191", "title": "Cialma", "url": "https://www.gulliver.it/itinerari/cialma/"}]
+```
 
-Columns: `lang` (of the title, the source's), `activities` (the union of those of its outings, no GIN index: PostgreSQL
-9.6 has no operator class for enum arrays), `area_ids` (the areas of `geom`, else of `start_geom`: `assign_areas`, as the
-outings). A route seen again updates its title and keeps what the new sighting lacks; the links of an outing are replaced
-only when it names routes in the run.
+| Source | Route | Route `id` | Link of the route: built from the `id` (`route_url`) or stored with the entry |
+| --- | --- | --- | --- |
+| skitour.fr | the topos linked to the outing (`topos[]` of `/api/sorties?c=1`) | topo id | built: `https://skitour.fr/topos/<id>` |
+| bivouak.net | the topo of the breadcrumb of the detail page | topo id | built: `https://www.bivouak.net/topos/topo-<id>.html` (the site ignores the slug) |
+| gipfelbuch.ch | the route named under the summit in the listing | the names, folded: `name:<summit>\|<altitude>\|<route>` | built for a numeric id (`/routen/<id>`), none today; stored: the link read on the page of a report about the same route, when there is one |
+| gulliver.it | the itinerary of the report (`comment_post_ID`) | post id (WordPress) | stored: the report link without its date and id (no page of the id could be verified: the site answers 403 to our sandbox) |
+| skitourenportal.eu, on-ice.it | no route concept: `[]` | | |
 
-Route details phase (after the tracks, `partner_route_details.py`, as `partner_tracks.py`): a few routes per run, at most
-`partners.route_details_per_run` (3) and never more than the request budget of the source, one request each at least
-`partners.route_details_interval_seconds` (10) apart, retried with a backoff (4 attempts), a block stops the phase.
-`details_status` is `ok`, `failed` or `invalid`. bivouak.net reads the topo page (summit name, altitude; 2 a run, the site
-asks for 10 s); gipfelbuch.ch reads `/routen/<id>` (the summit point). skitour and gulliver have no phase: no usable
-page (the API asks for a key, the page answers 403) and gulliver's lookup gives the start and altitude already.
+**Tri-state.** An outing is re-read for a few days (`OVERLAP_DAYS`) and can change, so `HarvestedOuting.routes` says what
+the run saw: `None` (the default) = it did not read them (a bivouak.net detail page over the cap of the run), the
+stored routes are kept (`COALESCE(excluded.routes, partner_outings.routes)`, for that column only); `()` = read, the
+outing names none (an author removed the topo, or the site has no routes): stored as `[]`, which overwrites. NULL in the
+table is an outing never read for its routes. skitour.fr, whose listing is read every run, and gipfelbuch.ch (the route
+is under the summit of the listing) return `()` when there is none; bivouak.net returns `None` when the page that gives
+the route was not read.
 
-`GET /partner-outings` gives each item `routes: [{id, source, document_id, url, title, summit_name, lang}]` for both
-sides: `id` is `<source>:<external id>` (`c2c:<id>` for the routes the c2c outing is associated with, `url` null).
-`GET /partner-routes` lists the partner routes (`a`, `bbox`, `act`, `sources`, `limit`, `offset`, `pl`; the latest outing
-first): the same reference plus `activities`, `elevation_max`, `geometry` (`summit`, or `start`), `areas`, `outing_count`,
-`last_outing_date` and `credit`.
+`GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides: `id` is `<source>:<route id>`
+(`c2c:<id>` for the routes the c2c outing is associated with, `url` null). The `url` is the stored one, else the one the
+adapter builds from the id (`route_url`, a static method of the adapter: no request), else null. Nothing is a
+document: a route is the copy each outing keeps of it, and a client that wants the up-to-date title or link of a route
+reads the most recent outing that has its `id`. There is no `GET /partner-routes`, no route table and no matching of
+the routes to the c2c routes.
 
-### Matching to the c2c documents
-
-`jobs/partner_route_matching.py` (after the upsert of the routes of a run, and `python -m
-c2corg_api.jobs.partner_route_matching <config_uri>` to match them all again) fills `guidebook.partner_route_documents`
-`(route_id, role, document_id, method, score, matched_at)`, with cheap rules:
-
-| `role` | Rule | `method`, `score` |
-| --- | --- | --- |
-| `summit` | the c2c summit waypoint of the same folded name and altitude (as the locations above); within 500 m of the route's `geom` when it has one | `name_geom` (metres), else `name` (exactly one waypoint) |
-| `route` | among the c2c routes of that summit (main waypoint or association) sharing an activity, the best title (summit prefix included): Jaccard of the folded words >= 0.5, none when two are within 0.1 | `name` (similarity) |
-| `access` | the two nearest `access` waypoints within 300 m of `start_geom` | `geom` (metres) |
-
-One `route` and one `summit` per partner route (partial unique indexes). The matcher replaces its rows only: a `manual`
-row (added by hand, never by the code) is neither replaced nor deleted. `GET /partner-routes` gives the rows as
-`documents`, and `document_id` of a route reference is its `route` match. The filters `r=<c2c route id>` and
-`w=<c2c waypoint id>` of `GET /partner-outings` and `GET /partner-routes` give the outings (partner and c2c) of that
-route, or of the routes whose summit or access it is: what the pages of the c2c routes and waypoints need.
+Why no `partner_routes` table. A popular skitour.fr route has 50 or more outings over ten years, but the data repeated
+on each of them is a title and an id: about ten outings per topo once the history is backfilled, a few dozen bytes
+each, against three tables, three jobs and a details phase of requests to the partner sites (the first design). If a
+route ever needs data of its own, the promotion path is cheap: build `partner_routes` with
+`SELECT DISTINCT source, r->>'id' FROM partner_outings, jsonb_array_elements(routes) r` (and the most recent title),
+and fill it from the sources. The topo-guide data of skitour.fr (`/api/topo/<id>`, CC BY-SA, unlike the outings
+themselves) could then give a route its GPX and its huts, one request per topo, within the 1000 requests a day of the key.
 
 ## Local demo
 

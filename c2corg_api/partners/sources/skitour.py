@@ -127,6 +127,11 @@ class SkitourAdapter:
     PAGE_SIZE: ClassVar[int] = 200
     MAX_DAYS: ClassVar[int] = 31
 
+    @staticmethod
+    def route_url(route_id) -> str | None:
+        """Return the page of a topo (a route), built from its id: no request."""
+        return TOPO_URL.format(route_id)
+
     def fetch(self, ctx: FetchContext) -> FetchResult:
         require_secrets(ctx, self.required_secrets)
         headers = {'cle': ctx.secrets['SKITOUR_API_KEY']}
@@ -246,7 +251,7 @@ class SkitourAdapter:
             lon=lon,
             lat=lat,
             geom_quality=quality,
-            routes=_routes(item.get('topos'), item.get('depart')),
+            routes=_routes(item.get('topos')),
         )
 
     @staticmethod
@@ -319,33 +324,20 @@ def _summit_name(summits) -> str | None:
     return best[1] if best else None
 
 
-def _routes(topos, depart=None):
+def _routes(topos):
     """Return the routes of the topos of an outing, in their order, once each.
 
-    The name of a topo is '<summit>, <way>' ('Pic du Lac Blanc, Par le tunnel'):
-    its head is the summit. The position of the topo is not in the listing (it
-    is in `/api/topo/<id>`, not read). The start point of the outing (`depart`)
-    is the start of the topo only when the outing has exactly one.
+    The listing is read every run: no topo means the outing has none (an author
+    can remove them), so the result is `()`, never None.
     """
-    topos = topos if isinstance(topos, list) else []
-    start = depart if isinstance(depart, dict) and len(topos) == 1 else {}
     routes = {}
-    for topo in topos:
+    for topo in topos if isinstance(topos, list) else []:
         if not isinstance(topo, dict):
             continue
         topo_id = normalise.to_int(topo.get('id'))
-        title = normalise.clean_text(topo.get('nom'), 300)
         if topo_id is None or topo_id <= 0 or topo_id in routes:
             continue
-        route = normalise.route(
-            topo_id,
-            title,
-            url=TOPO_URL.format(topo_id),
-            summit_name=title.split(',')[0] if ',' in title else None,
-            start_lon=_coordinate(start.get('lng')),
-            start_lat=_coordinate(start.get('lat')),
-            lang='fr',
-        )
+        route = normalise.route(topo_id, topo.get('nom'))
         if route is not None:
             routes[topo_id] = route
     return tuple(routes.values())

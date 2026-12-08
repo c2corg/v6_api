@@ -44,28 +44,22 @@ class RateLimit:
 class HarvestedRoute:
     """The route (itinerary, "topo") an outing followed, as its partner names it.
 
-    Only for the sites that give a route its own identity: a skitour.fr topo,
-    a gulliver.it itinerary, a bivouak.net topo, a gipfelbuch.ch route.
-    `external_id` is unique within the source: the id of the site, or (when the
-    site gives the route no id where we read it) a key made of its names
-    (`name:...`, see the adapter). The route is upserted by `(source,
-    external_id)`: the outings of the same route share one row.
+    Only for the sites that give a route its own identity: a skitour.fr topo, a
+    gulliver.it itinerary, a bivouak.net topo, a gipfelbuch.ch route. It is not
+    stored apart: it is the shape of an entry of `partner_outings.routes`
+    (`{id, title}`, and `url` where the adapter cannot build it), each
+    outing keeping its own copy (the clients read the most recent outing of a
+    route id for the up-to-date data). `external_id` identifies the route within
+    the source: the id of the site, or (when the site gives it none where we
+    read it) a key made of its names (`name:...`, see the adapter).
     """
 
     external_id: str  # <= 128 chars
     title: str  # plain text, <= 300 chars
-    url: str | None = None  # the route page on the partner site
-    summit_name: str | None = None
-    elevation_max: int | None = None
-    # the summit of the route, WGS 84
-    lon: float | None = None
-    lat: float | None = None
-    # the start (parking) of the route, when the partner gives one
-    start_lon: float | None = None
-    start_lat: float | None = None
-    lang: str | None = None  # of the title
-    # 'summit' when lon / lat are, else 'none'
-    geom_quality: GeomQuality = 'none'
+    # The route page on the partner site, only for a source whose
+    # `route_url(external_id)` cannot build it (the job stores it with the
+    # outing then, and drops it otherwise).
+    url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,10 +103,13 @@ class HarvestedOuting:
     # alpha-2) and `region` against the areas. Adapters fill what they know.
     summit_name: str | None = None
     country: str | None = None
-    # the route(s) the outing followed, the main one first (a skitour.fr outing
-    # can link several topos). Empty when the site has no route concept
-    # (skitourenportal.eu, on-ice.it) or the outing names none.
-    routes: tuple[HarvestedRoute, ...] = ()
+    # The route(s) the outing followed, the main one first (a skitour.fr outing
+    # can link several topos). Tri-state, as the outing is re-read for a few
+    # days and can change: None (the default) = this run did not read them (a
+    # detail page deferred...): the stored routes are kept; () = read, the
+    # outing names none (or the site has no route concept: skitourenportal.eu,
+    # on-ice.it): the stored routes are cleared.
+    routes: tuple[HarvestedRoute, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

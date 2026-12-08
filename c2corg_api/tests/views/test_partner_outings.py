@@ -10,13 +10,7 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
-from c2corg_api.models.partner_outing import (
-    PartnerOuting,
-    PartnerOutingRoute,
-    PartnerRoute,
-    PartnerRouteDocument,
-    PartnerSource,
-)
+from c2corg_api.models.partner_outing import PartnerOuting, PartnerSource
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
@@ -856,7 +850,6 @@ class TestRequest:
             ('limit', 'x'),
             ('offset', '-1'),
             ('offset', 'x'),
-            ('r', '0'),
             ('w', 'x'),
         ],
     )
@@ -910,7 +903,7 @@ class TestSql:
 
 
 class TestRoutes:
-    """The routes of the outings, the filters `r` and `w`, GET /partner-routes."""
+    """The routes of the outings: the copy each outing keeps, both sides alike."""
 
     @pytest.fixture
     def routes(self, data, session):
@@ -936,145 +929,77 @@ class TestRoutes:
                 child_document_type='o',
             )
         )
-        main = PartnerRoute(
-            source='skitour',
-            external_id='12',
-            title='Etendard, Combe NE',
-            url='https://skitour.example/topos/12',
-            summit_name='Etendard',
-            lang='fr',
-            activities=['skitouring'],
-            geom='SRID=3857;POINT(110 110)',
-            geom_quality='summit',
-            area_ids=[data.area_range],
-        )
-        other = PartnerRoute(
-            source='gulliver',
-            external_id='13',
-            title='Col',
-            activities=['hiking'],
-            start_geom='SRID=3857;POINT(9000 9000)',
-        )
-        session.add_all([main, other])
-        session.flush()
-        ids = {
-            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        outings = {
+            (o.source, o.external_id): o for o in session.query(PartnerOuting).all()
         }
-        session.add_all(
-            [
-                PartnerOutingRoute(
-                    outing_id=ids['skitour', 'ext1'], route_id=other.id, position=1
-                ),
-                PartnerOutingRoute(outing_id=ids['skitour', 'ext1'], route_id=main.id),
-                PartnerOutingRoute(outing_id=ids['skitour', 'ext2'], route_id=main.id),
-                PartnerRouteDocument(
-                    route_id=main.id,
-                    role='route',
-                    document_id=c2c_route.document_id,
-                    method='name',
-                    score=1,
-                ),
-                PartnerRouteDocument(
-                    route_id=main.id,
-                    role='summit',
-                    document_id=summit.document_id,
-                    method='name',
-                ),
-            ]
-        )
+        # skitour and gulliver: a built link (nothing stored), a stored one
+        outings['skitour', 'ext1'].routes = [
+            {'id': '12', 'title': 'Etendard, Combe NE'},
+            {'id': '13', 'title': 'Col, Nord'},
+        ]
+        outings['skitour', 'ext2'].routes = []
+        outings['gulliver', 'g1'].routes = [
+            {
+                'id': '10191',
+                'title': 'Cialma',
+                'url': 'https://gulliver.example/itinerari/cialma/',
+            }
+        ]
+        outings['gulliver', 'g2'].routes = [{'id': '77', 'title': 'No page'}]
         session.flush()
         return {'route': c2c_route.document_id, 'summit': summit.document_id}
 
     def test_both_sides_give_their_routes_the_same_way(self, client, data, routes):
         items = {i['id']: i for i in listing(client).json['items']}
-        main = {
-            'id': 'skitour:12',
-            'source': 'skitour',
-            'document_id': routes['route'],  # the c2c route it matches
-            'url': 'https://skitour.example/topos/12',
-            'title': 'Etendard, Combe NE',
-            'summit_name': 'Etendard',
-            'lang': 'fr',
-        }
-        other = {**main, 'id': 'gulliver:13', 'source': 'gulliver', 'url': None}
-        other.update(document_id=None, title='Col', summit_name=None, lang=None)
-        assert items['skitour:ext1']['routes'] == [main, other]
-        assert items['skitour:ext2']['routes'] == [main]
-        assert items['gulliver:g1']['routes'] == []
+        # skitour builds the link of a topo from its id; the order is the stored one
+        assert items['skitour:ext1']['routes'] == [
+            {
+                'id': 'skitour:12',
+                'source': 'skitour',
+                'url': 'https://skitour.fr/topos/12',
+                'title': 'Etendard, Combe NE',
+            },
+            {
+                'id': 'skitour:13',
+                'source': 'skitour',
+                'url': 'https://skitour.fr/topos/13',
+                'title': 'Col, Nord',
+            },
+        ]
+        assert items['skitour:ext2']['routes'] == []  # read: none
+        # gulliver cannot build it: the link stored with the entry
+        assert items['gulliver:g1']['routes'] == [
+            {
+                'id': 'gulliver:10191',
+                'source': 'gulliver',
+                'url': 'https://gulliver.example/itinerari/cialma/',
+                'title': 'Cialma',
+            }
+        ]
+        # neither built nor stored: null
+        assert items['gulliver:g2']['routes'][0]['url'] is None
         assert items[c2c_id(data.c1)]['routes'] == [
             {
                 'id': f'c2c:{routes["route"]}',
                 'source': 'c2c',
-                'document_id': routes['route'],
                 'url': None,
                 'title': 'Combe NE',
-                'summit_name': 'Etendard',
-                'lang': 'fr',
             }
         ]
+        assert items[c2c_id(data.c2)]['routes'] == []
 
-    @pytest.mark.parametrize('name', ['route', 'summit'])
-    def test_filter_by_c2c_route_or_waypoint(self, client, data, routes, name):
-        # the partner outings of the routes matched to it, the c2c outings of it
-        # (the summit: of its routes)
-        param = {'route': 'r', 'summit': 'w'}[name]
-        response = listing(client, **{param: routes[name]})
-        assert set(ids(response)) == {
-            c2c_id(data.c1),
-            'skitour:ext1',
-            'skitour:ext2',
-        }
-        assert listing(client, **{param: routes[name] + 1000}).json['total'] == 0
+    def test_an_outing_with_unknown_routes_has_none(self, client, data):
+        # NULL (never read) is [] for the client
+        items = {i['id']: i for i in listing(client).json['items']}
+        assert items['skitour:ext1']['routes'] == []
 
-    def test_listing(self, client, data, routes):
-        items = client.get('/partner-routes', status=200).json['items']
-        # the latest outing first (both on the 22nd), then by source
-        assert [i['id'] for i in items] == ['gulliver:13', 'skitour:12']
-        main = items[1]
-        assert (main['outing_count'], main['last_outing_date']) == (2, '2026-11-22')
-        assert main['document_id'] == routes['route']
-        assert main['documents'] == [
-            {'document_id': routes['route'], 'role': 'route', 'method': 'name'},
-            {'document_id': routes['summit'], 'role': 'summit', 'method': 'name'},
-        ]
-        assert main['geometry'] == {
-            'geom': '{"type":"Point","coordinates":[110,110]}',
-            'quality': 'summit',
-        }
-        assert [a['title'] for a in main['areas']] == ['Belledonne']
-        assert main['activities'] == ['skitouring']
-        assert main['credit'] == {
-            'site': 'skitour.fr',
-            'site_url': 'https://skitour.fr',
-        }
-        # a route known by its start only
-        assert items[0]['geometry']['quality'] == 'start'
-        assert items[0]['documents'] == [] and items[0]['document_id'] is None
+    def test_the_routes_of_a_partner_route_id_are_not_a_filter(self, client, data):
+        # the c2c route filter and the partner routes list are gone
+        client.get('/partner-routes', status=404)
+        assert listing(client, r='1').json['total'] == listing(client).json['total']
 
-    @pytest.mark.parametrize(
-        ('params', 'expected'),
-        [
-            ({'act': 'hiking'}, ['gulliver:13']),
-            ({'sources': 'skitour'}, ['skitour:12']),
-            ({'sources': 'c2c'}, []),
-            ({'bbox': '0,0,200,200'}, ['skitour:12']),
-            ({'bbox': '8000,8000,10000,10000'}, ['gulliver:13']),  # its start
-            ({'w': 'summit'}, ['skitour:12']),
-            ({'r': 'route'}, ['skitour:12']),
-            ({'a': 'area'}, ['skitour:12']),
-            ({'a': '999999'}, []),
-        ],
-    )
-    def test_filters(self, client, data, routes, params, expected):
-        values = {'area': data.area_range, **routes}
-        params = {k: values.get(v, v) for k, v in params.items()}
-        items = client.get('/partner-routes', params=params, status=200).json['items']
-        assert sorted(i['id'] for i in items) == sorted(expected)
-
-    def test_paging_and_invalid_parameters(self, client, data, routes):
-        page = client.get('/partner-routes', params={'limit': 1, 'offset': 1})
-        assert page.json['total'] == 2
-        assert [i['id'] for i in page.json['items']] == ['skitour:12']
-        for name, value in (('limit', '0'), ('w', 'x')):
-            response = client.get('/partner-routes', params={name: value}, status=400)
-            assert response.json['errors'][0]['name'] == name
+    def test_filter_by_c2c_waypoint(self, client, data, routes):
+        # the c2c outings of the routes of the waypoint (its main waypoint)
+        response = listing(client, w=routes['summit'])
+        assert ids(response) == [c2c_id(data.c1)]
+        assert listing(client, w=routes['summit'] + 1000).json['total'] == 0

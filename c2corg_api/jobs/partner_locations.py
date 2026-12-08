@@ -175,8 +175,7 @@ def matches(hint, candidates):
     """Return the waypoints (rows of `_candidates`) a hint can be.
 
     Same folded name, the altitude within the tolerance when the hint has one,
-    the country of the hint when it has one. Also used to match the partner
-    routes (`partner_route_matching`).
+    the country of the hint when it has one.
     """
 
     def keep(row):

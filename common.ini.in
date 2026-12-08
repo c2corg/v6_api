@@ -131,9 +131,6 @@ partners.allow_synthetic = {partners_allow_synthetic}
 # between two of them (10 at least)
 partners.tracks_per_run = {partners_tracks_per_run}
 partners.tracks_interval_seconds = {partners_tracks_interval}
-# the details pages of the partner routes (0: none), and the seconds between two
-partners.route_details_per_run = {partners_route_details_per_run}
-partners.route_details_interval_seconds = {partners_route_details_interval}
 
 # the scheduler checks the links to other sites (c2corg_api.linkcheck)
 link_checker.enabled = {link_checker_enabled}

@@ -170,15 +170,10 @@ def test_fixture_outings():
         geom_quality='summit',
         routes=(
             HarvestedRoute(
-                external_id='4634',
+                external_id='name:riedbergerhorn|1787|von grasgehren',
                 title='Riedbergerhorn: von Grasgehren',
+                # the page read for the summit is about this route
                 url='https://www.gipfelbuch.ch/routen/4634-riedbergerhorn-1787m-von-grasgehren',
-                summit_name='Riedbergerhorn',
-                elevation_max=1787,
-                lon=10.1592,
-                lat=47.4517,
-                lang='de',
-                geom_quality='summit',
             ),
         ),
     )
@@ -195,13 +190,12 @@ def test_fixture_outings():
             'name': 'von Grasgehren',
         },
     }
-    # the route named in the listing, found on the page read for its summit:
-    # the id of the site; the other cards name none
+    # the route named in the listing, keyed by its names; the other cards name none
     ids = {o.external_id: [r.external_id for r in o.routes] for o in result.outings}
     assert {i: r for i, r in ids.items() if r} == {
-        '2355428': ['4634'],
-        '2355522': ['20588'],
-        '2355569': ['23694'],
+        '2355428': ['name:riedbergerhorn|1787|von grasgehren'],
+        '2355522': ['name:pyramidenspitze|1998|normalweg uber steingrube'],
+        '2355569': ['name:furggelenstock|1656|von brunni uber den nordgrat'],
     }
 
 
@@ -213,12 +207,17 @@ def test_route_of_a_card():
         'name:gipfel|2000|nordflanke',
         None,
     )
-    assert second.routes == ()
-    # the page read for the summit is about the same route: its id
+    assert second.routes == ()  # the listing is read: none
+    # the page read for the summit is about the same route: the key does not
+    # change, the page link is kept
     result, _, _ = run(Canned(page(card('1', route='nordflanke')), MAP + ROUTE_MAP))
     route = result.outings[0].routes[0]
-    assert (route.external_id, route.title) == ('21390', 'Gipfel: nordflanke')
-    # ... or about another one of the summit: the names
+    assert (route.external_id, route.title, route.url) == (
+        'name:gipfel|2000|nordflanke',
+        'Gipfel: nordflanke',
+        'https://www.gipfelbuch.ch/routen/21390-gipfel-2000m-nordflanke',
+    )
+    # ... or about another one of the summit: no link
     result, _, _ = run(Canned(page(card('1', route='Südgrat')), MAP + ROUTE_MAP))
     route = result.outings[0].routes[0]
     assert (route.external_id, route.url) == ('name:gipfel|2000|sudgrat', None)
@@ -575,15 +574,10 @@ def test_fixture_directory_is_a_real_recording():
     assert len(manifest['entries']) == 1 + DETAIL_FIXTURES
 
 
-def test_route_details_of_the_recorded_route_page():
-    page = (FIXTURES / 'gipfelbuch_route_details/4634.html').read_text()
-    assert GipfelbuchAdapter.parse_route_details(page) == {
-        'lon': 10.1592,
-        'lat': 47.4517,
-    }
-    assert GipfelbuchAdapter.parse_route_details('<p>no map</p>') is None
-    # only the routes with the id of the site have a page
-    assert GipfelbuchAdapter.route_details_url('4634', 'https://x/routen/4634-a') == (
-        'https://x/routen/4634-a'
+def test_route_url_only_for_a_numeric_id():
+    # the routes are keyed by their names: their page is the one stored with the
+    # outing; a numeric id (a page link without its slug) has one built
+    assert (
+        GipfelbuchAdapter.route_url('4634') == 'https://www.gipfelbuch.ch/routen/4634'
     )
-    assert GipfelbuchAdapter.route_details_url('name:a|1|b', None) is None
+    assert GipfelbuchAdapter.route_url('name:gipfel|2000|nordflanke') is None
