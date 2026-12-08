@@ -182,6 +182,24 @@ sides: `id` is `<source>:<external id>` (`c2c:<id>` for the routes the c2c outin
 first): the same reference plus `activities`, `elevation_max`, `geometry` (`summit`, or `start`), `areas`, `outing_count`,
 `last_outing_date` and `credit`.
 
+### Matching to the c2c documents
+
+`jobs/partner_route_matching.py` (after the upsert of the routes of a run, and `python -m
+c2corg_api.jobs.partner_route_matching <config_uri>` to match them all again) fills `guidebook.partner_route_documents`
+`(route_id, role, document_id, method, score, matched_at)`, with cheap rules:
+
+| `role` | Rule | `method`, `score` |
+| --- | --- | --- |
+| `summit` | the c2c summit waypoint of the same folded name and altitude (as the locations above); within 500 m of the route's `geom` when it has one | `name_geom` (metres), else `name` (exactly one waypoint) |
+| `route` | among the c2c routes of that summit (main waypoint or association) sharing an activity, the best title (summit prefix included): Jaccard of the folded words >= 0.5, none when two are within 0.1 | `name` (similarity) |
+| `access` | the two nearest `access` waypoints within 300 m of `start_geom` | `geom` (metres) |
+
+One `route` and one `summit` per partner route (partial unique indexes). The matcher replaces its rows only: a `manual`
+row (added by hand, never by the code) is neither replaced nor deleted. `GET /partner-routes` gives the rows as
+`documents`, and `document_id` of a route reference is its `route` match. The filters `r=<c2c route id>` and
+`w=<c2c waypoint id>` of `GET /partner-outings` and `GET /partner-routes` give the outings (partner and c2c) of that
+route, or of the routes whose summit or access it is: what the pages of the c2c routes and waypoints need.
+
 ## Local demo
 
 Fixture mode runs the real job and the real adapters on recorded answers of the partner sites, so the whole chain
