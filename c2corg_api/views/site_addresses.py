@@ -7,13 +7,18 @@ version by the moderator, in the feed as any edit. The links written in
 outings and personal documents are left to their authors.
 """
 
+import re
 from collections import Counter
 
 from sqlalchemy import func, select
 
 from c2corg_api.httpexceptions import HTTPBadRequest, HTTPNotFound
 from c2corg_api.markdown import get_text_references
-from c2corg_api.markdown.site_links import rewrite_site_links, site_links
+from c2corg_api.markdown.site_links import (
+    SITE_TYPES,
+    rewrite_site_links,
+    site_links,
+)
 from c2corg_api.models import DBSession
 from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.common.attributes import default_langs
@@ -109,6 +114,92 @@ def make_titles(ids):
     return title
 
 
+# any address of a page of a document of the site, however it is written (in
+# a code block, a link with spaces, glued to other text, another page of the
+# document...): what a moderator looks at when it is not rewritten; not in a
+# word nor an address of another host (forum.camptocamp.org)
+_ANY_SITE_ADDRESS_RE = re.compile(
+    r'(?<![\w.\-/@])(?:https?://)?(?:(?:www|m)\.)?camptocamp\.org/'
+    r'(?P<type>' + '|'.join(SITE_TYPES) + r')/(?P<id>\d+)'
+    r'[^\s()<>\[\]"\'|`]*',
+    re.IGNORECASE,
+)
+
+# what ends a sentence after an address, not a part of it
+_TRAILING = '.,;:!?*_'
+
+# why an address is left as it is: the document does not exist (any more),
+# its text cannot be rewritten safely, or an address not understood (another
+# page of the site, written oddly...)
+MISSING = 'missing'
+UNSAFE = 'unsafe'
+NOT_UNDERSTOOD = 'not_understood'
+
+# document ids are postgres integers
+_MAX_DOCUMENT_ID = 2**31 - 1
+
+
+def any_site_addresses(text):
+    """Return the addresses of documents of the site in a text: [(address, id)]."""
+    if not isinstance(text, str):
+        return []
+    return [
+        (m.group(0).rstrip(_TRAILING), int(m.group('id')))
+        for m in _ANY_SITE_ADDRESS_RE.finditer(text)
+        if int(m.group('id')) <= _MAX_DOCUMENT_ID
+    ]
+
+
+def manual_addresses(document, resolve, rewrites):
+    """Return the addresses left as they are: [{lang, field, address, reason}]."""
+    # rewrites: document_rewrites(); an address of a text is left when its
+    # text is unsafe, its document missing, or when it is not rewritten
+    # (counted by document: an address written twice, rewritten once...)
+    left = []
+    for locale in document.locales:
+        for key in markdown_keys(locale):
+            found = any_site_addresses(getattr(locale, key))
+            if not found:
+                continue
+            result = rewrites.get((locale.lang, key))
+            rewritten = Counter()
+            if result:
+                rewritten.update(
+                    int(link.split('#')[0].split('/')[1]) for _, link, _ in result[1]
+                )
+            for address, document_id in found:
+                target = resolve(document_id)
+                if result is None and (locale.lang, key) in rewrites:
+                    reason = UNSAFE
+                elif target is None:
+                    reason = MISSING
+                elif rewritten[target[1]] > 0:
+                    rewritten[target[1]] -= 1
+                    continue
+                else:
+                    reason = NOT_UNDERSTOOD
+                left.append(
+                    {
+                        'lang': locale.lang,
+                        'field': key,
+                        'address': address,
+                        'reason': reason,
+                    }
+                )
+    return left
+
+
+def _linked(documents):
+    """Return the ids of the documents the addresses of these documents lead to."""
+    return {
+        document_id
+        for document in documents
+        for locale in document.locales
+        for key in markdown_keys(locale)
+        for _, document_id in any_site_addresses(getattr(locale, key))
+    }
+
+
 def _targets(resolve, linked):
     """Return the documents the links lead to (merge targets)."""
     return {target[1] for target in map(resolve, linked) if target}
@@ -190,13 +281,8 @@ def list_site_addresses(offset, limit):
     """List the collaborative documents writing links to the site as addresses."""
     total, ids = _documents_ids(offset, limit)
     documents = [DBSession.get(Document, document_id) for document_id in ids]
-    linked = {
-        document_id
-        for document in documents
-        for locale in document.locales
-        for key in markdown_keys(locale)
-        for _, document_id in site_links(getattr(locale, key))
-    }
+    # every address, those rewritten and those left (manual_addresses)
+    linked = _linked(documents)
     resolve = make_resolver(linked)
     labels = make_titles(_targets(resolve, linked))
     titles = document_locales(ids)
@@ -209,7 +295,8 @@ def list_site_addresses(offset, limit):
                 'document_type': document.type,
                 **title_fields(titles, document.document_id),
                 # the links each text would get; unsafe: a text left as it is
-                # (to edit by hand); none: other pages of the site only
+                # (to edit by hand); manual: the addresses left as they are,
+                # to look at
                 'rewrites': [
                     {'lang': lang, 'field': key, 'address': address, 'link': link}
                     for (lang, key), result in sorted(rewrites.items())
@@ -219,6 +306,7 @@ def list_site_addresses(offset, limit):
                 'unsafe': sorted(
                     {lang for (lang, _), result in rewrites.items() if result is None}
                 ),
+                'manual': manual_addresses(document, resolve, rewrites),
             }
         )
     return {'total': total, 'documents': entries}
