@@ -178,6 +178,19 @@ def _offset(value):
     return offset
 
 
+def _id(name):
+    def parse(value):
+        try:
+            document_id = int(value)
+        except ValueError:
+            raise InvalidParam(name) from None
+        if document_id < 1:
+            raise InvalidParam(name)
+        return document_id
+
+    return parse
+
+
 _PARSERS = {
     'a': _a,
     'bbox': _bbox,
@@ -186,12 +199,15 @@ _PARSERS = {
     'trat': _trat,
     'steep': _steep,
     'sources': _sources,
+    # the c2c route, the c2c waypoint (summit or access) of the outings
+    'r': _id('r'),
+    'w': _id('w'),
     'pl': _lang,
     'limit': _limit,
     'offset': _offset,
 }
 # the filters of the listing of the partner routes
-ROUTE_PARAMS = ('a', 'bbox', 'act', 'sources', 'pl', 'limit', 'offset')
+ROUTE_PARAMS = ('a', 'bbox', 'act', 'sources', 'r', 'w', 'pl', 'limit', 'offset')
 
 
 def parse_params(raw, names=None):
@@ -233,6 +249,15 @@ def _array(values):
     return '{' + ','.join(str(v) for v in values) + '}'
 
 
+def _matched(outing_id, condition):
+    # the partner outings with a route matched to a c2c document
+    return (
+        'EXISTS (SELECT 1 FROM guidebook.partner_outing_routes l'
+        ' JOIN guidebook.partner_route_documents d ON d.route_id = l.route_id'
+        f' WHERE l.outing_id = {outing_id} AND {condition})'
+    )
+
+
 def _partner_side(params, binds):
     where = ['p.date BETWEEN :start AND :end']
     if params['a']:
@@ -265,6 +290,14 @@ def _partner_side(params, binds):
         partners = [s for s in params['sources'] if s != C2C]
         binds['sources'] = _array(partners)
         where.append('p.source = ANY(CAST(:sources AS text[]))')
+    if params['r']:
+        binds['r'] = params['r']
+        where.append(_matched('p.id', "d.role = 'route' AND d.document_id = :r"))
+    if params['w']:
+        binds['w'] = params['w']
+        where.append(
+            _matched('p.id', "d.role IN ('summit', 'access') AND d.document_id = :w")
+        )
     return f"""
         SELECT p.source AS source, p.id AS row_id,
                p.external_id AS external_id, NULL::integer AS document_id,
@@ -310,6 +343,28 @@ def _c2c_side(params, binds):
         last = ratings.index(high) if high else len(ratings) - 1
         binds['trat'] = _array(ratings[first : last + 1])
         where.append('o.ski_rating = ANY(CAST(:trat AS guidebook.ski_rating[]))')
+    if params['r']:
+        binds['r'] = params['r']
+        where.append(
+            'EXISTS (SELECT 1 FROM guidebook.associations ar'
+            " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
+            ' AND ar.child_document_id = o.document_id AND ar.parent_document_id = :r)'
+        )
+    if params['w']:
+        binds['w'] = params['w']
+        # the outings of the routes of the waypoint: its main waypoint, or an
+        # association of the waypoint to the route
+        where.append(
+            'EXISTS (SELECT 1 FROM guidebook.associations ar'
+            ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
+            " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
+            ' AND ar.child_document_id = o.document_id'
+            ' AND (r.main_waypoint_id = :w OR EXISTS ('
+            'SELECT 1 FROM guidebook.associations aw'
+            " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
+            ' AND aw.parent_document_id = :w'
+            ' AND aw.child_document_id = r.document_id)))'
+        )
     binds['steep_ski'] = _array(STEEP_SKI_RATINGS)
     binds['steep_global'] = _array(STEEP_GLOBAL_RATINGS)
     steep = (
@@ -519,10 +574,12 @@ def _partner_routes(session, row_ids):
     rows = session.execute(
         text(
             """
-            SELECT l.outing_id, r.source, r.external_id, r.url, r.title,
-                   r.summit_name, r.lang
+            SELECT l.outing_id, r.source, r.external_id, d.document_id, r.url,
+                   r.title, r.summit_name, r.lang
             FROM guidebook.partner_outing_routes l
             JOIN guidebook.partner_routes r ON r.id = l.route_id
+            LEFT JOIN guidebook.partner_route_documents d
+                ON d.route_id = r.id AND d.role = 'route'
             WHERE l.outing_id = ANY(CAST(:ids AS integer[]))
             ORDER BY l.outing_id, l.position, r.id"""
         ),
@@ -534,7 +591,7 @@ def _partner_routes(session, row_ids):
             _ref(
                 row.source,
                 row.external_id,
-                None,
+                row.document_id,
                 row.url,
                 row.title,
                 row.summit_name,
@@ -785,7 +842,34 @@ def _route_where(params, binds):
     if params['sources']:
         binds['sources'] = _array([s for s in params['sources'] if s != C2C])
         where.append('p.source = ANY(CAST(:sources AS text[]))')
+    for name, roles in (('r', "('route')"), ('w', "('summit', 'access')")):
+        if params[name]:
+            binds[name] = params[name]
+            where.append(
+                'EXISTS (SELECT 1 FROM guidebook.partner_route_documents d'
+                f' WHERE d.route_id = p.id AND d.role IN {roles}'
+                f' AND d.document_id = :{name})'
+            )
     return ' AND '.join(where)
+
+
+def _route_documents(session, route_ids):
+    rows = session.execute(
+        text(
+            """
+            SELECT route_id, document_id, role, method
+            FROM guidebook.partner_route_documents
+            WHERE route_id = ANY(CAST(:ids AS integer[]))
+            ORDER BY route_id, role, score NULLS LAST, document_id"""
+        ),
+        {'ids': _array(route_ids)},
+    )
+    documents = {}
+    for row in rows:
+        documents.setdefault(row.route_id, []).append(
+            {'document_id': row.document_id, 'role': row.role, 'method': row.method}
+        )
+    return documents
 
 
 def _list_routes(session, params):
@@ -822,6 +906,7 @@ def _list_routes(session, params):
         .mappings()
         .all()
     )
+    documents = _route_documents(session, [r['id'] for r in rows])
     titles = _area_titles(
         session, {i for r in rows for i in r['area_ids'] or []}, params['pl']
     )
@@ -833,7 +918,14 @@ def _list_routes(session, params):
                 **_ref(
                     row['source'],
                     row['external_id'],
-                    None,  # matched to a c2c route: not yet
+                    next(
+                        (
+                            d['document_id']
+                            for d in documents.get(row['id'], [])
+                            if d['role'] == 'route'
+                        ),
+                        None,
+                    ),
                     row['url'],
                     row['title'],
                     row['summit_name'],
@@ -849,6 +941,7 @@ def _list_routes(session, params):
                 'areas': [titles[i] for i in sorted(row['area_ids']) if i in titles],
                 'outing_count': row['outing_count'],
                 'last_outing_date': last.isoformat() if last else None,
+                'documents': documents.get(row['id'], []),
                 'credit': _credit(row['source']),
             }
         )

@@ -34,6 +34,7 @@ from c2corg_api.jobs.partner_route_details import (
     details_transport,
     harvest_route_details,
 )
+from c2corg_api.jobs.partner_route_matching import match_routes
 from c2corg_api.jobs.partner_routes import upsert_routes
 from c2corg_api.jobs.partner_tracks import harvest_tracks, track_transport
 from c2corg_api.models import DBSession, schema
@@ -519,6 +520,7 @@ def _store(session, result, shift, now, settings, skipped, lookups):
     route_ids = upsert_routes(session, kept, now)
     assign_areas(session, ids)
     assign_areas(session, route_ids, 'partner_routes')
+    match_routes(session, route_ids)
     return len(ids)
 
 
@@ -638,6 +640,7 @@ class PartnerHarvester(Harvester):
             )
             if read:
                 assign_areas(session, read, 'partner_routes')
+                match_routes(session, read)
                 session.commit()
             return counts
         except Exception:

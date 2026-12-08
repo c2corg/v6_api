@@ -164,6 +164,20 @@ def _summits(session, lookups, hints):
 
 def _pick(hint, candidates):
     """Return the one waypoint matching a hint, None when none or several do."""
+    rows = matches(hint, candidates)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    return {'waypoint_id': row['waypoint_id'], 'lon': row['lon'], 'lat': row['lat']}
+
+
+def matches(hint, candidates):
+    """Return the waypoints (rows of `_candidates`) a hint can be.
+
+    Same folded name, the altitude within the tolerance when the hint has one,
+    the country of the hint when it has one. Also used to match the partner
+    routes (`partner_route_matching`).
+    """
 
     def keep(row):
         if hint.country_area is not None and hint.country_area not in row['countries']:
@@ -181,10 +195,7 @@ def _pick(hint, candidates):
         exact = {
             r['waypoint_id']: r for r in candidates['short'][hint.short] if keep(r)
         }
-    if len(exact) != 1:
-        return None
-    row = next(iter(exact.values()))
-    return {'waypoint_id': row['waypoint_id'], 'lon': row['lon'], 'lat': row['lat']}
+    return list(exact.values())
 
 
 def _candidates(session, hints):

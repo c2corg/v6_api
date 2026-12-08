@@ -111,6 +111,8 @@ def partner_outings(
         'trat': trat,
         'steep': steep,
         'sources': sources,
+        'r': r,
+        'w': w,
         'pl': pl,
         'limit': limit,
         'offset': offset,
@@ -135,6 +137,10 @@ def partner_routes(
     sources: Annotated[
         Text, Query(description='Partner sources, comma separated: all by default.')
     ] = None,
+    r: Annotated[Text, Query(description='A c2c route id the routes match.')] = None,
+    w: Annotated[
+        Text, Query(description='A c2c waypoint id (summit, access) they match.')
+    ] = None,
     pl: Annotated[Text, Query(description='The language of the areas.')] = None,
     limit: Annotated[
         Text, Query(description=f'1 to {MAX_LIMIT}: {DEFAULT_LIMIT} by default.')
@@ -153,6 +159,8 @@ def partner_routes(
         'bbox': bbox,
         'act': act,
         'sources': sources,
+        'r': r,
+        'w': w,
         'pl': pl,
         'limit': limit,
         'offset': offset,

@@ -1,6 +1,7 @@
 from geoalchemy2 import Geometry
 from sqlalchemy import (
     ARRAY,
+    REAL,
     Boolean,
     CheckConstraint,
     Column,
@@ -132,6 +133,10 @@ ROUTE_GEOM_QUALITIES = ('summit', 'none')
 # the state of the details page of a route: read (`ok`), to try again (`failed`),
 # or not usable (`invalid`), see jobs/partner_route_details.py
 DETAILS_STATUSES = ('ok', 'failed', 'invalid')
+# what a partner route is matched to: the c2c route, the highest summit, a
+# parking / access waypoint, and how
+MATCH_ROLES = ('route', 'summit', 'access')
+MATCH_METHODS = ('manual', 'name', 'geom', 'name_geom')
 
 
 class PartnerRoute(Base):
@@ -141,7 +146,7 @@ class PartnerRoute(Base):
     (skitour.fr topos, gulliver.it itineraries, bivouak.net topos, gipfelbuch.ch
     routes), upserted with the outings that follow it: several outings of the
     same route share the row. Kept for good (never purged with its outings).
-    Not matched to the c2c documents (yet).
+    Matched to the c2c documents in `partner_route_documents`.
     """
 
     __tablename__ = 'partner_routes'
@@ -236,6 +241,58 @@ class PartnerOutingRoute(Base):
         primary_key=True,
     )
     position = Column(SmallInteger, nullable=False, default=0, server_default=text('0'))
+
+
+class PartnerRouteDocument(Base):
+    """The match of a partner route to a c2c document.
+
+    `role`: the c2c route, the highest summit waypoint, or a parking / access
+    waypoint of the route. A `manual` match is never replaced nor deleted by the
+    matcher (jobs/partner_route_matching.py). `score`: the title similarity
+    (`name`) or the distance in metres (`geom`).
+    """
+
+    __tablename__ = 'partner_route_documents'
+    __table_args__ = (
+        CheckConstraint(
+            _in_list('role', MATCH_ROLES), name='partner_route_documents_role_check'
+        ),
+        CheckConstraint(
+            _in_list('method', MATCH_METHODS),
+            name='partner_route_documents_method_check',
+        ),
+        Index(
+            'partner_route_documents_one_route_idx',
+            'route_id',
+            unique=True,
+            postgresql_where=text("role = 'route'"),
+        ),
+        Index(
+            'partner_route_documents_one_summit_idx',
+            'route_id',
+            unique=True,
+            postgresql_where=text("role = 'summit'"),
+        ),
+        Index('partner_route_documents_document_id_idx', 'document_id'),
+        {'schema': schema},
+    )
+
+    route_id = Column(
+        Integer,
+        ForeignKey(f'{schema}.partner_routes.id', ondelete='CASCADE'),
+        primary_key=True,
+    )
+    role = Column(String(16), primary_key=True)
+    document_id = Column(
+        Integer,
+        ForeignKey(f'{schema}.documents.document_id', ondelete='CASCADE'),
+        primary_key=True,
+    )
+    method = Column(String(16), nullable=False)
+    score = Column(REAL)
+    matched_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 # the state of a partner track: read (`ok`), to try again (`failed`: the site

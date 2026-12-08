@@ -17,6 +17,13 @@
           "site_url": "str"
         },
         "document_id": "null",
+        "documents": [
+          {
+            "document_id": "int",
+            "method": "str",
+            "role": "str"
+          }
+        ],
         "elevation_max": "null",
         "geometry": {
           "geom": "str",
