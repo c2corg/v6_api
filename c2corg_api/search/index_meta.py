@@ -22,16 +22,19 @@ ES_MAPPING_VERSION = 1
 MAPPING_VERSION_KEY = 'c2corg_mapping_version'
 
 
-def get_meta(indices=None):
+def get_meta(indices=None, missing_ok=True):
     """Return the `_meta` of each index: `{concrete index name: {key: value}}`.
 
     The given indices (names, aliases or a comma separated list), default: the
-    served ones. Empty if they do not exist.
+    served ones. If one does not exist: empty with `missing_ok`, else the
+    `NotFoundError`.
     """
     client = elasticsearch_config['client']
     try:
         response = client.indices.get_mapping(index=indices or index_pattern())
     except NotFoundError:
+        if not missing_ok:
+            raise
         return {}
     return {
         name: dict(body.get('mappings', {}).get('_meta') or {})
@@ -42,10 +45,11 @@ def get_meta(indices=None):
 def update_meta(updates, indices=None):
     """Set keys in the `_meta` of the indices, and keep the other ones.
 
-    `indices`: as for `get_meta`.
+    `indices`: as for `get_meta`. Raises `NotFoundError` if one does not exist: the
+    progress or the version would be recorded nowhere.
     """
     client = elasticsearch_config['client']
-    for name, meta in get_meta(indices).items():
+    for name, meta in get_meta(indices, missing_ok=False).items():
         client.indices.put_mapping(index=name, meta={**meta, **updates})
 
 

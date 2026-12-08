@@ -23,6 +23,8 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
+from c2corg_api.envfiles import load_env_files
+
 EXIT_OK = 0
 EXIT_MISSING_ENV = 1
 EXIT_ERROR = 2
@@ -32,8 +34,9 @@ EXIT_MAPPING_VERSION_DIFFERS = 4
 Requirement = namedtuple('Requirement', 'name reason unless')
 
 # The settings are rendered into the .ini files by scripts/env_replace from the
-# environment, with config/env.default under it. Each variable below has there a
-# default which is wrong in a deployed API (localhost, `test`, `CHANGE_ME...`):
+# environment (and `.env`), with config/env.default under it; the CORS origins
+# default from `ui_url`, which is why they are not listed. Each variable below has there
+# a default which is wrong in a deployed API (localhost, `test`, `CHANGE_ME...`):
 # keeping it would start an API that cannot work, or one with a known secret.
 # `unless=(name, values)`: not required when the variable `name` has one of `values`.
 REQUIREMENTS = (
@@ -52,11 +55,6 @@ REQUIREMENTS = (
         None,
     ),
     Requirement('ui_url', 'URL of the UI, in the emails (default: the demo)', None),
-    Requirement(
-        'cors_allowed_origins',
-        'origins allowed to call the API (default: the demo)',
-        None,
-    ),
     Requirement(
         'recaptcha_secret_key',
         'reCAPTCHA secret (default: a development one)',
@@ -82,8 +80,9 @@ def read_variable(name, environ=None):
     """Return `(value, problem)` of a variable: `$NAME`, else the file `$NAME_FILE`.
 
     The `*_FILE` form is the one of Docker secrets (`/run/secrets/...`), also read
-    by scripts/env_replace. The value is None when it is not set, with the
-    problem if there is one to say (the file cannot be read, is empty).
+    by scripts/env_replace (c2corg_api/envfiles.py). The value is None when it is
+    not set, with the problem if there is one to say (the file cannot be read,
+    is empty).
     """
     environ = os.environ if environ is None else environ
     value = environ.get(name)
@@ -158,7 +157,10 @@ def main(argv=sys.argv):
         sys.exit(EXIT_ERROR)
     config_uri = args[0] if args else os.environ.get('C2C_API_CONFIG', 'production.ini')
 
-    problems = check_environment()
+    # the environment as scripts/env_replace sees it, minus config/env.default, whose
+    # values are what is being checked: the container's, then `.env` (--keep-env)
+    environ = load_env_files(['.env'], override=False)
+    problems = check_environment(environ)
     if problems:
         print('Preflight FAILED, the environment is incomplete:', file=sys.stderr)
         for problem in problems:

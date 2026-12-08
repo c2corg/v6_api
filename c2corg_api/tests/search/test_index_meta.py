@@ -2,6 +2,7 @@ import datetime
 from unittest.mock import MagicMock
 
 import pytest
+from elasticsearch import NotFoundError
 
 from c2corg_api.scripts import initializees
 from c2corg_api.search import elasticsearch_config, index_meta, index_name, sync_status
@@ -116,3 +117,24 @@ def test_new_index_is_created_with_the_version():
     mappings = client.indices.create.call_args.kwargs['mappings']
     assert mappings['_meta'] == {MAPPING_VERSION_KEY: ES_MAPPING_VERSION}
     assert 'properties' in mappings
+
+
+def test_update_of_a_missing_index_raises():
+    with pytest.raises(NotFoundError):
+        update_meta({MAPPING_VERSION_KEY: 1}, 'c2corg_no_such_index')
+
+
+def test_update_of_a_missing_index_raises_with_the_fake(fake_es, monkeypatch):
+    def get_mapping(index):
+        raise NotFoundError('index_not_found', MagicMock(), {})
+
+    monkeypatch.setattr(
+        elasticsearch_config['client'].indices, 'get_mapping', get_mapping
+    )
+    with pytest.raises(NotFoundError):
+        update_meta({MAPPING_VERSION_KEY: 1})
+    with pytest.raises(NotFoundError):
+        sync_status.set_last_update(WHEN)
+    # reading is tolerant
+    assert get_meta() == {}
+    assert get_mapping_version() is None

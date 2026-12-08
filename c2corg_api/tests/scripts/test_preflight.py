@@ -54,7 +54,8 @@ def test_unreadable_or_empty_file(tmp_path):
     assert read_variable('K', {'K_FILE': str(empty)}) == (None, 'K_FILE is empty')
 
 
-def test_main_exit_status_and_message(monkeypatch, capsys):
+def test_main_exit_status_and_message(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_name'}
     )
@@ -66,7 +67,22 @@ def test_main_exit_status_and_message(monkeypatch, capsys):
     assert 'db_name' in err and 'FAILED' in err
 
 
-def test_main_ok(monkeypatch, capsys):
+def test_main_reads_the_dotenv_file_like_env_replace(monkeypatch, capsys, tmp_path):
+    # `--keep-env .env`: gives what the environment does not set, loses to it
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / '.env').write_text('db_name=from_dotenv\ndb_host=ignored\n')
+    monkeypatch.setattr(
+        preflight.os,
+        'environ',
+        {k: v for k, v in GOOD.items() if k != 'db_name'},
+    )
+    preflight.main(['preflight'])
+    assert 'Environment: ok' in capsys.readouterr().out
+    assert preflight.os.environ['db_host'] == GOOD['db_host']
+
+
+def test_main_ok(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(preflight.os, 'environ', GOOD)
     preflight.main(['preflight'])
     assert 'Environment: ok' in capsys.readouterr().out

@@ -227,7 +227,9 @@ migrations compatible with the version still serving.
 - `c2corg_api_preflight [--check-es-mapping] [config_uri]`, run in the image before `alembic upgrade head`.
   It lists the environment variables that are missing (`REQUIREMENTS` in `c2corg_api/scripts/preflight.py`:
   the ones whose default in `config/env.default` is wrong in a deployed API, like `jwt_secret_key` or
-  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets). Exit status: 0 ok,
+  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets, for the names of
+  `config/env.default`; the container environment then `.env` are read as `scripts/env_replace` does, see
+  `c2corg_api/envfiles.py`). Exit status: 0 ok,
   1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
   is not the one of the image. `--check-es-mapping` is the last two checks.
 - The mapping of the Elasticsearch indices has a version, `ES_MAPPING_VERSION` in
@@ -241,7 +243,8 @@ migrations compatible with the version still serving.
   drop or rename (`drop_table`, `drop_column`, `rename_table`, `alter_column(new_column_name=...)`, `DROP
   TABLE|COLUMN|SCHEMA` or `RENAME` in the SQL of `upgrade()`) in the migrations added by the PR. The contract
   step of an expand/contract change, once no deployed version uses the column, is allowed by a comment in the
-  migration: `# cd: allow-destructive <reason>`.
+  migration: `# cd: allow-destructive <reason>`. Changing an enum with `ALTER TYPE ... RENAME` is flagged too
+  and needs that comment (give the reason: the old value is no longer written).
 
 ## Versions
 

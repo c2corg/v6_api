@@ -9,7 +9,10 @@ compatible with the previous version (expand/contract):
   2. a migration added since the base branch must not drop or rename what the
      previous version reads or writes: drop_table, drop_column, rename_table,
      alter_column(new_column_name=...), and `DROP TABLE|COLUMN|SCHEMA` or `RENAME`
-     in the SQL it executes. Only upgrade() is read: downgrade() drops by nature.
+     in the SQL it executes (what is passed to execute() or text(); not a .sql file
+     it reads). Only upgrade() is read: downgrade() drops by nature. Note that
+     `ALTER TYPE ... RENAME VALUE` / `RENAME TO` (the usual way to change an enum)
+     is flagged too, and needs the comment below.
 
 A migration that does it on purpose (the contract step, once no deployed version
 uses the column) says so with a comment, anywhere in the file:
@@ -43,9 +46,14 @@ DESTRUCTIVE_SQL = re.compile(
 def _assigned(tree, name):
     """Return the literal value assigned to `name` at the top of a module."""
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == name for t in node.targets
-        ):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            # revision: str = 'abc'
+            targets = [node.target]
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
             try:
                 return ast.literal_eval(node.value)
             except ValueError:
@@ -78,11 +86,25 @@ def _upgrade_nodes(tree):
     return []
 
 
+def _is_sql_call(node):
+    # op.execute(...), connection.execute(...), text(...), sa.text(...)
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, 'id', None)
+    return name in ('execute', 'text')
+
+
 def find_destructive(source, filename='<migration>'):
-    """Return what upgrade() of a migration drops or renames, as a list of texts."""
+    """Return what upgrade() of a migration drops or renames, as a list of texts.
+
+    The SQL is what is passed to `execute()` or `text()`: not the docstrings, nor
+    the other strings.
+    """
     found = []
+    seen = set()
     for node in _upgrade_nodes(ast.parse(source, filename=filename)):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute):
             name = node.func.attr
             if name in DESTRUCTIVE_CALLS:
                 found.append(f'line {node.lineno}: {name}')
@@ -90,10 +112,19 @@ def find_destructive(source, filename='<migration>'):
                 k.arg == 'new_column_name' for k in node.keywords
             ):
                 found.append(f'line {node.lineno}: alter_column(new_column_name=...)')
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            match = DESTRUCTIVE_SQL.search(node.value)
-            if match:
-                found.append(f'line {node.lineno}: SQL {match.group(0).upper()}')
+        if _is_sql_call(node):
+            for part in ast.walk(node):
+                if (
+                    isinstance(part, ast.Constant)
+                    and isinstance(part.value, str)
+                    and id(part) not in seen
+                ):
+                    seen.add(id(part))
+                    match = DESTRUCTIVE_SQL.search(part.value)
+                    if match:
+                        found.append(
+                            f'line {part.lineno}: SQL {match.group(0).upper()}'
+                        )
     return found
 
 

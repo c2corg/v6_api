@@ -137,3 +137,28 @@ def test_added_migrations_since_base(tmp_path):
     assert cm.added_migrations('master', versions) == [versions / 'b_x.py']
     assert cm.main(['--base', 'master', str(versions)]) == 1
     assert cm.main([str(versions)]) == 0
+
+
+def test_docstrings_and_other_strings_are_not_sql():
+    source = (
+        'def upgrade():\n'
+        '    """Renames nothing, does not DROP TABLE."""\n'
+        "    message = 'rename the drop'\n"
+        "    op.add_column('t', sa.Column('c', sa.String(), comment='RENAME me'))\n"
+    )
+    assert cm.find_destructive(source) == []
+
+
+def test_sql_in_text_and_enum_rename_are_found():
+    source = (
+        "def upgrade():\n    conn.execute(text('ALTER TYPE e RENAME VALUE a TO b'))\n"
+    )
+    assert len(cm.find_destructive(source)) == 1
+
+
+def test_annotated_revisions(tmp_path):
+    (tmp_path / 'a.py').write_text(
+        "revision: str = 'a'\ndown_revision: str | None = None\n"
+    )
+    (tmp_path / 'b.py').write_text("revision: str = 'b'\ndown_revision: str = 'a'\n")
+    assert cm.find_heads(tmp_path) == ['b']
