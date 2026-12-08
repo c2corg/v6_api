@@ -230,7 +230,7 @@ class SkitourAdapter:
             lon=lon,
             lat=lat,
             geom_quality=quality,
-            routes=_routes(item.get('topos')),
+            routes=_routes(item.get('topos'), item.get('depart')),
         )
 
     @staticmethod
@@ -275,15 +275,18 @@ def _summit_name(summits) -> str | None:
     return best[1] if best else None
 
 
-def _routes(topos):
+def _routes(topos, depart=None):
     """Return the routes of the topos of an outing, in their order, once each.
 
     The name of a topo is '<summit>, <way>' ('Pic du Lac Blanc, Par le tunnel'):
     its head is the summit. The position of the topo is not in the listing (it
-    is in `/api/topo/<id>`, not read).
+    is in `/api/topo/<id>`, not read). The start point of the outing (`depart`)
+    is the start of the topo only when the outing has exactly one.
     """
+    topos = topos if isinstance(topos, list) else []
+    start = depart if isinstance(depart, dict) and len(topos) == 1 else {}
     routes = {}
-    for topo in topos if isinstance(topos, list) else ():
+    for topo in topos:
         if not isinstance(topo, dict):
             continue
         topo_id = normalise.to_int(topo.get('id'))
@@ -295,6 +298,9 @@ def _routes(topos):
             title,
             url=TOPO_URL.format(topo_id),
             summit_name=title.split(',')[0] if ',' in title else None,
+            start_lon=_coordinate(start.get('lng')),
+            start_lat=_coordinate(start.get('lat')),
+            lang='fr',
         )
         if route is not None:
             routes[topo_id] = route

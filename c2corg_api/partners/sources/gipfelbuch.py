@@ -12,9 +12,12 @@ The report text, the route notes and the photos are never read.
 
 The route of a report: the listing gives its name under the summit ("Normalroute
 ab PP bei Vordere Fildrich"); the route has an id (`/routen/<id>-<slug>`) only on
-the page of a report, which is read once per summit. So a route is keyed by its
-names (`name:<summit>|<altitude>|<route>`, folded), and gets the link of its page
-when the page read for its summit is about the same route.
+the page of a report, which is read once per summit. When the page read for the
+summit links a route of the same name, the route is that one: `external_id` is
+its numeric id and it gets its page link. Otherwise it is keyed by its names
+(`name:<summit>|<altitude>|<route>`, folded). Trade-off: a route can exist under
+both keys until a page is read for its summit (acceptable: the matcher links both
+rows to the same c2c route).
 """
 
 import datetime
@@ -60,6 +63,7 @@ _AUTHOR = re.compile(r'^Autor:\s*')
 MAX_ALTITUDE = 9000
 ROUTE_LINK = '.page-title h2 a[href^="/routen/"]'
 _ROUTE_PATH = re.compile(r'^/routen/(\d+)-')
+_ROUTE_URL_ID = re.compile(r'/routen/(\d+)-')
 
 
 def _slug(text):
@@ -191,6 +195,21 @@ class GipfelbuchAdapter:
         ],
         'detail': ['#map-container-inner', ROUTE_LINK],
     }
+
+    # the details phase (jobs/partner_route_details.py): the page of a route
+    # with the id of the site only
+    @staticmethod
+    def route_details_url(external_id, url):
+        return url if str(external_id).isdigit() else None
+
+    @staticmethod
+    def parse_route_details(markup):
+        """Return `{'lon', 'lat'}` (the summit, the map of the route page) or None."""
+        place = parse_detail(markup)
+        if not place or place['lon'] is None:
+            return None
+        return {'lon': place['lon'], 'lat': place['lat']}
+
     # the author (its text and tooltip): "user1", "user2"... in a recording
     PSEUDONYMISE_SELECTORS: ClassVar[dict[str, list[str]]] = {
         'uebersicht': [f'{ARTICLE} .autor-infos span'],
@@ -319,21 +338,23 @@ class _Run:
             return None
         place = place or {}
         page = place.get('route')
-        url = None
+        url = external_id = None
         if isinstance(page, dict) and places.full_key(
             page.get('name')
         ) == places.full_key(name):
             url = page.get('url')
+            found = _ROUTE_URL_ID.search(url or '')
+            external_id = found.group(1) if found else None
         altitude = values['elevation_max']
         return normalise.route(
-            route_key(summit, altitude, name),
+            external_id or route_key(summit, altitude, name),
             f'{summit}: {name}',
             url=url,
             summit_name=summit,
             elevation_max=altitude,
             lon=place.get('lon'),
             lat=place.get('lat'),
-            geom_quality='summit',
+            lang='de',
         )
 
     @staticmethod

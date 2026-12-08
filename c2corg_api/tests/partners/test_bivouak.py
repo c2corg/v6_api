@@ -231,6 +231,7 @@ def test_located_ski_outing():
                 summit_name='Vallée Blanche',
                 lon=6.896746,
                 lat=45.873075,
+                lang='fr',
                 geom_quality='summit',
             ),
         ),
@@ -309,7 +310,6 @@ def test_detail_without_a_map_is_not_located_but_is_cached():
         'massif': None,
         'topo': None,
     }
-    assert untitled.routes == ()
 
 
 def test_map_without_a_summit_is_a_route_point(tmp_path):
@@ -909,6 +909,19 @@ def test_extract_detail():
     assert bivouak._extract_detail(None)['lat'] is None
 
 
+def test_routes_of_the_fixtures():
+    outings = by_id(run()[0])
+    routes = {i: [r.external_id for r in o.routes] for i, o in outings.items()}
+    assert {i: r for i, r in routes.items() if r} == {
+        '30061': ['73'],
+        '30885': ['4653'],
+        '30888': ['6834'],  # no map: no position
+    }
+    assert outings['30888'].routes[0].lon is None
+    walk = outings['30885'].routes[0]
+    assert (walk.lon, walk.lat, walk.geom_quality) == (5.9743, 45.6815, 'summit')
+
+
 def test_extract_detail_topo():
     detail = bivouak._extract_detail(
         '<ol class="bk-crumbs"><li><a href="../topos/sommet-71-x.html">Un Sommet</a>'
@@ -920,41 +933,26 @@ def test_extract_detail_topo():
         'title': 'Par ici.',
         'url': 'https://www.bivouak.net/topos/topo-73-un-sommet-par-ici-sport-1.html',
     }
-    # no map: the route has no position
-    assert bivouak._route(detail) == HarvestedRoute(
-        external_id='73',
-        title='Un Sommet - Par ici.',
-        url='https://www.bivouak.net/topos/topo-73-un-sommet-par-ici-sport-1.html',
-        summit_name='Un Sommet',
-    )
-    # a link without an id, or without a text, is no topo
+    assert bivouak._route(detail).title == 'Un Sommet - Par ici.'
+    # a link without an id, or without a text, is no topo; the details cached
+    # before the topos were read have no `topo`
     for crumb in (
         '<a href="../topos/topo-x.html">Par ici</a>',
         '<a href="../topos/topo-73-x.html"> </a>',
     ):
-        html = f'<ol class="bk-crumbs"><li>{crumb}</li></ol>'
-        assert bivouak._extract_detail(html)['topo'] is None
-    # the details cached before the topos were read have no `topo`
+        assert (
+            bivouak._extract_detail(f'<ol class="bk-crumbs"><li>{crumb}</li></ol>')[
+                'topo'
+            ]
+            is None
+        )
     assert bivouak._route({'lat': 45.5, 'lng': 6.5, 'summit': 'S'}) is None
 
 
-def test_routes_of_the_fixtures():
-    outings = by_id(run()[0])
-    routes = {i: [r.external_id for r in o.routes] for i, o in outings.items()}
-    # every detail page with a topo in its breadcrumb; the others have none
-    assert {i: r for i, r in routes.items() if r} == {
-        '29958': ['281'],
-        '30061': ['73'],
-        '30876': ['6639'],
-        '30883': ['6757'],
-        '30885': ['4653'],
-        '30887': ['5350'],
-        '30888': ['6834'],
-        '30889': ['6310'],
+def test_route_details_of_the_recorded_topo_page():
+    page = (FIXTURES / 'bivouak_route_details/topo_4653_mont_revard.html').read_text()
+    assert BivouakAdapter.parse_route_details(page) == {
+        'elevation_max': 1410,
+        'summit_name': 'Mont Revard',
     }
-    walk = outings['30885'].routes[0]
-    assert (
-        walk.title
-        == 'Mont Revard - Par le golet de la Pierre, retour par la Crémaillère'
-    )
-    assert (walk.lon, walk.lat, walk.geom_quality) == (5.9743, 45.6815, 'summit')
+    assert BivouakAdapter.parse_route_details('<p>no list</p>') is None

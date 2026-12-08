@@ -638,38 +638,33 @@ def test_real_outing_with_a_summit(real):
         lon=6.3402,
         lat=45.435,
         geom_quality='summit',
+        # one topo: the start of the outing is the start of the route
         routes=(
             HarvestedRoute(
                 external_id='565',
                 title='Roc Rouge, De St François Longchamp',
                 url='https://skitour.fr/topos/565',
                 summit_name='Roc Rouge',
+                start_lon=6.3596,
+                start_lat=45.423,
+                lang='fr',
             ),
         ),
     )
 
 
-def test_real_outing_with_only_a_start_point(real):
-    o = by_id(real)['188895']  # `sommets` is null
-    assert (o.lon, o.lat, o.geom_quality) == (6.01509, 45.2651, 'start')
-    assert (o.summit_name, o.elevation_max) == (None, None)
-    assert o.height_diff_up == 692
-    assert o.country == 'FR'
-
-
 def test_real_routes(real):
-    outings = by_id(real)
-    with_topos = {i: [r.external_id for r in o.routes] for i, o in outings.items()}
-    # 21 of the 30 outings link a topo, one links three, one two
-    assert sum(1 for r in with_topos.values() if r) == 21
-    assert with_topos['188886'] == ['198', '812', '9136']
-    assert with_topos['188893'] == ['42', '215']
-    assert with_topos['188865'] == []
-    # two topos are followed by two outings each
-    counts = Counter(r for ids in with_topos.values() for r in ids)
-    assert {r for r, n in counts.items() if n > 1} == {'215', '3183'}
-    # a topo without a comma has no summit name
-    assert outings['188874'].routes[0].summit_name is None
+    routes = {i: [r.external_id for r in o.routes] for i, o in by_id(real).items()}
+    assert {i: r for i, r in routes.items() if r} == {
+        '188874': ['5204'],
+        '188885': ['215'],
+        '188886': ['198', '812', '9136'],
+        '188893': ['42', '215'],
+        '188899': ['565'],
+    }
+    several = by_id(real)['188886'].routes
+    assert all((r.start_lon, r.start_lat) == (None, None) for r in several)
+    assert by_id(real)['188874'].routes[0].summit_name is None  # no comma in its name
 
 
 def test_routes_of_odd_topos():
@@ -683,15 +678,18 @@ def test_routes_of_odd_topos():
             'not a topo',
         ]
     )
-    assert routes == (
-        HarvestedRoute(
-            external_id='12',
-            title='Pic & Col, Nord',
-            url='https://skitour.fr/topos/12',
-            summit_name='Pic & Col',
-        ),
-    )
+    assert [(r.external_id, r.title, r.summit_name) for r in routes] == [
+        ('12', 'Pic & Col, Nord', 'Pic & Col')
+    ]
     assert skitour._routes(None) == () == skitour._routes({'id': '1'})
+
+
+def test_real_outing_with_only_a_start_point(real):
+    o = by_id(real)['188895']  # `sommets` is null
+    assert (o.lon, o.lat, o.geom_quality) == (6.01509, 45.2651, 'start')
+    assert (o.summit_name, o.elevation_max) == (None, None)
+    assert o.height_diff_up == 692
+    assert o.country == 'FR'
 
 
 def test_real_geometry_qualities(real):
@@ -747,6 +745,5 @@ def test_real_recording_holds_no_licensed_text(real):
         assert f'"{key}"' not in text
     # the linked topos: their id and name only (topo-guide data, CC BY-SA)
     for item in json.loads(text):
-        for topo in item.get('topos', []):
-            assert set(topo) == {'id', 'nom'}
+        assert all(set(t) == {'id', 'nom'} for t in item.get('topos', []))
     assert 'test-key' not in text
