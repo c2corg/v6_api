@@ -169,6 +169,13 @@ Columns: `lang` (of the title, the source's), `activities` (the union of those o
 outings). A route seen again updates its title and keeps what the new sighting lacks; the links of an outing are replaced
 only when it names routes in the run.
 
+Route details phase (after the tracks, `partner_route_details.py`, as `partner_tracks.py`): a few routes per run, at most
+`partners.route_details_per_run` (3) and never more than the request budget of the source, one request each at least
+`partners.route_details_interval_seconds` (10) apart, retried with a backoff (4 attempts), a block stops the phase.
+`details_status` is `ok`, `failed` or `invalid`. bivouak.net reads the topo page (summit name, altitude; 2 a run, the site
+asks for 10 s); gipfelbuch.ch reads `/routen/<id>` (the summit point). skitour and gulliver have no phase: no usable
+page (the API asks for a key, the page answers 403) and gulliver's lookup gives the start and altitude already.
+
 `GET /partner-outings` gives each item `routes: [{id, source, document_id, url, title, summit_name, lang}]` for both
 sides: `id` is `<source>:<external id>` (`c2c:<id>` for the routes the c2c outing is associated with, `url` null).
 `GET /partner-routes` lists the partner routes (`a`, `bbox`, `act`, `sources`, `limit`, `offset`, `pl`; the latest outing
