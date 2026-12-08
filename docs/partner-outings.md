@@ -48,7 +48,7 @@ budget makes the run `down`). Every request carries our User-Agent.
 
 | Source | Interface | Requests of a run | Delay, budget | Position |
 | --- | --- | --- | --- | --- |
-| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings | 1.1 s, 10 | coordinates in the answer |
+| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings | 1.1 s, 10 | coordinates in the answer; all the summits and the start as places ([waypoints](#waypoints-of-the-outings)) |
 | gulliver.it | WordPress REST JSON `wp-json/gulliver/`: `mobile/commentglobal?page=1..5`, `mobile/comments?id=` (≤ 15), `mobile/routes?id=` (≤ 24 new, cached); the HTML fragment `front_page/comments?sorting=id` for the reports the paging misses | 5 + 1 + 15 + 24 at most | 2 s, 45 | start point of the route; Cloudflare challenge from datacenter addresses (`blocked`) |
 | gulliver.it and skitour.fr GPX | public `https://` `.gpx` files (`gpx_url`; skitour.fr: `/sorties/gpx/<id>.gpx`, no key needed), second phase `jobs/partner_tracks.py` | `partners.tracks_per_run` (3) | `partners.tracks_interval_seconds` (10 s at least) | the track, in `partner_tracks` |
 | bivouak.net | RSS feed `rss/outings/outings.rss` (change detector), then HTML scraping: `topos/liste_des_sorties.php?id_sport=1\|2\|8\|4\|16` (only the sports new in the feed, all every 3 h), then `sortie-<id>-*.html` detail pages (≤ 10 new, cached) | 1 when nothing is new; 1 + 5 + 10 at most | 10 s (`robots.txt`), 16 | `data-lat`/`data-lng` of the detail page, else hints |
@@ -191,6 +191,50 @@ route ever needs data of its own, the promotion path is cheap: build `partner_ro
 `SELECT DISTINCT source, r->>'id' FROM partner_outings, jsonb_array_elements(routes) r` (and the most recent title),
 and fill it from the sources. The topo-guide data of skitour.fr (`/api/topo/<id>`, CC BY-SA, unlike the outings
 themselves) could then give a route its GPX and its huts, one request per topo, within the 1000 requests a day of the key.
+
+## Waypoints of the outings
+
+`guidebook.partner_outing_waypoints` (`PartnerOutingWaypoint`) links a partner outing to the c2c waypoints it goes
+through: `(outing_id, document_id, role)` is the key, with a `position` (the order among the places of the role),
+the `method` that found the link and its `score`. Both foreign keys cascade (an outing purged by the retention, or a
+waypoint deleted, takes its links with it). `role` is `summit`, `start`, `end` or `hut`; `end` and `hut` have no
+producer yet (a topo-guide route could give them). `GET /partner-outings` gives each partner item
+`waypoints: [{document_id, role, position}]` (`[]` for a c2c outing, whose routes lead to its waypoints; a waypoint
+redirected since is left out) and filters with `w=<waypoint id>`: the partner outings linked to it in any role, and the
+c2c outings of its routes.
+
+Where the places come from, `HarvestedOuting.places` (`HarvestedPlace`: `role`, `name`, `elevation`, `lon`, `lat`, the
+`external_id` of the place on the site, not stored):
+
+- skitour.fr gives them all: EVERY entry of `sommets` (the summits and passes of the outing, in the order of the
+  listing, those without a name left out) is a `summit`, `depart` is the `start` (its point only).
+- The other adapters give none: the job derives them from the hints they fill for the outings without coordinates
+  (`places_of`): the summit (`summit_name`, `elevation_max`, with the point when `geom_quality` is `summit`) and the
+  start (the point when `geom_quality` is `start`: gulliver, bivouak). So `w=` also finds those, with fewer links.
+
+The rules (`jobs/partner_waypoints.py`), cheap and explainable, the name matching being that of the
+[summit hints](#outings-without-coordinates) (`partner_locations.matches`: folded name, altitude within 50 m, country):
+
+| Role | c2c waypoint | Method, `score` |
+| --- | --- | --- |
+| `summit` | `summit` or `pass`, not redirected, of the same folded name and altitude (50 m); with a point: the one within 500 m of it | `name_geom`, the distance in metres |
+| `summit` | several within 500 m: the nearest one if within 300 m, else none | `geom`, the distance |
+| `summit` | no point: the name alone, when exactly one waypoint has it | `name`, no score |
+| `start` | the nearest `access` waypoint within 300 m of the point, not redirected | `geom`, the distance |
+| any | a link made by hand | `manual`: never replaced nor deleted |
+
+A place that matches nothing leaves no link: no guess.
+
+**Re-reads and evolution.** An outing can change after it is published (an author adds a summit, removes a topo) and
+each run reads the last `OVERLAP_DAYS` days again, overwriting the outing. So the places are tri-state, as the routes:
+`places` None (the default) = the run did not read them, the stored links stay (also for an outing without a summit hint
+or start point: nothing was read that tells otherwise); `()` or a list = read: the non-manual links of the outing are
+REPLACED by the ones found (a summit removed loses its link, one added gets it, a better match moves it). The skitour.fr
+adapter returns `()` for an outing without `sommets` and `depart`, as its listing is read every run. The links are written
+in the same transaction as the outings, after their upsert (`_store`).
+
+No backfill: the places are not stored (`summit_name` is not either), so the outings are linked as the runs read
+them; the links of the older ones appear when a run reads them again, or after a re-harvest of the window.
 
 ## Local demo
 

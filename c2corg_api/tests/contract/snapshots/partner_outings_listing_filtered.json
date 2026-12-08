@@ -59,7 +59,14 @@
         "steep": "bool",
         "title": "str",
         "type": "str",
-        "url": "str"
+        "url": "str",
+        "waypoints": [
+          {
+            "document_id": "int",
+            "position": "int",
+            "role": "str"
+          }
+        ]
       }
     ],
     "sources": [

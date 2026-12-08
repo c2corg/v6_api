@@ -15,6 +15,7 @@ from sqlalchemy import text
 from c2corg_api import caching
 from c2corg_api.caching import cache_partner_outings, get_or_create
 from c2corg_api.models.common import attributes
+from c2corg_api.models.partner_outing import WAYPOINT_ROLES
 from c2corg_api.partners.sources import REGISTRY, SOURCE_NAMES
 from c2corg_api.views.document_schemas import (
     RECENT_OUTING_CONDITIONS_MAX_LENGTH,
@@ -279,8 +280,12 @@ def _partner_side(params, binds):
         binds['sources'] = _array(partners)
         where.append('p.source = ANY(CAST(:sources AS text[]))')
     if params['w']:
-        # the partner outings are linked to no c2c waypoint yet
-        where.append('FALSE')
+        binds['w'] = params['w']
+        # the links of any role (summit, start...), see jobs/partner_waypoints.py
+        where.append(
+            'EXISTS (SELECT 1 FROM guidebook.partner_outing_waypoints pw'
+            ' WHERE pw.outing_id = p.id AND pw.document_id = :w)'
+        )
     return f"""
         SELECT p.source AS source, p.id AS row_id,
                p.external_id AS external_id, NULL::integer AS document_id,
@@ -562,6 +567,37 @@ def _partner_routes(row):
     ]
 
 
+def _partner_waypoints(session, row_ids):
+    """Return {partner outing row id: [{document_id, role, position}]}.
+
+    The c2c waypoints the outing was linked to (`partner_outing_waypoints`), the
+    summits first (the order of `WAYPOINT_ROLES`), then by position; a waypoint
+    that has been redirected since is left out.
+    """
+    if not row_ids:
+        return {}
+    rows = session.execute(
+        text(
+            """
+            SELECT pw.outing_id, pw.document_id, pw.role, pw.position
+            FROM guidebook.partner_outing_waypoints pw
+            JOIN guidebook.documents d
+                ON d.document_id = pw.document_id AND d.redirects_to IS NULL
+            WHERE pw.outing_id = ANY(CAST(:ids AS integer[]))
+            ORDER BY pw.outing_id,
+                     array_position(CAST(:roles AS text[]), pw.role),
+                     pw.position, pw.document_id"""
+        ),
+        {'ids': _array(row_ids), 'roles': _array(WAYPOINT_ROLES)},
+    )
+    waypoints = {}
+    for row in rows:
+        waypoints.setdefault(row.outing_id, []).append(
+            {'document_id': row.document_id, 'role': row.role, 'position': row.position}
+        )
+    return waypoints
+
+
 def _c2c_routes(session, document_ids, pl):
     """Return {c2c outing id: [route reference]}: its associated routes.
 
@@ -631,7 +667,7 @@ def _partner_author(name):
     return {'name': name} if name else None
 
 
-def _item(row, locales, authors, areas, titles, c2c_routes):
+def _item(row, locales, authors, areas, titles, c2c_routes, waypoints):
     """Return an item of the answer, shaped as a c2c outing.
 
     The fields that are the same are named alike (`type`, `document_id`,
@@ -684,6 +720,9 @@ def _item(row, locales, authors, areas, titles, c2c_routes):
         'has_track': bool(row['has_track']),
         # the route(s) of the outing, the same shape for both sides
         'routes': c2c_routes.get(row['row_id'], []) if c2c else _partner_routes(row),
+        # the c2c waypoints a partner outing goes through (none for a c2c one:
+        # its routes lead to them)
+        'waypoints': [] if c2c else waypoints.get(row['row_id'], []),
         'region': row['region'],
         'geometry': geometry,
         'areas': [titles[i] for i in sorted(area_ids) if i in titles],
@@ -741,9 +780,15 @@ def _list(session, params):
     area_ids.update(i for r in rows for i in r['area_ids'] or [])
     titles = _area_titles(session, area_ids, pl)
     routes = _c2c_routes(session, c2c_ids, pl)
+    waypoints = _partner_waypoints(
+        session, [r['row_id'] for r in rows if r['source'] != C2C]
+    )
     return {
         'total': total,
-        'items': [_item(row, locales, authors, areas, titles, routes) for row in rows],
+        'items': [
+            _item(row, locales, authors, areas, titles, routes, waypoints)
+            for row in rows
+        ],
         # the health of the sources, the status of the listing at a glance
         'sources': [
             {

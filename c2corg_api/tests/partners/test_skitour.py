@@ -23,7 +23,12 @@ from c2corg_api.partners.adapter import (
     SourceDown,
 )
 from c2corg_api.partners.lookups import MemoryLookupCache
-from c2corg_api.partners.model import FetchContext, HarvestedOuting, HarvestedRoute
+from c2corg_api.partners.model import (
+    FetchContext,
+    HarvestedOuting,
+    HarvestedPlace,
+    HarvestedRoute,
+)
 from c2corg_api.partners.sources import REGISTRY, skitour
 from c2corg_api.partners.sources.skitour import SkitourAdapter
 from c2corg_api.partners.transport import FixtureTransport, HttpResponse
@@ -207,6 +212,15 @@ def test_full_outing_with_summit_geometry(result):
         lon=6.9181,
         lat=45.4372,
         geom_quality='summit',
+        places=(
+            HarvestedPlace(
+                'summit',
+                name='Pointe de la Sana',
+                elevation=3436,
+                lon=6.9181,
+                lat=45.4372,
+            ),
+        ),
     )
 
 
@@ -237,6 +251,8 @@ def test_outing_without_rating_massif_or_summits(result):
         author='lea.ski',
         lang='fr',
         routes=(),
+        # read, none (the author may add them later): not unknown
+        places=(),
     )
     assert o.geom_quality == 'none'
     assert (o.lon, o.lat) == (None, None)
@@ -647,6 +663,18 @@ def test_real_outing_with_a_summit(real):
                 external_id='565', title='Roc Rouge, De St François Longchamp'
             ),
         ),
+        # the summit and the start, with the ids of the site
+        places=(
+            HarvestedPlace(
+                'summit',
+                name='Roc Rouge',
+                elevation=2375,
+                lon=6.3402,
+                lat=45.435,
+                external_id='438',
+            ),
+            HarvestedPlace('start', lon=6.3596, lat=45.423, external_id='174'),
+        ),
     )
 
 
@@ -811,3 +839,58 @@ def test_gpx_link_is_validated(value, url):
     item = {'id': 1, 'titre': 'x', 'date': '1795417920', 'gpx': value}
     o = SkitourAdapter().fetch(ctx(stub([item]))).outings[0]
     assert o.gpx_url == url
+
+
+def test_all_the_summits_and_the_start_are_places(result):
+    # the listing gives every summit and pass of the outing, not only the highest
+    places = by_id(result)['112348'].places
+    assert [(p.role, p.name, p.elevation) for p in places] == [
+        ('summit', 'Col de la Vanoise', 2517),
+        ('summit', 'Pointe de la Réchasse', 3212),
+        ('summit', 'Pointe de Bellecôte', 3586),
+    ]
+    assert (places[0].lon, places[0].lat) == (6.8397, 45.3855)
+
+
+def test_real_places(real):
+    places = {i: o.places for i, o in by_id(real).items()}
+    assert all(p is not None for p in places.values())
+    # an outing without summits (`sommets` null) has its start only
+    assert [(p.role, p.external_id) for p in places['188895']] == [('start', '1374')]
+    roc = by_id(real)['188899'].places
+    assert [(p.role, p.name, p.external_id) for p in roc] == [
+        ('summit', 'Roc Rouge', '438'),
+        ('start', None, '174'),
+    ]
+
+
+def test_odd_places():
+    places = skitour._places(
+        [
+            {
+                'id': '7',
+                'sommet': 'Pic &amp; Col',
+                'altitude': '2500',
+                'lat': 45,
+                'lng': 6,
+            },
+            {'id': 'x', 'sommet': ' ', 'altitude': '2000'},  # no name
+            {
+                'id': '0',
+                'sommet': 'No position',
+                'altitude': '0',
+                'lat': '0',
+                'lng': '0',
+            },
+        ],
+        {'id': '3', 'lat': '45.1', 'lng': '6.1'},
+    )
+    assert places == (
+        HarvestedPlace('summit', 'Pic & Col', 2500, 6.0, 45.0, '7'),
+        # no usable position: the name and the altitude still
+        HarvestedPlace('summit', 'No position', None, None, None, None),
+        HarvestedPlace('start', None, None, 6.1, 45.1, '3'),
+    )
+    # nothing: `()`, read and none, never None
+    assert skitour._places([], None) == ()
+    assert skitour._places([], {'lat': '0', 'lng': '0'}) == ()

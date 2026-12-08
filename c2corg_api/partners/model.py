@@ -62,6 +62,28 @@ class HarvestedRoute:
     url: str | None = None
 
 
+PlaceRole = Literal['summit', 'start', 'end', 'hut']
+
+
+@dataclass(frozen=True, slots=True)
+class HarvestedPlace:
+    """A place an outing goes through, as its partner gives it (skitour.fr).
+
+    The job links it to a c2c waypoint (`partner_outing_waypoints`, see
+    jobs/partner_waypoints.py): a `summit` by its name, altitude and point, a
+    `start` by its point alone (the nearest c2c access waypoint). `end` and
+    `hut` have no producer yet. The place itself is not stored.
+    """
+
+    role: PlaceRole
+    name: str | None = None
+    elevation: int | None = None
+    lon: float | None = None  # WGS 84
+    lat: float | None = None
+    # the id of the place on the partner site: not stored, for a later use
+    external_id: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class HarvestedOuting:
     """An outing as published by a partner site, normalised."""
@@ -110,6 +132,12 @@ class HarvestedOuting:
     # outing names none (or the site has no route concept: skitourenportal.eu,
     # on-ice.it): the stored routes are cleared.
     routes: tuple[HarvestedRoute, ...] | None = None
+    # The places the outing went through, in their order. Tri-state as `routes`:
+    # None (the default) = the adapter gives no places: the job derives them
+    # from the hints above (`summit_name` + `elevation_max` + the point of a
+    # `summit` or `start`), and when there is none either, keeps the stored
+    # links; () = read, the outing names none: the stored links are deleted.
+    places: tuple[HarvestedPlace, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

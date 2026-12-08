@@ -7,6 +7,7 @@
    "date": "str",
    "denivele": "str",
    "depart": {
+    "id": "str",
     "lat": "str",
     "lng": "str"
    },
@@ -20,6 +21,7 @@
    "sommets": [
     {
      "altitude": "str",
+     "id": "str",
      "lat": "str",
      "lng": "str",
      "sommet": "str"

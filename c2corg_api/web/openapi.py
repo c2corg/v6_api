@@ -252,6 +252,27 @@ _PARTNER_OUTING = {
             'the routes the c2c outing is associated with.',
             'items': {'$ref': '#/components/schemas/PartnerRouteRef'},
         },
+        'waypoints': {
+            'type': 'array',
+            'description': 'The c2c waypoints a partner outing goes through (its '
+            'summits, its start), found by the harvest from the places of the '
+            'partner or the hints of the outing; by `role` then `position`. Empty '
+            'for c2c (its routes lead to its waypoints). The filter `w` uses them.',
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'document_id': {'type': 'integer'},
+                    'role': {
+                        'type': 'string',
+                        'enum': ['summit', 'start', 'end', 'hut'],
+                    },
+                    'position': {
+                        'type': 'integer',
+                        'description': 'The order among the places of the role.',
+                    },
+                },
+            },
+        },
         'region': {'type': ['string', 'null']},
         'geometry': {
             'type': ['object', 'null'],

@@ -74,7 +74,7 @@ def partner_outings(
         Text,
         Query(
             description='A c2c waypoint id: the outings of its routes (c2c), and '
-            'the partner outings linked to it.'
+            'the partner outings that go through it (`waypoints`, any role).'
         ),
     ] = None,
     pl: Annotated[

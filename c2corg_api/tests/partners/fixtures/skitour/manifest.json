@@ -2,7 +2,7 @@
   "source": "skitour",
   "recorded_at": "2026-11-25",
   "synthetic": false,
-  "note": "2026-11-28: `topos` ({id, nom}: the topos linked to the outing) added to 5 items of the 2026-11-25 recording (188874, 188885, 188886, 188893, 188899), read on the public outing pages (skitour.fr/sorties/<id>, 'Topo(s) associé(s)'): the API key of the sandbox was rejected that day. Items without a topo have no `topos` key, as in the API. 2026-12-08: `gpx` (the link of the GPX file of the outing, `/sorties/gpx/<id>.gpx`: 9 of the 30 outings) added to the items of the 2026-11-25 recording, from a fresh listing of the same outings (`/api/sorties?c=1&l=200&j=19`, pages 1-3, keeping the paths of `REQUIRED_PATHS`, same ids and coordinates; the key was accepted that day).",
+  "note": "2026-11-28: `topos` ({id, nom}: the topos linked to the outing) added to 5 items of the 2026-11-25 recording (188874, 188885, 188886, 188893, 188899), read on the public outing pages (skitour.fr/sorties/<id>, 'Topo(s) associé(s)'): the API key of the sandbox was rejected that day. Items without a topo have no `topos` key, as in the API. 2026-12-08: `gpx` (the link of the GPX file of the outing, `/sorties/gpx/<id>.gpx`: 9 of the 30 outings) added to the items of the 2026-11-25 recording, from a fresh listing of the same outings (`/api/sorties?c=1&l=200&j=19`, pages 1-3, keeping the paths of `REQUIRED_PATHS`, same ids and coordinates; the key was accepted that day). The ids of the summits and of the start (`sommets[].id`, `depart.id`: ids of the topo-guide places, no personal data) come from the same listing.",
   "entries": [
     {
       "url": "https://skitour.fr/api/sorties",

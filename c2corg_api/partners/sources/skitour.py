@@ -8,9 +8,10 @@ outing: its GPX file is the track).
 The real format (recorded 2026-11-25): every value is a string, even the ids,
 the altitudes and the coordinates. `date` is an epoch at 00:00 Paris time,
 `auteur` is `{id, pseudo}`, `massif` `{id, nom}`, `sommets` a list (or null) of
-`{id, sommet, altitude, lat, lng}`, `depart` the start point
-`{id, depart, altitude_dep, lat, lng}`, `orientation` one of N, NE... or `T`
-(all) or empty, `dif_ski` a c2c ski rating ("2.1") or empty. `skiabilite`
+`{id, sommet, altitude, lat, lng}` (all the summits and passes of the outing:
+`HarvestedOuting.places`), `depart` the start point
+`{id, depart, altitude_dep, lat, lng}` (its start place), `orientation` one of N,
+NE... or `T` (all) or empty, `dif_ski` a c2c ski rating ("2.1") or empty. `skiabilite`
 (1 to 5) is a skier level, not a route rating: not read. `topos` is the list
 (or null) of the topos (routes of the topo-guide, CC BY-SA) the outing is linked
 to, `{id, nom}`: they give the outing its routes (`HarvestedOuting.routes`).
@@ -33,6 +34,7 @@ from c2corg_api.partners.model import (
     FetchContext,
     FetchResult,
     HarvestedOuting,
+    HarvestedPlace,
     RateLimit,
 )
 
@@ -103,10 +105,12 @@ class SkitourAdapter:
             '[].date',
             '[].auteur.pseudo',
             '[].massif.nom',
+            '[].sommets[].id',
             '[].sommets[].sommet',
             '[].sommets[].altitude',
             '[].sommets[].lat',
             '[].sommets[].lng',
+            '[].depart.id',
             '[].depart.lat',
             '[].depart.lng',
             '[].gpx',
@@ -252,6 +256,7 @@ class SkitourAdapter:
             lat=lat,
             geom_quality=quality,
             routes=_routes(item.get('topos')),
+            places=_places(summits, item.get('depart')),
         )
 
     @staticmethod
@@ -322,6 +327,50 @@ def _summit_name(summits) -> str | None:
         if name and (best is None or (altitude or -1) > best[0]):
             best = ((altitude if altitude is not None else -1), name)
     return best[1] if best else None
+
+
+def _places(summits, start) -> tuple[HarvestedPlace, ...]:
+    """Return the summits (all of them, in order) and the start of an outing.
+
+    The listing is read every run: an outing without `sommets` (an author can
+    remove them) has no places, `()`, never None, so that the job drops the
+    links it stored. A summit needs a name (the c2c waypoint is found by it);
+    the start only a point (the nearest access waypoint).
+    """
+    result = []
+    for summit in summits:
+        name = normalise.clean_text(summit.get('sommet'), 200)
+        if not name:
+            continue
+        lat, lon = _coordinate(summit.get('lat')), _coordinate(summit.get('lng'))
+        located = normalise.valid_lonlat(lon, lat)
+        result.append(
+            HarvestedPlace(
+                'summit',
+                name=name,
+                elevation=normalise.to_int(summit.get('altitude')) or None,
+                lon=lon if located else None,
+                lat=lat if located else None,
+                external_id=_place_id(summit.get('id')),
+            )
+        )
+    if isinstance(start, dict):
+        lat, lon = _coordinate(start.get('lat')), _coordinate(start.get('lng'))
+        if normalise.valid_lonlat(lon, lat):
+            result.append(
+                HarvestedPlace(
+                    'start',
+                    lon=lon,
+                    lat=lat,
+                    external_id=_place_id(start.get('id')),
+                )
+            )
+    return tuple(result)
+
+
+def _place_id(value) -> str | None:
+    number = normalise.to_int(value)
+    return str(number) if number is not None and number > 0 else None
 
 
 def _routes(topos):

@@ -79,7 +79,8 @@ directories so that `record skitour` never overwrites them.
 skitour`, 1 request, trimmed to `REQUIRED_PATHS`: no `recit`, `cond`, `photos`,
 `participants`, `encoded`; of the GPX file of an outing only its link, `gpx`; the `cle` header is never recorded). Real format:
 every value is a string, `date` an epoch at 00:00 Paris time, coordinates
-`lat`/`lng`, the start point `depart`, `sommets` may be missing or null.
+`lat`/`lng`, the start point `depart`, `sommets` may be missing or null; the ids of the summits and of the start
+(`sommets[].id`, `depart.id`) are kept: the places of an outing (`HarvestedOuting.places`).
 The author pseudos are replaced by `user1`, `user2`... (`PSEUDONYMISE_PATHS`); the titles are what the adapter reads.
 
 `skitour_synthetic/` (`synthetic: true`, note starts with `SYNTHETIC EDGE CASES`)

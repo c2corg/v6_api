@@ -84,7 +84,14 @@
             "\"null\"",
             "\"str\""
           ]
-        }
+        },
+        "waypoints": [
+          {
+            "document_id": "int",
+            "position": "int",
+            "role": "str"
+          }
+        ]
       }
     ],
     "sources": [

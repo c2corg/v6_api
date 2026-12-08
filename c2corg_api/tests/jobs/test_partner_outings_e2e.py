@@ -21,6 +21,7 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import PartnerOuting, PartnerSource
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 
 UTC = datetime.UTC
 # gulliver was recorded on 2026-11-27, skitour on 2026-11-25: harvesting later
@@ -114,6 +115,19 @@ def make_outing(session, title, day, area_id, activities):
     return outing.document_id
 
 
+def make_waypoint(session, title, kind, elevation, lon, lat):
+    x, y = mercator(lon, lat)
+    waypoint = Waypoint(
+        waypoint_type=kind,
+        elevation=elevation,
+        locales=[WaypointLocale(lang='fr', title=title)],
+        geometry=DocumentGeometry(geom=f'SRID=3857;POINT({x} {y})'),
+    )
+    session.add(waypoint)
+    session.flush()
+    return waypoint.document_id
+
+
 @pytest.fixture
 def world(session, db_connection):
     """Two areas around the fixtures, two c2c outings, then the harvest."""
@@ -133,9 +147,24 @@ def world(session, db_connection):
         aosta,
         ['hiking'],
     )
+    # what skitour.fr says of 188899: its summit and its start. The summit is
+    # looked for in the country of the outing: a country area (the id of
+    # partners/regions/countries.json) around the two places only
+    country = Area(
+        document_id=14274,
+        area_type='country',
+        locales=[DocumentLocale(lang='fr', title='France')],
+    )
+    country.geometry = DocumentGeometry(geom_detail=box(6.33, 45.42, 6.37, 45.44))
+    session.add(country)
+    session.flush()
+    roc_rouge = make_waypoint(session, 'Roc Rouge', 'summit', 2375, 6.3402, 45.435)
+    parking = make_waypoint(session, 'Parking', 'access', None, 6.3598, 45.4231)
     session.commit()
     job.harvest_partner_outings(SETTINGS, now=NOW)
     return {
+        'roc_rouge': roc_rouge,
+        'parking': parking,
         'vanoise': vanoise,
         'aosta': aosta,
         'c2c_skiing': f'c2c:{c2c_skiing}',
@@ -226,6 +255,26 @@ def test_items_carry_credit_rating_and_areas(client, world):
     )
 
 
+def test_skitour_outings_are_linked_to_the_waypoints_they_pass_by(client, world):
+    answer = listing(client)
+    by_id = {item['id']: item for item in answer['items']}
+    # the summit and the start of 188899, as the listing names them
+    assert by_id['skitour:188899']['waypoints'] == [
+        {'document_id': world['roc_rouge'], 'role': 'summit', 'position': 0},
+        {'document_id': world['parking'], 'role': 'start', 'position': 0},
+    ]
+    # an outing that goes through none of them
+    assert by_id['skitour:188895']['waypoints'] == []
+    assert by_id[world['c2c_skiing']]['waypoints'] == []
+    # the filter: the outings that go through the waypoint, any role
+    assert 'skitour:188899' in ids(listing(client, w=world['roc_rouge']))
+    assert 'skitour:188899' in ids(listing(client, w=world['parking']))
+    assert all(
+        by_id[i]['source'] != 'gulliver'
+        for i in ids(listing(client, w=world['roc_rouge']))
+    )
+
+
 def test_texts_are_stored_never_served(client, session, world):
     row = (
         session.query(PartnerOuting)
@@ -248,11 +297,13 @@ def test_areas_are_assigned_by_the_point(db_connection, session, world):
         assert rows[('skitour', ext)] == [world['vanoise']]
     for ext in GULLIVER_IN_AOSTA:
         assert rows[('gulliver', ext)] == [world['aosta']]
-    # points in Lauziere or Ecrins: not in a test area
-    assert rows[('skitour', '188899')] == []
+    # points in Lauziere or Ecrins: not in a test area (188899 is in the small
+    # country area of the waypoints, `world`)
+    assert rows[('skitour', '188899')] == [14274]
     assert rows[('skitour', '188888')] == []
     assert all(
-        rows[('skitour', ext)] == [] for ext in SKITOUR_IN_WINDOW - SKITOUR_IN_VANOISE
+        rows[('skitour', ext)] == []
+        for ext in SKITOUR_IN_WINDOW - SKITOUR_IN_VANOISE - {'188899'}
     )
     # no point at all
     assert rows[('gulliver', '350553')] == []

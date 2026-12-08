@@ -31,6 +31,7 @@ from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.jobs.partner_locations import resolve_locations
 from c2corg_api.jobs.partner_tracks import harvest_tracks, track_transport
+from c2corg_api.jobs.partner_waypoints import link_waypoints
 from c2corg_api.models import DBSession, schema
 from c2corg_api.models.partner_outing import (
     PartnerLookup,
@@ -516,7 +517,10 @@ def _fixture_shift(name, transport, now):
 
 
 def _store(session, result, shift, now, settings, skipped, lookups):
-    """Locate the outings without coordinates, upsert them, assign their areas."""
+    """Locate the outings without coordinates, upsert them, assign their areas.
+
+    Then link them to the c2c waypoints (same transaction, after the upsert).
+    """
     outings = result.outings
     if shift:
         outings = [dataclasses.replace(o, date=o.date + shift) for o in outings]
@@ -533,6 +537,7 @@ def _store(session, result, shift, now, settings, skipped, lookups):
         log.info('Partner outings located from their hints: %s', dict(located))
     ids = upsert_outings(session, kept, now, area_ids)
     assign_areas(session, ids)
+    link_waypoints(session, kept)
     return len(ids)
 
 

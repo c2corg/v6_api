@@ -10,7 +10,11 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
-from c2corg_api.models.partner_outing import PartnerOuting, PartnerSource
+from c2corg_api.models.partner_outing import (
+    PartnerOuting,
+    PartnerOutingWaypoint,
+    PartnerSource,
+)
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
@@ -495,6 +499,7 @@ class TestItems:
             'gpx_url': None,
             'has_track': False,
             'routes': [],
+            'waypoints': [],
             'region': None,
             'geometry': {
                 'geom': '{"type":"Point","coordinates":[100,100]}',
@@ -595,6 +600,7 @@ class TestItems:
             'gpx_url': 'https://skitour.example/ext1.gpx',
             'has_track': False,
             'routes': [],
+            'waypoints': [],
             'region': 'Grandes Rousses',
             'geometry': {
                 'geom': '{"type":"Point","coordinates":[110,110]}',
@@ -1003,3 +1009,73 @@ class TestRoutes:
         response = listing(client, w=routes['summit'])
         assert ids(response) == [c2c_id(data.c1)]
         assert listing(client, w=routes['summit'] + 1000).json['total'] == 0
+
+
+class TestWaypoints:
+    """The c2c waypoints a partner outing goes through, and the filter `w`."""
+
+    @pytest.fixture
+    def waypoints(self, data, session):
+        def waypoint(title, kind='summit'):
+            wp = Waypoint(
+                waypoint_type=kind,
+                elevation=2000,
+                locales=[WaypointLocale(lang='fr', title=title)],
+            )
+            session.add(wp)
+            session.flush()
+            return wp.document_id
+
+        ids = {
+            'summit': waypoint('Etendard'),
+            'col': waypoint('Col du Glandon', 'pass'),
+            'parking': waypoint('Parking', 'access'),
+            'gone': waypoint('Redirected'),
+        }
+        session.get(Waypoint, ids['gone']).redirects_to = ids['summit']
+        outings = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        for outing, document, role, position in (
+            (('skitour', 'ext1'), 'col', 'summit', 1),
+            (('skitour', 'ext1'), 'summit', 'summit', 0),
+            (('skitour', 'ext1'), 'parking', 'start', 0),
+            (('skitour', 'ext1'), 'gone', 'summit', 2),
+            (('gulliver', 'g1'), 'summit', 'start', 0),
+        ):
+            session.add(
+                PartnerOutingWaypoint(
+                    outing_id=outings[outing],
+                    document_id=ids[document],
+                    role=role,
+                    position=position,
+                    method='name',
+                )
+            )
+        session.flush()
+        return ids
+
+    def test_items_give_their_waypoints(self, client, data, waypoints):
+        items = {i['id']: i for i in listing(client).json['items']}
+        # by role, then position; the redirected waypoint is not served
+        assert items['skitour:ext1']['waypoints'] == [
+            {'document_id': waypoints['summit'], 'role': 'summit', 'position': 0},
+            {'document_id': waypoints['col'], 'role': 'summit', 'position': 1},
+            {'document_id': waypoints['parking'], 'role': 'start', 'position': 0},
+        ]
+        assert items['skitour:ext2']['waypoints'] == []
+        assert items[c2c_id(data.c1)]['waypoints'] == []
+        assert all('waypoints' in item for item in items.values())
+
+    def test_filter_by_waypoint_any_role(self, client, data, waypoints):
+        # the partner outings that go through it (as a summit or a start)
+        assert sorted(ids(listing(client, w=waypoints['summit']))) == [
+            'gulliver:g1',
+            'skitour:ext1',
+        ]
+        assert ids(listing(client, w=waypoints['parking'])) == ['skitour:ext1']
+        assert listing(client, w=waypoints['summit'] + 1000).json['total'] == 0
+
+    def test_the_filter_keeps_the_other_filters(self, client, data, waypoints):
+        response = listing(client, w=waypoints['summit'], sources='gulliver')
+        assert ids(response) == ['gulliver:g1']

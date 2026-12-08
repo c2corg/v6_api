@@ -9,9 +9,11 @@ from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import (
     PartnerOuting,
+    PartnerOutingWaypoint,
     PartnerSource,
     PartnerTrack,
 )
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests.contract import check_snapshot, contract
 
 LISTING = ('GET', '/partner-outings')
@@ -60,33 +62,48 @@ def rows(session, user_ids, monkeypatch):
             child_document_type='o',
         )
     )
+    summit = Waypoint(
+        waypoint_type='summit',
+        elevation=3464,
+        locales=[WaypointLocale(lang='fr', title="Pic de l'Etendard")],
+    )
+    session.add(summit)
+    session.flush()
+    partner = PartnerOuting(
+        source='skitour',
+        external_id='123456',
+        url='https://skitour.fr/sorties/123456',
+        title="Pic de l'Etendard",
+        lang='fr',
+        date=DAY,
+        author='jdoe',
+        region='Grandes Rousses',
+        activities=['skitouring'],
+        ski_rating_min='3.2',
+        ski_rating_max='3.2',
+        rating_raw='3.2',
+        rating_system='c2c_ski',
+        orientations=['N'],
+        snow={'top_cm': 40},
+        gpx_url='https://skitour.fr/sorties/123456.gpx',
+        texts={'narrative': 'A partner narrative, never served'},
+        routes=[{'id': '4213', 'title': "Pic de l'Etendard, Combe NE"}],
+        elevation_max=3464,
+        geom='SRID=3857;POINT(110 110)',
+        geom_quality='summit',
+        area_ids=[area.document_id],
+    )
+    session.add(partner)
+    session.flush()
     session.add(
-        PartnerOuting(
-            source='skitour',
-            external_id='123456',
-            url='https://skitour.fr/sorties/123456',
-            title="Pic de l'Etendard",
-            lang='fr',
-            date=DAY,
-            author='jdoe',
-            region='Grandes Rousses',
-            activities=['skitouring'],
-            ski_rating_min='3.2',
-            ski_rating_max='3.2',
-            rating_raw='3.2',
-            rating_system='c2c_ski',
-            orientations=['N'],
-            snow={'top_cm': 40},
-            gpx_url='https://skitour.fr/sorties/123456.gpx',
-            texts={'narrative': 'A partner narrative, never served'},
-            routes=[{'id': '4213', 'title': "Pic de l'Etendard, Combe NE"}],
-            elevation_max=3464,
-            geom='SRID=3857;POINT(110 110)',
-            geom_quality='summit',
-            area_ids=[area.document_id],
+        PartnerOutingWaypoint(
+            outing_id=partner.id,
+            document_id=summit.document_id,
+            role='summit',
+            position=0,
+            method='name',
         )
     )
-    session.flush()
     session.add(
         PartnerTrack(
             source='skitour',
