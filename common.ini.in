@@ -195,6 +195,8 @@ rate_limiting.limit_moderator = {rate_limiting_limit_moderator}
 rate_limiting.limit_robot = {rate_limiting_limit_robot}
 # Max number of times a user can be rate limited before being blocked:
 rate_limiting.max_times = {rate_limiting_max_times}
+# Seconds without being rate limited after which that count starts again from 0:
+rate_limiting.max_times_reset_after = {rate_limiting_max_times_reset_after}
 # Email address rate limiting alert messages are sent to
 rate_limiting.alert_address = {rate_limiting_alert_address}
 
