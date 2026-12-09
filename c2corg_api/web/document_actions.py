@@ -26,6 +26,7 @@ from c2corg_api.views.document_trash import (
 from c2corg_api.views.document_unmerge import unmerge_document
 from c2corg_api.views.document_version_mask import mask_version, unmask_version
 from c2corg_api.views.external_links import (
+    read_document_external_links,
     read_external_links,
     recheck_external_link,
     replace_external_link,
@@ -95,6 +96,7 @@ def include(app):
         ('/documents/site-addresses', site_addresses),
         ('/documents/link/{id:int}', document_link),
         ('/documents/external-links', external_links),
+        ('/documents/external-links/{id:int}', document_external_links),
         ('/images/duplicates', duplicate_images),
         ('/documents/delete/{id:int}/images', images_of_deletion),
     ):
@@ -281,6 +283,14 @@ def external_links(
     return serve_read(request, user, [typed_values(validated)], read_external_links)
 
 
+def document_external_links(request: Request, user: User, _: Moderator, id: Id):
+    """Return the links to other sites of a document that need a look, marked."""
+    validated = {'id': id}
+    return serve_read(
+        request, user, [typed_values(validated)], read_document_external_links
+    )
+
+
 def site_addresses(
     request: Request,
     user: User,
@@ -363,6 +373,7 @@ for _endpoint in (
     broken_embeds,
     broken_links,
     external_links,
+    document_external_links,
     site_addresses,
     duplicate_images,
 ):

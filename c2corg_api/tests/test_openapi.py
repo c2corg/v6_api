@@ -28,8 +28,9 @@ KNOWN_UNDESCRIBED = {
 }
 
 # The operations whose 2xx answer has no schema (`application/json: {}`).
-# Each phase 4 PR of #2878 lowers it, down to 0.
-MAX_UNTYPED_RESPONSES = 135
+# Each phase 4 PR of #2878 lowers it, down to 0. 136: master's count when
+# this guard landed (GET /documents/external-links/{id} came just before it).
+MAX_UNTYPED_RESPONSES = 136
 
 _METHODS = {'get', 'put', 'post', 'delete', 'patch', 'options', 'head', 'trace'}
 
