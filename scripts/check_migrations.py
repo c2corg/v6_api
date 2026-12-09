@@ -33,7 +33,7 @@ import argparse
 import ast
 import io
 import re
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tokenize
 from pathlib import Path
@@ -151,14 +151,14 @@ def allow_reason(source):
 def added_migrations(base, versions_dir):
     """Return the migrations added since the merge base with `base`."""
     versions_dir = Path(versions_dir).resolve()
-    top = subprocess.run(
+    top = subprocess.run(  # nosec B603 B607
         ['git', 'rev-parse', '--show-toplevel'],
         cwd=versions_dir,
         capture_output=True,
         text=True,
         check=True,
     ).stdout.strip()
-    out = subprocess.run(
+    out = subprocess.run(  # nosec B603 B607
         ['git', 'diff', '--name-only', '--diff-filter=A', f'{base}...HEAD', '--', '.'],
         cwd=versions_dir,
         capture_output=True,

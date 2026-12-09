@@ -13,7 +13,7 @@ The document opens with the [guide to the API](api.md) (`info.description`: `c2c
 data, which Swagger UI and ReDoc render as Markdown).
 
 Only part of the routes are described yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the
-rest (authentication, response schemas).
+rest (response schemas).
 
 ## Enabling it
 
@@ -34,6 +34,23 @@ In a deployment, set `api_openapi=true` (and `api_openapi_server_url`) in the en
 Docker entrypoint: it reads `config/env.default` first and keeps the first value it finds, so a value only in `.env`
 does not replace the default.
 
+## Authentication in Swagger UI
+
+The routes that need a user carry `security: [{jwt: []}]` (a lock in Swagger UI); those of the moderators also
+`x-required-role: moderator` and "**Moderator only.**" in their description. Both come from the `permission` of the
+route's endpoint, the one listed in `c2corg_api/tests/contract/routes.txt`. A route whose view checks the role itself tells which
+one in `required_role` (for the documentation only): the account removals (`/users/removals*`) are `authenticated`
+for the route, and open to the moderators of the topoguide or of the forum.
+
+To call them with "Try it out":
+
+1. Call `POST /users/login` (`{"username": "...", "password": "..."}`) and copy the `token` of the answer.
+2. Click "Authorize" and paste `JWT token="<token>"`, the whole header value: the scheme is a plain `Authorization`
+   header, sent as it is pasted.
+3. "Logout" in the same dialog forgets it; reloading the page too.
+
+Without a token, or without the role, the API answers 403; with an unknown or expired token, 401 (on any route).
+
 ## Notes
 
 - Swagger UI and ReDoc load their JavaScript and CSS from `cdn.jsdelivr.net` (FastAPI's defaults): the browser needs
@@ -43,5 +60,9 @@ does not replace the default.
   an invalid `Authorization` header gets the usual 401, CORS headers are added for the allowed origins. Browsers send
   no `Authorization` header to fetch these pages; Swagger UI sends one only on the requests of "Try it out", once
   authorized.
+- Browsers send an `Origin` header on the writes of "Try it out" (POST, PUT, DELETE), even to the server of the page,
+  and the API answers a 400 to an origin it does not allow. With the documentation on, the origin of
+  `api_openapi_server_url` (e.g. `https://api.camptocamp.org`) is allowed too: only the pages of the API itself have
+  it. There is no need to add it to `cors_allowed_origins`.
 - `/openapi.json` is answered with `Cache-Control: public, max-age=300`: no cache stands in front of the API.
 - `info.version` is the version of the package (`version` in `pyproject.toml`), or the commit (`cache_version`) when the package is not installed.

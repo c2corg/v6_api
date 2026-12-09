@@ -10,10 +10,13 @@ import logging
 import re
 import warnings
 from importlib import metadata, resources
+from urllib.parse import urlsplit
 
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 from pydantic.json_schema import PydanticJsonSchemaWarning, models_json_schema
+
+from c2corg_api.views import cors_policy
 
 log = logging.getLogger(__name__)
 
@@ -605,16 +608,6 @@ def request_bodies(document, routes):
             responses = operation['responses']
             responses['422'] = _INVALID
             responses['400'] = _REFUSED
-            if route.endpoint.permission:
-                responses['403'] = {
-                    'description': 'Not allowed: authentication or a role '
-                    f'(`{route.endpoint.permission}`) is required.',
-                    'content': {
-                        'application/json': {
-                            'schema': {'$ref': '#/components/schemas/Errors'}
-                        }
-                    },
-                }
     return document
 
 
@@ -628,6 +621,92 @@ def _path_parameters(route, operation):
                 else {'type': 'string'}
             )
             yield {'name': name, 'in': 'path', 'required': True, 'schema': schema}
+
+
+# The token of `POST /users/login`, in the header web.auth parses. An
+# `apiKey` scheme, not `http`: the value is `JWT token="<token>"`, which no
+# HTTP scheme of OpenAPI describes, and Swagger UI sends it as it is pasted.
+SECURITY_SCHEME = 'jwt'
+SECURITY_SCHEMES = {
+    SECURITY_SCHEME: {
+        'type': 'apiKey',
+        'in': 'header',
+        'name': 'Authorization',
+        'description': 'The token answered by `POST /users/login` (`token`, '
+        'valid until `expire`; `POST /users/renew` gives a new one), sent as '
+        '`Authorization: JWT token="<token>"`. In Swagger UI, paste '
+        '`JWT token="<token>"` whole in "Authorize".\n\n'
+        'Without a token, or without the role a route requires, the answer is '
+        '403. An unknown or expired token is answered 401 on every route, '
+        'public ones included.',
+    }
+}
+_ERRORS_CONTENT = {
+    'application/json': {'schema': {'$ref': '#/components/schemas/Errors'}}
+}
+_UNAUTHORIZED = {
+    'description': 'Unknown or expired token.',
+    'content': _ERRORS_CONTENT,
+}
+# the 403 of a route, by the role it requires
+_FORBIDDEN = {
+    'authenticated': {
+        'description': 'No token: authentication is required. Also a blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+    'moderator': {
+        'description': 'No token, or the user is not a moderator. Also a '
+        'blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+    'topoguide_or_forum_moderator': {
+        'description': 'No token, or the user may not act: a moderator neither '
+        'of the topoguide nor of the forum, or not of the side the action is '
+        'for (`side`). The author of a removal request cannot validate it, '
+        'and nobody validates both of its sides. Also a blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+}
+# the roles above authentication: `x-required-role`, and what heads the
+# description of the operation
+_ROLES = {
+    'moderator': ('moderator', '**Moderator only.**'),
+    # the account removals (views.user_removal): checked by the view
+    'topoguide_or_forum_moderator': (
+        'moderator',
+        '**Moderator only**: of the topoguide or of the forum.',
+    ),
+}
+
+
+def security_requirements(document, routes):
+    """Describe the authentication and the role each operation requires."""
+    # from the `permission` of the endpoint (web.documents, web.users...),
+    # also read by the route inventory of the contract tests: None for a
+    # public route, else `authenticated` or `moderator`. A route whose view
+    # checks a role itself tells which one in `required_role`.
+    document.setdefault('components', {}).setdefault('securitySchemes', {}).update(
+        SECURITY_SCHEMES
+    )
+    for route in routes:
+        permission = getattr(route.endpoint, 'permission', None)
+        if not permission:
+            continue
+        role = getattr(route.endpoint, 'required_role', None) or permission
+        for method in route.methods:
+            operation = document['paths'][route.path_format][method.lower()]
+            operation['security'] = [{SECURITY_SCHEME: []}]
+            responses = operation['responses']
+            responses['401'] = _UNAUTHORIZED
+            responses['403'] = _FORBIDDEN[role]
+            if role in _ROLES:
+                required_role, note = _ROLES[role]
+                operation['x-required-role'] = required_role
+                description = operation.get('description')
+                operation['description'] = (
+                    f'{note}\n\n{description}' if description else note
+                )
+    return document
 
 
 TITLE = 'camptocamp.org API'
@@ -676,9 +755,21 @@ def servers(settings):
     return [{'url': url}] if url else None
 
 
+def docs_origins(settings):
+    """Return the origin of the public URL of the API, where /docs is."""
+    # Browsers send an Origin on the writes of "Try it out", even to the
+    # page's own server: the API answers a 400 to an origin it does not
+    # allow. Only the pages of the API itself have this origin.
+    parts = urlsplit(str(settings.get('api.openapi.server_url') or '').strip())
+    if parts.scheme in ('http', 'https') and parts.netloc:
+        return (f'{parts.scheme}://{parts.netloc}',)
+    return ()
+
+
 def include(app, excluded=()):
     """Serve /openapi.json with the described routes only, /docs and /redoc."""
     settings = app.state.settings
+    cors_policy['docs_origins'] = docs_origins(settings)
 
     def openapi():
         if app.openapi_schema is None:
@@ -698,6 +789,7 @@ def include(app, excluded=()):
                 ),
                 routes,
             )
+            app.openapi_schema = security_requirements(app.openapi_schema, routes)
         return app.openapi_schema
 
     app.openapi = openapi

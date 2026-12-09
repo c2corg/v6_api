@@ -57,6 +57,42 @@ class TestDocs:
         assert response.headers['Access-Control-Allow-Origin'] == origin
 
 
+class TestTryItOut:
+    # "Try it out" on https://api.camptocamp.org/docs: browsers send the
+    # page's Origin on its writes, which the API refuses (400) unless allowed
+    URL = 'https://api.camptocamp.org'
+    SETTINGS = {**ON, 'api.openapi.server_url': URL + '/'}
+
+    def _login(self, settings, origin):
+        # an invalid body: the origin is checked first (400), then the body
+        # (422), without the database
+        return _client(settings).post_json(
+            '/users/login', {}, headers={'Origin': origin}, status='*'
+        )
+
+    def test_the_origin_of_the_docs_is_allowed(self):
+        assert self._login(self.SETTINGS, self.URL).status_code == 422
+        response = _client(self.SETTINGS).options(
+            '/users/login',
+            headers={'Origin': self.URL, 'Access-Control-Request-Method': 'POST'},
+        )
+        assert response.headers['Access-Control-Allow-Origin'] == self.URL
+
+    def test_only_with_the_docs(self):
+        # without the documentation, or another origin: refused
+        settings = {'api.openapi.server_url': self.URL}
+        assert self._login(settings, self.URL).status_code == 400
+        assert self._login(self.SETTINGS, 'https://evil.example').status_code == 400
+        assert self._login(ON, self.URL).status_code == 400
+
+    def test_docs_origins(self):
+        assert openapi.docs_origins({}) == ()
+        for url in ('', 'api.camptocamp.org', 'ftp://api.camptocamp.org'):
+            assert openapi.docs_origins({'api.openapi.server_url': url}) == ()
+        url = {'api.openapi.server_url': 'https://api.preprod.camptocamp.org/v1/'}
+        assert openapi.docs_origins(url) == ('https://api.preprod.camptocamp.org',)
+
+
 class TestDocument:
     def test_cache_control(self):
         # kept a few minutes: no cache in front of the API

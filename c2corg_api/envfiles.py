@@ -18,6 +18,9 @@ from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv
 
+# Read errors tolerated for a secret file: a missing or unreadable one is skipped.
+FILE_READ_ERRORS = (OSError, ValueError)
+
 
 def known_names(env_files):
     """Return the names defined by the env files (the ones that can be configured)."""
@@ -40,7 +43,7 @@ def file_values(environ, known):
         try:
             with open(path, encoding='utf-8') as f:
                 content = f.read().strip()
-        except OSError, ValueError:
+        except FILE_READ_ERRORS:
             continue
         if content:
             values[name] = content
