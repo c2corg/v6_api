@@ -281,10 +281,12 @@ def _partner_side(params, binds):
         where.append('p.source = ANY(CAST(:sources AS text[]))')
     if params['w']:
         binds['w'] = params['w']
-        # the links of any role (summit, start...), see jobs/partner_waypoints.py
+        # the links of any role (summit, start...), see jobs/partner_waypoints.py;
+        # a linked waypoint merged into another since counts as the other
         where.append(
             'EXISTS (SELECT 1 FROM guidebook.partner_outing_waypoints pw'
-            ' WHERE pw.outing_id = p.id AND pw.document_id = :w)'
+            ' WHERE pw.outing_id = p.id'
+            f' AND {_merged("pw.document_id")} = {W_TARGET})'
         )
     return f"""
         SELECT p.source AS source, p.id AS row_id,
@@ -309,6 +311,22 @@ def _partner_side(params, binds):
                p.geom_quality AS geom_quality, p.area_ids AS area_ids
         FROM guidebook.partner_outings p
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
+
+
+# the waypoint `w` asked for, as the waypoint it was merged into (documents
+# `redirects_to`), if any: `w` may be the old or the new id
+W_TARGET = (
+    'COALESCE((SELECT m.redirects_to FROM guidebook.documents m'
+    ' WHERE m.document_id = :w), :w)'
+)
+
+
+def _merged(column):
+    """Return the SQL of the waypoint a column of document ids ends up at."""
+    return (
+        'COALESCE((SELECT m.redirects_to FROM guidebook.documents m'
+        f' WHERE m.document_id = {column}), {column})'
+    )
 
 
 def _c2c_side(params, binds):
@@ -341,10 +359,10 @@ def _c2c_side(params, binds):
             ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
             " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
             ' AND ar.child_document_id = o.document_id'
-            ' AND (r.main_waypoint_id = :w OR EXISTS ('
+            f' AND ({_merged("r.main_waypoint_id")} = {W_TARGET} OR EXISTS ('
             'SELECT 1 FROM guidebook.associations aw'
             " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
-            ' AND aw.parent_document_id = :w'
+            f' AND {_merged("aw.parent_document_id")} = {W_TARGET}'
             ' AND aw.child_document_id = r.document_id)))'
         )
     binds['steep_ski'] = _array(STEEP_SKI_RATINGS)
@@ -572,22 +590,26 @@ def _partner_waypoints(session, row_ids):
     """Return {partner outing row id: [{document_id, role, position}]}.
 
     The c2c waypoints the outing was linked to (`partner_outing_waypoints`), the
-    summits first (the order of `WAYPOINT_ROLES`), then by position; a waypoint
-    that has been redirected since is left out.
+    summits first (the order of `WAYPOINT_ROLES`), then by position. A waypoint
+    that has been merged into another since (`redirects_to`) is served as that
+    one, once per role (the lowest position of the two).
     """
     if not row_ids:
         return {}
     rows = session.execute(
         text(
             """
-            SELECT pw.outing_id, pw.document_id, pw.role, pw.position
+            SELECT pw.outing_id,
+                   COALESCE(d.redirects_to, pw.document_id) AS document_id,
+                   pw.role, MIN(pw.position) AS position
             FROM guidebook.partner_outing_waypoints pw
-            JOIN guidebook.documents d
-                ON d.document_id = pw.document_id AND d.redirects_to IS NULL
+            JOIN guidebook.documents d ON d.document_id = pw.document_id
             WHERE pw.outing_id = ANY(CAST(:ids AS integer[]))
+            GROUP BY pw.outing_id, COALESCE(d.redirects_to, pw.document_id), pw.role
             ORDER BY pw.outing_id,
                      array_position(CAST(:roles AS text[]), pw.role),
-                     pw.position, pw.document_id"""
+                     MIN(pw.position),
+                     COALESCE(d.redirects_to, pw.document_id)"""
         ),
         {'ids': _array(row_ids), 'roles': _array(WAYPOINT_ROLES)},
     )

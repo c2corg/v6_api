@@ -1010,6 +1010,39 @@ class TestRoutes:
         assert ids(response) == [c2c_id(data.c1)]
         assert listing(client, w=routes['summit'] + 1000).json['total'] == 0
 
+    def test_filter_follows_a_merged_waypoint(self, client, data, routes, session):
+        # a route whose main waypoint was merged into the summit: found by
+        # the old and by the new id
+        old = Waypoint(
+            waypoint_type='summit',
+            elevation=3464,
+            locales=[WaypointLocale(lang='fr', title='Etendard (doublon)')],
+        )
+        session.add(old)
+        session.flush()
+        route = Route(
+            activities=['skitouring'],
+            main_waypoint_id=old.document_id,
+            locales=[RouteLocale(lang='fr', title='Autre', title_prefix='Etendard')],
+        )
+        session.add(route)
+        session.flush()
+        session.add(
+            Association(
+                parent_document_id=route.document_id,
+                parent_document_type='r',
+                child_document_id=data.c2,
+                child_document_type='o',
+            )
+        )
+        old.redirects_to = routes['summit']
+        session.flush()
+        both = [c2c_id(data.c1), c2c_id(data.c2)]
+        assert sorted(ids(listing(client, w=routes['summit']))) == sorted(both)
+        assert sorted(ids(listing(client, w=old.document_id))) == sorted(both)
+        # a waypoint nothing leads to
+        assert listing(client, w=old.document_id + 1000).json['total'] == 0
+
 
 class TestWaypoints:
     """The c2c waypoints a partner outing goes through, and the filter `w`."""
@@ -1075,6 +1108,40 @@ class TestWaypoints:
         ]
         assert ids(listing(client, w=waypoints['parking'])) == ['skitour:ext1']
         assert listing(client, w=waypoints['summit'] + 1000).json['total'] == 0
+
+    def test_a_link_to_a_merged_waypoint_is_served_and_found_as_the_other(
+        self, client, data, waypoints, session
+    ):
+        """A is redirected to B after the link: w=A and w=B both find the outing."""
+        outings = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        # skitour:ext2 only knows the old waypoint
+        session.add(
+            PartnerOutingWaypoint(
+                outing_id=outings['skitour', 'ext2'],
+                document_id=waypoints['gone'],
+                role='summit',
+                position=0,
+                method='name',
+            )
+        )
+        session.flush()
+        items = {i['id']: i for i in listing(client).json['items']}
+        assert items['skitour:ext2']['waypoints'] == [
+            {'document_id': waypoints['summit'], 'role': 'summit', 'position': 0}
+        ]
+        # ext1 links both the old and the new one: served once
+        summits = [
+            w for w in items['skitour:ext1']['waypoints'] if w['role'] == 'summit'
+        ]
+        assert [w['document_id'] for w in summits] == [
+            waypoints['summit'],
+            waypoints['col'],
+        ]
+        expected = ['gulliver:g1', 'skitour:ext1', 'skitour:ext2']
+        assert sorted(ids(listing(client, w=waypoints['summit']))) == expected
+        assert sorted(ids(listing(client, w=waypoints['gone']))) == expected
 
     def test_the_filter_keeps_the_other_filters(self, client, data, waypoints):
         response = listing(client, w=waypoints['summit'], sources='gulliver')
