@@ -15,6 +15,7 @@ Read-only, a handful of requests (the preprod and production rate limit).
 Exit status: 0 all good, 1 a check failed (listed on stderr), 2 usage.
 """
 
+import http.client
 import json
 import sys
 import urllib.error
@@ -51,8 +52,8 @@ def check(base_url, revision=None):
     def call(path):
         try:
             return get_json(base_url, path)
-        except OSError as e:
-            problems.append(f'{path}: unreachable ({e})')
+        except (OSError, http.client.HTTPException) as e:
+            problems.append(f'{path}: unreachable or incomplete ({e})')
             return None, None
 
     status, health = call('/health')
@@ -64,7 +65,11 @@ def check(base_url, revision=None):
                 if health.get(component) != 'ok':
                     problems.append(f'/health: {component} is {health.get(component)}')
             version = health.get('version') or ''
-            if revision and not (version and revision.startswith(version[:7])):
+            # every character of the shorter one must match (full SHA or abbreviation)
+            if revision and not (
+                version
+                and (version.startswith(revision) or revision.startswith(version))
+            ):
                 problems.append(
                     f'/health: runs {version or "no version"}, expected {revision}'
                 )

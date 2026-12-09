@@ -1,3 +1,5 @@
+import http.client
+
 import pytest
 
 from c2corg_api.scripts import smoke
@@ -63,3 +65,15 @@ def test_main_exit_status(monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         smoke.main(['smoke', '--bogus'])
     assert e.value.code == smoke.EXIT_USAGE
+
+
+def test_revision_compares_every_character(monkeypatch):
+    monkeypatch.setattr(smoke, 'get_json', fake(GOOD))
+    assert smoke.check('http://x', revision=SHA[:7]) == []
+    assert smoke.check('http://x', revision=SHA[:7] + 'ffff') != []
+
+
+def test_incomplete_response(monkeypatch):
+    err = http.client.IncompleteRead(b'')
+    monkeypatch.setattr(smoke, 'get_json', fake({k: err for k in GOOD}))
+    assert len(smoke.check('http://x')) == 3
