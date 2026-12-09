@@ -42,9 +42,11 @@ route's endpoint, the one listed in `c2corg_api/tests/contract/routes.txt`. A ro
 one in `required_role` (for the documentation only): the account removals (`/users/removals*`) are `authenticated`
 for the route, and open to the moderators of the topoguide or of the forum.
 
-`c2corg_api/tests/test_openapi.py` checks that the `permission` matches what the routes do: a request without a token
-to a protected route gets `403`, and no public `GET` refuses it. Give a new route that needs a user its `permission`
-(the write routes get it from their function's checks, `include_handler_write`).
+`c2corg_api/tests/test_openapi.py` checks that the `permission` matches the route's own check: a request without a
+token to a protected route gets the `403` of its permission check, and a sample request without a token to each public
+`GET` (no query parameters) is not refused. It catches a missing or a wrong label, not a refusal that depends on the
+data, such as a private profile's feed below. Give a new route that needs a user its `permission` (the write routes
+get it from their function's checks, `include_handler_write`).
 
 Some routes are open to everyone and answer more to a user. They stay public in the document:
 
