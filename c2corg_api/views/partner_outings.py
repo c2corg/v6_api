@@ -303,7 +303,8 @@ def _partner_side(params, binds):
                EXISTS (SELECT 1 FROM guidebook.partner_tracks t
                        WHERE t.source = p.source
                          AND t.external_id = p.external_id
-                         AND t.geom IS NOT NULL) AS has_track,
+                         AND t.geom IS NOT NULL
+                         AND t.gpx_url = p.gpx_url) AS has_track,
                p.region AS region, p.geom AS geom,
                p.geom_quality AS geom_quality, p.area_ids AS area_ids
         FROM guidebook.partner_outings p
@@ -847,7 +848,10 @@ def read_track(session, item_id):
                 JOIN guidebook.partner_outings p
                     ON p.source = t.source AND p.external_id = t.external_id
                 WHERE t.source = :source AND t.external_id = :external_id
-                  AND t.geom IS NOT NULL"""
+                  AND t.geom IS NOT NULL
+                  -- only the file the outing still links to: a removed or
+                  -- replaced link leaves an old track that is not served
+                  AND p.gpx_url IS NOT NULL AND t.gpx_url = p.gpx_url"""
             ),
             {'source': source, 'external_id': external_id},
         )

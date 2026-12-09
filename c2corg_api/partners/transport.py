@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 import requests
 
@@ -18,6 +18,8 @@ from c2corg_api.partners.model import RateLimit
 CHALLENGE_MARKERS = ('Just a moment...', 'cf-chl')
 # how much of a body is searched for a challenge marker
 CHALLENGE_SCAN_BYTES = 64 * 1024
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+MAX_REDIRECTS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,8 +111,13 @@ class HttpTransport:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         max_bytes: int | None = None,
+        same_host_redirects: bool = False,
     ):
         self.rate = rate
+        # follow the redirects by hand, only to the same host over https (at
+        # most MAX_REDIRECTS): a redirect elsewhere is not followed and comes
+        # back as the 3xx response, so a file link never leads to another site
+        self.same_host_redirects = same_host_redirects
         # read at most that many bytes (+1) of a body: a bigger file (a GPX
         # track) comes back cut, and its reader refuses it
         self.max_bytes = max_bytes
@@ -127,6 +134,26 @@ class HttpTransport:
     def _capped(self, raw) -> bytes:
         return _capped_body(raw, self.max_bytes)
 
+    def _fetch(self, url, params, headers):
+        kwargs = {
+            'headers': headers,
+            'timeout': (5, self.rate.timeout_s),
+            'stream': self.max_bytes is not None,
+        }
+        if not self.same_host_redirects:
+            return self.session.get(url, params=params, **kwargs)
+        raw = self.session.get(url, params=params, allow_redirects=False, **kwargs)
+        for _ in range(MAX_REDIRECTS):
+            if raw.status_code not in REDIRECT_STATUSES:
+                break
+            target = _same_host_target(url, raw.headers.get('Location'))
+            if target is None:
+                break  # elsewhere: not followed, the 3xx is the answer
+            raw.close()
+            url = target
+            raw = self.session.get(url, allow_redirects=False, **kwargs)
+        return raw
+
     def get(self, url, *, params=None, headers=None) -> HttpResponse:
         if self._count >= self.rate.max_requests_per_run:
             raise SourceDown('request budget exhausted')
@@ -140,13 +167,7 @@ class HttpTransport:
         self._last_request[host] = self._clock()
         request_headers = {'User-Agent': self.USER_AGENT, **(headers or {})}
         try:
-            raw = self.session.get(
-                url,
-                params=params,
-                headers=request_headers,
-                timeout=(5, self.rate.timeout_s),
-                stream=self.max_bytes is not None,
-            )
+            raw = self._fetch(url, params, request_headers)
             body = raw.content if self.max_bytes is None else self._capped(raw)
         except requests.Timeout as e:
             raise SourceDown(f'timeout on {url}') from e
@@ -165,6 +186,18 @@ class HttpTransport:
                 url=str(raw.url or url),
             )
         )
+
+
+def _same_host_target(url: str, location: str | None) -> str | None:
+    """Return the absolute target of a redirect, if it stays on the host over https."""
+    if not location:
+        return None
+    target = urljoin(url, location)
+    here, there = urlsplit(url), urlsplit(target)
+    same_host = (there.hostname or '').lower() == (here.hostname or '').lower()
+    if there.scheme == 'https' and same_host and there.port in (None, 443):
+        return target
+    return None
 
 
 def _capped_body(raw, max_bytes: int) -> bytes:

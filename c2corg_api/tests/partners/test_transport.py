@@ -22,6 +22,9 @@ class FakeRaw:
         self.headers = headers or {}
         self.url = url
 
+    def close(self):
+        pass
+
 
 class FakeSession:
     def __init__(self, *responses):
@@ -442,8 +445,8 @@ def test_recording_transport_writes_files_and_manifest(tmp_path):
 
 
 class StreamedRaw(FakeRaw):
-    def __init__(self, body):
-        super().__init__(body=None)
+    def __init__(self, body, url=None):
+        super().__init__(body=None, url=url)
         self.chunks = [body[i : i + 10] for i in range(0, len(body), 10)]
         self.closed = False
         self.read = 0
@@ -455,6 +458,10 @@ class StreamedRaw(FakeRaw):
 
     def close(self):
         self.closed = True
+
+    def _with(self, status, headers):
+        self.status_code, self.headers = status, headers
+        return self
 
 
 def test_max_bytes_streams_and_cuts_the_body():
@@ -477,3 +484,65 @@ def test_max_bytes_keeps_a_small_body():
         RATE, session=FakeSession(raw), sleep=clock.sleep, clock=clock, max_bytes=25
     )
     assert transport.get(URL).body == b'<gpx/>'
+
+
+def redirecting(*responses):
+    session = FakeSession(*responses)
+    clock = FakeClock()
+    transport = HttpTransport(
+        RATE,
+        session=session,
+        sleep=clock.sleep,
+        clock=clock,
+        max_bytes=1000,
+        same_host_redirects=True,
+    )
+    return transport, session
+
+
+def _redirect(location, status=302):
+    return StreamedRaw(b'')._with(status, {'Location': location})
+
+
+def test_redirects_are_followed_by_requests_by_default():
+    transport, session, _ = make(FakeRaw(url=URL))
+    transport.get(URL)
+    assert 'allow_redirects' not in session.calls[0][1]
+
+
+def test_a_redirect_to_the_same_host_is_followed():
+    final = 'https://example.org/files/a.gpx'
+    transport, session = redirecting(
+        _redirect('/files/a.gpx'), StreamedRaw(b'<gpx/>', url=final)
+    )
+    response = transport.get('https://example.org/gpx/a.gpx')
+    assert response.body == b'<gpx/>'
+    assert response.url == final
+    assert [c[0] for c in session.calls] == ['https://example.org/gpx/a.gpx', final]
+    assert all(c[1]['allow_redirects'] is False for c in session.calls)
+
+
+@pytest.mark.parametrize(
+    'location',
+    [
+        'https://evil.example.net/a.gpx',
+        'https://example.org.evil.net/a.gpx',
+        'http://example.org/a.gpx',
+        'https://example.org:8443/a.gpx',
+        '//other.example.org/a.gpx',
+        '',
+    ],
+)
+def test_a_redirect_to_another_host_is_not_followed(location):
+    transport, session = redirecting(_redirect(location), StreamedRaw(b'<gpx/>'))
+    response = transport.get('https://example.org/gpx/a.gpx')
+    assert response.status == 302  # the redirect itself: no file
+    assert response.body == b''
+    assert len(session.calls) == 1  # the other host was never asked
+
+
+def test_redirect_loops_stop():
+    loop = [_redirect('/b.gpx') for _ in range(10)]
+    transport, session = redirecting(*loop)
+    assert transport.get('https://example.org/a.gpx').status == 302
+    assert len(session.calls) == 1 + 3  # MAX_REDIRECTS follow-ups

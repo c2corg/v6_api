@@ -12,7 +12,10 @@ A file the site fails to serve (5xx, timeout) is `failed` and tried again later,
 at most MAX_ATTEMPTS times, waiting 1, 2, 4... hours; a file that is not a
 usable GPX (too big, not XML, no line, 404) is `invalid` and not tried again
 unless the outing links to another file. A block (403, challenge) stops the
-phase for this run.
+phase for this run. A file read OK is read once more a day later while its outing
+is under a week old (a replaced file at the same link); after that, a changed
+link is the only reason to read an outing again. The API serves a track only
+while it is the file the outing still links to (`gpx_url`).
 
 Only the sources that declare a licence for their tracks (`TRACK_LICENCE` on
 the adapter: gulliver.it, CC BY-NC-ND) have this phase. Backfilling the tracks
@@ -42,6 +45,10 @@ MAX_ATTEMPTS = 4
 # the fixtures of the tracks of a source: `<fixtures>/<source>_tracks/`
 FIXTURES_SUFFIX = '_tracks'
 DETAIL_LENGTH = 200
+# a site may replace the file at the same link (skitour keeps
+# /sorties/gpx/<id>.gpx): a file read OK is read once more when it is over a
+# day old, while its outing is at most REREAD_DAYS old (`attempts` = 1: once)
+REREAD_DAYS = 7
 
 
 def tracks_per_run(settings):
@@ -62,7 +69,8 @@ def track_transport(adapter_cls, settings, fixtures_dir=None):
     """Return the transport of the tracks of a source, or None (no phase).
 
     `http`: its own `HttpTransport` (budget: the files of a run, at least the
-    interval apart, bodies cut over `gpx.MAX_BYTES`). `fixtures`: the
+    interval apart, bodies cut over `gpx.MAX_BYTES`, redirects followed only on
+    the same host: a link elsewhere is `invalid`, `HTTP 30x`). `fixtures`: the
     directory `<source>_tracks` when there is one (synthetic GPX files, only
     when `partners.allow_synthetic`), else no phase.
     """
@@ -72,7 +80,7 @@ def track_transport(adapter_cls, settings, fixtures_dir=None):
     rate = RateLimit(_interval(settings), per_run, TIMEOUT_S)
     kind = str(settings.get('partners.transport') or 'http').strip().lower()
     if kind == 'http':
-        return HttpTransport(rate, max_bytes=gpx.MAX_BYTES)
+        return HttpTransport(rate, max_bytes=gpx.MAX_BYTES, same_host_redirects=True)
     name = adapter_cls.name + FIXTURES_SUFFIX
     if fixtures_dir is None or not (Path(fixtures_dir) / name).is_dir():
         return None
@@ -96,6 +104,9 @@ def _due(session, source, now, limit):
             WHERE p.source = :source AND p.gpx_url IS NOT NULL
               AND (t.id IS NULL
                    OR t.gpx_url <> p.gpx_url
+                   OR (t.status = 'ok' AND t.attempts = 1
+                       AND t.fetched_at < :now - make_interval(days => 1)
+                       AND p.date >= CAST(:now AS date) - :reread_days)
                    OR (t.status = 'failed' AND t.attempts < :max_attempts
                        AND t.last_attempt_at < :now - make_interval(
                            hours => power(2, t.attempts - 1)::int)))
@@ -107,6 +118,7 @@ def _due(session, source, now, limit):
             'now': now,
             'limit': limit,
             'max_attempts': MAX_ATTEMPTS,
+            'reread_days': REREAD_DAYS,
         },
     )
     return [(row.external_id, row.gpx_url) for row in rows]

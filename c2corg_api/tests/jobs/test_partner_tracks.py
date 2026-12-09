@@ -93,6 +93,7 @@ def test_settings_and_transport(tmp_path):
     assert tracks._interval({'partners.tracks_interval_seconds': '30'}) == 30.0
     http = tracks.track_transport(GulliverAdapter, {'partners.transport': 'http'})
     assert http.max_bytes == tracks.gpx.MAX_BYTES
+    assert http.same_host_redirects
     assert (http.rate.min_interval_s, http.rate.max_requests_per_run) == (10.0, 3)
     # only the sources with a licence for their tracks
     assert tracks.track_transport(BivouakAdapter, SETTINGS, FIXTURES) is None
@@ -167,6 +168,41 @@ def test_a_new_file_is_read_again(db):
     run(db, Answers({}))
     track = stored(db)['1']
     assert (track.status, track.gpx_url, track.attempts) == ('ok', GPX + 'b.gpx', 1)
+
+
+def test_a_file_read_ok_is_read_once_more_while_the_outing_is_recent(db):
+    """The site may replace the file at the same link: one more read, a day later."""
+    job.upsert_outings(
+        db,
+        [
+            outing('1', GPX + 'a.gpx', days_ago=1),
+            outing('2', GPX + 'b.gpx', days_ago=30),
+        ],
+        NOW,
+    )
+    run(db, Answers({}))
+    assert stored(db)['1'].attempts == 1
+    # the same day: nothing to do
+    same_day = Answers({})
+    run(db, same_day, NOW + datetime.timedelta(hours=5))
+    assert same_day.calls == []
+    # two days later: the recent outing is read again (the new file wins)
+    longer = LINE.replace(b'</trkseg>', b'<trkpt lat="45.3" lon="7.3"/></trkseg>')
+    again = Answers({GPX + 'a.gpx': longer})
+    run(db, again, NOW + datetime.timedelta(days=2))
+    assert again.calls == [GPX + 'a.gpx']  # not the 30 days old outing
+    assert stored(db)['1'].point_count == 3
+    # and never a third time
+    never = Answers({})
+    run(db, never, NOW + datetime.timedelta(days=4))
+    assert never.calls == []
+
+
+def test_a_link_to_another_host_is_not_a_track(db):
+    """The transport does not follow it: the 3xx answer is an invalid file."""
+    job.upsert_outings(db, [outing('1', GPX + 'a.gpx')], NOW)
+    assert run(db, Answers({GPX + 'a.gpx': 302}))['invalid'] == 1
+    assert stored(db)['1'].detail == 'HTTP 302'
 
 
 @pytest.mark.parametrize(
@@ -359,3 +395,35 @@ def test_track_without_author(client, with_track):
 def test_no_track(client, with_track, item_id):
     response = client.get(f'/partner-outings/{item_id}/track', status=404)
     assert response.json['status'] == 'error'
+
+
+def test_a_removed_link_is_no_longer_served(client, db, with_track):
+    """The listing dropped the GPX: the old track stays in the table, not served."""
+    assert client.get('/partner-outings/gulliver:1/track', status=200)
+    job.upsert_outings(db, [outing('1', None, author='user7')], NOW)
+    db.commit()
+    assert db.scalar(select(func.count()).select_from(PartnerTrack)) == 2  # kept
+    items = client.get('/partner-outings', status=200).json['items']
+    by_id = {i['id']: i for i in items}
+    assert by_id['gulliver:1']['has_track'] is False
+    assert by_id['gulliver:1']['gpx_url'] is None
+    assert by_id['gulliver:2']['has_track'] is True  # the others are unaffected
+    client.get('/partner-outings/gulliver:1/track', status=404)
+    client.get('/partner-outings/gulliver:2/track', status=200)
+
+
+def test_a_replaced_link_serves_nothing_until_the_new_file_is_read(
+    client, db, with_track
+):
+    other = GPX + 'other.gpx'
+    job.upsert_outings(db, [outing('1', other, author='user7')], NOW)
+    db.commit()
+    items = client.get('/partner-outings', status=200).json['items']
+    assert {i['id']: i for i in items}['gulliver:1']['has_track'] is False
+    client.get('/partner-outings/gulliver:1/track', status=404)
+    # the next run reads the new file, and it is served
+    run(db, Answers({}))
+    db.commit()
+    feature = client.get('/partner-outings/gulliver:1/track', status=200).json
+    assert feature['properties']['gpx_url'] == other
+    assert len(feature['geometry']['coordinates'][0]) == 2
