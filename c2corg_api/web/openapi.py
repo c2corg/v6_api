@@ -260,6 +260,7 @@ _PARTNER_OUTING = {
             'for c2c (its routes lead to its waypoints). The filter `w` uses them.',
             'items': {
                 'type': 'object',
+                'required': ['document_id', 'role', 'position'],
                 'properties': {
                     'document_id': {'type': 'integer'},
                     'role': {

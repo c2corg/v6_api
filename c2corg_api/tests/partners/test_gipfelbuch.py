@@ -585,12 +585,3 @@ def test_fixture_directory_is_a_real_recording():
     assert manifest['synthetic'] is False
     assert manifest['recorded_at'] == '2026-11-25'
     assert len(manifest['entries']) == 1 + DETAIL_FIXTURES
-
-
-def test_route_url_only_for_a_numeric_id():
-    # the routes are keyed by their names: their page is the one stored with the
-    # outing; a numeric id (a page link without its slug) has one built
-    assert (
-        GipfelbuchAdapter.route_url('4634') == 'https://www.gipfelbuch.ch/routen/4634'
-    )
-    assert GipfelbuchAdapter.route_url('name:gipfel|2000|nordflanke') is None

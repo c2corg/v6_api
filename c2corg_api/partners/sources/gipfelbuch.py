@@ -192,15 +192,6 @@ class GipfelbuchAdapter:
         'detail': ['#map-container-inner', ROUTE_LINK],
     }
 
-    @staticmethod
-    def route_url(route_id) -> str | None:
-        """Return the page of a route with a numeric id (no slug needed), else None.
-
-        The routes are keyed by their names (`name:...`) and have no page we
-        can build: their link is the one read on the page of a report, when any.
-        """
-        return f'{SITE_URL}/routen/{route_id}' if str(route_id).isdigit() else None
-
     # the author (its text and tooltip): "user1", "user2"... in a recording
     PSEUDONYMISE_SELECTORS: ClassVar[dict[str, list[str]]] = {
         'uebersicht': [f'{ARTICLE} .autor-infos span'],

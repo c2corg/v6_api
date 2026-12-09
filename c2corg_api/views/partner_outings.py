@@ -211,19 +211,18 @@ _PARSERS = {
 }
 
 
-def parse_params(raw, names=None):
+def parse_params(raw):
     """Return the normalised parameters of a listing, or raise `InvalidParam`.
 
     `raw` maps the names to the strings of the query (or None, or empty, for
-    the parameters not given); `names` are the parameters of the listing (all
-    by default: the outings). The result has every one: None when a filter is
+    the parameters not given). The result has every one: None when a filter is
     not given.
     """
     params = {}
-    for name in names or _PARSERS:
+    for name in _PARSERS:
         value = raw.get(name)
         params[name] = _PARSERS[name](value) if value not in (None, '') else None
-    if 'date' in params and params['date'] is None:
+    if params['date'] is None:
         end = today()
         params['date'] = (end - datetime.timedelta(days=DEFAULT_DAYS - 1), end)
     start, end = params['date']
@@ -237,11 +236,10 @@ def parse_params(raw, names=None):
     return params
 
 
-def cache_key(params, kind='outings'):
+def cache_key(params):
     """Return the cache key of a listing: the cache version, the parameters."""
-    return '{}-{}-{}'.format(
+    return '{}-outings-{}'.format(
         caching.CACHE_VERSION,
-        kind,
         json.dumps(params, sort_keys=True, default=str, separators=(',', ':')),
     )
 

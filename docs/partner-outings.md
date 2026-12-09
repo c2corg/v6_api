@@ -165,7 +165,7 @@ the order followed, the main route first (a skitour.fr outing can link several t
 | --- | --- | --- | --- |
 | skitour.fr | the topos linked to the outing (`topos[]` of `/api/sorties?c=1`) | topo id | built: `https://skitour.fr/topos/<id>` |
 | bivouak.net | the topo of the breadcrumb of the detail page | topo id | built: `https://www.bivouak.net/topos/topo-<id>.html` (the site ignores the slug) |
-| gipfelbuch.ch | the route named under the summit in the listing | the names, folded: `name:<summit>\|<altitude>\|<route>` | built for a numeric id (`/routen/<id>`), none today; stored: the link read on the page of a report about the same route, when there is one |
+| gipfelbuch.ch | the route named under the summit in the listing | the names, folded: `name:<summit>\|<altitude>\|<route>` | stored (the ids are names, no page can be built from them): the link read on the page of a report about the same route, when there is one |
 | gulliver.it | the itinerary of the report (`comment_post_ID`) | post id (WordPress) | stored: the report link without its date and id (no page of the id could be verified: the site answers 403 to our sandbox) |
 | skitourenportal.eu, on-ice.it | no route concept: not stored (NULL) | | |
 
@@ -177,6 +177,10 @@ read for its routes, and what the sites with no route concept (skitourenportal.e
 skitour.fr, whose listing is read every run, and gipfelbuch.ch (the route is under the summit of the listing) return
 `()` when there is none; bivouak.net returns `None` when the page that gives the route was not read, or was cached
 before the topos were read (no `topo` key).
+
+A bivouak.net detail page is cached per outing (`sortie:<id>` in `partner_lookups`, one request for good, empty answers
+too): a topo an author adds to a report after its page was read is only seen when that cache entry expires
+(`partners.lookup_retention_days`, 30 days by default), the outing keeping the routes it has meanwhile.
 
 `GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides: `id` is `<source>:<route id>`
 (`c2c:<id>` for the routes the c2c outing is associated with, `url` null). The `url` is the stored one, else the one the
@@ -631,7 +635,12 @@ the outings), the file is public (no key); the key is never sent to it.
   harvest summary of the run (`tracks: {ok, failed, invalid}`).
 - **Failures.** A file the site fails to serve (5xx, timeout) is `failed`, and tried again after 1, 2, 4 hours, 4 times
   at most. A file that is not a usable GPX (404, not XML, too big, no line, a DTD or entities) is `invalid`, and read
-  again only when the outing links to another file. A block (403, challenge) stops the phase for the run.
+  again only when the outing links to another file. A file read OK is read **once more**, a day or more after the first
+  read, while its outing is under 7 days old (`REREAD_DAYS`; a site may replace the file at the same link, skitour.fr
+  keeps `/sorties/gpx/<id>.gpx`): the new content replaces the points. After that (or once it was read twice), a changed
+  link is the only reason to read an outing again. A redirect to the same host over https is followed (3 hops at most);
+  each hop waits the interval between two requests and counts in the budget of the run, a redirect elsewhere makes the
+  file `invalid` (`HTTP 30x`). A block (403, challenge) stops the phase for the run.
 - **Personal data.** The GPX files of the users hold times, heart rates, device and author names. The reader
   (`partners/gpx.py`, defusedxml: no DTD, no entity, no external reference; at most 5 MB, read in a stream and cut
   beyond; at most 200 000 points) keeps the longitude and latitude of the points of the tracks and routes only; the

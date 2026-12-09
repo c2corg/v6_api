@@ -151,10 +151,13 @@ class HttpTransport:
                 break  # elsewhere: not followed, the 3xx is the answer
             raw.close()
             url = target
+            # a hop is a request: the interval of the host, and the budget
+            self._pace(url)
             raw = self.session.get(url, allow_redirects=False, **kwargs)
         return raw
 
-    def get(self, url, *, params=None, headers=None) -> HttpResponse:
+    def _pace(self, url):
+        """Wait the interval of the host and count a request against the budget."""
         if self._count >= self.rate.max_requests_per_run:
             raise SourceDown('request budget exhausted')
         host = urlsplit(url).netloc.lower()
@@ -165,6 +168,10 @@ class HttpTransport:
                 self._sleep(wait)
         self._count += 1
         self._last_request[host] = self._clock()
+
+    def get(self, url, *, params=None, headers=None) -> HttpResponse:
+        host = urlsplit(url).netloc.lower()
+        self._pace(url)
         request_headers = {'User-Agent': self.USER_AGENT, **(headers or {})}
         try:
             raw = self._fetch(url, params, request_headers)

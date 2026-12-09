@@ -486,18 +486,18 @@ def test_max_bytes_keeps_a_small_body():
     assert transport.get(URL).body == b'<gpx/>'
 
 
-def redirecting(*responses):
+def redirecting(*responses, rate=RATE):
     session = FakeSession(*responses)
     clock = FakeClock()
     transport = HttpTransport(
-        RATE,
+        rate,
         session=session,
         sleep=clock.sleep,
         clock=clock,
         max_bytes=1000,
         same_host_redirects=True,
     )
-    return transport, session
+    return transport, session, clock
 
 
 def _redirect(location, status=302):
@@ -512,7 +512,7 @@ def test_redirects_are_followed_by_requests_by_default():
 
 def test_a_redirect_to_the_same_host_is_followed():
     final = 'https://example.org/files/a.gpx'
-    transport, session = redirecting(
+    transport, session, _ = redirecting(
         _redirect('/files/a.gpx'), StreamedRaw(b'<gpx/>', url=final)
     )
     response = transport.get('https://example.org/gpx/a.gpx')
@@ -534,7 +534,7 @@ def test_a_redirect_to_the_same_host_is_followed():
     ],
 )
 def test_a_redirect_to_another_host_is_not_followed(location):
-    transport, session = redirecting(_redirect(location), StreamedRaw(b'<gpx/>'))
+    transport, session, _ = redirecting(_redirect(location), StreamedRaw(b'<gpx/>'))
     response = transport.get('https://example.org/gpx/a.gpx')
     assert response.status == 302  # the redirect itself: no file
     assert response.body == b''
@@ -543,6 +543,34 @@ def test_a_redirect_to_another_host_is_not_followed(location):
 
 def test_redirect_loops_stop():
     loop = [_redirect('/b.gpx') for _ in range(10)]
-    transport, session = redirecting(*loop)
+    wide = RateLimit(min_interval_s=2.0, max_requests_per_run=10, timeout_s=20)
+    transport, session, _ = redirecting(*loop, rate=wide)
     assert transport.get('https://example.org/a.gpx').status == 302
     assert len(session.calls) == 1 + 3  # MAX_REDIRECTS follow-ups
+
+
+def test_the_hops_of_a_redirect_wait_the_interval_and_count_in_the_budget():
+    final = 'https://example.org/files/a.gpx'
+    transport, session, clock = redirecting(
+        _redirect('/files/a.gpx'), StreamedRaw(b'<gpx/>', url=final)
+    )
+    assert transport.get('https://example.org/gpx/a.gpx').body == b'<gpx/>'
+    # the second request of the file waited the interval of the host
+    assert clock.sleeps == [pytest.approx(2.0)]
+    assert transport.request_count == 2
+
+
+def test_a_redirect_past_the_budget_is_not_followed():
+    # a budget of 3: two files with a redirect each cannot both be read
+    answers = [
+        _redirect('/b.gpx'),
+        StreamedRaw(b'<gpx/>'),
+        _redirect('/d.gpx'),
+        StreamedRaw(b'<gpx/>'),
+    ]
+    transport, session, _ = redirecting(*answers)
+    assert transport.get('https://example.org/a.gpx').body == b'<gpx/>'
+    with pytest.raises(SourceDown, match='budget'):
+        transport.get('https://example.org/c.gpx')
+    assert len(session.calls) == 3  # the hop of the second file was never sent
+    assert transport.request_count == 3
