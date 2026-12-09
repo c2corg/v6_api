@@ -1,11 +1,14 @@
-"""The OpenAPI document of the routes with typed parameters."""
+"""The OpenAPI document of the routes with typed parameters, and its UIs."""
 # Off by default (setting `api.openapi`). Only the routes whose endpoint is
 # marked `described` are in it: the others still read their parameters in
-# the view classes, so FastAPI knows nothing of them (#2512).
+# the view classes, so FastAPI knows nothing of them (#2512). When on, the
+# document is served at /openapi.json, Swagger UI at /docs and ReDoc at
+# /redoc (#2878).
 
 import copy
 import re
 import warnings
+from importlib import metadata
 
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
@@ -435,8 +438,41 @@ def _path_parameters(route, operation):
             yield {'name': name, 'in': 'path', 'required': True, 'schema': schema}
 
 
+TITLE = 'camptocamp.org API'
+# a placeholder until the guide to the rules of the API (authentication, rate
+# limiting, errors...) heads the document (#2878, phase 6). Markdown, as
+# Swagger UI and ReDoc render it.
+DESCRIPTION = (
+    'The API of [camptocamp.org](https://www.camptocamp.org): the documents '
+    '(routes, waypoints, outings...), their history and associations, and the '
+    'user accounts.\n\n'
+    'Only part of the routes are described yet. See the '
+    '[documentation of the API](https://github.com/c2corg/v6_api/tree/master/docs).'
+)
+
+
+def version(settings):
+    """Return the version of the API: of the package, else of the cache."""
+    # the version of pyproject.toml; without an installed package (sources
+    # run as they are), the commit (cache_version, `version` of
+    # config/env.default)
+    try:
+        return metadata.version('c2corg_api')
+    except metadata.PackageNotFoundError:
+        return str(settings.get('cache_version') or '0')
+
+
+def servers(settings):
+    """Return the `servers` of the document: the public URL of the API."""
+    # where "Try it out" sends its requests (setting `api.openapi.server_url`);
+    # without one, the server serving the document
+    url = str(settings.get('api.openapi.server_url') or '').strip()
+    return [{'url': url}] if url else None
+
+
 def include(app, excluded=()):
-    """Serve /openapi.json, with the described routes only."""
+    """Serve /openapi.json with the described routes only, /docs and /redoc."""
+    settings = app.state.settings
 
     def openapi():
         if app.openapi_schema is None:
@@ -445,8 +481,10 @@ def include(app, excluded=()):
                 request_bodies(
                     error_responses(
                         get_openapi(
-                            title='camptocamp.org API',
-                            version=str(app.state.settings.get('cache_version') or '0'),
+                            title=TITLE,
+                            version=version(settings),
+                            description=DESCRIPTION,
+                            servers=servers(settings),
                             routes=routes,
                         )
                     ),
@@ -457,5 +495,52 @@ def include(app, excluded=()):
         return app.openapi_schema
 
     app.openapi = openapi
+    # the URL of the setting only: FastAPI would add the root path of the
+    # server before it
+    app.root_path_in_servers = servers(settings) is None
+    app.title = TITLE
     app.openapi_url = '/openapi.json'
+    # FastAPI's own routes (get_swagger_ui_html, get_redoc_html): out of the
+    # document, and the URL of the document under the root path of the
+    # server. No OAuth2 redirection: the token is an `Authorization` header.
+    app.docs_url = '/docs'
+    app.redoc_url = '/redoc'
+    app.swagger_ui_oauth2_redirect_url = None
     app.setup()
+    for route in app.router.routes:
+        if getattr(route, 'path', None) == app.openapi_url:
+            route.app = _cached(route.app)
+
+
+# the document changes only with a new version of the API: kept by the
+# browsers and the proxies for a few minutes, as no cache is in front of the
+# API (#2878)
+CACHE_CONTROL = 'public, max-age=300'
+
+
+def _cached(asgi_app):
+    """Wrap the ASGI app of a route to answer with CACHE_CONTROL."""
+    # Vary: Origin, also without an Origin: the CORS headers depend on it
+    # (web.cors), and a copy kept for a request of the same origin must not
+    # answer a cross-origin one
+
+    async def app(scope, receive, send):
+        async def send_cached(message):
+            if message['type'] == 'http.response.start':
+                headers = []
+                vary = []
+                for k, v in message.get('headers', []):
+                    if k.lower() == b'vary':
+                        vary += [x.strip() for x in v.split(b',') if x.strip()]
+                    elif k.lower() != b'cache-control':
+                        headers.append((k, v))
+                if b'origin' not in (x.lower() for x in vary):
+                    vary.append(b'Origin')
+                headers.append((b'cache-control', CACHE_CONTROL.encode()))
+                headers.append((b'vary', b', '.join(vary)))
+                message = {**message, 'headers': headers}
+            await send(message)
+
+        await asgi_app(scope, receive, send_cached)
+
+    return app

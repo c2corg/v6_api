@@ -1,0 +1,44 @@
+# The API documentation (OpenAPI, Swagger UI)
+
+The API describes its routes in an OpenAPI 3.1 document, generated from the code (`c2corg_api/web/openapi.py`), and
+serves two UIs to browse it:
+
+| Path            | What                                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------- |
+| `/openapi.json` | the OpenAPI document, for client generators and tools                                     |
+| `/docs`         | [Swagger UI](https://swagger.io/tools/swagger-ui/): browse the routes and "Try it out"     |
+| `/redoc`        | [ReDoc](https://redocly.com/redoc): the same document, as a single readable page           |
+
+Only part of the routes are described yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the
+rest (authentication, response schemas, the guide to the rules of the API).
+
+## Enabling it
+
+Off by default: the three paths answer 404, as any unknown path. Two settings, in `common.ini.in`, filled from the
+`config/env.*` files:
+
+| Variable (`config/env.*`) | Setting (`common.ini`)   | Default                     | Meaning                                                                                                                       |
+| ------------------------- | ------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `api_openapi`             | `api.openapi`            | `false` (`true` in env.dev) | serve `/openapi.json`, `/docs` and `/redoc`                                                                                   |
+| `api_openapi_server_url`  | `api.openapi.server_url` | empty                       | the public URL of the API, e.g. `https://api.camptocamp.org`: the `servers` of the document, where "Try it out" sends its requests. Empty: the server that serves the page |
+
+The development environment (`config/env.dev`, used by `make load-env` and the dev container) turns it on: run
+`make load-env` once after pulling, then `make serve`, and open <http://localhost:6543/docs>. The tests keep it off
+(`test.ini.in`); those of the document switch it on themselves (`create_fastapi_app({'api.openapi': 'true'})`).
+
+In a deployment, set `api_openapi=true` (and `api_openapi_server_url`) in the environment of the API container
+(`environment:` or `env_file:` of the Compose file, as `c2corg/v6-docker-compose` does). Not in the `.env` read by the
+Docker entrypoint: it reads `config/env.default` first and keeps the first value it finds, so a value only in `.env`
+does not replace the default.
+
+## Notes
+
+- Swagger UI and ReDoc load their JavaScript and CSS from `cdn.jsdelivr.net` (FastAPI's defaults): the browser needs
+  to reach it. The API sends no `Content-Security-Policy`; a proxy in front of it that adds one must allow that host
+  for these pages.
+- `/docs`, `/redoc` and `/openapi.json` are public, and go through the same middlewares as every route: a request with
+  an invalid `Authorization` header gets the usual 401, CORS headers are added for the allowed origins. Browsers send
+  no `Authorization` header to fetch these pages; Swagger UI sends one only on the requests of "Try it out", once
+  authorized.
+- `/openapi.json` is answered with `Cache-Control: public, max-age=300`: no cache stands in front of the API.
+- `info.version` is the version of the package (`version` in `pyproject.toml`), or the commit (`cache_version`) when the package is not installed.
