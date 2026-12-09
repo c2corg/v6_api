@@ -59,14 +59,14 @@ def test_unreadable_or_empty_file(tmp_path):
 def test_main_exit_status_and_message(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_name'}
+        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_host'}
     )
     try:
         preflight.main(['preflight'])
     except SystemExit as e:
         assert e.code == preflight.EXIT_MISSING_ENV
     err = capsys.readouterr().err
-    assert 'db_name' in err and 'FAILED' in err
+    assert 'db_host' in err and 'FAILED' in err
 
 
 def test_dotenv_cannot_give_what_env_default_defines(monkeypatch, capsys, tmp_path):
@@ -74,25 +74,25 @@ def test_dotenv_cannot_give_what_env_default_defines(monkeypatch, capsys, tmp_pa
     # wins, so the default is what is rendered, whatever `.env` says
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'config').mkdir()
-    (tmp_path / 'config' / 'env.default').write_text('db_name="c2corg"\n')
-    (tmp_path / '.env').write_text('db_name=from_dotenv\n')
+    (tmp_path / 'config' / 'env.default').write_text('db_host="localhost"\n')
+    (tmp_path / '.env').write_text('db_host=from_dotenv\n')
     monkeypatch.setattr(
-        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_name'}
+        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_host'}
     )
     with pytest.raises(SystemExit) as e:
         preflight.main(['preflight'])
     assert e.value.code == preflight.EXIT_MISSING_ENV
-    assert 'db_name' in capsys.readouterr().err
+    assert 'db_host' in capsys.readouterr().err
 
 
 def test_file_variable_of_the_dotenv_file_counts(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'config').mkdir()
-    (tmp_path / 'config' / 'env.default').write_text('db_name="c2corg"\n')
-    (tmp_path / 'secret').write_text('c2corg_prod\n')
-    (tmp_path / '.env').write_text(f'db_name_FILE={tmp_path / "secret"}\n')
+    (tmp_path / 'config' / 'env.default').write_text('db_host="localhost"\n')
+    (tmp_path / 'secret').write_text('dbhost.internal\n')
+    (tmp_path / '.env').write_text(f'db_host_FILE={tmp_path / "secret"}\n')
     monkeypatch.setattr(
-        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_name'}
+        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_host'}
     )
     preflight.main(['preflight'])
     assert 'Environment: ok' in capsys.readouterr().out

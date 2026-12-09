@@ -43,7 +43,6 @@ REQUIREMENTS = (
     Requirement('db_host', 'PostgreSQL host (default: localhost)', None),
     Requirement('db_user', 'PostgreSQL user', None),
     Requirement('db_password', 'PostgreSQL password (default: a test one)', None),
-    Requirement('db_name', 'PostgreSQL database', None),
     Requirement('elasticsearch_host', 'ElasticSearch host (default: localhost)', None),
     Requirement('redis_url', 'Redis queue and cache (default: localhost)', None),
     Requirement(
