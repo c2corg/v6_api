@@ -11,7 +11,10 @@ gives the names `config/env.default` does not define). `NAME_FILE=/path` gives
 `config/env.default`.
 """
 
+import io
 import os
+import re
+from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv
 
@@ -57,6 +60,19 @@ def resolved_files(env_files, environ):
     return file_values({**names, **environ}, known_names(env_files))
 
 
+def _without(path, names):
+    """Return the content of an env file, without the (one line) `names` it sets."""
+    pattern = re.compile(r'\s*(?:export\s+)?(\w+)\s*=')
+    lines = []
+    if not Path(path).is_file():
+        return io.StringIO('')
+    for line in Path(path).read_text(encoding='utf-8').splitlines(keepends=True):
+        match = pattern.match(line)
+        if not (match and match.group(1) in names):
+            lines.append(line)
+    return io.StringIO(''.join(lines))
+
+
 def load_env_files(env_files, override=True):
     """Load the env files into `os.environ`, and return the environment.
 
@@ -67,6 +83,8 @@ def load_env_files(env_files, override=True):
     from_files = resolved_files(env_files, os.environ)
     os.environ.update(from_files)
     for path in env_files:
-        load_dotenv(path, override=override)
-    os.environ.update(from_files)
+        # without the lines of the variables read from files: even with
+        # `override`, the defaults that use them (`${ui_url}`) are expanded with
+        # the value of the file, not the one of the env file
+        load_dotenv(stream=_without(path, from_files), override=override)
     return dict(os.environ)

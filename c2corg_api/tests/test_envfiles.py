@@ -1,3 +1,5 @@
+import pytest
+
 from c2corg_api.envfiles import (
     file_values,
     known_names,
@@ -54,7 +56,10 @@ def test_file_variable_given_by_an_env_file(tmp_path):
     assert resolved_files([default, dotenv], {'db_password': 'v'}) == {}
 
 
-def test_file_values_are_used_by_the_dependent_defaults(tmp_path, monkeypatch):
+@pytest.mark.parametrize('override', [False, True])
+def test_file_values_are_used_by_the_dependent_defaults(
+    tmp_path, monkeypatch, override
+):
     monkeypatch.delenv('ui_url', raising=False)
     monkeypatch.delenv('cors', raising=False)
     secret = tmp_path / 'url'
@@ -63,9 +68,13 @@ def test_file_values_are_used_by_the_dependent_defaults(tmp_path, monkeypatch):
     default.write_text('ui_url="https://demo"\ncors="${ui_url} https://other"\n')
     monkeypatch.setenv('ui_url_FILE', str(secret))
 
-    env = load_env_files([str(default)], override=False)
+    env = load_env_files([str(default)], override=override)
 
     assert env['ui_url'] == 'https://www.example.org'
     assert env['cors'] == 'https://www.example.org https://other'
     monkeypatch.delenv('ui_url')
     monkeypatch.delenv('cors')
+
+
+def test_missing_env_file_is_ignored(tmp_path):
+    assert load_env_files([str(tmp_path / '.env')], override=False)
