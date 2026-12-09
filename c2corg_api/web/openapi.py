@@ -520,16 +520,24 @@ CACHE_CONTROL = 'public, max-age=300'
 
 def _cached(asgi_app):
     """Wrap the ASGI app of a route to answer with CACHE_CONTROL."""
+    # Vary: Origin, also without an Origin: the CORS headers depend on it
+    # (web.cors), and a copy kept for a request of the same origin must not
+    # answer a cross-origin one
 
     async def app(scope, receive, send):
         async def send_cached(message):
             if message['type'] == 'http.response.start':
-                headers = [
-                    (k, v)
-                    for k, v in message.get('headers', [])
-                    if k.lower() != b'cache-control'
-                ]
+                headers = []
+                vary = []
+                for k, v in message.get('headers', []):
+                    if k.lower() == b'vary':
+                        vary += [x.strip() for x in v.split(b',') if x.strip()]
+                    elif k.lower() != b'cache-control':
+                        headers.append((k, v))
+                if b'origin' not in (x.lower() for x in vary):
+                    vary.append(b'Origin')
                 headers.append((b'cache-control', CACHE_CONTROL.encode()))
+                headers.append((b'vary', b', '.join(vary)))
                 message = {**message, 'headers': headers}
             await send(message)
 

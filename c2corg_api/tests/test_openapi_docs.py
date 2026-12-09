@@ -59,6 +59,12 @@ class TestDocument:
         # kept a few minutes: no cache in front of the API
         response = _client(ON).get('/openapi.json')
         assert response.headers['Cache-Control'] == openapi.CACHE_CONTROL
+        # with or without Origin: a copy must not answer another origin
+        assert response.headers['Vary'] == 'Origin'
+        origin = 'http://localhost:6553'
+        response = _client(ON).get('/openapi.json', headers={'Origin': origin})
+        assert response.headers['Vary'] == 'Origin'
+        assert response.headers['Access-Control-Allow-Origin'] == origin
         # the pages and the routes of the API: not cached
         assert 'Cache-Control' not in _client(ON).get('/docs').headers
 
