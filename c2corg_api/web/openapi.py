@@ -507,3 +507,32 @@ def include(app, excluded=()):
     app.redoc_url = '/redoc'
     app.swagger_ui_oauth2_redirect_url = None
     app.setup()
+    for route in app.router.routes:
+        if getattr(route, 'path', None) == app.openapi_url:
+            route.app = _cached(route.app)
+
+
+# the document changes only with a new version of the API: kept by the
+# browsers and the proxies for a few minutes, as no cache is in front of the
+# API (#2878)
+CACHE_CONTROL = 'public, max-age=300'
+
+
+def _cached(asgi_app):
+    """Wrap the ASGI app of a route to answer with CACHE_CONTROL."""
+
+    async def app(scope, receive, send):
+        async def send_cached(message):
+            if message['type'] == 'http.response.start':
+                headers = [
+                    (k, v)
+                    for k, v in message.get('headers', [])
+                    if k.lower() != b'cache-control'
+                ]
+                headers.append((b'cache-control', CACHE_CONTROL.encode()))
+                message = {**message, 'headers': headers}
+            await send(message)
+
+        await asgi_app(scope, receive, send_cached)
+
+    return app

@@ -55,6 +55,13 @@ class TestDocs:
 
 
 class TestDocument:
+    def test_cache_control(self):
+        # kept a few minutes: no cache in front of the API
+        response = _client(ON).get('/openapi.json')
+        assert response.headers['Cache-Control'] == openapi.CACHE_CONTROL
+        # the pages and the routes of the API: not cached
+        assert 'Cache-Control' not in _client(ON).get('/docs').headers
+
     def test_info(self):
         info = _client(ON).get('/openapi.json').json['info']
         assert info['title'] == 'camptocamp.org API'

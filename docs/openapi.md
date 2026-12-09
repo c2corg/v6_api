@@ -26,7 +26,10 @@ The development environment (`config/env.dev`, used by `make load-env` and the d
 `make load-env` once after pulling, then `make serve`, and open <http://localhost:6543/docs>. The tests keep it off
 (`test.ini.in`); those of the document switch it on themselves (`create_fastapi_app({'api.openapi': 'true'})`).
 
-In a deployment, set `api_openapi="true"` (and `api_openapi_server_url`) in the `.env` read by the Docker entrypoint.
+In a deployment, set `api_openapi=true` (and `api_openapi_server_url`) in the environment of the API container
+(`environment:` or `env_file:` of the Compose file, as `c2corg/v6-docker-compose` does). Not in the `.env` read by the
+Docker entrypoint: it reads `config/env.default` first and keeps the first value it finds, so a value only in `.env`
+does not replace the default.
 
 ## Notes
 
@@ -37,4 +40,5 @@ In a deployment, set `api_openapi="true"` (and `api_openapi_server_url`) in the 
   an invalid `Authorization` header gets the usual 401, CORS headers are added for the allowed origins. Browsers send
   no `Authorization` header to fetch these pages; Swagger UI sends one only on the requests of "Try it out", once
   authorized.
+- `/openapi.json` is answered with `Cache-Control: public, max-age=300`: no cache stands in front of the API.
 - `info.version` is the version of the package (`version` in `pyproject.toml`), or the commit (`cache_version`) when the package is not installed.
