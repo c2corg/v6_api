@@ -88,21 +88,17 @@ def partner_outings(
     for_route: Annotated[
         Text,
         Query(
-            description='A c2c route id: every item gets a `relation` to the route '
-            '(`route`, `summit`, `nearby`) and the partner outings of the route '
-            'and of its waypoints (as a summit) are returned even outside `bbox` '
-            'and `a`; without `bbox`, `a` and `w` only those are returned. The '
-            'items are ordered by relation first. Not with `for_waypoint`; an '
-            'unknown route answers as without. Lifts the span of `date` to '
-            f'{MAX_SPAN_DAYS_WAYPOINT} days.'
+            description='A c2c route id: labels every item with its `relation` to '
+            'the route and adds its partner outings wherever they are, first. Not '
+            'with `for_waypoint`; an unknown route answers as without. Lifts the '
+            f'span of `date` to {MAX_SPAN_DAYS_WAYPOINT} days.'
         ),
     ] = None,
     for_waypoint: Annotated[
         Text,
         Query(
             description='A c2c waypoint id: as `for_route`, for a waypoint (the '
-            'relations are `summit`, for a link of any role, and `nearby`). Not '
-            'with `for_route`.'
+            'relations are `summit` and `nearby`).'
         ),
     ] = None,
     pl: Annotated[
@@ -119,9 +115,7 @@ def partner_outings(
 ):
     """Return the outings of the partner sites and of c2c, newest first.
 
-    With `for_route` or `for_waypoint`, the outings are labelled by their
-    relation to that route or waypoint and the order is the relation, then the
-    newest first (see `relation` and `match` of the items).
+    With `for_route` or `for_waypoint`: see `relation` and `match` of the items.
 
     The answer is cached twice, in Redis (120 s) and by the clients
     (`Cache-Control: max-age=120`): a new harvest can take up to about 4

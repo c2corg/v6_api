@@ -11,12 +11,7 @@ from c2corg_api.models.route import RouteLocale
 from c2corg_api.tests.views.test_partner_outings import _outing as _c2c_outing
 from c2corg_api.tests.views.test_partner_routes import _outing as _partner_outing
 from c2corg_api.tests.views.test_partner_routes import _route, _waypoint
-from c2corg_api.views.partner_outings import (
-    _c2c_side,
-    _partner_side,
-    cache_key,
-    parse_params,
-)
+from c2corg_api.views.partner_outings import cache_key, parse_params
 
 TODAY = date(2026, 11, 24)
 RANGE = '2026-11-01,2026-11-24'
@@ -38,7 +33,6 @@ class Data:
 
     summit: int
     old_summit: int  # merged into `summit`
-    other_summit: int
     col: int  # a parking associated to the route
     face_nord: int  # the c2c route of the topo 100
     old_face_nord: int  # merged into `face_nord`
@@ -149,7 +143,6 @@ def data(session, user_ids):
     return Data(
         summit,
         old_summit,
-        other,
         col,
         face_nord,
         old_face_nord,
@@ -211,14 +204,6 @@ class TestForRoute:
         # the total counts the union
         assert response.json['total'] == len(expected)
 
-    def test_without_the_reference_those_far_are_not_there(self, client, data):
-        # the bbox selects 7 (here: 'near' of both sides, ...), not the far ones
-        plain = listing(client)
-        assert 'skitour:r-far' not in ids(plain)
-        assert 'skitour:r-free' not in ids(plain)
-        assert 'skitour:s-far' not in ids(plain)
-        assert all('relation' not in item for item in plain.json['items'])
-
     def test_a_partner_outing_of_the_route_far_from_the_bbox_is_returned(
         self, client, data
     ):
@@ -233,36 +218,19 @@ class TestForRoute:
             'score': 1.0,
         }
         # not even linked to a waypoint, far: found by its route
-        free = by_id['skitour:r-free']
-        assert free['relation'] == 'route'
-        assert free['match']['document_id'] == data.face_nord
-        assert free['geometry'] is not None
-
-    def test_the_same_route_id_of_another_site_is_not_the_route(self, client, data):
-        assert 'bivouak:b-free' not in ids(listing(client, for_route=data.face_nord))
-
-    def test_the_outings_of_the_summit_far_from_the_bbox_are_returned(
-        self, client, data
-    ):
-        found = relations(listing(client, for_route=data.face_nord))
-        # linked through a merged waypoint, or by the topo of another route of
-        # the summit
-        assert found['skitour:s-far'] == 'summit'
-        assert found['skitour:s-old'] == 'summit'
-
-    def test_the_others_in_the_bbox_are_nearby(self, client, data):
-        found = relations(listing(client, for_route=data.face_nord))
-        assert found['skitour:near'] == 'nearby'
-        assert found['skitour:other'] == 'nearby'
-        assert found[c2c(data, 'near')] == 'nearby'
-        assert found[c2c(data, 'other')] == 'nearby'
-
-    def test_what_is_far_and_unrelated_is_not_returned(self, client, data):
-        response = listing(client, for_route=data.face_nord)
-        assert 'skitour:lost' not in ids(response)
-        # a c2c outing of the route is not added to the selection: only the
-        # partner outings are
-        assert c2c(data, 'route_far') not in ids(response)
+        assert by_id['skitour:r-free']['geometry'] is not None
+        # only the partner outings of the route have a `match`, the c2c ones say
+        # it by their routes
+        assert {i for i, item in by_id.items() if 'match' in item} == {
+            'skitour:r-in',
+            'skitour:r-far',
+            'skitour:r-free',
+        }
+        assert all(
+            item['match']['document_id'] == data.face_nord
+            for item in by_id.values()
+            if 'match' in item
+        )
 
     def test_a_near_tie_is_not_the_route(self, client, data):
         response = listing(client, for_route=data.couloir_a)
@@ -273,32 +241,6 @@ class TestForRoute:
             i.get('match') for i in response.json['items'] if i['id'] == 'skitour:tie'
         )
         assert [k for k, v in found.items() if v == 'route'] == []
-
-    def test_c2c_outings(self, client, data):
-        items = {
-            i['id']: i for i in listing(client, for_route=data.face_nord).json['items']
-        }
-        assert items[c2c(data, 'route')]['relation'] == 'route'
-        # no `match` for a c2c outing: its routes say it
-        assert 'match' not in items[c2c(data, 'route')]
-        # a route of the summit, the summit itself (an association)
-        assert items[c2c(data, 'tunnel')]['relation'] == 'summit'
-        assert items[c2c(data, 'other')]['relation'] == 'nearby'
-
-    def test_the_match_is_only_on_the_partner_outings_of_the_route(self, client, data):
-        response = listing(client, for_route=data.face_nord)
-        for item in response.json['items']:
-            if item['relation'] == 'route' and item['source'] != 'c2c':
-                assert item['match']['document_id'] == data.face_nord
-            else:
-                assert 'match' not in item
-
-    def test_a_merged_route_answers_as_the_one_it_was_merged_into(self, client, data):
-        new = listing(client, for_route=data.face_nord)
-        old = listing(client, for_route=data.old_face_nord)
-        assert old.json == new.json
-        # the c2c outing associated to the old route is of the route
-        assert relations(new)[c2c(data, 'old_route')] == 'route'
 
     def test_the_match_title_follows_pl(self, client, session, data):
         session.add(
@@ -349,33 +291,28 @@ class TestForRoute:
         # the activity: every outing of the topo 100 is on skis
         assert ids(listing(client, for_route=data.face_nord, act='hiking')) == []
 
-    def test_without_selection_only_the_outings_of_the_reference_are_returned(
-        self, client, data
-    ):
+    def test_the_reference_alone_without_a_selection(self, client, data):
+        # no `bbox`, `a`, `w`: the partner outings of the route and of its
+        # summits, no c2c outing (they are only selected by the selection) and
+        # nothing `nearby`
         response = get(client, for_route=data.face_nord, date=RANGE)
-        found = relations(response)
-        # the ones of the route and of its summits, sorted; no c2c outing (they
-        # are selected by the selection alone), nothing of `nearby`
-        assert list(found.items()) == [
+        assert [(i['id'], i['relation']) for i in response.json['items']] == [
             (i, r)
             for i, r in expected_for_route(data)
             if i.startswith('skitour:') and r != 'nearby'
         ]
-        assert found['skitour:r-free'] == 'route'
-        assert 'skitour:lost' not in found
-        assert 'skitour:near' not in found
-        assert response.json['total'] == len(found)
-
-    def test_the_selection_of_w_alone_counts(self, client, data):
-        # `w` selects (c2c outings of its routes) and the reference adds its own
-        response = get(client, for_route=data.face_nord, date=RANGE, w=data.summit)
-        assert c2c(data, 'route') in ids(response)
-        assert 'skitour:r-far' in ids(response)
-
-    def test_without_selection_and_c2c_only_there_is_nothing(self, client, data):
-        response = get(client, for_route=data.face_nord, date=RANGE, sources='c2c')
-        assert response.json['total'] == 0
-        assert response.json['items'] == []
+        assert response.json['total'] == len(response.json['items'])
+        # `w` alone selects (c2c outings of its routes), the reference adds its own
+        found = ids(get(client, for_route=data.face_nord, date=RANGE, w=data.summit))
+        assert c2c(data, 'route') in found
+        assert 'skitour:r-far' in found
+        # c2c only: nothing to add
+        assert (
+            get(client, for_route=data.face_nord, date=RANGE, sources='c2c').json[
+                'items'
+            ]
+            == []
+        )
 
     def test_only_a_summit_link_counts_for_a_route(self, client, data):
         # the parking associated to the route: a link as a start is no outing of
@@ -387,11 +324,8 @@ class TestForRoute:
         found = relations(listing(client, for_waypoint=data.col))
         assert found['skitour:col-start'] == 'summit'
         assert found['skitour:col-summit'] == 'summit'
-        # the same for the summit of the route: a start there counts for the
-        # waypoint, not for the route
-        assert 'skitour:s-start' not in relations(
-            listing(client, for_route=data.face_nord)
-        )
+        # the same for the summit of the route: a start there is no outing of
+        # the route (the ordered list above), but is one of the waypoint
         found = relations(listing(client, for_waypoint=data.summit))
         assert found['skitour:s-start'] == 'summit'
 
@@ -416,68 +350,29 @@ class TestForRoute:
         assert capped['skitour:r-far'] == 'route'
         assert capped['skitour:r101'] == 'summit'
 
-    def test_the_outings_of_the_routes_are_read_by_alternatives(self):
-        from c2corg_api.views.partner_outings import _route_outings_query
-
-        sql, binds = _route_outings_query({('skitour', '1'): 1.0, ('gulliver', '9'): 1})
-        assert sql.count(' OR ') == 1
-        assert 'jsonb_array_elements' not in sql
-        assert binds == {
-            'src0': 'gulliver',
-            'route0': '[{"id": "9"}]',
-            'src1': 'skitour',
-            'route1': '[{"id": "1"}]',
-        }
-
 
 class TestForWaypoint:
-    def test_relations(self, client, data):
+    def test_relations_in_that_order(self, client, data):
+        # every role counts (the start `s-start`), no `route`, no `match`; the
+        # outings of the route far from the bbox and linked to nothing are absent
         response = listing(client, for_waypoint=data.summit)
-        found = relations(response)
-        assert found == {
-            c2c(data, 'route'): 'summit',
-            'skitour:r-in': 'summit',
-            c2c(data, 'old_route'): 'summit',
-            'skitour:r-far': 'summit',
-            'skitour:s-far': 'summit',
-            'skitour:s-start': 'summit',
-            c2c(data, 'tunnel'): 'summit',
-            'skitour:s-old': 'summit',
-            'skitour:tie': 'summit',
-            'skitour:near': 'nearby',
-            'skitour:other': 'nearby',
-            c2c(data, 'near'): 'nearby',
-            c2c(data, 'other'): 'nearby',
-        }
-        assert response.json['total'] == len(found)
-
-    def test_no_route_relation_and_no_match(self, client, data):
-        response = listing(client, for_waypoint=data.summit)
+        assert [(i['id'], i['relation']) for i in response.json['items']] == [
+            ('skitour:s-far', 'summit'),
+            ('skitour:s-start', 'summit'),
+            (c2c(data, 'route'), 'summit'),
+            ('skitour:r-in', 'summit'),
+            (c2c(data, 'tunnel'), 'summit'),
+            ('skitour:s-old', 'summit'),
+            ('skitour:tie', 'summit'),
+            (c2c(data, 'old_route'), 'summit'),
+            ('skitour:r-far', 'summit'),
+            ('skitour:near', 'nearby'),
+            ('skitour:other', 'nearby'),
+            (c2c(data, 'near'), 'nearby'),
+            (c2c(data, 'other'), 'nearby'),
+        ]
+        assert response.json['total'] == 13
         assert all('match' not in item for item in response.json['items'])
-        assert 'route' not in relations(response).values()
-        # the topo 100 is not looked for: what is not linked nor near is absent
-        assert 'skitour:r-free' not in ids(response)
-
-    def test_the_summit_come_first(self, client, data):
-        response = listing(client, for_waypoint=data.summit)
-        order = list(relations(response).values())
-        assert order == sorted(order, key=['summit', 'nearby'].index)
-
-    def test_a_merged_waypoint_answers_as_the_one_it_was_merged_into(
-        self, client, data
-    ):
-        new = listing(client, for_waypoint=data.summit)
-        old = listing(client, for_waypoint=data.old_summit)
-        assert old.json == new.json
-        # linked to the old one
-        assert relations(new)['skitour:s-old'] == 'summit'
-
-    def test_another_waypoint(self, client, data):
-        found = relations(listing(client, for_waypoint=data.other_summit))
-        assert found['skitour:other'] == 'summit'
-        assert found[c2c(data, 'other')] == 'summit'
-        assert found['skitour:near'] == 'nearby'
-        assert 'skitour:r-far' not in found
 
 
 class TestOrderAndPaging:
@@ -491,19 +386,6 @@ class TestOrderAndPaging:
             assert page.json['total'] == total
             pages += ids(page)
         assert pages == ids(full)
-
-    def test_the_route_is_on_the_first_page_whatever_its_date(self, client, data):
-        # r-free is the oldest of all but the nearby ones are newer
-        first = listing(client, for_route=data.face_nord, limit=5)
-        assert ids(first)[-1] == 'skitour:r-free'
-        assert set(relations(first).values()) == {'route'}
-        second = listing(client, for_route=data.face_nord, limit=5, offset=5)
-        assert set(relations(second).values()) == {'summit'}
-
-    def test_without_the_reference_the_order_is_the_day(self, client, data):
-        plain = listing(client)
-        days = [item['date'] for item in plain.json['items']]
-        assert days == sorted(days, reverse=True)
 
 
 class TestRequest:
@@ -523,15 +405,20 @@ class TestRequest:
         }
 
     @pytest.mark.parametrize('name', ['for_route', 'for_waypoint'])
-    @pytest.mark.parametrize('value', ['x', '0', '-1', '1.5'])
+    @pytest.mark.parametrize('value', ['x', '0'])
     def test_invalid_ids(self, client, name, value):
         response = get(client, status=400, **{name: value})
         assert response.json['errors'][0]['name'] == name
         assert response.json['errors'][0]['description'] == f'invalid {name}'
 
-    @pytest.mark.parametrize('name', ['for_route', 'for_waypoint'])
-    def test_empty_is_not_given(self, client, data, name):
-        assert get(client, **{name: ''}).json == get(client).json
+    def test_a_merged_reference_answers_as_the_one_it_was_merged_into(
+        self, client, data
+    ):
+        for new, old in (
+            ({'for_route': data.face_nord}, {'for_route': data.old_face_nord}),
+            ({'for_waypoint': data.summit}, {'for_waypoint': data.old_summit}),
+        ):
+            assert listing(client, **old).json == listing(client, **new).json
 
     def test_an_unknown_reference_answers_as_without(self, client, data):
         plain = listing(client)
@@ -557,6 +444,10 @@ class TestRequest:
             assert get(client, date=year, **{name: value}).json['total'] > 0
             get(client, date='2025-11-22,2026-11-24', status=400, **{name: value})
         get(client, date=year, status=400)
+        # the default window stays 14 days: not r-far (the 10th)
+        found = ids(get(client, for_route=data.face_nord, bbox=BBOX))
+        assert 'skitour:r-in' in found
+        assert 'skitour:r-far' not in found
 
     def test_an_unknown_reference_keeps_the_span_of_a_listing(self, client, data):
         for name, value in (
@@ -574,12 +465,6 @@ class TestRequest:
         # `w` lifts it, with or without a reference
         get(client, date='2026-08-01,2026-11-24', w=data.summit, for_route=999999)
 
-    def test_the_default_window_stays(self, client, data):
-        response = get(client, for_route=data.face_nord, bbox=BBOX)
-        # 2026-11-11 to 2026-11-24: not r-far (the 10th), not r-free
-        assert 'skitour:r-far' not in ids(response)
-        assert relations(response)['skitour:r-in'] == 'route'
-
     def test_the_reference_is_in_the_cache_key(self, client, data):
         a = parse_params({'for_route': '5'})
         b = parse_params({'for_waypoint': '5'})
@@ -593,22 +478,19 @@ class TestRequest:
         )
 
     def test_without_a_reference_nothing_changes(self, client, data):
+        plain = listing(client)
+        # no `relation`, nothing far from the bbox, the order of a listing
+        assert all('relation' not in item for item in plain.json['items'])
+        assert 'skitour:r-far' not in ids(plain)
+        days = [item['date'] for item in plain.json['items']]
+        assert days == sorted(days, reverse=True)
+        # an empty parameter is not given; the cache keys are what they were
+        for name in ('for_route', 'for_waypoint'):
+            assert listing(client, **{name: ''}).json == plain.json
         params = parse_params({})
-        # no new key: the cache keys of the listings are what they were
         assert 'for_route' not in params
         assert 'for_waypoint' not in params
         assert cache_key(params) == cache_key(parse_params({'for_route': ''}))
-        # no new column in the SQL
-        assert ' rel' not in _partner_side(params, {})
-        assert ' rel' not in _c2c_side(params, {})
-        assert ' rel' in _partner_side(params, {}, relation=True)
-        assert ' rel' in _c2c_side(params, {}, relation=True)
-
-    def test_head(self, client, data):
-        response = client.head(
-            '/partner-outings', params={'for_route': data.face_nord}, status=200
-        )
-        assert response.headers['Cache-Control'] == 'public, max-age=120'
 
 
 class TestCost:

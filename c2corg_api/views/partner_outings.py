@@ -282,21 +282,16 @@ def _array(values):
     return '{' + ','.join(str(v) for v in values) + '}'
 
 
-# What a listing with a reference (`for_route`, `for_waypoint`) adds to the SQL,
-# all bound by `_query_page`: the ids of the waypoints of the reference
-# (`ref_w_ids`, merged ones included) and, for a route, of the route
-# (`ref_r_ids`); the ids of the partner outings of the date range linked to the
-# waypoints (`ref_summit_outings`) or naming a partner route that is the route
-# (`ref_route_outings`), and both together (`ref_outings`)
-#
-# The relations are numbered to be sorted: the useful ones first
+# The relations of a listing with a reference, in the order of `rel` (the SQL
+# column): the useful ones first. The reference is bound by `_query_page`
+# (`ref_w_ids`, `ref_r_ids`, `ref_summit_outings`, `ref_route_outings`,
+# `ref_outings`)
 RELATIONS = ('route', 'summit', 'nearby')
 
 
 def _partner_side(params, binds, relation=False):
     where = ['p.date BETWEEN :start AND :end']
-    # what the listing selects by position, area or waypoint: with a reference
-    # the partner outings of the reference are selected too (`or`), see below
+    # position, area or waypoint: with a reference, `or` its own outings
     selection = []
     if params['a']:
         binds['a'] = _array(params['a'])
@@ -341,11 +336,8 @@ def _partner_side(params, binds, relation=False):
         where += selection
         extra = ''
     else:
-        # the selection of the listing, or an outing of the reference wherever
-        # it is (a long route can leave the bbox): `id = ANY` is as indexable
-        # as the bbox, so the plan can combine them. The other conditions
-        # (date, act, sources...) apply to both. Without a selection (no
-        # `bbox`, `a` nor `w`) the outings of the reference are the answer
+        # the selection, or an outing of the reference wherever it is (`id = ANY`
+        # can be combined with the bbox); without a selection, only those
         if selection:
             where.append(
                 '(('
@@ -419,10 +411,10 @@ def _resolve(session, document_ids):
 
 
 def _c2c_routes_of_waypoints(w_ids):
-    """Return the condition `o` is an outing of a route of the waypoints `w_ids`.
+    """Return the condition: `o` is an outing of a route of the waypoints `w_ids`.
 
-    `w_ids` is the name of the bound array: the routes whose main waypoint is
-    one of them, or that are associated to one of them.
+    `w_ids` is the name of the bound array; the routes have it as main waypoint
+    or are associated to it.
     """
     return (
         'EXISTS (SELECT 1 FROM guidebook.associations ar'
@@ -437,15 +429,14 @@ def _c2c_routes_of_waypoints(w_ids):
     )
 
 
-# a c2c outing of the reference: of the route (`for_route`), or of a route of a
-# waypoint of the reference (its main waypoint, or associated to it)
+# a c2c outing of the route (`for_route`), or of a route of a waypoint of the
+# reference (an outing is never associated to a waypoint itself)
 _C2C_ROUTE = (
     'EXISTS (SELECT 1 FROM guidebook.associations ar'
     " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
     ' AND ar.child_document_id = o.document_id'
     ' AND ar.parent_document_id = ANY(CAST(:ref_r_ids AS integer[])))'
 )
-# (an outing is never associated to a waypoint itself: only through its routes)
 _C2C_SUMMIT = _c2c_routes_of_waypoints('ref_w_ids')
 
 
@@ -558,10 +549,8 @@ _LINKED_OUTINGS_SQL = """
 def _route_outings_query(matches):
     """Return `(sql, binds)` for the outings that name one of the partner routes.
 
-    `matches` are the `(source, route id)` pairs (few: see
-    `partner_routes.MAX_MATCHED_ROUTES`). The date range first, then one
-    `source = ... AND routes @> '[{"id": ...}]'` per pair, as GET /partner-routes
-    reads the `routes` of the outings: the containment of `[{"id": ...}]`.
+    `matches` are `(source, route id)` pairs (at most `MAX_MATCHED_ROUTES`): the
+    date range, then `source = ... AND routes @> '[{"id": ...}]'` for each.
     """
     binds = {}
     alternatives = []
@@ -582,13 +571,10 @@ def _route_outings_query(matches):
 def _reference_outings(session, params, reference):
     """Return `(summit outing ids, route outing ids)` of the partner outings.
 
-    Those of the date range linked to the waypoints of the reference, and those
-    that name a partner route that is the route of the reference (the routes
-    are matched by `partner_routes.resolve_reference`). The links count in any
-    role for a waypoint (the page is about it), but only as a `summit` for a
-    route: its associated waypoints include parkings and huts, where outings
-    that never went to the route start from. Both queries read the date range
-    only: the other filters apply to the listing.
+    Those of the date range linked to the waypoints of the reference (any role
+    for a waypoint, a `summit` for a route: see docs/partner-outings.md) and
+    those that name a partner route that is the route. The other filters apply
+    to the listing, not here.
     """
     start, end = params['date']
     linked, named = [], []
@@ -897,11 +883,7 @@ def _partner_author(name):
 
 
 def _relate(item, row, reference):
-    """Add to an item how it relates to the reference: `relation`, and `match`.
-
-    `match` is the c2c route the partner route of a partner outing is, when the
-    relation is `route` (the best score if the outing names several).
-    """
+    """Add the `relation` of an item to the reference, and its `match` for a route."""
     relation = RELATIONS[row['rel']]
     item['relation'] = relation
     if relation == 'route' and row['source'] != C2C:
@@ -1035,8 +1017,7 @@ def _reference(session, params):
 def _list(session, params):
     reference = _reference(session, params)
     if reference is None and not params['w']:
-        # the span was left to 366 days for a reference, which is not one: the
-        # span of a listing without
+        # the 366 days were for a reference that exists
         start, end = params['date']
         if (end - start).days > MAX_SPAN_DAYS:
             raise InvalidParam('date')
