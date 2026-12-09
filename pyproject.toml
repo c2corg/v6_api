@@ -60,6 +60,8 @@ dev = [
     "httpx2==2.17.2",
     "ipdb==0.13.13",
     "httmock==1.4.0",
+    # checks that /openapi.json is a valid OpenAPI 3.1 document (test_openapi)
+    "openapi-spec-validator==0.9.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-xdist==3.8.0",
@@ -83,6 +85,15 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["c2corg_api*"]
+
+[tool.uv]
+# openapi-spec-validator's dependencies, held to a release older than two
+# weeks (the cooldown we apply to every dependency); drop when the next bump
+# allows it
+constraint-dependencies = [
+    "lazy-object-proxy<=1.13.0",
+    "pydantic-settings<=2.16.3",
+]
 
 [tool.ruff]
 line-length = 88
