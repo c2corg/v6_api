@@ -301,6 +301,36 @@ _PARTNER_OUTING = {
             'of its title, truncated to 500 characters on a word boundary then '
             '`…`; `null` when empty, and for a partner outing.',
         },
+        'relation': {
+            'type': 'string',
+            'enum': ['route', 'summit', 'nearby'],
+            'description': 'Only with `for_route` or `for_waypoint` (and a known '
+            'document): how the outing relates to it. `route`: a partner route '
+            'of the outing is the route (`match`), or the c2c outing is '
+            'associated to it; `summit`: the outing goes through a waypoint of '
+            'the reference (a partner outing is linked to it in any role, a c2c '
+            'outing is associated to it or to a route of it); `nearby`: the '
+            'others, selected by `bbox`, `a`, `w`. The priority is that order.',
+        },
+        'match': {
+            'type': 'object',
+            'description': 'Only for a partner outing of relation `route`: the c2c '
+            'route it is, as the `match` of `GET /partner-routes` (here always '
+            'the route of `for_route`).',
+            'required': ['document_id', 'score'],
+            'properties': {
+                'document_id': {'type': 'integer'},
+                'title': {
+                    'type': ['string', 'null'],
+                    'description': 'The title of the c2c route, in `pl`.',
+                },
+                'score': {
+                    'type': 'number',
+                    'description': 'The best similarity of the titles of its '
+                    'partner routes, 0.5 to 1.',
+                },
+            },
+        },
     },
 }
 _PARTNER_SOURCE = {

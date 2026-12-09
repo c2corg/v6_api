@@ -163,6 +163,50 @@ class TestPartnerOutings:
         assert response.status_int == 200
 
 
+class TestPartnerOutingsRelations:
+    @contract(LISTING)
+    def test_listing_for_a_route(self, browser, c2c_route):
+        _summit, route = c2c_route
+        response = browser.get(
+            '/partner-outings', params={'for_route': route, 'pl': 'fr'}
+        )
+        check_snapshot('partner_outings_listing_for_route', response)
+        assert [(i['source'], i['relation']) for i in response.json['items']] == [
+            ('skitour', 'route'),
+            ('c2c', 'nearby'),
+        ]
+        item = response.json['items'][0]
+        assert item['match'] == {
+            'document_id': route,
+            'title': 'Combe NE',
+            'score': 1.0,
+        }
+
+    @contract(LISTING)
+    def test_listing_for_a_waypoint(self, browser, c2c_route):
+        summit, _route = c2c_route
+        response = browser.get('/partner-outings', params={'for_waypoint': summit})
+        check_snapshot('partner_outings_listing_for_waypoint', response)
+        assert response.json['items'][0]['relation'] == 'summit'
+        assert all('match' not in item for item in response.json['items'])
+
+    @contract(LISTING)
+    def test_both_references(self, browser):
+        response = browser.get(
+            '/partner-outings',
+            params={'for_route': 1, 'for_waypoint': 2},
+            status=400,
+        )
+        check_snapshot('partner_outings_invalid_references', response)
+        assert response.json['errors'][0]['name'] == 'for_waypoint'
+
+    @contract(LISTING)
+    def test_without_a_reference_nothing_is_added(self, browser):
+        response = browser.get('/partner-outings')
+        assert all('relation' not in item for item in response.json['items'])
+        assert all('match' not in item for item in response.json['items'])
+
+
 class TestPartnerOutingsSources:
     @contract(SOURCES)
     def test_sources(self, browser):
