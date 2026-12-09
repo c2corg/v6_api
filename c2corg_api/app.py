@@ -13,6 +13,7 @@ from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 
+from c2corg_api.views import cors_policy
 from c2corg_api.web import (
     avalanche_bulletins,
     document_actions,
@@ -136,6 +137,8 @@ def create_fastapi_app(settings, registry=None):
     user_actions.include(app)
     favourites.include(app)
     document_actions.include(app)
+    # reset, not keep: the origin of the docs of a previous app
+    cors_policy['docs_origins'] = ()
     if openapi.enabled(settings):
         openapi.include(app)
     return app

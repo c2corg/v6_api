@@ -40,5 +40,9 @@ does not replace the default.
   an invalid `Authorization` header gets the usual 401, CORS headers are added for the allowed origins. Browsers send
   no `Authorization` header to fetch these pages; Swagger UI sends one only on the requests of "Try it out", once
   authorized.
+- Browsers send an `Origin` header on the writes of "Try it out" (POST, PUT, DELETE), even to the server of the page,
+  and the API answers a 400 to an origin it does not allow. With the documentation on, the origin of
+  `api_openapi_server_url` (e.g. `https://api.camptocamp.org`) is allowed too: only the pages of the API itself have
+  it. There is no need to add it to `cors_allowed_origins`.
 - `/openapi.json` is answered with `Cache-Control: public, max-age=300`: no cache stands in front of the API.
 - `info.version` is the version of the package (`version` in `pyproject.toml`), or the commit (`cache_version`) when the package is not installed.

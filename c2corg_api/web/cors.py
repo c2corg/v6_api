@@ -21,7 +21,11 @@ SUPPORTED_HEADERS = ['Content-Type']
 
 
 def origin_allowed(origin):
-    return any(fnmatch.fnmatchcase(origin, o) for o in cors_policy['origins'])
+    # the configured origins, and the origin of the API's own documentation
+    # (/docs, web.openapi), whose "Try it out" sends an Origin on its writes
+    return origin in cors_policy.get('docs_origins', ()) or any(
+        fnmatch.fnmatchcase(origin, o) for o in cors_policy['origins']
+    )
 
 
 def _route_methods(app, path):

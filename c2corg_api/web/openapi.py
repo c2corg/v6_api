@@ -9,10 +9,13 @@ import copy
 import re
 import warnings
 from importlib import metadata
+from urllib.parse import urlsplit
 
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 from pydantic.json_schema import PydanticJsonSchemaWarning, models_json_schema
+
+from c2corg_api.views import cors_policy
 
 
 def enabled(settings):
@@ -659,9 +662,21 @@ def servers(settings):
     return [{'url': url}] if url else None
 
 
+def docs_origins(settings):
+    """Return the origin of the public URL of the API, where /docs is."""
+    # Browsers send an Origin on the writes of "Try it out", even to the
+    # page's own server: the API answers a 400 to an origin it does not
+    # allow. Only the pages of the API itself have this origin.
+    parts = urlsplit(str(settings.get('api.openapi.server_url') or '').strip())
+    if parts.scheme in ('http', 'https') and parts.netloc:
+        return (f'{parts.scheme}://{parts.netloc}',)
+    return ()
+
+
 def include(app, excluded=()):
     """Serve /openapi.json with the described routes only, /docs and /redoc."""
     settings = app.state.settings
+    cors_policy['docs_origins'] = docs_origins(settings)
 
     def openapi():
         if app.openapi_schema is None:
