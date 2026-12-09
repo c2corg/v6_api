@@ -31,12 +31,8 @@
       "label": "v6-docker-compose (infra)"
     },
     {
-      "id": "legacy",
-      "label": "Legacy production fleet"
-    },
-    {
       "id": "v7",
-      "label": "v7 fleet (preprod today)"
+      "label": "v7 fleet (production and preprod)"
     }
   ],
   "phases": [
@@ -73,7 +69,7 @@
     "api_img",
     "ghcr",
     "bump",
-    "leg_deploy",
+    "v7_deploy",
     "prod"
   ],
   "nodes": [
@@ -116,7 +112,7 @@
       "type": "backend",
       "label": "audit + test",
       "sublabel": "uv audit, ruff, pytest",
-      "tag": "PG 9.6 and latest, ES 2.4",
+      "tag": "PG 18 + PostGIS 3.6, ES 8.19",
       "sources": [
         {
           "path": ".github/workflows/ci.yml",
@@ -231,21 +227,12 @@
       "sublabel": "API_VERSION, image tags"
     },
     {
-      "id": "leg_deploy",
-      "lane": "legacy",
-      "col": 4,
-      "type": "backend",
-      "label": "docker-compose pull, up",
-      "sublabel": "one VM at a time",
-      "tag": "Docker 1.12 client"
-    },
-    {
       "id": "prod",
-      "lane": "legacy",
+      "lane": "v7",
       "col": 5,
       "type": "cloud",
       "label": "Production",
-      "sublabel": "api0..2, ui0/1, images0/1, workers"
+      "yOffset": -46
     },
     {
       "id": "v7_deploy",
@@ -253,7 +240,7 @@
       "col": 4,
       "type": "backend",
       "label": "ansible deploy.yml",
-      "sublabel": "--limit preprod",
+      "sublabel": "one run per environment",
       "tag": "site.yml for a full run"
     },
     {
@@ -262,7 +249,8 @@
       "col": 5,
       "type": "cloud",
       "label": "Preprod",
-      "sublabel": "preprod-app, preprod-data"
+      "sublabel": "preprod-app, preprod-data",
+      "yOffset": 46
     }
   ],
   "edges": [
@@ -345,19 +333,6 @@
       "variant": "emphasis"
     },
     {
-      "id": "e_bump_leg",
-      "from": "bump",
-      "to": "leg_deploy",
-      "label": "pull on the bastion",
-      "variant": "emphasis"
-    },
-    {
-      "id": "e_leg_prod",
-      "from": "leg_deploy",
-      "to": "prod",
-      "variant": "emphasis"
-    },
-    {
       "id": "e_bump_v7",
       "from": "bump",
       "to": "v7_deploy",
@@ -367,6 +342,12 @@
       "id": "e_v7_preprod",
       "from": "v7_deploy",
       "to": "preprod"
+    },
+    {
+      "id": "e_v7_prod",
+      "from": "v7_deploy",
+      "to": "prod",
+      "variant": "emphasis"
     }
   ],
   "cards": [
@@ -382,9 +363,8 @@
     },
     {
       "dot": "amber",
-      "title": "Why the classic manifest",
+      "title": "Image manifests",
       "items": [
-        "The legacy hosts run Docker 1.12, which cannot pull an OCI index",
         "So every image is pushed with provenance: false and oci-mediatypes=false",
         "c2c_images and c2c_tracking check the published manifest after the push"
       ]
@@ -402,8 +382,7 @@
       "dot": "emerald",
       "title": "Deploying",
       "items": [
-        "Legacy: edit server-list.env (API_VERSION, also used by the workers) or the compose image tag, source it, then pull and up -d per VM with HAProxy draining",
-        "API with a schema change: alembic upgrade head from api0 before recreating containers",
+        "API with a schema change: alembic upgrade head before recreating containers",
         "v7: ansible-playbook deploy.yml redeploys api, images, workers, ui and tracking; site.yml also does hardening, databases, certificates and monitoring",
         "Preview of a v6_api branch on preprod: -e preprod_api_version=<tag>, e.g. es8-preprod"
       ]
@@ -423,8 +402,7 @@
       "title": "Not drawn",
       "items": [
         "Codacy coverage upload and the coverage comment on tracking PRs",
-        "infra CI also renders every host's .env and validates each v7 composition",
-        "The legacy procedure in the wikis still names compose0; the bastion has replaced it"
+        "infra CI also renders every host's .env and validates each v7 composition"
       ]
     }
   ]
