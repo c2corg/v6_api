@@ -39,6 +39,9 @@ from c2corg_api.views.user_preferences import (
     read_preferences,
 )
 from c2corg_api.views.user_removal import (
+    REQUIRED_ROLE as REMOVALS_ROLE,
+)
+from c2corg_api.views.user_removal import (
     read_removal_requests,
     read_removal_requests_count,
 )
@@ -285,9 +288,11 @@ for _endpoint in (
     partners,
 ):
     _endpoint.permission = 'authenticated'
-removals.permission = 'authenticated'
-# the view checks the role: a moderator of the forum is not always one of the topoguide
-removals_count.permission = 'authenticated'
+# the view checks the role: a moderator of the forum is not always one of the
+# topoguide (shown in the OpenAPI document as `required_role`)
+for _endpoint in (removals, removals_count):
+    _endpoint.permission = 'authenticated'
+    _endpoint.required_role = REMOVALS_ROLE
 for _endpoint in (blocked_users, is_blocked):
     _endpoint.permission = 'moderator'
 for _endpoint in (

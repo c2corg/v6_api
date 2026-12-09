@@ -10,7 +10,7 @@ serves two UIs to browse it:
 | `/redoc`        | [ReDoc](https://redocly.com/redoc): the same document, as a single readable page           |
 
 Only part of the routes are described yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the
-rest (authentication, response schemas, the guide to the rules of the API).
+rest (response schemas, the guide to the rules of the API).
 
 ## Enabling it
 
@@ -30,6 +30,23 @@ In a deployment, set `api_openapi=true` (and `api_openapi_server_url`) in the en
 (`environment:` or `env_file:` of the Compose file, as `c2corg/v6-docker-compose` does). Not in the `.env` read by the
 Docker entrypoint: it reads `config/env.default` first and keeps the first value it finds, so a value only in `.env`
 does not replace the default.
+
+## Authentication in Swagger UI
+
+The routes that need a user carry `security: [{jwt: []}]` (a lock in Swagger UI); those of the moderators also
+`x-required-role: moderator` and "**Moderator only.**" in their description. Both come from the `permission` of the
+route's endpoint, the one listed in `c2corg_api/tests/contract/routes.txt`. A route whose view checks the role itself tells which
+one in `required_role` (for the documentation only): the account removals (`/users/removals*`) are `authenticated`
+for the route, and open to the moderators of the topoguide or of the forum.
+
+To call them with "Try it out":
+
+1. Call `POST /users/login` (`{"username": "...", "password": "..."}`) and copy the `token` of the answer.
+2. Click "Authorize" and paste `JWT token="<token>"`, the whole header value: the scheme is a plain `Authorization`
+   header, sent as it is pasted.
+3. "Logout" in the same dialog forgets it; reloading the page too.
+
+Without a token, or without the role, the API answers 403; with an unknown or expired token, 401 (on any route).
 
 ## Notes
 
