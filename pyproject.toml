@@ -19,14 +19,14 @@ dependencies = [
     "apscheduler==3.11.3",
     "bcrypt==5.0.0",
     "nh3==0.3.8",
-    "dogpile.cache==1.5.0",
+    "dogpile-cache==1.5.0",
     "elasticsearch==8.19.3",
     "elasticsearch-dsl==8.18.0",
     "geoalchemy2==0.21.0",
     "geojson==3.3.0",
     "geomet==1.1.0",
     "kombu==5.7.0",
-    "Markdown==3.11.3",
+    "markdown==3.11.3",
     "psycopg2-binary==2.9.13",
     "pyjwt==2.15.1",
     "pymdown-extensions==13.1.2",
@@ -35,8 +35,8 @@ dependencies = [
     "python-slugify==9.2.0",
     "redis==7.4.1",
     "requests==2.34.2",
-    "Shapely==2.2.0",
-    "SQLAlchemy==2.1.4",
+    "shapely==2.2.0",
+    "sqlalchemy==2.1.4",
     "gunicorn==27.0.1",
     # the ASGI server, run by gunicorn: -k uvicorn_worker.UvicornWorker
     "uvicorn==0.54.0",
@@ -83,11 +83,6 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["c2corg_api*"]
-
-[tool.uv]
-# fastapi's dependency, held to a release older than two weeks (the
-# cooldown we apply to every dependency); drop when the next bump allows it
-constraint-dependencies = ["starlette<=1.7.0"]
 
 [tool.ruff]
 line-length = 88
