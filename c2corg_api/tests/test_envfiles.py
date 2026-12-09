@@ -18,7 +18,7 @@ def test_file_value_of_a_known_name(tmp_path):
     secret = tmp_path / 'secret'
     secret.write_text('s3cret\n')
     environ = {'db_password_FILE': str(secret)}
-    assert file_values(environ, {'db_password'}) == {'db_password': 's3cret'}
+    assert file_values(environ, {'db_password'}) == {'db_password': 's3cret'}  # nosec B105
 
 
 def test_unknown_name_is_ignored(tmp_path):
@@ -30,7 +30,7 @@ def test_unknown_name_is_ignored(tmp_path):
 def test_the_variable_wins(tmp_path):
     secret = tmp_path / 'secret'
     secret.write_text('from file')
-    environ = {'db_password': 'v', 'db_password_FILE': str(secret)}
+    environ = {'db_password': 'v', 'db_password_FILE': str(secret)}  # nosec B105
     assert file_values(environ, {'db_password'}) == {}
 
 
@@ -40,7 +40,7 @@ def test_empty_unreadable_or_binary_file_gives_nothing(tmp_path):
     binary = tmp_path / 'binary'
     binary.write_bytes(b'\xff\xfe\x00')
     for path in (empty, binary, tmp_path / 'missing', tmp_path):
-        environ = {'db_password_FILE': str(path), 'db_password': ''}
+        environ = {'db_password_FILE': str(path), 'db_password': ''}  # nosec B105
         assert file_values(environ, {'db_password'}) == {}
 
 
@@ -51,9 +51,9 @@ def test_file_variable_given_by_an_env_file(tmp_path):
     default.write_text('db_password="test"\n')
     dotenv = tmp_path / '.env'
     dotenv.write_text(f'db_password_FILE={secret}\n')
-    assert resolved_files([default, dotenv], {}) == {'db_password': 's3cret'}
+    assert resolved_files([default, dotenv], {}) == {'db_password': 's3cret'}  # nosec B105
     # the environment wins
-    assert resolved_files([default, dotenv], {'db_password': 'v'}) == {}
+    assert resolved_files([default, dotenv], {'db_password': 'v'}) == {}  # nosec B105
 
 
 @pytest.mark.parametrize('override', [False, True])

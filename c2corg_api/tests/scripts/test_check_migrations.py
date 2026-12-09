@@ -1,5 +1,5 @@
 import importlib.util
-import subprocess
+import subprocess  # nosec B404
 from pathlib import Path
 
 import pytest
@@ -114,7 +114,7 @@ def test_only_new_migrations_are_checked(tmp_path):
 
 
 def _git(cwd, *args):
-    subprocess.run(
+    subprocess.run(  # nosec B603 B607
         ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
         cwd=cwd,
         check=True,
