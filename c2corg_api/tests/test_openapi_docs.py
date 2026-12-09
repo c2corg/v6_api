@@ -1,5 +1,8 @@
 """The API documentation: Swagger UI at /docs, ReDoc at /redoc (#2878)."""
 
+import re
+from pathlib import Path
+
 from starlette.testclient import TestClient
 
 from c2corg_api.app import create_fastapi_app
@@ -139,3 +142,48 @@ class TestVersion:
         monkeypatch.setattr(openapi.metadata, 'version', missing)
         assert openapi.version({'cache_version': 'abc123'}) == 'abc123'
         assert openapi.version({}) == '0'
+
+
+class TestGuide:
+    """The guide to the API heads the document (#2878, phase 6)."""
+
+    SECTIONS = (
+        'Overview',
+        'Authentication',
+        'Rate limiting',
+        'Refused requests',
+        'Timeouts and limits',
+        'Errors',
+        'Editing documents',
+        'Languages',
+        'Pagination',
+        'Caching',
+        'CORS',
+        'Search filters',
+        'Stability',
+    )
+
+    def test_description(self):
+        description = _client(ON).get('/openapi.json').json['info']['description']
+        for section in self.SECTIONS:
+            assert f'\n## {section}\n' in f'\n{description}'
+        # the title is the document's own
+        assert not description.startswith('# ')
+        # the base URL, in its own line of the overview
+        assert re.search(
+            r'^- \*\*Base URL\*\*: `https://api\.camptocamp\.org`', description, re.M
+        )
+        assert 'Authorization: JWT token="<token>"' in description
+
+    def test_package_data(self):
+        # read from the package, as installed (the Docker image has no docs/)
+        guide = openapi.resources.files('c2corg_api.web') / openapi.GUIDE
+        assert guide.is_file()
+        # and linked from docs/api.md
+        docs = Path(__file__).parents[2] / 'docs' / 'api.md'
+        assert '](../c2corg_api/web/api_guide.md)' in docs.read_text()
+
+    def test_fallback(self, monkeypatch):
+        # a package built without its data: a short description
+        monkeypatch.setattr(openapi, 'GUIDE', 'missing.md')
+        assert openapi.description() == openapi.FALLBACK_DESCRIPTION
