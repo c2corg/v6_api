@@ -18,6 +18,7 @@ from c2corg_api.models.partner_outing import (
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
+from c2corg_api.views.partner_outings import _partner_side, parse_params
 
 TODAY = date(2026, 11, 24)
 
@@ -1167,3 +1168,74 @@ class TestWaypoints:
     def test_the_filter_keeps_the_other_filters(self, client, data, waypoints):
         response = listing(client, w=waypoints['summit'], sources='gulliver')
         assert ids(response) == ['gulliver:g1']
+
+    def test_w_is_resolved_to_the_merged_ids_the_index_can_use(
+        self, client, data, waypoints, session
+    ):
+        """The links are compared to ids, not to the merge target of their column."""
+        outings = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        other = Waypoint(
+            waypoint_type='summit',
+            elevation=3000,
+            locales=[WaypointLocale(lang='fr', title='Autre doublon')],
+            redirects_to=waypoints['summit'],
+        )
+        session.add(other)
+        session.flush()
+        # two waypoints merged into the summit: ext2 links the second one
+        session.add(
+            PartnerOutingWaypoint(
+                outing_id=outings['skitour', 'ext2'],
+                document_id=other.document_id,
+                role='summit',
+                position=0,
+                method='name',
+            )
+        )
+        session.flush()
+        expected = ['gulliver:g1', 'skitour:ext1', 'skitour:ext2']
+        for w in (waypoints['summit'], waypoints['gone'], other.document_id):
+            assert sorted(ids(listing(client, w=w))) == expected
+        # no wrapped column in the condition: `pw.document_id` stays indexable
+        params = parse_params({'w': str(waypoints['summit'])})
+        sql = _partner_side(params, {})
+        assert 'pw.document_id = ANY(CAST(:w_ids' in sql
+        assert 'COALESCE' not in sql
+
+    def test_w_lifts_the_span_of_the_date_to_a_year(
+        self, client, data, waypoints, session
+    ):
+        # an outing 100 days old (the default window is 14 days)
+        old = date(2026, 8, 16)
+        assert (TODAY - old).days == 100
+        _partner(session, 'skitour', 'ancient', old)
+        session.flush()
+        ancient = session.query(PartnerOuting).filter_by(external_id='ancient').one()
+        session.add(
+            PartnerOutingWaypoint(
+                outing_id=ancient.id,
+                document_id=waypoints['summit'],
+                role='summit',
+                position=0,
+                method='name',
+            )
+        )
+        session.flush()
+        year = '2025-12-01,2026-11-24'  # 358 days
+        found = ids(listing(client, w=waypoints['summit'], date=year))
+        assert 'skitour:ancient' in found and 'skitour:ext1' in found
+        # the default window stays 14 days
+        assert 'skitour:ancient' not in ids(listing(client, w=waypoints['summit']))
+        # without `w`: refused as before, 31 days at most
+        for params in ({'date': year}, {'date': '2026-10-22,2026-11-23'}):
+            client.get('/partner-outings', params=params, status=400)
+        listing(client, date='2026-10-22,2026-11-22')
+        # with `w` 366 days apart are fine, 367 are not
+        listing(client, w=waypoints['summit'], date='2025-11-23,2026-11-24')
+        client.get(
+            '/partner-outings',
+            params={'w': waypoints['summit'], 'date': '2025-11-22,2026-11-24'},
+            status=400,
+        )

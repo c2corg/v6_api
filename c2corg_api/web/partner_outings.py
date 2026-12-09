@@ -13,6 +13,7 @@ from c2corg_api.views.partner_outings import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     MAX_SPAN_DAYS,
+    MAX_SPAN_DAYS_WAYPOINT,
     TRACK_CACHE_SECONDS,
     InvalidParam,
     list_partner_outings,
@@ -55,7 +56,8 @@ def partner_outings(
         Text,
         Query(
             description='`YYYY-MM-DD` or `start,end` (at most '
-            f'{MAX_SPAN_DAYS} days apart): the last {DEFAULT_DAYS} days by default.'
+            f'{MAX_SPAN_DAYS} days apart, {MAX_SPAN_DAYS_WAYPOINT} with `w`): '
+            f'the last {DEFAULT_DAYS} days by default, with `w` too.'
         ),
     ] = None,
     act: Annotated[Text, Query(description='Activities, comma separated.')] = None,
@@ -74,7 +76,9 @@ def partner_outings(
         Text,
         Query(
             description='A c2c waypoint id: the outings of its routes (c2c), and '
-            'the partner outings that go through it (`waypoints`, any role).'
+            'the partner outings that go through it (`waypoints`, any role). '
+            f'Lifts the span of `date` to {MAX_SPAN_DAYS_WAYPOINT} days (the '
+            f'default window stays {DEFAULT_DAYS} days).'
         ),
     ] = None,
     pl: Annotated[

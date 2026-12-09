@@ -24,8 +24,8 @@ harvest_tick (c2corg_api/harvest) -> PartnerHarvester partners.<name> (jobs/harv
   assigns the c2c areas that contain the point of each outing, records the health of each source, and a second job purges
   the lookups older than their retention (`partner_lookups` is a cache of the partner sites, not data).
 - **Kept forever.** By default (`partners_retention=""`) no outing and no GPX track is ever purged: there is no 31-day
-  (or any) retention. The 31 days are only the widest window of one `GET /partner-outings` query (and of the UI), not
-  how long the rows live. Setting `partners_retention` is the only way to have the purge job delete outings (and, by
+  (or any) retention. The 31 days are only the widest window of one `GET /partner-outings` query (and of the UI; 366
+  with `w`), not how long the rows live. Setting `partners_retention` is the only way to have the purge job delete outings (and, by
   cascade, their tracks); that purge job is scheduled even when the harvest is off.
 - **Stored, never served.** A partner outing row also keeps `texts`: the free texts of the report (plain text, keyed by
   kind: `narrative`, `conditions`, `access`, `snow`, `equipment`; `TEXT_KINDS` in `partners/model.py`), for later uses
@@ -203,7 +203,11 @@ producer yet (a topo-guide route could give them). `GET /partner-outings` gives 
 `waypoints: [{document_id, role, position}]` (`[]` for a c2c outing, whose routes lead to its waypoints; a waypoint
 merged into another since, `redirects_to`, is served as that one) and filters with `w=<waypoint id>`: the partner
 outings linked to it in any role, and the c2c outings of its routes (its main waypoint, or associated to the route);
-`w` and the linked waypoints are resolved through the redirects, so the old and the new id find the same outings.
+`w` and the linked waypoints are resolved through the redirects, so the old and the new id find the same outings
+(`w` is resolved once to the id it was merged into and every id merged into that one, then the filters are `= ANY`
+on the indexed columns, `partner_outing_waypoints_document_id_idx` among them). A waypoint page shows history: with `w`
+the span of `date` may be 366 days instead of 31, the default window staying the last 14 days unless the client passes
+`date`.
 
 Where the places come from, `HarvestedOuting.places` (`HarvestedPlace`: `role`, `name`, `elevation`, `lon`, `lat`; the
 places themselves are not stored):
@@ -235,9 +239,9 @@ REPLACED by the ones found (a summit removed loses its link, one added gets it, 
 adapter returns `()` for an outing without `sommets` and `depart`, as its listing is read every run. The links are written
 in the same transaction as the outings, after their upsert (`_store`).
 
-**Cost.** What a place matches is cached in `partner_lookups` under the source, as the summit hints are: `link:summit:<folded
-name>|<altitude>|<country>` (the waypoints the hint can be) and `link:start:<lon>,<lat>` (the access found), misses too,
-expiring with the other lookups (`partners.lookup_retention_days`). A run that reads again an outing with the same
+**Cost.** What a place matches is cached in `partner_lookups` under the source, as the summit hints are:
+`link:summit:<folded name>|<altitude>|<country>` (the waypoints the hint can be) and `link:start:<lon>,<lat>` (the
+access found), misses too, expiring with the other lookups (`partners.lookup_retention_days`). A run that reads again an outing with the same
 places (skitour.fr is read again over 2 days every 15 minutes) so makes no scan of the titles and no geography query,
 only primary-key reads; a changed place is another key and is matched again. The price is the delay of the summit hints:
 a waypoint created, retitled or redirected in c2c is seen after the cached match expires. Several uncached summits still
@@ -294,7 +298,7 @@ Notes:
   and `source` and `url` tell its site and page. `date` (the last day) stays for the lists. The default window is the
   last 14 days. The anonymized database
   has no recent c2c outings (the newest are months old), so the default window shows partner rows only: ask for an
-  old window with `date=<from>,<to>` (31 days at most) to see c2c rows, and `sources=c2c` or `sources=skitour,gulliver`
+  old window with `date=<from>,<to>` (31 days at most, 366 with `w`) to see c2c rows, and `sources=c2c` or `sources=skitour,gulliver`
   to select a side.
 - The fixture coordinates fall in real areas of the demo database: the `areas` of each item are filled
   (country, department, range). Rows without a point (or outside any area) have `areas: []`.

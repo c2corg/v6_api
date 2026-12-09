@@ -36,6 +36,9 @@ SITES = {
 # window a request may ask for
 DEFAULT_DAYS = 14
 MAX_SPAN_DAYS = 31
+# with `w` (the page of a waypoint shows its history): the window is still
+# DEFAULT_DAYS by default
+MAX_SPAN_DAYS_WAYPOINT = 366
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 300
@@ -112,7 +115,7 @@ def _date(value):
         raise InvalidParam('date')
     start = _day(parts[0])
     end = _day(parts[1]) if len(parts) == 2 else start
-    if end < start or (end - start).days > MAX_SPAN_DAYS:
+    if end < start:
         raise InvalidParam('date')
     return start, end
 
@@ -223,6 +226,10 @@ def parse_params(raw, names=None):
     if 'date' in params and params['date'] is None:
         end = today()
         params['date'] = (end - datetime.timedelta(days=DEFAULT_DAYS - 1), end)
+    start, end = params['date']
+    limit = MAX_SPAN_DAYS_WAYPOINT if params['w'] else MAX_SPAN_DAYS
+    if (end - start).days > limit:
+        raise InvalidParam('date')
     if params['limit'] is None:
         params['limit'] = DEFAULT_LIMIT
     if params['offset'] is None:
@@ -280,13 +287,13 @@ def _partner_side(params, binds):
         binds['sources'] = _array(partners)
         where.append('p.source = ANY(CAST(:sources AS text[]))')
     if params['w']:
-        binds['w'] = params['w']
         # the links of any role (summit, start...), see jobs/partner_waypoints.py;
-        # a linked waypoint merged into another since counts as the other
+        # `w_ids` has the waypoint and the ones merged into it, so the index
+        # of the links by waypoint is used
         where.append(
             'EXISTS (SELECT 1 FROM guidebook.partner_outing_waypoints pw'
             ' WHERE pw.outing_id = p.id'
-            f' AND {_merged("pw.document_id")} = {W_TARGET})'
+            ' AND pw.document_id = ANY(CAST(:w_ids AS integer[])))'
         )
     return f"""
         SELECT p.source AS source, p.id AS row_id,
@@ -313,20 +320,28 @@ def _partner_side(params, binds):
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
 
 
-# the waypoint `w` asked for, as the waypoint it was merged into (documents
-# `redirects_to`), if any: `w` may be the old or the new id
-W_TARGET = (
-    'COALESCE((SELECT m.redirects_to FROM guidebook.documents m'
-    ' WHERE m.document_id = :w), :w)'
-)
+# the waypoint `w` asked for and the ones merged into it (documents
+# `redirects_to`): `w` may be the old or the new id, the links and the routes
+# may hold either. Resolved once, so that the filters are plain `= ANY` on
+# indexed columns
+W_IDS_SQL = """
+    WITH target AS (
+        SELECT COALESCE(
+            (SELECT m.redirects_to FROM guidebook.documents m
+             WHERE m.document_id = :w), :w) AS document_id)
+    SELECT document_id FROM target
+    UNION
+    SELECT d.document_id FROM guidebook.documents d JOIN target t
+        ON d.redirects_to = t.document_id"""
 
 
-def _merged(column):
-    """Return the SQL of the waypoint a column of document ids ends up at."""
-    return (
-        'COALESCE((SELECT m.redirects_to FROM guidebook.documents m'
-        f' WHERE m.document_id = {column}), {column})'
-    )
+def _waypoint_ids(session, w):
+    """Return the ids a waypoint answers to.
+
+    The one it was merged into and every waypoint merged into that one (itself
+    included).
+    """
+    return sorted(session.execute(text(W_IDS_SQL), {'w': w}).scalars())
 
 
 def _c2c_side(params, binds):
@@ -351,7 +366,6 @@ def _c2c_side(params, binds):
         binds['trat'] = _array(ratings[first : last + 1])
         where.append('o.ski_rating = ANY(CAST(:trat AS guidebook.ski_rating[]))')
     if params['w']:
-        binds['w'] = params['w']
         # the outings of the routes of the waypoint: its main waypoint, or an
         # association of the waypoint to the route
         where.append(
@@ -359,10 +373,10 @@ def _c2c_side(params, binds):
             ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
             " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
             ' AND ar.child_document_id = o.document_id'
-            f' AND ({_merged("r.main_waypoint_id")} = {W_TARGET} OR EXISTS ('
+            ' AND (r.main_waypoint_id = ANY(CAST(:w_ids AS integer[])) OR EXISTS ('
             'SELECT 1 FROM guidebook.associations aw'
             " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
-            f' AND {_merged("aw.parent_document_id")} = {W_TARGET}'
+            ' AND aw.parent_document_id = ANY(CAST(:w_ids AS integer[]))'
             ' AND aw.child_document_id = r.document_id)))'
         )
     binds['steep_ski'] = _array(STEEP_SKI_RATINGS)
@@ -425,6 +439,8 @@ _ORDER = 'date DESC, source, row_id'
 
 def _query_page(session, params):
     binds = {}
+    if params['w']:
+        binds['w_ids'] = _array(_waypoint_ids(session, params['w']))
     union = _union(params, binds)
     total = session.execute(
         text(f'SELECT count(*) FROM ({union}) u'),  # nosec B608 (constant SQL)
