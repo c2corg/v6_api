@@ -402,9 +402,12 @@ class _Run:
             if detail.get('massif'):
                 values['region'] = detail['massif']
             lat, lng = detail.get('lat'), detail.get('lng')
-            # the page was read: the outing has this topo, or none
-            route = _route(detail)
-            values['routes'] = (route,) if route is not None else ()
+            # the page was read: the outing has this topo, or none. A detail
+            # cached before the topos were read has no `topo` key: unknown, so
+            # None (the stored routes are kept), never "none"
+            if 'topo' in detail:
+                route = _route(detail)
+                values['routes'] = (route,) if route is not None else ()
             if normalise.valid_lonlat(lng, lat):
                 values.update(
                     lon=lng,

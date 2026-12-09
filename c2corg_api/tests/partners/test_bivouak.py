@@ -283,6 +283,26 @@ def test_cached_lookups_are_never_asked_again(monkeypatch):
     assert asked >= located
 
 
+def test_a_detail_cached_before_the_topos_has_unknown_routes():
+    """No `topo` key: routes None (kept), not () (none); the rest is still used."""
+    lookups = MemoryLookupCache()
+    lookups.put(
+        'sortie:30061',
+        {'lat': 45.873075, 'lng': 6.896746, 'summit': 'Vallée Blanche', 'massif': 'MB'},
+    )
+    # a page read with no topo says so: the outing has none
+    lookups.put('sortie:30886', {**bivouak._extract_detail(None)})
+    outings = by_id(run(lookups=lookups)[0])
+    legacy = outings['30061']
+    assert legacy.routes is None
+    assert (legacy.lat, legacy.region, legacy.summit_name) == (
+        45.873075,
+        'MB',
+        'Vallée Blanche',
+    )
+    assert outings['30886'].routes == ()
+
+
 def test_the_cap_applies_per_run(monkeypatch):
     monkeypatch.setattr(bivouak, 'MAX_DETAIL_FETCHES', 3)
     result, spy, _ = run()

@@ -223,6 +223,19 @@ def test_route_of_a_card():
     assert (route.external_id, route.url) == ('name:gipfel|2000|sudgrat', None)
 
 
+def test_a_summit_cached_before_the_routes_still_gives_the_route():
+    """The route comes from the listing: a cached summit page without `route` only
+    leaves the page link out."""
+    lookups = MemoryLookupCache()
+    lookups.put('summit:gipfel_2000', {'lat': 46.5, 'lon': 8.25})
+    result, transport, _ = run(
+        Canned(page(card('1', route='Nordflanke')), MAP + ROUTE_MAP), lookups=lookups
+    )
+    assert len(transport.urls) == 1  # the summit is not asked again
+    route = result.outings[0].routes[0]
+    assert (route.external_id, route.url) == ('name:gipfel|2000|nordflanke', None)
+
+
 def test_route_key():
     assert route_key('Bürglen', 2165, 'Nordflanke') == 'name:burglen|2165|nordflanke'
     long = route_key('Gipfel', 2000, 'x ' * 200)
