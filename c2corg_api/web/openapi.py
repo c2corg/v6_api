@@ -654,8 +654,10 @@ _FORBIDDEN = {
         'content': _ERRORS_CONTENT,
     },
     'topoguide_or_forum_moderator': {
-        'description': 'No token, or the user is a moderator neither of the '
-        'topoguide nor of the forum. Also a blocked account.',
+        'description': 'No token, or the user may not act: a moderator neither '
+        'of the topoguide nor of the forum, or not of the side the action is '
+        'for (`side`). The author of a removal request cannot validate it, '
+        'and nobody validates both of its sides. Also a blocked account.',
         'content': _ERRORS_CONTENT,
     },
 }
