@@ -6,13 +6,16 @@
 # /redoc (#2878).
 
 import copy
+import logging
 import re
 import warnings
-from importlib import metadata
+from importlib import metadata, resources
 
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 from pydantic.json_schema import PydanticJsonSchemaWarning, models_json_schema
+
+log = logging.getLogger(__name__)
 
 
 def enabled(settings):
@@ -628,16 +631,30 @@ def _path_parameters(route, operation):
 
 
 TITLE = 'camptocamp.org API'
-# a placeholder until the guide to the rules of the API (authentication, rate
-# limiting, errors...) heads the document (#2878, phase 6). Markdown, as
-# Swagger UI and ReDoc render it.
-DESCRIPTION = (
-    'The API of [camptocamp.org](https://www.camptocamp.org): the documents '
-    '(routes, waypoints, outings...), their history and associations, and the '
-    'user accounts.\n\n'
-    'Only part of the routes are described yet. See the '
-    '[documentation of the API](https://github.com/c2corg/v6_api/tree/master/docs).'
+# The guide to the rules of the API (authentication, rate limiting, errors...)
+# heads the document: Swagger UI and ReDoc render its Markdown (#2878). Package
+# data, so that it is in the installed package (the Docker image installs it,
+# without docs/); docs/api.md links to it.
+GUIDE = 'api_guide.md'
+# without the guide (a package built without its data)
+FALLBACK_DESCRIPTION = (
+    'The API of [camptocamp.org](https://www.camptocamp.org). See the '
+    '[guide to the API](https://github.com/c2corg/v6_api/blob/master/docs/api.md).'
 )
+
+
+def description():
+    """Return the description of the document: the guide, without its title."""
+    # the title is the document's own (`info.title`)
+    try:
+        guide = resources.files(__package__).joinpath(GUIDE).read_text('utf-8')
+    except OSError:
+        log.warning('%s not found: the OpenAPI document has no guide', GUIDE)
+        return FALLBACK_DESCRIPTION
+    lines = guide.lstrip().splitlines()
+    if lines and lines[0].startswith('# '):
+        lines = lines[1:]
+    return '\n'.join(lines).strip() + '\n'
 
 
 def version(settings):
@@ -672,7 +689,7 @@ def include(app, excluded=()):
                         get_openapi(
                             title=TITLE,
                             version=version(settings),
-                            description=DESCRIPTION,
+                            description=description(),
                             servers=servers(settings),
                             routes=routes,
                         )

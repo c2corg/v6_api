@@ -9,8 +9,11 @@ serves two UIs to browse it:
 | `/docs`         | [Swagger UI](https://swagger.io/tools/swagger-ui/): browse the routes and "Try it out"     |
 | `/redoc`        | [ReDoc](https://redocly.com/redoc): the same document, as a single readable page           |
 
+The document opens with the [guide to the API](api.md) (`info.description`: `c2corg_api/web/api_guide.md`, package
+data, which Swagger UI and ReDoc render as Markdown).
+
 Only part of the routes are described yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the
-rest (authentication, response schemas, the guide to the rules of the API).
+rest (authentication, response schemas).
 
 ## Enabling it
 

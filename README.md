@@ -6,6 +6,9 @@
 [![Codacy Badge](https://app.codacy.com/project/badge/Coverage/323754cf688042688899e6028fdfeff7)](https://app.codacy.com/gh/c2corg/v6_api/dashboard)
 [![Known Vulnerabilities](https://snyk.io/test/github/c2corg/v6_api/badge.svg)](https://snyk.io/test/github/c2corg/v6_api)
 
+Using the API: read the [guide to the API](docs/api.md) (authentication, rate limiting, errors...), and browse its
+routes at <https://api.camptocamp.org/docs>.
+
 ## Architecture
 
 ### Backend (v6_api)
@@ -146,7 +149,7 @@ make run-background-jobs   # scheduled jobs
 ```
 
 Each one stays in the foreground: use one terminal per command. Check <http://localhost:6543/health>.
-Browse the API documentation (Swagger UI) at <http://localhost:6543/docs>, see [docs/openapi.md](docs/openapi.md).
+Browse the API documentation (Swagger UI) at <http://localhost:6543/docs>, see [docs/openapi.md](docs/openapi.md). The rules of the API for its clients (authentication, rate limiting, errors, caching...): [docs/api.md](docs/api.md).
 
 ### Code layout
 

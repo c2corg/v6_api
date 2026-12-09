@@ -86,6 +86,10 @@ include-package-data = true
 [tool.setuptools.packages.find]
 include = ["c2corg_api*"]
 
+# the guide to the API, the description of its OpenAPI document (web.openapi)
+[tool.setuptools.package-data]
+"c2corg_api.web" = ["api_guide.md"]
+
 [tool.uv]
 # openapi-spec-validator's dependencies, held to a release older than two
 # weeks (the cooldown we apply to every dependency); drop when the next bump

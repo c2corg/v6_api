@@ -11,6 +11,8 @@ Published with GitHub Pages (Settings > Pages > Deploy from a branch: `master`, 
 
 Other documentation:
 
+- [`api.md`](api.md): the guide to the API (authentication, rate limiting, errors, caching, pagination...), for
+  its clients.
 - [`openapi.md`](openapi.md): the OpenAPI document of the API, browsed with Swagger UI at `/docs`, and how to
   enable it.
 - [`harvest.md`](harvest.md): the background harvester, the stored avalanche bulletins, and how the partner outings
