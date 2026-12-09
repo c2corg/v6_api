@@ -437,6 +437,93 @@ def read_external_links(request):
     )
 
 
+# the marks of the links on a document page, for the moderators: not the
+# page any more (red), doubtful (orange), of a site the checker cannot read
+# to check by hand (again: grey), moved to an address to use (blue)
+MARK_BROKEN = 'broken'
+MARK_DOUBTFUL = 'doubtful'
+MARK_HAND = 'hand'
+MARK_MOVED = 'moved'
+
+
+def link_mark(check, host_review, uncheckable=False, now=None):
+    """Return the mark of a link on a document page (see MARK_*), else None."""
+    # uncheckable: its host is one the checker cannot read (see `hand`)
+    # as the To review list: a review does not clear a link that failed; an
+    # offsite link needs one (or a trusted host)
+    if check.review in (GONE, TAKEN_OVER) or check.status == DEAD:
+        return MARK_BROKEN
+    if check.status in (FAILING, PARKED) or (
+        check.status == SUSPECT and check.review != GENUINE
+    ):
+        return MARK_DOUBTFUL
+    if check.status == OFFSITE and check.review is None and host_review != TRUSTED:
+        return MARK_DOUBTFUL
+    if uncheckable and _is_hand_check_due(check, now or datetime.now(UTC)):
+        return MARK_HAND
+    if replace.can_replace(check):
+        return MARK_MOVED
+    return None
+
+
+def list_document_external_links(document_id, now=None):
+    """Return the marked links to other sites of a collaborative document."""
+    now = now or datetime.now(UTC)
+    rows = DBSession.execute(
+        select(
+            LinkCheck,
+            LinkHost.review.label('host_review'),
+            func.coalesce(_uncheckable, False),
+            array_agg(
+                aggregate_order_by(ExternalLink.lang.distinct(), ExternalLink.lang)
+            ).filter(ExternalLink.lang.isnot(None)),
+            array_agg(
+                aggregate_order_by(ExternalLink.field.distinct(), ExternalLink.field)
+            ).filter(ExternalLink.field.isnot(None)),
+        )
+        .select_from(ExternalLink)
+        .join(Document, Document.document_id == ExternalLink.document_id)
+        .join(LinkCheck, LinkCheck.url == ExternalLink.url)
+        .join(LinkHost, LinkHost.host == LinkCheck.host, isouter=True)
+        .where(
+            ExternalLink.document_id == document_id,
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+        .group_by(LinkCheck.url, LinkHost.host)
+        .order_by(LinkCheck.url)
+    ).all()
+    links = []
+    for check, host_review, uncheckable, langs, fields in rows:
+        mark = link_mark(check, host_review, uncheckable, now)
+        if mark is None:
+            continue
+        links.append(
+            {
+                'url': check.url,
+                'mark': mark,
+                'status': check.status,
+                'review': check.review,
+                'error': check.error,
+                'http_status': check.http_status,
+                'final_url': check.final_url,
+                'last_checked_at': _iso(check.last_checked_at),
+                # the last hand check, or review (None: never)
+                'reviewed_at': _iso(check.reviewed_at),
+                'langs': langs or [],
+                'fields': fields or [],
+            }
+        )
+    return {'links': links}
+
+
+def read_document_external_links(request):
+    """List the links to other sites of a document that need a look (moderation)."""
+    # GET /documents/external-links/{id}: the marks of its page; a document
+    # not collaborative has none (its links are not checked)
+    return list_document_external_links(request.validated['id'])
+
+
 class LinkReviewSchema(Schema):
     url: Str(max_length=2000, min_length=1)
     # None: no review any more

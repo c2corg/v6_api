@@ -95,6 +95,7 @@ DELETED_DOCUMENT_ROUTES = [
     ('GET', '/images/duplicates'),
     ('POST', '/images/duplicates/dismiss'),
     ('GET', '/documents/external-links'),
+    ('GET', '/documents/external-links/{id}'),
     ('POST', '/documents/external-links/review'),
     ('POST', '/documents/external-links/review-host'),
     ('POST', '/documents/external-links/recheck'),
@@ -149,6 +150,13 @@ def test_broken_links(browser):
 def test_external_links(browser):
     response = browser.get('/documents/external-links', user='moderator')
     check_snapshot('documents_external_links', response)
+
+
+@contract(('GET', '/documents/external-links/{id}'))
+def test_document_external_links(browser):
+    # a document without links to mark (or none)
+    response = browser.get('/documents/external-links/9999999', user='moderator')
+    check_snapshot('documents_external_links_document', response)
 
 
 @contract(
