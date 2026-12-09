@@ -22,7 +22,8 @@ are in the [OpenAPI document](https://api.camptocamp.org/openapi.json), browsed 
   | `/images`     | `i`  | `/maps`      | `m`  |
   | `/xreports`   | `x`  | `/profiles`  | `u`  |
 
-  `GET /{path}` lists them, `GET /{path}/{id}` reads one, `POST /{path}` creates one, `PUT /{path}/{id}` changes it.
+  `GET /{path}` lists them, `GET /{path}/{id}` reads one, `POST /{path}` creates one (not for `profiles`: a profile is created with its account, at
+   registration), `PUT /{path}/{id}` changes it.
 - **Licence of the content**: given in each document read (`license`). The collaborative documents (waypoints,
   routes, books, areas, collaborative articles and images) are under
   [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), the personal ones (outings, profiles, incident
@@ -39,9 +40,10 @@ data, the moderation). Writing needs an account.
    `token` and its `expire` time (Unix seconds). `"remember": false` gives a token of 1 day instead of 14. A user
    who has not accepted the terms of service yet gets `403` until the login sends `"accept_tos": true`.
 2. Send it on each request: `Authorization: JWT token="<token>"`.
-3. `POST /users/renew`, before `expire`, gives a new token for the same lifetime. The former one still works for a
-   minute, for the requests already sent; it cannot be renewed twice. A session lasts 90 days at most from the login,
-   renewals included: then log in again.
+3. `POST /users/renew`, more than a minute before `expire`, gives a new token for the same lifetime; past that,
+   log in again. The former token still works for a minute, for the requests already sent; it cannot be renewed
+   twice. A session lasts 90 days at most from the login (365 days for a login sent with `"installed": true`, the
+   installed application), renewals included: then log in again.
 4. `POST /users/logout` revokes the token. `GET /users/token` tells whether a token is still valid, and its expiry.
 
 A token that is unknown, expired or revoked is refused (`401 Invalid token`) **on every route, public ones
@@ -85,7 +87,8 @@ counted.
   the moderators are told.
 - The public transport searches also share a daily budget: once spent, they answer `503` with `Retry-After` (the
   next day, UTC).
-- Reads are not limited by the API, only by the proxy.
+- Other reads are not limited by the API, only by the proxy: the public transport searches and the
+  breached-password ranges above are the exceptions.
 - The addresses are those the proxy sees: it replaces any `X-Forwarded-For` the client sends.
 - The other settings of a deployment may differ (`rate_limiting.*` in `common.ini.in`).
 
@@ -120,7 +123,8 @@ Errors are JSON, in an envelope:
 
 `location` is `body`, `header`, `querystring` or `path`; `name` the field or the reason; `description` the message.
 One exception: an invalid parameter or body (wrong type, missing field, not JSON) gets FastAPI's `422`:
-`{"detail": [{"loc": […], "msg": "…", "type": "…"}]}`.
+`{"detail": [{"loc": […], "msg": "…", "type": "…"}]}`. Some parameters are checked by the route itself and get the
+`400` above instead, e.g. the `limit` of `GET /partner-outings`.
 
 | Status | When                                                                                                    |
 | ------ | ------------------------------------------------------------------------------------------------------- |
@@ -153,7 +157,8 @@ One exception: an invalid parameter or body (wrong type, missing field, not JSON
   associations cannot be removed (the main or last waypoint of a route, the last route or the last participant of
   an outing): `400`.
 - **Deleting**: users may delete their own outings, incident reports and personal articles and images within 30
-  days of their creation; anything else is for the moderators.
+  days of their creation; an outing only once its other participants are unlinked. Anything else is for the
+  moderators.
 - **Moderators only**: protecting a document, masking a version, reverting, merging and unmerging, deleting and
   restoring, deleting a locale, creating areas, creating and changing maps, blocking users, and the other
   moderation routes.
@@ -173,7 +178,8 @@ The languages are `fr`, `it`, `de`, `en`, `es`, `ca`, `eu`, `sl` and `zh`.
 
 The listings take `offset` (from 0) and `limit`; the document listings answer `{"documents": […], "total": …}`.
 The feeds and `/documents/changes` take no `offset`: send the `pagination_token` of an answer as `token` for the
-next page. A `limit` over the maximum is lowered to it, not refused.
+next page. A `limit` over the maximum is lowered to it, not refused, except on `GET /partner-outings`, which
+answers `400` (`invalid limit`): keep it within the maximum.
 
 | Listing                                            | Default `limit` | Maximum                                    |
 | -------------------------------------------------- | --------------- | ------------------------------------------ |
