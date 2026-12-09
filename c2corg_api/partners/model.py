@@ -80,8 +80,6 @@ class HarvestedPlace:
     elevation: int | None = None
     lon: float | None = None  # WGS 84
     lat: float | None = None
-    # the id of the place on the partner site: not stored, for a later use
-    external_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,8 +127,8 @@ class HarvestedOuting:
     # can link several topos). Tri-state, as the outing is re-read for a few
     # days and can change: None (the default) = this run did not read them (a
     # detail page deferred...): the stored routes are kept; () = read, the
-    # outing names none (or the site has no route concept: skitourenportal.eu,
-    # on-ice.it): the stored routes are cleared.
+    # outing names none: the stored routes are cleared. The sites with no route
+    # concept (skitourenportal.eu, on-ice.it) leave None: not stored (NULL).
     routes: tuple[HarvestedRoute, ...] | None = None
     # The places the outing went through, in their order. Tri-state as `routes`:
     # None (the default) = the adapter gives no places: the job derives them

@@ -1357,6 +1357,40 @@ def test_the_link_of_a_route_is_stored_only_where_the_source_cannot_build_it(db)
     ]
 
 
+def test_one_batch_keeps_and_overwrites_the_routes_row_by_row(db):
+    """A multi-row VALUES mixing None (null()) and lists: each row on its own."""
+    old = (HarvestedRoute(external_id='12', title='Old'),)
+    new = (HarvestedRoute(external_id='13', title='New'),)
+    job.upsert_outings(
+        db,
+        [outing(str(n), routes=old) for n in range(1, 5)] + [outing('5')],
+        NOW,
+    )
+    later = NOW + datetime.timedelta(hours=1)
+    job.upsert_outings(
+        db,
+        [
+            outing('1'),  # not read: kept
+            outing('2', routes=new),  # replaced
+            outing('3', routes=()),  # none: cleared
+            outing('4'),  # not read: kept
+            outing('5', routes=new),  # never read before: set
+            outing('6'),  # new row, never read: NULL
+            outing('7', routes=new),  # new row
+        ],
+        later,
+    )
+    assert [stored_routes(db, str(n)) for n in range(1, 8)] == [
+        [{'id': '12', 'title': 'Old'}],
+        [{'id': '13', 'title': 'New'}],
+        [],
+        [{'id': '12', 'title': 'Old'}],
+        [{'id': '13', 'title': 'New'}],
+        None,
+        [{'id': '13', 'title': 'New'}],
+    ]
+
+
 def test_routes_not_read_keep_the_stored_ones_and_none_read_clears_them(db):
     first = (HarvestedRoute(external_id='12', title='Topo'),)
     job.upsert_outings(db, [outing('1', routes=first)], NOW)

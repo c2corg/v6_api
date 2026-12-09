@@ -663,7 +663,7 @@ def test_real_outing_with_a_summit(real):
                 external_id='565', title='Roc Rouge, De St François Longchamp'
             ),
         ),
-        # the summit and the start, with the ids of the site
+        # the summit and the start
         places=(
             HarvestedPlace(
                 'summit',
@@ -671,9 +671,8 @@ def test_real_outing_with_a_summit(real):
                 elevation=2375,
                 lon=6.3402,
                 lat=45.435,
-                external_id='438',
             ),
-            HarvestedPlace('start', lon=6.3596, lat=45.423, external_id='174'),
+            HarvestedPlace('start', lon=6.3596, lat=45.423),
         ),
     )
 
@@ -856,11 +855,11 @@ def test_real_places(real):
     places = {i: o.places for i, o in by_id(real).items()}
     assert all(p is not None for p in places.values())
     # an outing without summits (`sommets` null) has its start only
-    assert [(p.role, p.external_id) for p in places['188895']] == [('start', '1374')]
+    assert [p.role for p in places['188895']] == ['start']
     roc = by_id(real)['188899'].places
-    assert [(p.role, p.name, p.external_id) for p in roc] == [
-        ('summit', 'Roc Rouge', '438'),
-        ('start', None, '174'),
+    assert [(p.role, p.name) for p in roc] == [
+        ('summit', 'Roc Rouge'),
+        ('start', None),
     ]
 
 
@@ -886,10 +885,10 @@ def test_odd_places():
         {'id': '3', 'lat': '45.1', 'lng': '6.1'},
     )
     assert places == (
-        HarvestedPlace('summit', 'Pic & Col', 2500, 6.0, 45.0, '7'),
+        HarvestedPlace('summit', 'Pic & Col', 2500, 6.0, 45.0),
         # no usable position: the name and the altitude still
-        HarvestedPlace('summit', 'No position', None, None, None, None),
-        HarvestedPlace('start', None, None, 6.1, 45.1, '3'),
+        HarvestedPlace('summit', 'No position', None, None, None),
+        HarvestedPlace('start', None, None, 6.1, 45.1),
     )
     # nothing: `()`, read and none, never None
     assert skitour._places([], None) == ()

@@ -351,26 +351,13 @@ def _places(summits, start) -> tuple[HarvestedPlace, ...]:
                 elevation=normalise.to_int(summit.get('altitude')) or None,
                 lon=lon if located else None,
                 lat=lat if located else None,
-                external_id=_place_id(summit.get('id')),
             )
         )
     if isinstance(start, dict):
         lat, lon = _coordinate(start.get('lat')), _coordinate(start.get('lng'))
         if normalise.valid_lonlat(lon, lat):
-            result.append(
-                HarvestedPlace(
-                    'start',
-                    lon=lon,
-                    lat=lat,
-                    external_id=_place_id(start.get('id')),
-                )
-            )
+            result.append(HarvestedPlace('start', lon=lon, lat=lat))
     return tuple(result)
-
-
-def _place_id(value) -> str | None:
-    number = normalise.to_int(value)
-    return str(number) if number is not None and number > 0 else None
 
 
 def _routes(topos):

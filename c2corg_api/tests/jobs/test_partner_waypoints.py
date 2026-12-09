@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from c2corg_api.jobs import harvest_partner_outings as job
+from c2corg_api.jobs.partner_waypoints import link_waypoints
 from c2corg_api.models.partner_outing import PartnerOuting, PartnerOutingWaypoint
 from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.partners.lookups import MemoryLookupCache
@@ -46,9 +47,7 @@ def world(db):
 
 
 def summit(name, elevation=None, lon=None, lat=None):
-    return HarvestedPlace(
-        'summit', name=name, elevation=elevation, lon=lon, lat=lat, external_id='1'
-    )
+    return HarvestedPlace('summit', name=name, elevation=elevation, lon=lon, lat=lat)
 
 
 def store(db, *outings, now=NOW):
@@ -209,6 +208,47 @@ def test_a_topo_removed_clears_the_routes_not_a_run_without_routes(db, world):
     store(db, outing('1', routes=()))  # read, none: cleared
     db.expire_all()
     assert db.scalar(select(PartnerOuting.routes)) == []
+
+
+def test_a_batch_mixes_outings_whose_places_were_read_and_not(db, world):
+    """Several outings in one call: the unread ones are left out of the replacing."""
+    pic = (summit('Pic Test', 2500),)
+    store(db, outing('1', places=pic), outing('2', places=pic), outing('3', places=pic))
+    batch = (
+        outing('1', places=(summit('Col Test', 2100),)),  # read: replaced
+        outing('2'),  # places None, no hint: unknown, the links stay
+        outing('3', places=()),  # read, none: the links go
+        outing('4', places=pic),  # new
+        outing('5', places=(summit('Unknown Peak', 3000),)),  # read, nothing found
+    )
+    store(db, *batch)
+    assert set(links(db, '1')) == {('summit', world['col'])}
+    assert set(links(db, '2')) == {('summit', world['test'])}
+    assert links(db, '3') == {}
+    assert set(links(db, '4')) == {('summit', world['test'])}
+    assert links(db, '5') == {}
+    # the same through link_waypoints: it counts the rows it wrote, per role
+    assert link_waypoints(db, batch) == Counter(summit=2)
+    assert link_waypoints(db, (outing('2'),)) == Counter()
+
+
+def test_the_counts_are_the_rows_written(db, world):
+    twice = (summit('Pic Test', 2500), summit('Pic Test', 2500), summit('Col Test'))
+    store(db, outing('1', places=twice))
+    # the second "Pic Test" is the same waypoint for the role: not a row
+    assert {k: v[0] for k, v in links(db).items()} == {
+        ('summit', world['test']): 0,
+        ('summit', world['col']): 2,  # the rank among the places, gaps included
+    }
+    assert link_waypoints(db, [outing('1', places=twice)]) == Counter(summit=2)
+    db.execute(
+        PartnerOutingWaypoint.__table__.update()
+        .where(PartnerOutingWaypoint.document_id == world['col'])
+        .values(method='manual', position=9)
+    )
+    db.flush()
+    # a found link that a manual one holds is not written, nor counted
+    assert link_waypoints(db, [outing('1', places=twice)]) == Counter(summit=1)
 
 
 def test_a_manual_link_is_never_replaced_nor_deleted(db, world):

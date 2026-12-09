@@ -999,16 +999,37 @@ class TestRoutes:
         items = {i['id']: i for i in listing(client).json['items']}
         assert items['skitour:ext1']['routes'] == []
 
-    def test_the_routes_of_a_partner_route_id_are_not_a_filter(self, client, data):
-        # the c2c route filter and the partner routes list are gone
+    def test_the_partner_routes_endpoint_is_gone(self, client, data):
+        # the routes are a copy kept on each outing, not a resource
         client.get('/partner-routes', status=404)
-        assert listing(client, r='1').json['total'] == listing(client).json['total']
 
     def test_filter_by_c2c_waypoint(self, client, data, routes):
         # the c2c outings of the routes of the waypoint (its main waypoint)
         response = listing(client, w=routes['summit'])
         assert ids(response) == [c2c_id(data.c1)]
         assert listing(client, w=routes['summit'] + 1000).json['total'] == 0
+
+    def test_filter_by_a_waypoint_associated_to_the_route(
+        self, client, data, routes, session
+    ):
+        # not the main waypoint of the route: a waypoint associated to it
+        col = Waypoint(
+            waypoint_type='pass',
+            elevation=2900,
+            locales=[WaypointLocale(lang='fr', title='Col')],
+        )
+        session.add(col)
+        session.flush()
+        session.add(
+            Association(
+                parent_document_id=col.document_id,
+                parent_document_type='w',
+                child_document_id=routes['route'],
+                child_document_type='r',
+            )
+        )
+        session.flush()
+        assert ids(listing(client, w=col.document_id)) == [c2c_id(data.c1)]
 
     def test_filter_follows_a_merged_waypoint(self, client, data, routes, session):
         # a route whose main waypoint was merged into the summit: found by

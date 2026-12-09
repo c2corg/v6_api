@@ -167,15 +167,16 @@ the order followed, the main route first (a skitour.fr outing can link several t
 | bivouak.net | the topo of the breadcrumb of the detail page | topo id | built: `https://www.bivouak.net/topos/topo-<id>.html` (the site ignores the slug) |
 | gipfelbuch.ch | the route named under the summit in the listing | the names, folded: `name:<summit>\|<altitude>\|<route>` | built for a numeric id (`/routen/<id>`), none today; stored: the link read on the page of a report about the same route, when there is one |
 | gulliver.it | the itinerary of the report (`comment_post_ID`) | post id (WordPress) | stored: the report link without its date and id (no page of the id could be verified: the site answers 403 to our sandbox) |
-| skitourenportal.eu, on-ice.it | no route concept: `[]` | | |
+| skitourenportal.eu, on-ice.it | no route concept: not stored (NULL) | | |
 
 **Tri-state.** An outing is re-read for a few days (`OVERLAP_DAYS`) and can change, so `HarvestedOuting.routes` says what
 the run saw: `None` (the default) = it did not read them (a bivouak.net detail page over the cap of the run), the
 stored routes are kept (`COALESCE(excluded.routes, partner_outings.routes)`, for that column only); `()` = read, the
-outing names none (an author removed the topo, or the site has no routes): stored as `[]`, which overwrites. NULL in the
-table is an outing never read for its routes. skitour.fr, whose listing is read every run, and gipfelbuch.ch (the route
-is under the summit of the listing) return `()` when there is none; bivouak.net returns `None` when the page that gives
-the route was not read.
+outing names none (an author removed the topo): stored as `[]`, which overwrites. NULL in the table is an outing never
+read for its routes, and what the sites with no route concept (skitourenportal.eu, on-ice.it) leave: not stored.
+skitour.fr, whose listing is read every run, and gipfelbuch.ch (the route is under the summit of the listing) return
+`()` when there is none; bivouak.net returns `None` when the page that gives the route was not read, or was cached
+before the topos were read (no `topo` key).
 
 `GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides: `id` is `<source>:<route id>`
 (`c2c:<id>` for the routes the c2c outing is associated with, `url` null). The `url` is the stored one, else the one the
@@ -200,11 +201,12 @@ the `method` that found the link and its `score`. Both foreign keys cascade (an 
 waypoint deleted, takes its links with it). `role` is `summit`, `start`, `end` or `hut`; `end` and `hut` have no
 producer yet (a topo-guide route could give them). `GET /partner-outings` gives each partner item
 `waypoints: [{document_id, role, position}]` (`[]` for a c2c outing, whose routes lead to its waypoints; a waypoint
-redirected since is left out) and filters with `w=<waypoint id>`: the partner outings linked to it in any role, and the
-c2c outings of its routes.
+merged into another since, `redirects_to`, is served as that one) and filters with `w=<waypoint id>`: the partner
+outings linked to it in any role, and the c2c outings of its routes (its main waypoint, or associated to the route);
+`w` and the linked waypoints are resolved through the redirects, so the old and the new id find the same outings.
 
-Where the places come from, `HarvestedOuting.places` (`HarvestedPlace`: `role`, `name`, `elevation`, `lon`, `lat`, the
-`external_id` of the place on the site, not stored):
+Where the places come from, `HarvestedOuting.places` (`HarvestedPlace`: `role`, `name`, `elevation`, `lon`, `lat`; the
+places themselves are not stored):
 
 - skitour.fr gives them all: EVERY entry of `sommets` (the summits and passes of the outing, in the order of the
   listing, those without a name left out) is a `summit`, `depart` is the `start` (its point only).

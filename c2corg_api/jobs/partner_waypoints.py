@@ -181,6 +181,9 @@ def link_waypoints(session, outings):
         if outing_id is None:
             continue
         links = rows.setdefault(outing_id, [])
+        # `position` is the rank of the place among the places of its role in the
+        # order of the source, the ones that matched no waypoint counted too:
+        # gaps are fine, the order is what is kept (never "n-th link")
         positions = Counter()
         for place in outing_places:
             found = None
@@ -212,13 +215,21 @@ def link_waypoints(session, outings):
         for outing_id, links in rows.items()
         for document_id, role, position, method, score in links
     ]
+    inserted = []
     if values:
         # the same waypoint twice for a role (two summits of an outing named
         # alike): the first stays; a manual link of it too
-        session.execute(
-            insert(PartnerOutingWaypoint).values(values).on_conflict_do_nothing()
+        inserted = (
+            session.execute(
+                insert(PartnerOutingWaypoint)
+                .values(values)
+                .on_conflict_do_nothing()
+                .returning(PartnerOutingWaypoint.role)
+            )
+            .scalars()
+            .all()
         )
-    counts = Counter(v['role'] for v in values)
+    counts = Counter(inserted)  # the rows really written, not the links found
     log.info('Partner waypoints: %d outings, %s', len(rows), dict(counts))
     return counts
 

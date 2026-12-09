@@ -269,7 +269,6 @@ def assign_areas(session, ids=None):
     region (`partner_locations`): the centroid is not where they are. Does not
     commit.
     """
-    point, where = 'p.geom', "p.geom_quality <> 'area_centroid'"
     # ST_Intersects: the predicate of area_association.update_areas_for_document
     sql = f"""
         UPDATE {schema}.partner_outings p SET area_ids = COALESCE((
@@ -278,8 +277,8 @@ def assign_areas(session, ids=None):
             JOIN {schema}.areas a ON a.document_id = g.document_id
             JOIN {schema}.documents d
               ON d.document_id = a.document_id AND d.redirects_to IS NULL
-            WHERE ST_Intersects(g.geom_detail, {point})), '{{}}')
-        WHERE {point} IS NOT NULL AND {where}"""  # nosec B608 (constant SQL)
+            WHERE ST_Intersects(g.geom_detail, p.geom)), '{{}}')
+        WHERE p.geom IS NOT NULL AND p.geom_quality <> 'area_centroid'"""  # nosec B608 (constant SQL)
     if ids is None:
         session.execute(text(sql))
     elif ids:
