@@ -308,8 +308,9 @@ _PARTNER_OUTING = {
             'document): how the outing relates to it. `route`: a partner route '
             'of the outing is the route (`match`), or the c2c outing is '
             'associated to it; `summit`: the outing goes through a waypoint of '
-            'the reference (a partner outing is linked to it in any role, a c2c '
-            'outing is associated to it or to a route of it); `nearby`: the '
+            'the reference (a partner outing is linked to it, in any role for '
+            '`for_waypoint`, as a summit for `for_route`; a c2c outing is '
+            'associated to a route of it); `nearby`: the '
             'others, selected by `bbox`, `a`, `w`. The priority is that order.',
         },
         'match': {

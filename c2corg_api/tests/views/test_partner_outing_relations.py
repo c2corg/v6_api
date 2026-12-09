@@ -39,6 +39,7 @@ class Data:
     summit: int
     old_summit: int  # merged into `summit`
     other_summit: int
+    col: int  # a parking associated to the route
     face_nord: int  # the c2c route of the topo 100
     old_face_nord: int  # merged into `face_nord`
     tunnel: int  # the c2c route of the topo 300, another route of the summit
@@ -64,12 +65,21 @@ def data(session, user_ids):
     summit = _waypoint(session, [('fr', 'Pic Test'), ('en', 'Test Peak')])
     old_summit = _waypoint(session, [('fr', 'Pic Test (doublon)')], redirects_to=summit)
     other = _waypoint(session, [('fr', 'Autre Pic')])
+    col = _waypoint(session, [('fr', 'Col du Test')], waypoint_type='access')
     face_nord = _route(session, summit, 'Face nord')
     old_face_nord = _route(session, summit, 'Face nord', redirects_to=face_nord)
     tunnel = _route(session, summit, 'Par le tunnel')
     couloir_a = _route(session, summit, 'Couloir ouest')
     couloir_b = _route(session, summit, 'Couloir ouest')
     arete = _route(session, other, 'Arete', prefix='Autre Pic')
+    session.add(
+        Association(
+            parent_document_id=col,
+            parent_document_type='w',
+            child_document_id=face_nord,
+            child_document_type='r',
+        )
+    )
 
     day = date
     c2c = {
@@ -81,8 +91,6 @@ def data(session, user_ids):
         'old_route': _c2c_outing(session, {'fr': 'old'}, day(2026, 11, 12), HERE),
         # a route of the summit that is not the route
         'tunnel': _c2c_outing(session, {'fr': 'tunnel'}, day(2026, 11, 19), HERE),
-        # associated to the summit itself
-        'direct': _c2c_outing(session, {'fr': 'direct'}, day(2026, 11, 18), HERE),
         'near': _c2c_outing(session, {'fr': 'near'}, day(2026, 11, 16), HERE),
         # a route of another summit
         'other': _c2c_outing(session, {'fr': 'other'}, day(2026, 11, 15), HERE),
@@ -92,7 +100,6 @@ def data(session, user_ids):
     _associate(session, face_nord, 'r', c2c['route_far'])
     _associate(session, old_face_nord, 'r', c2c['old_route'])
     _associate(session, tunnel, 'r', c2c['tunnel'])
-    _associate(session, summit, 'w', c2c['direct'])
     _associate(session, arete, 'r', c2c['other'])
     session.flush()
 
@@ -132,6 +139,10 @@ def data(session, user_ids):
     # in the bbox, linked to another summit or to none
     partner('near', day(2026, 11, 23), [{'id': '777', 'title': 'Nowhere'}], (), HERE)
     partner('other', day(2026, 11, 17), [], [(t, 'summit')], HERE)
+    # linked to the waypoint associated to the route: a start (the parking of
+    # the route: not a summit of it) and a summit
+    partner('col-start', day(2026, 11, 13), [], [(col, 'start')])
+    partner('col-summit', day(2026, 11, 14), [], [(col, 'summit')])
     # far, linked to nothing: never returned
     partner('lost', day(2026, 11, 16), [])
     session.flush()
@@ -139,6 +150,7 @@ def data(session, user_ids):
         summit,
         old_summit,
         other,
+        col,
         face_nord,
         old_face_nord,
         tunnel,
@@ -180,11 +192,10 @@ def expected_for_route(data):
         ('skitour:r-far', 'route'),
         ('skitour:r-free', 'route'),
         ('skitour:s-far', 'summit'),
-        ('skitour:s-start', 'summit'),
         (c2c(data, 'tunnel'), 'summit'),
         ('skitour:s-old', 'summit'),
-        (c2c(data, 'direct'), 'summit'),
         ('skitour:tie', 'summit'),
+        ('skitour:col-summit', 'summit'),
         ('skitour:near', 'nearby'),
         ('skitour:other', 'nearby'),
         (c2c(data, 'near'), 'nearby'),
@@ -234,10 +245,9 @@ class TestForRoute:
         self, client, data
     ):
         found = relations(listing(client, for_route=data.face_nord))
-        # linked in any role (a start), through a merged waypoint, or by the
-        # topo of another route of the summit
+        # linked through a merged waypoint, or by the topo of another route of
+        # the summit
         assert found['skitour:s-far'] == 'summit'
-        assert found['skitour:s-start'] == 'summit'
         assert found['skitour:s-old'] == 'summit'
 
     def test_the_others_in_the_bbox_are_nearby(self, client, data):
@@ -273,7 +283,6 @@ class TestForRoute:
         assert 'match' not in items[c2c(data, 'route')]
         # a route of the summit, the summit itself (an association)
         assert items[c2c(data, 'tunnel')]['relation'] == 'summit'
-        assert items[c2c(data, 'direct')]['relation'] == 'summit'
         assert items[c2c(data, 'other')]['relation'] == 'nearby'
 
     def test_the_match_is_only_on_the_partner_outings_of_the_route(self, client, data):
@@ -340,14 +349,85 @@ class TestForRoute:
         # the activity: every outing of the topo 100 is on skis
         assert ids(listing(client, for_route=data.face_nord, act='hiking')) == []
 
-    def test_without_selection_the_listing_is_labelled_and_sorted(self, client, data):
+    def test_without_selection_only_the_outings_of_the_reference_are_returned(
+        self, client, data
+    ):
         response = get(client, for_route=data.face_nord, date=RANGE)
         found = relations(response)
-        ranks = [{'route': 0, 'summit': 1, 'nearby': 2}[v] for v in found.values()]
-        assert ranks == sorted(ranks)
+        # the ones of the route and of its summits, sorted; no c2c outing (they
+        # are selected by the selection alone), nothing of `nearby`
+        assert list(found.items()) == [
+            (i, r)
+            for i, r in expected_for_route(data)
+            if i.startswith('skitour:') and r != 'nearby'
+        ]
         assert found['skitour:r-free'] == 'route'
-        assert found['skitour:lost'] == 'nearby'
-        assert found[c2c(data, 'route_far')] == 'route'
+        assert 'skitour:lost' not in found
+        assert 'skitour:near' not in found
+        assert response.json['total'] == len(found)
+
+    def test_the_selection_of_w_alone_counts(self, client, data):
+        # `w` selects (c2c outings of its routes) and the reference adds its own
+        response = get(client, for_route=data.face_nord, date=RANGE, w=data.summit)
+        assert c2c(data, 'route') in ids(response)
+        assert 'skitour:r-far' in ids(response)
+
+    def test_without_selection_and_c2c_only_there_is_nothing(self, client, data):
+        response = get(client, for_route=data.face_nord, date=RANGE, sources='c2c')
+        assert response.json['total'] == 0
+        assert response.json['items'] == []
+
+    def test_only_a_summit_link_counts_for_a_route(self, client, data):
+        # the parking associated to the route: a link as a start is no outing of
+        # the route's summits, a link as a summit is
+        found = relations(listing(client, for_route=data.face_nord))
+        assert found['skitour:col-summit'] == 'summit'
+        assert 'skitour:col-start' not in found
+        # for the waypoint itself every role counts
+        found = relations(listing(client, for_waypoint=data.col))
+        assert found['skitour:col-start'] == 'summit'
+        assert found['skitour:col-summit'] == 'summit'
+        # the same for the summit of the route: a start there counts for the
+        # waypoint, not for the route
+        assert 'skitour:s-start' not in relations(
+            listing(client, for_route=data.face_nord)
+        )
+        found = relations(listing(client, for_waypoint=data.summit))
+        assert found['skitour:s-start'] == 'summit'
+
+    def test_the_matched_routes_are_capped_by_their_outings(
+        self, client, session, data, monkeypatch
+    ):
+        # a second partner route that is the route too, with fewer outings
+        _partner_outing(
+            session,
+            'skitour',
+            'r101',
+            date(2026, 11, 8),
+            [{'id': '101', 'title': 'Pic Test, Face nord'}],
+            [(data.summit, 'summit')],
+        )
+        session.flush()
+        both = relations(listing(client, for_route=data.face_nord))
+        assert both['skitour:r101'] == 'route'
+        monkeypatch.setattr('c2corg_api.views.partner_routes.MAX_MATCHED_ROUTES', 1)
+        capped = relations(listing(client, for_route=data.face_nord, limit=300))
+        # the topo 100 has the most outings: it stays; the other is a plain summit
+        assert capped['skitour:r-far'] == 'route'
+        assert capped['skitour:r101'] == 'summit'
+
+    def test_the_outings_of_the_routes_are_read_by_alternatives(self):
+        from c2corg_api.views.partner_outings import _route_outings_query
+
+        sql, binds = _route_outings_query({('skitour', '1'): 1.0, ('gulliver', '9'): 1})
+        assert sql.count(' OR ') == 1
+        assert 'jsonb_array_elements' not in sql
+        assert binds == {
+            'src0': 'gulliver',
+            'route0': '[{"id": "9"}]',
+            'src1': 'skitour',
+            'route1': '[{"id": "1"}]',
+        }
 
 
 class TestForWaypoint:
@@ -363,7 +443,6 @@ class TestForWaypoint:
             'skitour:s-start': 'summit',
             c2c(data, 'tunnel'): 'summit',
             'skitour:s-old': 'summit',
-            c2c(data, 'direct'): 'summit',
             'skitour:tie': 'summit',
             'skitour:near': 'nearby',
             'skitour:other': 'nearby',
@@ -405,7 +484,7 @@ class TestOrderAndPaging:
     def test_the_pages_follow_the_order_and_the_total_is_the_union(self, client, data):
         full = listing(client, for_route=data.face_nord)
         total = full.json['total']
-        assert total == 15
+        assert total == 14
         pages = []
         for offset in range(0, total, 4):
             page = listing(client, for_route=data.face_nord, limit=4, offset=offset)
@@ -467,7 +546,9 @@ class TestRequest:
         ):
             assert listing(client, **{name: value}).json == plain.json
 
-    def test_the_span_of_the_date_is_lifted(self, client, data):
+    def test_the_span_of_the_date_is_lifted_for_a_reference_that_exists(
+        self, client, data
+    ):
         year = '2025-11-23,2026-11-24'
         for name, value in (
             ('for_route', data.face_nord),
@@ -476,8 +557,22 @@ class TestRequest:
             assert get(client, date=year, **{name: value}).json['total'] > 0
             get(client, date='2025-11-22,2026-11-24', status=400, **{name: value})
         get(client, date=year, status=400)
-        # an unknown reference lifts it too: the span is checked before
-        get(client, date=year, for_route=999999)
+
+    def test_an_unknown_reference_keeps_the_span_of_a_listing(self, client, data):
+        for name, value in (
+            ('for_route', 999999),
+            ('for_route', data.summit),  # not a route
+            ('for_waypoint', data.face_nord),  # not a waypoint
+        ):
+            response = get(
+                client, date='2026-08-01,2026-11-24', status=400, **{name: value}
+            )
+            assert response.json['errors'][0]['name'] == 'date'
+            assert response.json['errors'][0]['description'] == 'invalid date'
+            # 31 days are fine, as without
+            get(client, date='2026-10-24,2026-11-24', **{name: value})
+        # `w` lifts it, with or without a reference
+        get(client, date='2026-08-01,2026-11-24', w=data.summit, for_route=999999)
 
     def test_the_default_window_stays(self, client, data):
         response = get(client, for_route=data.face_nord, bbox=BBOX)

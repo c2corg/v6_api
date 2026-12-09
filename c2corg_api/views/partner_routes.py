@@ -534,6 +534,11 @@ def list_partner_routes(session, params):
 # the reference of the outings: `for_route` or `for_waypoint` of GET /partner-outings
 
 
+# the most partner routes of a route that the listing of the outings looks for
+# (the most outings first): the matches are few, this bounds the SQL
+MAX_MATCHED_ROUTES = 50
+
+
 @dataclass
 class Reference:
     """The c2c route or waypoint the listing of the outings is read for.
@@ -566,10 +571,18 @@ def routes_matching(session, route_id, resolved):
     analysed, _links_, titles = analyse(
         session, no_filter, resolved, extra_titles=[route_id]
     )
-    matches = {
-        (group.source, group.route_id): match['score']
+    found = [
+        (group, match)
         for group, match in analysed
         if match is not None and match['document_id'] == route_id
+    ]
+    # the routes with the most outings, when there are more than the listing reads
+    found.sort(
+        key=lambda item: (-len(item[0].outing_ids), item[0].source, item[0].route_id)
+    )
+    matches = {
+        (group.source, group.route_id): match['score']
+        for group, match in found[:MAX_MATCHED_ROUTES]
     }
     return matches, titles
 

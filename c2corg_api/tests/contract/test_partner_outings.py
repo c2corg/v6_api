@@ -23,6 +23,8 @@ TRACK = ('GET', '/partner-outings/{id}/track')
 ROUTES = ('GET', '/partner-routes')
 
 DAY = date(2026, 11, 22)
+# the position of the outings of the fixture (EPSG:3857)
+BBOX = '0,0,1000,1000'
 
 
 @pytest.fixture(autouse=True)
@@ -168,7 +170,7 @@ class TestPartnerOutingsRelations:
     def test_listing_for_a_route(self, browser, c2c_route):
         _summit, route = c2c_route
         response = browser.get(
-            '/partner-outings', params={'for_route': route, 'pl': 'fr'}
+            '/partner-outings', params={'for_route': route, 'pl': 'fr', 'bbox': BBOX}
         )
         check_snapshot('partner_outings_listing_for_route', response)
         assert [(i['source'], i['relation']) for i in response.json['items']] == [
@@ -185,7 +187,9 @@ class TestPartnerOutingsRelations:
     @contract(LISTING)
     def test_listing_for_a_waypoint(self, browser, c2c_route):
         summit, _route = c2c_route
-        response = browser.get('/partner-outings', params={'for_waypoint': summit})
+        response = browser.get(
+            '/partner-outings', params={'for_waypoint': summit, 'bbox': BBOX}
+        )
         check_snapshot('partner_outings_listing_for_waypoint', response)
         assert response.json['items'][0]['relation'] == 'summit'
         assert all('match' not in item for item in response.json['items'])
