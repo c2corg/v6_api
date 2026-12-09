@@ -1,6 +1,14 @@
 import logging
+from typing import Any
 
-from c2corg_api.views.markdown import cook, too_long_texts
+from pydantic import ConfigDict, RootModel
+
+from c2corg_api.views.markdown import (
+    MAX_MARKDOWN_LENGTH,
+    NOT_MARKDOWN_PROPERTY,
+    cook,
+    too_long_texts,
+)
 from c2corg_api.views.resource import write
 
 log = logging.getLogger(__name__)
@@ -16,11 +24,32 @@ def validate_markdowns(request, **kwargs):
         request.errors.add('body', key, 'Too long')
 
 
+class Markdowns(RootModel[dict[str, Any]]):
+    """Texts in Markdown, to render as HTML."""
+
+    # The body of POST /cooker, for the OpenAPI document only (the description
+    # below replaces this docstring): validate_markdowns checks it, an object
+    # whose texts are not too long.
+
+    model_config = ConfigDict(
+        title='Markdowns',
+        json_schema_extra={
+            'description': 'Any keys, each with a text in Markdown, e.g. the '
+            'fields of a locale (`description`, `summary`...). The answer has '
+            'the same keys, each text rendered as HTML. The values of '
+            + ', '.join(f'`{key}`' for key in sorted(NOT_MARKDOWN_PROPERTY))
+            + ', and the empty values, are answered as they are. A text '
+            f'longer than {MAX_MARKDOWN_LENGTH} characters is refused (400).',
+            'examples': [{'lang': 'en', 'description': '**bold**'}],
+        },
+    )
+
+
 # A POST, though it changes nothing: the markdowns of a whole locale (tens of
 # KB for a route description) do not fit in a URL. As a POST, it counts in
 # the write quota of an authenticated user (security.rate_limiting): one per
 # preview in the editor.
-@write(validators=[validate_markdowns], json=False)
+@write(validators=[validate_markdowns], json=False, body=Markdowns)
 def cook_markdown(request):
     """Thi service is a stateless service that returns HTML values.
 
