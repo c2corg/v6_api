@@ -60,8 +60,8 @@ def partner_outings(
         Query(
             description='`YYYY-MM-DD` or `start,end` (at most '
             f'{MAX_SPAN_DAYS} days apart, {MAX_SPAN_DAYS_WAYPOINT} with `w`, '
-            f'`for_route` or `for_waypoint`): the last {DEFAULT_DAYS} days by '
-            'default, with those too.'
+            f'`for_route` or `for_waypoint` of an existing document): the last '
+            f'{DEFAULT_DAYS} days by default, with those too.'
         ),
     ] = None,
     act: Annotated[Text, Query(description='Activities, comma separated.')] = None,
@@ -90,7 +90,8 @@ def partner_outings(
         Query(
             description='A c2c route id: every item gets a `relation` to the route '
             '(`route`, `summit`, `nearby`) and the partner outings of the route '
-            'and of its waypoints are returned even outside `bbox` and `a`; the '
+            'and of its waypoints (as a summit) are returned even outside `bbox` '
+            'and `a`; without `bbox`, `a` and `w` only those are returned. The '
             'items are ordered by relation first. Not with `for_waypoint`; an '
             'unknown route answers as without. Lifts the span of `date` to '
             f'{MAX_SPAN_DAYS_WAYPOINT} days.'
@@ -100,7 +101,8 @@ def partner_outings(
         Text,
         Query(
             description='A c2c waypoint id: as `for_route`, for a waypoint (the '
-            'relations are `summit` and `nearby`). Not with `for_route`.'
+            'relations are `summit`, for a link of any role, and `nearby`). Not '
+            'with `for_route`.'
         ),
     ] = None,
     pl: Annotated[
@@ -144,8 +146,12 @@ def partner_outings(
         params = parse_params(raw)
     except InvalidParam as e:
         return _invalid(e.name, e.description)
-    with request_session() as session:
-        answer = list_partner_outings(session, params)
+    try:
+        with request_session() as session:
+            answer = list_partner_outings(session, params)
+    except InvalidParam as e:
+        # the span of `date` of a reference that is unknown (see `_list`)
+        return _invalid(e.name, e.description)
     response.headers['Cache-Control'] = CACHE_CONTROL
     return answer
 
