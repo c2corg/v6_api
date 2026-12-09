@@ -11,7 +11,8 @@ and `GET /partner-outings` merges those rows with the c2c outings of the same pe
 harvest_tick (c2corg_api/harvest) -> PartnerHarvester partners.<name> (jobs/harvest_partner_outings.py)
   -> adapter (c2corg_api/partners/sources/<name>.py, pure) -> run_source: upsert, areas, health
   -> guidebook.partner_outings / partner_sources / partner_lookups (+ harvest_sources: schedule, errors)
-  -> GET /partner-outings, GET /partner-outings/sources (views/partner_outings.py), GET /health (harvest)
+  -> GET /partner-outings, GET /partner-outings/sources (views/partner_outings.py), GET /partner-routes
+     (views/partner_routes.py, partners/route_matching.py), GET /health (harvest)
 ```
 
 - An adapter only turns the answers of the site into `HarvestedOuting` objects. It gets its HTTP transport and its
@@ -185,17 +186,100 @@ too): a topo an author adds to a report after its page was read is only seen whe
 `GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides: `id` is `<source>:<route id>`
 (`c2c:<id>` for the routes the c2c outing is associated with, `url` null). The `url` is the stored one, else the one the
 adapter builds from the id (`route_url`, a static method of the adapter: no request), else null. Nothing is a
-document: a route is the copy each outing keeps of it, and a client that wants the up-to-date title or link of a route
-reads the most recent outing that has its `id`. There is no `GET /partner-routes`, no route table and no matching of
-the routes to the c2c routes.
+document: a route is the copy each outing keeps of it, and `GET /partner-routes` ([below](#get-partner-routes)) derives
+the routes of a c2c waypoint or route from those copies. There is no route table and no stored match of the routes to
+the c2c routes.
 
 Why no `partner_routes` table. A popular skitour.fr route has 50 or more outings over ten years, but the data repeated
 on each of them is a title and an id: about ten outings per topo once the history is backfilled, a few dozen bytes
-each, against three tables, three jobs and a details phase of requests to the partner sites (the first design). If a
-route ever needs data of its own, the promotion path is cheap: build `partner_routes` with
-`SELECT DISTINCT source, r->>'id' FROM partner_outings, jsonb_array_elements(routes) r` (and the most recent title),
-and fill it from the sources. The topo-guide data of skitour.fr (`/api/topo/<id>`, CC BY-SA, unlike the outings
-themselves) could then give a route its GPX and its huts, one request per topo, within the 1000 requests a day of the key.
+each, against three tables, three jobs and a details phase of requests to the partner sites (the first design). The
+promotion path to a table, if a route ever needs data of its own (see the end of the next section), is cheap.
+
+### GET /partner-routes
+
+The partner routes of **a c2c waypoint or a c2c route**: what the page of a waypoint or of a route needs to say "also on
+skitour.fr: Roc Rouge, De St François Longchamp, 23 outings, the last on 2026-03-05". It is **derived at read time**,
+nothing is stored for it:
+
+1. The waypoints asked for are resolved through the merges (as the `w` of `GET /partner-outings`): `w=<id>`, or for
+   `r=<route id>` (a merged route answers as the one it was merged into) its main waypoint and the waypoints associated
+   to it. A waypoint merged into another since (`redirects_to`) and the ones merged into it answer to each other.
+2. The partner outings **linked** to those waypoints (`partner_outing_waypoints`, any role: see
+   [Waypoints of the outings](#waypoints-of-the-outings)) are read with their `routes` (`jsonb_array_elements`; an
+   outing with `routes` NULL, JSON null or `[]` contributes nothing), filtered by `act`, `sources` and `date`.
+3. They are **grouped by (source, route id)**. This is the partner route.
+4. Each group is **matched** to the c2c routes of the same waypoints (below).
+
+| Parameter | Meaning |
+| --- | --- |
+| `w` | A c2c waypoint id. `w` or `r` is required, not both (400). |
+| `r` | A c2c route id: only the partner routes whose best match is that route (below). |
+| `all` | `true`/`1`, with `r`: every partner route of the waypoints of the route, with its `match` (which can be another c2c route or none), for "other routes here". |
+| `act`, `sources` | The activities, the partner sources (not `c2c`) of the outings. |
+| `date` | `YYYY-MM-DD` or `start,end`: the outings of that range only, at most 366 days apart. **No default window**: without it every stored outing counts. |
+| `pl` | The language of the titles of the c2c documents (`match.title`, `waypoints[].title`). |
+| `limit`, `offset` | 100 by default, 300 at most; the paging is over the groups (after the match filter of `r`). |
+
+The answer is `{total, items}`, the items ordered by `last_outing_date` (newest first), then `outing_count`, then
+`id`. Validation, `Cache-Control: public, max-age=120`, the Redis cache (120 s, own key) and the 400 envelope are those
+of `GET /partner-outings`; an unknown waypoint or route gives `{"total": 0, "items": []}`.
+
+| Item field | Value |
+| --- | --- |
+| `id`, `source`, `url`, `title` | `<source>:<route id>`; `title` and `url` (the stored one, else built by the adapter) of the **most recent** outing of the group that has one |
+| `outing_count`, `first_outing_date`, `last_outing_date` | the outings of the group, **among those linked to the waypoints asked for** (and in `date`, `act`) |
+| `activities` | the union of the outings' |
+| `elevation_max`, `height_diff_up`, `orientations` | the **highest** `elevation_max`; the others from the **most recent** outing that has them |
+| `ski_rating_min`, `ski_rating_max` | the lowest and the highest over the group |
+| `waypoints` | `[{document_id, title, role, outing_count}]`: every c2c waypoint the group's outings link to (not only the one asked for; merged ones followed), the summits first, then the most visited |
+| `geometry` | `{geom, quality}`: the point of the most recent outing that has one (the quality of that point: it can be a `summit_match` or an `area_centroid`) |
+| `credit` | the site, as the outings |
+| `match` | `{document_id, title, score, method: "name"}` or `null` |
+
+**The match** (`partners/route_matching.py`, pure; the matcher of the first design, ported). The competing c2c routes
+of a partner route are those of the waypoints asked for and of the summits its outings link to, not redirected nor of
+`quality` `empty` (as the c2c side of `GET /partner-outings`), one row per locale. For each of them:
+
+- only a route that shares an **activity** with the partner route (the union of its outings') competes;
+- both titles are folded to words (`partners/places.py`: no case, accent, punctuation, bracketed text or elevation),
+  the words of the **summit** are left out of both sides (the titles of the summit waypoints in every language, and the
+  `title_prefix` of the c2c route, where c2c writes the summit: "Roc Rouge" + "De St François Longchamp"), and the
+  **score** is the Jaccard index of the rest (words in common over words of both) of the best locale. A title with no
+  word left (a topo called by its summit) matches nothing;
+- the best route is the `match` when its score is at least **0.5** and no other competing route is within **0.1** of
+  it (a gap of exactly 0.1 is not within; the scores are exact fractions). Two routes of the same name, or of names
+  as like the title, give `null`: nothing is claimed that the rules did not settle, as a wrong route next to the
+  conditions of a ski tour is worse than none. The other route counts even under 0.5.
+
+What changed from the first design: the summit words were kept in the comparison (the better of the title with and
+without the prefix), which made two routes of one summit alike whatever their names ("Pic Test, Z" and "Pic Test
+Autre" share 2 words of 4, so the first matched the second): they are now taken out. The thresholds and the tie rule are
+the same. Candidates also come from the summits of the group, not only from the waypoint asked for, so that the match
+of a partner route does not depend on which of its waypoints the client asked.
+
+With `r=R`: the waypoints of R are resolved, the partner routes of their outings are matched against **all** the c2c
+routes of those waypoints (so the competitors are known), and only those whose best match is R are kept
+(`match.document_id` is R); `all=1` keeps them all.
+
+**Cost.** The outings are found by the index of the links by waypoint (`partner_outing_waypoints_document_id_idx`,
+the primary key of the links for the reverse reads), then their rows by primary key (`partner_outings_pkey`): no scan of
+`partner_outings`. The c2c routes read the indexes of `routes.main_waypoint_id` and of the associations, the merges
+the partial index of `redirects_to`. A test checks the plan with the sequential scans off. The work is proportional to
+the outings linked to the waypoints (a few hundred for a popular summit once the history is backfilled), grouped in
+Python, and the answer is cached for 2 minutes.
+
+**What it is not.** No catalogue by area or bounding box yet (`a`, `bbox`: a route-first listing of the region, the next
+step: it needs the position of a route, see below); no stored match (a manual correction has nowhere to live); the
+title and link are those of the most recent outing, and the counts those of the outings linked to the waypoints, not
+every outing that names the route (an outing whose summit was not matched is not counted: counting them would scan
+`partner_outings`).
+
+**Promotion to a table.** When a route needs data of its own (a catalogue by area, a manual match, the topo-guide data
+of skitour.fr: `/api/topo/<id>`, CC BY-SA, unlike the outings themselves, which could give a route its GPX and its huts,
+one request per topo, within the 1000 requests a day of the key), build `partner_routes` with
+`SELECT DISTINCT source, r->>'id' FROM partner_outings, jsonb_array_elements(routes) r` (and the most recent title), a
+`partner_route_documents` for the matches and the links of the outings, and let this endpoint read them: the items keep
+their shape.
 
 ## Waypoints of the outings
 

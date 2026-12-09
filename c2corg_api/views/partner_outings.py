@@ -56,11 +56,15 @@ _FALSE = ('false', '0')
 
 
 class InvalidParam(Exception):
-    """A query parameter is not valid: the name of the parameter."""
+    """A query parameter is not valid: the name of the parameter.
 
-    def __init__(self, name):
+    `description` is what the error says (`invalid <name>` by default).
+    """
+
+    def __init__(self, name, description=None):
         super().__init__(name)
         self.name = name
+        self.description = description or f'invalid {name}'
 
 
 def today():
@@ -236,10 +240,11 @@ def parse_params(raw):
     return params
 
 
-def cache_key(params):
+def cache_key(params, kind='outings'):
     """Return the cache key of a listing: the cache version, the parameters."""
-    return '{}-outings-{}'.format(
+    return '{}-{}-{}'.format(
         caching.CACHE_VERSION,
+        kind,
         json.dumps(params, sort_keys=True, default=str, separators=(',', ':')),
     )
 

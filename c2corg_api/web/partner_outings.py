@@ -21,6 +21,8 @@ from c2corg_api.views.partner_outings import (
     parse_params,
     read_track,
 )
+from c2corg_api.views.partner_routes import list_partner_routes
+from c2corg_api.views.partner_routes import parse_params as parse_route_params
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
@@ -36,6 +38,7 @@ def include(app):
         ('/partner-outings', partner_outings),
         ('/partner-outings/sources', partner_outings_sources),
         ('/partner-outings/{id}/track', partner_outing_track),
+        ('/partner-routes', partner_routes),
     ):
         app.add_api_route(
             path,
@@ -119,6 +122,88 @@ def partner_outings(
     return answer
 
 
+def partner_routes(
+    response: Response,
+    w: Annotated[
+        Text,
+        Query(
+            description='A c2c waypoint id: the partner routes of the outings '
+            'linked to it (any role; a merged waypoint answers as the one it was '
+            'merged into). `w` or `r` is required, not both.'
+        ),
+    ] = None,
+    r: Annotated[
+        Text,
+        Query(
+            description='A c2c route id: the partner routes that are this route '
+            '(by title, see `match`), found among the outings linked to its '
+            'waypoints (main and associated). `w` or `r` is required, not both.'
+        ),
+    ] = None,
+    all_: Annotated[
+        Text,
+        Query(
+            alias='all',
+            description='`true`/`1`, with `r` only: every partner route of the '
+            'waypoints of the route with its `match` (which can be another c2c '
+            'route), not only the ones that are the route.',
+        ),
+    ] = None,
+    act: Annotated[
+        Text, Query(description='Activities of the outings, comma separated.')
+    ] = None,
+    sources: Annotated[
+        Text,
+        Query(description='Partner sources, comma separated: all by default.'),
+    ] = None,
+    date: Annotated[
+        Text,
+        Query(
+            description='`YYYY-MM-DD` or `start,end` (at most '
+            f'{MAX_SPAN_DAYS_WAYPOINT} days apart): the outings of that range '
+            'only. Without it every stored outing counts.'
+        ),
+    ] = None,
+    pl: Annotated[
+        Text,
+        Query(description='The language of the titles of the c2c documents.'),
+    ] = None,
+    limit: Annotated[
+        Text, Query(description=f'1 to {MAX_LIMIT}: {DEFAULT_LIMIT} by default.')
+    ] = None,
+    offset: Annotated[Text, Query(description='The first result, from 0.')] = None,
+):
+    """Return the partner routes of a c2c waypoint or route, the latest first.
+
+    A partner route is a topo of skitour.fr or bivouak.net, an itinerary of
+    gulliver.it, a route of gipfelbuch.ch: it is derived from the partner outings
+    that name it and are linked to the waypoints asked for (nothing is stored of
+    it). Each item has its outings (count, first and last day), the title and link
+    of the most recent one, the c2c waypoints those outings go through, and its
+    `match`: the c2c route it is, or `null` when none is sure. Cached as
+    `/partner-outings`.
+    """
+    raw = {
+        'w': w,
+        'r': r,
+        'all': all_,
+        'act': act,
+        'sources': sources,
+        'date': date,
+        'pl': pl,
+        'limit': limit,
+        'offset': offset,
+    }
+    try:
+        params = parse_route_params(raw)
+    except InvalidParam as e:
+        return _invalid(e.name, e.description)
+    with request_session() as session:
+        answer = list_partner_routes(session, params)
+    response.headers['Cache-Control'] = CACHE_CONTROL
+    return answer
+
+
 def partner_outings_sources():
     """Return the health of the partner sources."""
     with request_session() as session:
@@ -147,12 +232,16 @@ def partner_outing_track(
     return feature
 
 
-def _invalid(name):
-    return error_response([('querystring', name, f'invalid {name}')], 400)
+def _invalid(name, description=None):
+    return error_response(
+        [('querystring', name, description or f'invalid {name}')], 400
+    )
 
 
 partner_outings.described = True
 partner_outings.response_schema = 'PartnerOutings'
+partner_routes.described = True
+partner_routes.response_schema = 'PartnerRoutes'
 partner_outings_sources.described = True
 partner_outings_sources.response_schema = 'PartnerSources'
 partner_outing_track.described = True

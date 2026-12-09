@@ -13,12 +13,14 @@ from c2corg_api.models.partner_outing import (
     PartnerSource,
     PartnerTrack,
 )
+from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests.contract import check_snapshot, contract
 
 LISTING = ('GET', '/partner-outings')
 SOURCES = ('GET', '/partner-outings/sources')
 TRACK = ('GET', '/partner-outings/{id}/track')
+ROUTES = ('GET', '/partner-routes')
 
 DAY = date(2026, 11, 22)
 
@@ -181,3 +183,58 @@ class TestPartnerOutingTrack:
     def test_no_track(self, browser):
         response = browser.get('/partner-outings/skitour:999/track', status=404)
         check_snapshot('partner_outing_track_not_found', response)
+
+
+@pytest.fixture
+def c2c_route(session):
+    """The c2c route of the topo of the partner outing, on its summit."""
+    summit = session.query(Waypoint).one()
+    route = Route(
+        activities=['skitouring'],
+        main_waypoint_id=summit.document_id,
+        locales=[
+            RouteLocale(lang='fr', title='Combe NE', title_prefix="Pic de l'Etendard")
+        ],
+    )
+    session.add(route)
+    session.flush()
+    return summit.document_id, route.document_id
+
+
+class TestPartnerRoutes:
+    @contract(ROUTES)
+    def test_routes_of_a_waypoint(self, browser, c2c_route):
+        summit, route = c2c_route
+        response = browser.get('/partner-routes', params={'w': summit})
+        check_snapshot('partner_routes_waypoint', response)
+        assert response.json['total'] == 1
+        item = response.json['items'][0]
+        assert item['id'] == 'skitour:4213'
+        assert item['match']['document_id'] == route
+        # the stored texts of a partner outing are never served
+        assert 'never served' not in response.text
+
+    @contract(ROUTES)
+    def test_routes_of_a_route(self, browser, c2c_route):
+        _summit, route = c2c_route
+        response = browser.get('/partner-routes', params={'r': route, 'pl': 'fr'})
+        check_snapshot('partner_routes_route', response)
+        assert [i['id'] for i in response.json['items']] == ['skitour:4213']
+
+    @contract(ROUTES)
+    def test_without_a_c2c_route_there_is_no_match(self, browser, session):
+        summit = session.query(Waypoint).one().document_id
+        response = browser.get('/partner-routes', params={'w': summit})
+        assert response.json['items'][0]['match'] is None
+
+    @contract(ROUTES)
+    def test_required_parameter(self, browser):
+        response = browser.get('/partner-routes', status=400)
+        check_snapshot('partner_routes_invalid', response)
+        assert response.json['errors'][0]['description'] == 'w or r is required'
+
+    @contract(ROUTES)
+    def test_head(self, browser, session):
+        summit = session.query(Waypoint).one().document_id
+        response = browser.request('HEAD', f'/partner-routes?w={summit}')
+        assert response.status_int == 200

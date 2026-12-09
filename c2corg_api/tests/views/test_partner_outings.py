@@ -1000,9 +1000,11 @@ class TestRoutes:
         items = {i['id']: i for i in listing(client).json['items']}
         assert items['skitour:ext1']['routes'] == []
 
-    def test_the_partner_routes_endpoint_is_gone(self, client, data):
-        # the routes are a copy kept on each outing, not a resource
-        client.get('/partner-routes', status=404)
+    def test_the_partner_routes_are_derived_not_stored(self, client, data):
+        # the routes are a copy kept on each outing: `/partner-routes` groups the
+        # outings of a waypoint by route (tests/views/test_partner_routes.py) and
+        # asks for a waypoint or a route
+        client.get('/partner-routes', status=400)
 
     def test_filter_by_c2c_waypoint(self, client, data, routes):
         # the c2c outings of the routes of the waypoint (its main waypoint)
