@@ -2,9 +2,11 @@
 
 from fastapi.routing import APIRoute
 from openapi_spec_validator import OpenAPIV31SpecValidator
+from starlette.convertors import IntegerConvertor
 
 from c2corg_api.app import create_fastapi_app
 from c2corg_api.tests.client import Client
+from c2corg_api.web.checks import REQUIRED
 
 # The routes not in the document yet: writes without a body schema, which
 # `include_handler_write` (web.documents) does not mark `described`. The list
@@ -203,3 +205,71 @@ class TestOpenApiSecurity:
                 assert operation.get('x-required-role') == (
                     'moderator' if moderator else None
                 ), (method, route.path_format)
+
+
+def _sample_path(route):
+    """Return a path of the route, its parameters filled with valid values."""
+    # an int where the route wants one (`{id:int}`), else a language: enough
+    # for the request to reach the route, whose permission is checked first
+    path = route.path_format
+    for name, convertor in route.param_convertors.items():
+        value = '1' if isinstance(convertor, IntegerConvertor) else 'fr'
+        path = path.replace(f'{{{name}}}', value)
+    return path
+
+
+def _refused_anonymous(response):
+    """Whether the answer is the 403 of a permission check (web.checks)."""
+    if response.status_code != 403:
+        return False
+    errors = response.json().get('errors', [])
+    return any(error.get('description') in REQUIRED.values() for error in errors)
+
+
+class TestOpenApiPermissionGuard:
+    # `permission` is the metadata the document (and routes.txt) is built
+    # from; the checks themselves are the routes' own (web.checks,
+    # serve_read, include_handler_write). These keep both in step.
+
+    def _anonymous_answers(self, select):
+        # requests without a token: the 403 of a permission check comes
+        # before the parameters, the body and the database are read
+        app = _app()
+        client = Client(app)
+        for route in app.router.routes:
+            if not isinstance(route, APIRoute) or not route.include_in_schema:
+                continue
+            permission = getattr(route.endpoint, 'permission', None)
+            for method in sorted(route.methods - {'HEAD'}):
+                if not select(method, permission):
+                    continue
+                response = client._client.request(
+                    method,
+                    _sample_path(route),
+                    headers={'Content-Type': 'application/json'},
+                    content=None if method == 'GET' else '{}',
+                )
+                yield method, route.path_format, permission, response
+
+    def test_protected_routes_refuse_anonymous_users(self):
+        # a route described as protected refuses a request without a token
+        answers = list(self._anonymous_answers(lambda method, perm: perm))
+        assert answers
+        for method, path, permission, response in answers:
+            assert _refused_anonymous(response), (method, path, response.status_code)
+            assert REQUIRED[permission] in response.text, (method, path)
+
+    def test_public_reads_accept_anonymous_users(self):
+        # the other way round, for the reads (a GET changes nothing, it can
+        # be sent to any route): a GET refusing anonymous users needs a
+        # `permission`, so that it is described as protected. The writes get
+        # theirs from the checks of their function (include_handler_write).
+        # The routes open to anonymous users that answer more to a user
+        # (e.g. /profiles/{id}, /profile-feed, /search, masked versions) stay
+        # public: docs/openapi.md lists them.
+        answers = list(
+            self._anonymous_answers(lambda method, perm: method == 'GET' and not perm)
+        )
+        assert answers
+        for method, path, _, response in answers:
+            assert response.status_code != 403, (method, path, response.text)
