@@ -602,16 +602,6 @@ def request_bodies(document, routes):
             responses = operation['responses']
             responses['422'] = _INVALID
             responses['400'] = _REFUSED
-            if route.endpoint.permission:
-                responses['403'] = {
-                    'description': 'Not allowed: authentication or a role '
-                    f'(`{route.endpoint.permission}`) is required.',
-                    'content': {
-                        'application/json': {
-                            'schema': {'$ref': '#/components/schemas/Errors'}
-                        }
-                    },
-                }
     return document
 
 
@@ -625,6 +615,77 @@ def _path_parameters(route, operation):
                 else {'type': 'string'}
             )
             yield {'name': name, 'in': 'path', 'required': True, 'schema': schema}
+
+
+# The token of `POST /users/login`, in the header web.auth parses. An
+# `apiKey` scheme, not `http`: the value is `JWT token="<token>"`, which no
+# HTTP scheme of OpenAPI describes, and Swagger UI sends it as it is pasted.
+SECURITY_SCHEME = 'jwt'
+SECURITY_SCHEMES = {
+    SECURITY_SCHEME: {
+        'type': 'apiKey',
+        'in': 'header',
+        'name': 'Authorization',
+        'description': 'The token answered by `POST /users/login` (`token`, '
+        'valid until `expire`; `POST /users/renew` gives a new one), sent as '
+        '`Authorization: JWT token="<token>"`. In Swagger UI, paste '
+        '`JWT token="<token>"` whole in "Authorize".\n\n'
+        'Without a token, or without the role a route requires, the answer is '
+        '403. An unknown or expired token is answered 401 on every route, '
+        'public ones included.',
+    }
+}
+_ERRORS_CONTENT = {
+    'application/json': {'schema': {'$ref': '#/components/schemas/Errors'}}
+}
+_UNAUTHORIZED = {
+    'description': 'Unknown or expired token.',
+    'content': _ERRORS_CONTENT,
+}
+# the 403 of a route, by the permission it requires (web.checks.REQUIRED)
+_FORBIDDEN = {
+    'authenticated': {
+        'description': 'No token: authentication is required. Also a blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+    'moderator': {
+        'description': 'No token, or the user is not a moderator. Also a '
+        'blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+}
+# the roles above authentication: shown in the description of the operation
+# and as `x-required-role`
+_ROLES = {'moderator': '**Moderator only.**'}
+
+
+def security_requirements(document, routes):
+    """Describe the authentication and the role each operation requires."""
+    # from the `permission` of the endpoint (web.documents, web.users...),
+    # also read by the route inventory of the contract tests: None for a
+    # public route, else `authenticated` or `moderator`
+    document.setdefault('components', {}).setdefault('securitySchemes', {}).update(
+        SECURITY_SCHEMES
+    )
+    for route in routes:
+        permission = getattr(route.endpoint, 'permission', None)
+        if not permission:
+            continue
+        for method in route.methods:
+            operation = document['paths'][route.path_format][method.lower()]
+            operation['security'] = [{SECURITY_SCHEME: []}]
+            responses = operation['responses']
+            responses['401'] = _UNAUTHORIZED
+            responses['403'] = _FORBIDDEN[permission]
+            if permission in _ROLES:
+                operation['x-required-role'] = permission
+                description = operation.get('description')
+                operation['description'] = (
+                    f'{_ROLES[permission]}\n\n{description}'
+                    if description
+                    else _ROLES[permission]
+                )
+    return document
 
 
 TITLE = 'camptocamp.org API'
@@ -681,6 +742,7 @@ def include(app, excluded=()):
                 ),
                 routes,
             )
+            app.openapi_schema = security_requirements(app.openapi_schema, routes)
         return app.openapi_schema
 
     app.openapi = openapi
