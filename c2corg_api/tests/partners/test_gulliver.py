@@ -15,7 +15,7 @@ import pytest
 
 from c2corg_api.partners.adapter import ParseError, SourceBlocked, SourceDown
 from c2corg_api.partners.lookups import MemoryLookupCache
-from c2corg_api.partners.model import FetchContext, HarvestedOuting
+from c2corg_api.partners.model import FetchContext, HarvestedOuting, HarvestedRoute
 from c2corg_api.partners.sources import REGISTRY, gulliver
 from c2corg_api.partners.sources.gulliver import (
     GulliverAdapter,
@@ -217,6 +217,14 @@ def test_skimo_outing_with_coordinates_and_grade():
         lon=7.432798186508176,
         lat=45.4089357705333,
         geom_quality='start',
+        # the route of the report (`comment_post_ID`)
+        routes=(
+            HarvestedRoute(
+                external_id='10191',
+                title='Cialma (la) o Punta Cia da Carello',
+                url='https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/',
+            ),
+        ),
     )
 
 
@@ -555,3 +563,35 @@ def test_front_page_reports():
     assert front_page_reports({'content': html}) == [('7', datetime.date(2026, 11, 26))]
     with pytest.raises(ValueError):
         front_page_reports([])
+
+
+def test_routes_of_the_fixtures():
+    outings = run()[0].outings
+    # every report names its route; several reports follow the same one
+    assert all(len(o.routes) == 1 for o in outings)
+    assert len({o.routes[0].external_id for o in outings}) < len(outings)
+    for o in outings:
+        route = o.routes[0]
+        assert route.url and o.url.startswith(route.url)
+
+
+def test_route_url_cannot_be_built_from_the_id():
+    # a WordPress post id: the page is the one derived from the link of a report,
+    # stored with the outing
+    assert gulliver.GulliverAdapter.route_url('10191') is None
+
+
+def test_route_page():
+    assert (
+        gulliver.route_page(
+            'https://www.gulliver.it/itinerari/cima-bianca/2026/11/26/350636/'
+        )
+        == 'https://www.gulliver.it/itinerari/cima-bianca/'
+    )
+    for link in (
+        'https://www.gulliver.it/itinerari/2026/11/26/350636/',
+        'https://www.gulliver.it/itinerari/cima-bianca/',
+        'https://example.org/itinerari/cima-bianca/2026/11/26/350636/',
+        None,
+    ):
+        assert gulliver.route_page(link) is None

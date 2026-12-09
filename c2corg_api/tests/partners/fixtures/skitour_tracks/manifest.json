@@ -1,0 +1,26 @@
+{
+  "source": "skitour_tracks",
+  "recorded_at": "2026-11-25",
+  "synthetic": true,
+  "note": "SYNTHETIC GPX tracks (made-up loops near the outing point; a fake author, time and heart rate in one of them) at the GPX links of the three newest outings with a GPX of the skitour/ recording, for the track phase of the demo and the tests. Not the track of anyone; never re-record it.",
+  "entries": [
+    {
+      "url": "https://skitour.fr/sorties/gpx/188895.gpx",
+      "status": 200,
+      "content_type": "application/gpx+xml",
+      "file": "188895.gpx"
+    },
+    {
+      "url": "https://skitour.fr/sorties/gpx/188892.gpx",
+      "status": 200,
+      "content_type": "application/gpx+xml",
+      "file": "188892.gpx"
+    },
+    {
+      "url": "https://skitour.fr/sorties/gpx/188887.gpx",
+      "status": 200,
+      "content_type": "application/gpx+xml",
+      "file": "188887.gpx"
+    }
+  ]
+}

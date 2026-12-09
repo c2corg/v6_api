@@ -60,6 +60,14 @@
             "\"str\""
           ]
         },
+        "routes": [
+          {
+            "id": "str",
+            "source": "str",
+            "title": "str",
+            "url": "str"
+          }
+        ],
         "snow": {
           "any_of": [
             "\"null\"",
@@ -76,7 +84,14 @@
             "\"null\"",
             "\"str\""
           ]
-        }
+        },
+        "waypoints": [
+          {
+            "document_id": "int",
+            "position": "int",
+            "role": "str"
+          }
+        ]
       }
     ],
     "sources": [

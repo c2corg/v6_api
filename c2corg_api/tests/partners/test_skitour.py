@@ -9,6 +9,7 @@ HTML entities, invalid coordinates...). The synthetic one is flagged
 
 import datetime
 import json
+import re
 import types
 from collections import Counter
 from pathlib import Path
@@ -22,8 +23,13 @@ from c2corg_api.partners.adapter import (
     SourceDown,
 )
 from c2corg_api.partners.lookups import MemoryLookupCache
-from c2corg_api.partners.model import FetchContext, HarvestedOuting
-from c2corg_api.partners.sources import REGISTRY
+from c2corg_api.partners.model import (
+    FetchContext,
+    HarvestedOuting,
+    HarvestedPlace,
+    HarvestedRoute,
+)
+from c2corg_api.partners.sources import REGISTRY, skitour
 from c2corg_api.partners.sources.skitour import SkitourAdapter
 from c2corg_api.partners.transport import FixtureTransport, HttpResponse
 
@@ -189,6 +195,7 @@ def test_full_outing_with_summit_geometry(result):
         author='montagnard38',
         author_url=None,
         lang='fr',
+        routes=(),
         region='Vanoise',
         country='FR',
         summit_name='Pointe de la Sana',
@@ -205,6 +212,15 @@ def test_full_outing_with_summit_geometry(result):
         lon=6.9181,
         lat=45.4372,
         geom_quality='summit',
+        places=(
+            HarvestedPlace(
+                'summit',
+                name='Pointe de la Sana',
+                elevation=3436,
+                lon=6.9181,
+                lat=45.4372,
+            ),
+        ),
     )
 
 
@@ -234,6 +250,9 @@ def test_outing_without_rating_massif_or_summits(result):
         activities=('skitouring',),
         author='lea.ski',
         lang='fr',
+        routes=(),
+        # read, none (the author may add them later): not unknown
+        places=(),
     )
     assert o.geom_quality == 'none'
     assert (o.lon, o.lat) == (None, None)
@@ -638,7 +657,58 @@ def test_real_outing_with_a_summit(real):
         lon=6.3402,
         lat=45.435,
         geom_quality='summit',
+        # one topo (its page is built from its id: `route_url`)
+        routes=(
+            HarvestedRoute(
+                external_id='565', title='Roc Rouge, De St François Longchamp'
+            ),
+        ),
+        # the summit and the start
+        places=(
+            HarvestedPlace(
+                'summit',
+                name='Roc Rouge',
+                elevation=2375,
+                lon=6.3402,
+                lat=45.435,
+            ),
+            HarvestedPlace('start', lon=6.3596, lat=45.423),
+        ),
     )
+
+
+def test_real_routes(real):
+    routes = {i: [r.external_id for r in o.routes] for i, o in by_id(real).items()}
+    assert {i: r for i, r in routes.items() if r} == {
+        '188874': ['5204'],
+        '188885': ['215'],
+        '188886': ['198', '812', '9136'],
+        '188893': ['42', '215'],
+        '188899': ['565'],
+    }
+    # the listing is read every run: an outing without a topo has none, not "unknown"
+    assert by_id(real)['188898'].routes == ()
+    assert all(o.routes is not None for o in real.outings)
+    assert all(r.url is None for o in real.outings for r in o.routes)
+
+
+def test_route_url_is_built_from_the_id():
+    assert SkitourAdapter.route_url('565') == 'https://skitour.fr/topos/565'
+
+
+def test_routes_of_odd_topos():
+    routes = skitour._routes(
+        [
+            {'id': '12', 'nom': 'Pic &amp; Col, Nord'},
+            {'id': '12', 'nom': 'Pic, again'},  # once each
+            {'id': 'x', 'nom': 'No id'},
+            {'id': '0', 'nom': 'Zero'},
+            {'id': '13', 'nom': ' '},
+            'not a topo',
+        ]
+    )
+    assert [(r.external_id, r.title) for r in routes] == [('12', 'Pic & Col, Nord')]
+    assert skitour._routes(None) == () == skitour._routes({'id': '1'})
 
 
 def test_real_outing_with_only_a_start_point(real):
@@ -698,6 +768,128 @@ def test_real_dates_are_paris_midnights(real):
 
 def test_real_recording_holds_no_licensed_text(real):
     text = (FIXTURES / 'skitour' / 'sorties_c1_l200_p1.json').read_text()
-    for key in ('recit', 'cond', 'photos', 'participants', 'topos', 'gpx', 'cle'):
+    for key in ('recit', 'cond', 'photos', 'participants', 'encoded', 'cle'):
         assert f'"{key}"' not in text
+    # the GPX link of an outing, nothing of the file
+    links = [i['gpx'] for i in json.loads(text) if 'gpx' in i]
+    assert links
+    assert all(re.fullmatch(r'/sorties/gpx/\d+\.gpx', link) for link in links)
+    # the linked topos: their id and name only (topo-guide data, CC BY-SA)
+    for item in json.loads(text):
+        assert all(set(t) == {'id', 'nom'} for t in item.get('topos', []))
     assert 'test-key' not in text
+
+
+# --- the GPX files of the outings (step: skitour tracks) ---
+
+
+def test_the_tracks_phase_is_on_with_the_licence_of_the_site():
+    # the personal data of skitour.fr (outings, their GPX files) are CC BY-NC-ND
+    assert SkitourAdapter.TRACK_LICENCE == 'CC BY-NC-ND'
+    assert '[].gpx' in SkitourAdapter.REQUIRED_PATHS['sorties']
+
+
+def test_real_gpx_links(real):
+    links = {o.external_id: o.gpx_url for o in real.outings if o.gpx_url}
+    assert len(links) == 9
+    assert links['188895'] == 'https://skitour.fr/sorties/gpx/188895.gpx'
+    assert all(
+        url == f'https://skitour.fr/sorties/gpx/{external_id}.gpx'
+        for external_id, url in links.items()
+    )
+    # an outing the author attached no file to has none
+    assert by_id(real)['188899'].gpx_url is None
+
+
+def test_the_request_does_not_filter_on_gpx(real):
+    # `g=1` would keep only the outings that have a file (verified live)
+    assert all('g' not in params for _, params, _ in real.transport.calls)
+
+
+@pytest.mark.parametrize(
+    ('value', 'url'),
+    [
+        ('/sorties/gpx/1.gpx', 'https://skitour.fr/sorties/gpx/1.gpx'),
+        (' /sorties/gpx/1.GPX ', 'https://skitour.fr/sorties/gpx/1.GPX'),
+        (
+            'https://skitour.fr/sorties/gpx/2.gpx',
+            'https://skitour.fr/sorties/gpx/2.gpx',
+        ),
+        (
+            'https://www.skitour.fr/sorties/gpx/3.gpx',
+            'https://www.skitour.fr/sorties/gpx/3.gpx',
+        ),
+        ('', None),
+        (None, None),
+        (12, None),
+        ('/sorties/gpx/1.kml', None),
+        ('/sorties/gpx/1', None),
+        ('http://skitour.fr/sorties/gpx/1.gpx', None),
+        ('https://evil.example/sorties/gpx/1.gpx', None),
+        ('https://skitour.fr.evil.example/1.gpx', None),
+        ('https://user@skitour.fr/sorties/gpx/1.gpx', None),
+        ('https://skitour.fr:8443/sorties/gpx/1.gpx', None),
+        ('https://skitour.fr:bad/1.gpx', None),
+        ('//evil.example/1.gpx', None),
+        ('/sorties/gpx/' + 'x' * 500 + '.gpx', None),
+    ],
+)
+def test_gpx_link_is_validated(value, url):
+    item = {'id': 1, 'titre': 'x', 'date': '1795417920', 'gpx': value}
+    o = SkitourAdapter().fetch(ctx(stub([item]))).outings[0]
+    assert o.gpx_url == url
+
+
+def test_all_the_summits_and_the_start_are_places(result):
+    # the listing gives every summit and pass of the outing, not only the highest
+    places = by_id(result)['112348'].places
+    assert [(p.role, p.name, p.elevation) for p in places] == [
+        ('summit', 'Col de la Vanoise', 2517),
+        ('summit', 'Pointe de la Réchasse', 3212),
+        ('summit', 'Pointe de Bellecôte', 3586),
+    ]
+    assert (places[0].lon, places[0].lat) == (6.8397, 45.3855)
+
+
+def test_real_places(real):
+    places = {i: o.places for i, o in by_id(real).items()}
+    assert all(p is not None for p in places.values())
+    # an outing without summits (`sommets` null) has its start only
+    assert [p.role for p in places['188895']] == ['start']
+    roc = by_id(real)['188899'].places
+    assert [(p.role, p.name) for p in roc] == [
+        ('summit', 'Roc Rouge'),
+        ('start', None),
+    ]
+
+
+def test_odd_places():
+    places = skitour._places(
+        [
+            {
+                'id': '7',
+                'sommet': 'Pic &amp; Col',
+                'altitude': '2500',
+                'lat': 45,
+                'lng': 6,
+            },
+            {'id': 'x', 'sommet': ' ', 'altitude': '2000'},  # no name
+            {
+                'id': '0',
+                'sommet': 'No position',
+                'altitude': '0',
+                'lat': '0',
+                'lng': '0',
+            },
+        ],
+        {'id': '3', 'lat': '45.1', 'lng': '6.1'},
+    )
+    assert places == (
+        HarvestedPlace('summit', 'Pic & Col', 2500, 6.0, 45.0),
+        # no usable position: the name and the altitude still
+        HarvestedPlace('summit', 'No position', None, None, None),
+        HarvestedPlace('start', None, None, 6.1, 45.1),
+    )
+    # nothing: `()`, read and none, never None
+    assert skitour._places([], None) == ()
+    assert skitour._places([], {'lat': '0', 'lng': '0'}) == ()

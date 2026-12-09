@@ -157,6 +157,26 @@ _PARTNER_CREDIT = {
     'required': ['site', 'site_url'],
     'properties': {'site': {'type': 'string'}, 'site_url': {'type': 'string'}},
 }
+_PARTNER_ROUTE_REF = {
+    'title': 'PartnerRouteRef',
+    'type': 'object',
+    'description': 'A route, the same for both sides: `id` is `<source>:<id on the '
+    'source>`, `c2c:<document_id>`. A partner route is no document: it is the '
+    'copy each outing keeps of it (read the most recent outing of an `id` for '
+    'its up-to-date title and link).',
+    'required': ['id', 'source', 'title'],
+    'properties': {
+        'id': {'type': 'string'},
+        'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
+        'url': {
+            'type': ['string', 'null'],
+            'description': 'The route on the partner site (built from its id, or '
+            'the one stored with the outing), `null` when the site has none we '
+            'know, and for c2c.',
+        },
+        'title': {'type': 'string'},
+    },
+}
 _PARTNER_OUTING = {
     'title': 'PartnerOuting',
     'type': 'object',
@@ -227,6 +247,35 @@ _PARTNER_OUTING = {
         'has_track': {
             'type': 'boolean',
             'description': 'The outing has a track: `GET /partner-outings/{id}/track`.',
+        },
+        'routes': {
+            'type': 'array',
+            'description': 'The route(s) of the outing: those of the partner site '
+            '(a skitour.fr topo, a gulliver.it itinerary...), the main one first; '
+            'the routes the c2c outing is associated with.',
+            'items': {'$ref': '#/components/schemas/PartnerRouteRef'},
+        },
+        'waypoints': {
+            'type': 'array',
+            'description': 'The c2c waypoints a partner outing goes through (its '
+            'summits, its start), found by the harvest from the places of the '
+            'partner or the hints of the outing; by `role` then `position`. Empty '
+            'for c2c (its routes lead to its waypoints). The filter `w` uses them.',
+            'items': {
+                'type': 'object',
+                'required': ['document_id', 'role', 'position'],
+                'properties': {
+                    'document_id': {'type': 'integer'},
+                    'role': {
+                        'type': 'string',
+                        'enum': ['summit', 'start', 'end', 'hut'],
+                    },
+                    'position': {
+                        'type': 'integer',
+                        'description': 'The order among the places of the role.',
+                    },
+                },
+            },
         },
         'region': {'type': ['string', 'null']},
         'geometry': {
@@ -306,6 +355,143 @@ _PARTNER_OUTINGS = {
         },
     },
 }
+_PARTNER_ROUTE = {
+    'title': 'PartnerRoute',
+    'type': 'object',
+    'description': 'A route of a partner site, derived from the partner outings that '
+    'name it and are linked to the c2c waypoints asked for: its counts and dates '
+    'are those of those outings only, its title and link those of the most recent '
+    'one. It is no document and has no stored data.',
+    'required': [
+        'id',
+        'source',
+        'title',
+        'outing_count',
+        'first_outing_date',
+        'last_outing_date',
+        'activities',
+        'waypoints',
+        'credit',
+        'match',
+    ],
+    'properties': {
+        'id': {'type': 'string', 'description': '`<source>:<id on the source>`.'},
+        'source': {'type': 'string'},
+        'url': {
+            'type': ['string', 'null'],
+            'description': 'The route on the partner site (the link stored with its '
+            'most recent outing, or built from its id), `null` when none is known.',
+        },
+        'title': {
+            'type': ['string', 'null'],
+            'description': 'The title of the most recent outing that has one.',
+        },
+        'outing_count': {
+            'type': 'integer',
+            'description': 'The outings that name the route among those linked to '
+            'the waypoints asked for (and in `date`, `act`).',
+        },
+        'first_outing_date': {'type': 'string', 'format': 'date'},
+        'last_outing_date': {'type': 'string', 'format': 'date'},
+        'activities': {
+            'type': 'array',
+            'description': 'The activities of its outings (the union).',
+            'items': {'type': 'string'},
+        },
+        'orientations': {
+            'type': 'array',
+            'description': 'Those of the most recent outing that has some.',
+            'items': {'type': 'string'},
+        },
+        'height_diff_up': {
+            'type': ['integer', 'null'],
+            'description': 'That of the most recent outing that has one.',
+        },
+        'elevation_max': {
+            'type': ['integer', 'null'],
+            'description': 'The highest of its outings.',
+        },
+        'ski_rating_min': {
+            'type': ['string', 'null'],
+            'description': 'The lowest ski rating of its outings.',
+        },
+        'ski_rating_max': {
+            'type': ['string', 'null'],
+            'description': 'The highest ski rating of its outings.',
+        },
+        'waypoints': {
+            'type': 'array',
+            'description': 'The c2c waypoints its outings are linked to (all of '
+            'them, not only the one asked for), the summits first, then the '
+            'most visited; a merged waypoint is served as the one it was merged '
+            'into.',
+            'items': {
+                'type': 'object',
+                'required': ['document_id', 'role', 'outing_count'],
+                'properties': {
+                    'document_id': {'type': 'integer'},
+                    'title': {
+                        'type': ['string', 'null'],
+                        'description': 'In the language `pl`, else the usual order.',
+                    },
+                    'role': {
+                        'type': 'string',
+                        'enum': ['summit', 'start', 'end', 'hut'],
+                    },
+                    'outing_count': {
+                        'type': 'integer',
+                        'description': 'The outings of the route linked to it in '
+                        'this role.',
+                    },
+                },
+            },
+        },
+        'geometry': {
+            'type': ['object', 'null'],
+            'description': 'The point of the most recent outing that has one: '
+            '`geom` is a GeoJSON string (EPSG:3857), `quality` how precisely '
+            'the point is known (`summit`, `start`, `area_centroid`...).',
+            'properties': {
+                'geom': {'type': 'string'},
+                'quality': {'type': 'string'},
+            },
+        },
+        'credit': _PARTNER_CREDIT,
+        'match': {
+            'type': ['object', 'null'],
+            'description': 'The c2c route this one is, found by comparing the '
+            'titles with those of the c2c routes of the same waypoints that share '
+            'an activity; `null` when none is sure (nothing like enough, or '
+            'several as like).',
+            'required': ['document_id', 'score', 'method'],
+            'properties': {
+                'document_id': {'type': 'integer'},
+                'title': {
+                    'type': ['string', 'null'],
+                    'description': 'The title of the c2c route, in `pl`.',
+                },
+                'score': {
+                    'type': 'number',
+                    'description': 'The similarity of the titles, 0.5 to 1.',
+                },
+                'method': {'type': 'string', 'enum': ['name']},
+            },
+        },
+    },
+}
+_PARTNER_ROUTES = {
+    'title': 'PartnerRoutes',
+    'type': 'object',
+    'required': ['total', 'items'],
+    'properties': {
+        'total': {'type': 'integer'},
+        'items': {
+            'type': 'array',
+            'description': 'By last outing, newest first, then by outing count.',
+            'items': {'$ref': '#/components/schemas/PartnerRoute'},
+        },
+    },
+}
 _PARTNER_SOURCES = {
     'title': 'PartnerSources',
     'type': 'object',
@@ -351,8 +537,11 @@ _PARTNER_TRACK = {
 RESPONSES = {
     'PartnerTrack': _PARTNER_TRACK,
     'PartnerOuting': _PARTNER_OUTING,
+    'PartnerRouteRef': _PARTNER_ROUTE_REF,
     'PartnerSource': _PARTNER_SOURCE,
     'PartnerOutings': _PARTNER_OUTINGS,
+    'PartnerRoute': _PARTNER_ROUTE,
+    'PartnerRoutes': _PARTNER_ROUTES,
     'PartnerSources': _PARTNER_SOURCES,
     'License': _LICENSE,
     'Document': _DOCUMENT,

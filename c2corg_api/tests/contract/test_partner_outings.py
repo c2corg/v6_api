@@ -9,14 +9,18 @@ from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import (
     PartnerOuting,
+    PartnerOutingWaypoint,
     PartnerSource,
     PartnerTrack,
 )
+from c2corg_api.models.route import Route, RouteLocale
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests.contract import check_snapshot, contract
 
 LISTING = ('GET', '/partner-outings')
 SOURCES = ('GET', '/partner-outings/sources')
 TRACK = ('GET', '/partner-outings/{id}/track')
+ROUTES = ('GET', '/partner-routes')
 
 DAY = date(2026, 11, 22)
 
@@ -60,32 +64,48 @@ def rows(session, user_ids, monkeypatch):
             child_document_type='o',
         )
     )
+    summit = Waypoint(
+        waypoint_type='summit',
+        elevation=3464,
+        locales=[WaypointLocale(lang='fr', title="Pic de l'Etendard")],
+    )
+    session.add(summit)
+    session.flush()
+    partner = PartnerOuting(
+        source='skitour',
+        external_id='123456',
+        url='https://skitour.fr/sorties/123456',
+        title="Pic de l'Etendard",
+        lang='fr',
+        date=DAY,
+        author='jdoe',
+        region='Grandes Rousses',
+        activities=['skitouring'],
+        ski_rating_min='3.2',
+        ski_rating_max='3.2',
+        rating_raw='3.2',
+        rating_system='c2c_ski',
+        orientations=['N'],
+        snow={'top_cm': 40},
+        gpx_url='https://skitour.fr/sorties/123456.gpx',
+        texts={'narrative': 'A partner narrative, never served'},
+        routes=[{'id': '4213', 'title': "Pic de l'Etendard, Combe NE"}],
+        elevation_max=3464,
+        geom='SRID=3857;POINT(110 110)',
+        geom_quality='summit',
+        area_ids=[area.document_id],
+    )
+    session.add(partner)
+    session.flush()
     session.add(
-        PartnerOuting(
-            source='skitour',
-            external_id='123456',
-            url='https://skitour.fr/sorties/123456',
-            title="Pic de l'Etendard",
-            lang='fr',
-            date=DAY,
-            author='jdoe',
-            region='Grandes Rousses',
-            activities=['skitouring'],
-            ski_rating_min='3.2',
-            ski_rating_max='3.2',
-            rating_raw='3.2',
-            rating_system='c2c_ski',
-            orientations=['N'],
-            snow={'top_cm': 40},
-            gpx_url='https://skitour.fr/sorties/123456.gpx',
-            texts={'narrative': 'A partner narrative, never served'},
-            elevation_max=3464,
-            geom='SRID=3857;POINT(110 110)',
-            geom_quality='summit',
-            area_ids=[area.document_id],
+        PartnerOutingWaypoint(
+            outing_id=partner.id,
+            document_id=summit.document_id,
+            role='summit',
+            position=0,
+            method='name',
         )
     )
-    session.flush()
     session.add(
         PartnerTrack(
             source='skitour',
@@ -163,3 +183,34 @@ class TestPartnerOutingTrack:
     def test_no_track(self, browser):
         response = browser.get('/partner-outings/skitour:999/track', status=404)
         check_snapshot('partner_outing_track_not_found', response)
+
+
+@pytest.fixture
+def c2c_route(session):
+    """The c2c route of the topo of the partner outing, on its summit."""
+    summit = session.query(Waypoint).one()
+    route = Route(
+        activities=['skitouring'],
+        main_waypoint_id=summit.document_id,
+        locales=[
+            RouteLocale(lang='fr', title='Combe NE', title_prefix="Pic de l'Etendard")
+        ],
+    )
+    session.add(route)
+    session.flush()
+    return summit.document_id, route.document_id
+
+
+class TestPartnerRoutes:
+    @contract(ROUTES)
+    def test_routes_of_a_waypoint(self, browser, c2c_route):
+        summit, route = c2c_route
+        response = browser.get('/partner-routes', params={'w': summit})
+        check_snapshot('partner_routes_waypoint', response)
+        assert [i['id'] for i in response.json['items']] == ['skitour:4213']
+        assert response.json['items'][0]['match']['document_id'] == route
+
+    @contract(ROUTES)
+    def test_required_parameter(self, browser):
+        response = browser.get('/partner-routes', status=400)
+        check_snapshot('partner_routes_invalid', response)

@@ -184,6 +184,25 @@ def title_from_slug(permalink):
     return text[:1].upper() + text[1:]
 
 
+def route_page(permalink):
+    """Return the page of the route of a report link, None if it is not one.
+
+    A report is a WordPress comment of its route (`comment_post_ID`), its link
+    the route page plus `/<yyyy>/<mm>/<dd>/<id>/`:
+    '.../itinerari/cima-bianca/2026/11/26/350636/' -> '.../itinerari/cima-bianca/'.
+    """
+    if not isinstance(permalink, str):
+        return None
+    parts = urlsplit(permalink)
+    match = _REPORT_LINK.search(parts.path)
+    if not match or f'{parts.scheme}://{parts.netloc}' != SITE:
+        return None
+    path = parts.path[: match.start()]
+    if not path.startswith('/itinerari/') or path.rstrip('/') == '/itinerari':
+        return None
+    return f'{SITE}{path.rstrip("/")}/'
+
+
 def gpx_url(tracks):
     """Return the URL of the first GPX track of a report, if it is a sound one.
 
@@ -353,6 +372,16 @@ class GulliverAdapter:
     TRACK_LICENCE = 'CC BY-NC-ND'
     # 5 pages + 1 front page + 15 reports + 24 routes = 45 at most
     rate = RateLimit(2.0, 45, 20)
+
+    @staticmethod
+    def route_url(route_id) -> str | None:
+        """None: the id is a WordPress post id, with no verified page to build.
+
+        The route page derived from the link of a report is stored with each
+        outing instead (`route_page`).
+        """
+        return None
+
     # two endpoints end with `/comments`
     ENDPOINTS: ClassVar[dict[str, str]] = {
         '/front_page/comments': 'front_page_comments'
@@ -608,6 +637,13 @@ class _Run:
         lat, lng = route.get('lat'), route.get('lng')
         if normalise.valid_lonlat(lng, lat):
             values.update(lon=lng, lat=lat, geom_quality='start')
+        partner_route = normalise.route(
+            _int(report['route_id']),
+            values['title'] if values['title'] != report['id'] else None,
+            url=route_page(permalink),
+        )
+        if partner_route is not None:
+            values['routes'] = (partner_route,)
         if 'skitouring' in activities:
             steep = self._ski_grade(route, values) or steep
         values['steep'] = steep

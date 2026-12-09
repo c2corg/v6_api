@@ -43,6 +43,14 @@
           "system": "str"
         },
         "region": "str",
+        "routes": [
+          {
+            "id": "str",
+            "source": "str",
+            "title": "str",
+            "url": "str"
+          }
+        ],
         "snow": {
           "top_cm": "int"
         },
@@ -51,7 +59,14 @@
         "steep": "bool",
         "title": "str",
         "type": "str",
-        "url": "str"
+        "url": "str",
+        "waypoints": [
+          {
+            "document_id": "int",
+            "position": "int",
+            "role": "str"
+          }
+        ]
       }
     ],
     "sources": [
