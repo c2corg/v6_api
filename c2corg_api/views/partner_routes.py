@@ -108,8 +108,7 @@ ROUTE_SQL = f"""
     JOIN guidebook.documents d ON d.document_id = t.document_id
     WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
 
-# the waypoint `w`, as the waypoint it was merged into, when it is shown (the
-# reference of `for_waypoint` in the listing of the outings)
+# the waypoint `w`, as the one it was merged into, when shown (`for_waypoint`)
 WAYPOINT_SQL = f"""
     WITH target AS (
         SELECT COALESCE(
@@ -541,13 +540,11 @@ MAX_MATCHED_ROUTES = 50
 
 @dataclass
 class Reference:
-    """The c2c route or waypoint the listing of the outings is read for.
+    """The c2c route or waypoint `for_route`/`for_waypoint` of the outings is.
 
-    `waypoint_ids` are the waypoints of the reference and every id merged into
-    them (the main waypoint and the associated ones for a route, the waypoint
-    itself). A route has `route_id` (as the one it was merged into, shown in the
-    `match`), `route_ids` (it and the ids merged into it) and its `matches`:
-    `{(source, route id): score}` of the partner routes that are this route.
+    `waypoint_ids`: its waypoints (a route's main and associated ones) and the
+    ids merged into them. A route has `route_id`, `route_ids` (with the merged
+    ones) and `matches`, `{(source, route id): score}` of its partner routes.
     """
 
     kind: str  # 'route' or 'waypoint'
@@ -561,11 +558,9 @@ class Reference:
 def routes_matching(session, route_id, resolved):
     """Return `({(source, route id): score}, titles)` of the partner routes of a route.
 
-    The partner routes that `GET /partner-routes?r=<route_id>` gives, with the same
-    rules (`analyse`) and no filter: every stored outing linked to the waypoints
-    `resolved` counts, whatever its date, activity or source, so that what is
-    a route of the route does not change with the window of a listing. `titles`
-    holds the locales of the route.
+    As `GET /partner-routes?r=<route_id>` without a filter (`analyse`): every
+    stored outing linked to the waypoints `resolved` counts, so what is a route
+    of the route does not depend on the window. `titles` has its locales.
     """
     no_filter = {'date': None, 'act': None, 'sources': None}
     analysed, _links_, titles = analyse(
@@ -590,12 +585,8 @@ def routes_matching(session, route_id, resolved):
 def resolve_reference(session, params):
     """Return the `Reference` of `for_route` or `for_waypoint`, or None.
 
-    None when none is asked, or when the document is unknown (or empty, or a
-    document of another type): the listing then answers as without. A merged
-    document answers as the one it was merged into. The queries: the route and its
-    waypoints (2) or the waypoint (1), the merges (1), then `routes_matching`
-    (at most 5: the outings, their links, their locales, the summits merged,
-    the candidate routes), none for a waypoint.
+    None when none is asked or the document is unknown (empty, another type):
+    the listing then answers as without. A merged document answers as its target.
     """
     if params.get('for_route') is not None:
         route_id, asked = _route_waypoints(session, params['for_route'])

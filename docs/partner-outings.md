@@ -248,18 +248,14 @@ answer, not cached apart from the answer itself (2 minutes). There is no index o
 The page of a c2c route or of a c2c waypoint shows "nearby outings, including other sites" with **one call** of
 `GET /partner-outings`, built from the geometry of the document (`bbox`, `a`). Two optional parameters, **mutually
 exclusive** (both: 400, `for_route and for_waypoint cannot be used together`; a value that is no id: 400
-`invalid for_route`), add the relation of each outing to the document:
+`invalid for_route`), add the relation of each outing to the document: `for_route` (a c2c route id) or `for_waypoint`
+(a c2c waypoint id). A merged document answers as the one it was merged into, and what is associated or linked to either
+id counts.
 
-| Parameter | Meaning |
-| --- | --- |
-| `for_route` | A c2c route id (a merged route answers as the one it was merged into, and the outings associated to the old id count). |
-| `for_waypoint` | A c2c waypoint id (a merged waypoint answers as the one it was merged into, and the links to either id count). |
-
-An **unknown** id (no such document, another type, empty) is no reference: the answer is exactly the one without the
-parameter (no `relation`), and the span of `date` is that of a listing without (31 days, 400 `invalid date` beyond,
-unless `w` is given): the 366 days are for a reference that exists, which is known once it is resolved. **Without** them
-nothing changes: same SQL, same answers, same cache keys (the parameters are only in the normalised parameters when
-given), same contract and OpenAPI for the existing fields.
+An **unknown** id (no such document, another type, empty) is no reference: the answer is the one without the parameter
+(no `relation`), and the span of `date` is that of a listing without (31 days, 400 `invalid date` beyond, unless `w` is
+given): the 366 days are for a reference that exists. **Without** the parameters nothing changes: same SQL, answers and
+cache keys.
 
 **Relations.** Every item gets `relation`: `route`, `summit` or `nearby`, the first that applies:
 
@@ -270,77 +266,52 @@ given), same contract and OpenAPI for the existing fields.
 
 The waypoints of the reference are, for `for_waypoint`, the waypoint and the ids merged into it, and for `for_route`
 the main waypoint of the route and the waypoints associated to it (as `GET /partner-routes?r=`). A partner route **is**
-the route when it is among the partner routes `GET /partner-routes?r=<route>` gives: same matcher, same thresholds and
-same tie rule ([The match](#get-partner-routes)), with every stored outing linked to those waypoints taken into account
-whatever the `date`, `act` and `sources` of the listing, so that what the route is does not change with the window. For
+the route when `GET /partner-routes?r=<route>` gives it: same matcher, thresholds and tie rule
+([The match](#get-partner-routes)), with every stored outing linked to those waypoints taken into account whatever the
+`date`, `act` and `sources` of the listing, so that what the route is does not change with the window. For
 `for_waypoint` there is no `route` relation and the matcher does not run.
 
 **Selection.** The answer is the union of:
 
-1. what the listing selects without a reference: `bbox`, `a`, `w` (the "selection" parameters: they are not applied to
-   what follows), and
-2. the **partner outings linked to a waypoint of the reference** (any role for `for_waypoint`, as a `summit` for
-   `for_route`), and
-3. for `for_route`, the **partner outings that name a partner route that is the route** (found by the containment of
-   `[{"id": ...}]` in `partner_outings.routes`, with the same source), linked to a waypoint or not.
+1. what the listing selects without a reference: `bbox`, `a`, `w` (not applied to what follows),
+2. the **partner outings linked to a waypoint of the reference** (as above), and
+3. for `for_route`, the **partner outings that name a partner route that is the route** (the containment of
+   `[{"id": ...}]` in `partner_outings.routes`, same source), linked to a waypoint or not.
 
 Parts 2 and 3 are returned **wherever they are**: a long route can leave the radius of the page. The other filters
 (`date`, `act`, `trat`, `steep`, `sources`) apply to the three parts; c2c outings are only selected by part 1 (a c2c
-outing associated to the route but far from the `bbox` is not added: the c2c listings of the route have their own
-endpoint). **Without `bbox`, `a` and `w`** part 1 is empty: the answer is only the partner outings of parts 2 and 3
-(and no c2c outing), not the whole date range. With a reference that exists, the span of `date` may be 366 days (as
-with `w`); the default window stays 14 days.
+outing of the route far from the `bbox` is not added). **Without `bbox`, `a` and `w`** the answer is only parts 2 and 3
+(no c2c outing), not the whole date range. The default window stays 14 days.
 
 **Order and paging.** The relation first (`route`, `summit`, `nearby`), then the usual order (`date` desc, `source`,
 id), **before** `limit` and `offset`: the outings of the route and of the summit are on the first pages whatever their
 date, and `total` counts the union.
 
-**Cost** (no production-size `EXPLAIN` was possible: the reasoning below is the one of the indexes, not a measure; no
-test asserts a plan). The extra work is a fixed number of queries, whatever the page size or the number of outings (a
-test checks that it does not grow with the data):
+**Cost** (no production-size `EXPLAIN`: the reasoning is the one of the indexes, no test asserts a plan). A fixed number
+of extra queries, whatever the page size and the number of outings (a test checks that it does not grow):
 
-- `for_waypoint`: **+3** queries: the waypoint (primary key of `documents`, `waypoints`), the merges (partial index of
-  `redirects_to`), and the ids of the partner outings of the date range linked to the waypoints (the links by
-  `partner_outing_waypoints_document_id_idx`, the outings by primary key, filtered by date).
-- `for_route`: **at most +10**: the route (1), its waypoints (1), the merges of the route and the waypoints (1); the
-  matching, which is `GET /partner-routes?r=` without a filter (the outings linked to the waypoints and their routes,
-  their links, the locales, the merges of their summits, the candidate c2c routes: 5, fewer when no outing is
-  linked); then the linked outings (1) and the outings of the matched partner routes (1, only when some matched).
-- The matcher runs on the **distinct partner routes of the outings linked to the waypoints of the reference** (a few
-  hundred outings for a popular summit, grouped in Python), **not** on the routes of the outings of the page: a partner
-  route that no outing linked to those waypoints names has no summit name to leave out of the comparison and no
-  candidates but the ones of the reference, so it would be matched with fewer guarantees than `GET /partner-routes`
-  (the two answers agree for the unfiltered `GET /partner-routes?r=`: with `date`, `act` or `sources` that endpoint
-  matches on the filtered outings, by design, while the listing never filters the matching). Such a route is `summit`
-  or `nearby`.
-- The matching reads **every stored outing linked to the waypoints of the reference**, with no date filter, and it is
-  repeated on every cache miss: the cache key of the answer holds `bbox`, `limit`, `offset`..., so two pages of the same
-  route miss separately. Caching the matching by route id (it only depends on the route) is the follow-up.
-- The outings of the matched routes are found by containment on `routes` (JSONB) and the date, **without** an index on
-  `routes`: one `source = ... AND routes @> '[{"id": ...}]'` per matched partner route (at most
-  `MAX_MATCHED_ROUTES` = 50, the ones with the most outings; the others are not looked for nor labelled `route`),
-  after the date range, so the scan reads the `partner_outings_date_idx` range of the window (at most 366 days of
-  partner outings). If it ever shows in the slow queries, a GIN index (`jsonb_path_ops`) on `routes` would serve the
-  containment: a migration, not done here (no schema change in this step). The selection keeps its indexes:
-  `p.id = ANY(...)` can be combined (a bitmap `OR`) with the bbox (`partner_outings_geom_idx`) and the areas
-  (`partner_outings_area_ids_idx`).
-- The relation of each outing is computed by the query (a `CASE` on the ids of the two sets for the partner outings, an
-  `EXISTS` on the indexed associations for c2c), not in Python, because the order depends on it before the page is cut.
-  The order `rel, date DESC, ...` replaces the top-N shortcut of the date index (the rows of the selection are
-  computed, then sorted): bounded by the selection (a `bbox`, or the outings of the reference alone) and by the
-  366-day span, not measured at production size.
-- The ids of the outings of the reference are inlined as array literals for each use in the statement (the selection,
-  the relation, the count and the page query): for a huge summit the statements can be tens of KB.
-- The answer is cached (120 s) with the reference in the key; the matching is not cached on its own.
+- `for_waypoint`: **+3** (the waypoint, the merges, the linked outings of the date range by
+  `partner_outing_waypoints_document_id_idx`); `for_route`: **at most +10** (the route, its waypoints and the merges: 3;
+  the matching, as `GET /partner-routes?r=` without a filter: at most 5; the linked outings and those of the matched
+  partner routes: 2).
+- The matching runs on the distinct partner routes of the outings **linked to the waypoints of the reference**, not on
+  the routes of the outings of the page: those have no summit name to leave out of the comparison nor the competing
+  routes of the reference, so they would be matched with fewer guarantees than `GET /partner-routes` (the two agree for
+  the unfiltered `?r=`). Such an outing is `summit` or `nearby`.
+- The matching is **not cached** (the cache key of the answer holds `bbox`, `limit`, `offset`..., so two pages miss
+  separately) and **unbounded in the outings linked to the waypoints** (it reads them all, whatever the date): caching
+  it by route id is the follow-up.
+- The outings of the matched routes are found by `source = ... AND routes @> '[{"id": ...}]'` after the date range (at
+  most 366 days of `partner_outings_date_idx`), for at most `MAX_MATCHED_ROUTES` = 50 partner routes, the ones with the
+  most outings (the others are not labelled `route`). There is **no GIN index** on `routes`: a `jsonb_path_ops` one
+  would serve the containment, as a migration. The selection keeps its indexes (`p.id = ANY(...)` combines with the
+  bbox and area indexes).
+- The relation is computed by the query, as the order depends on it before the page is cut: `rel, date DESC, ...`
+  **removes the top-N shortcut of the date index** (the selection is computed, then sorted), bounded by the selection
+  and the 366 days. The id arrays are inlined for each use: tens of KB for a huge summit.
 
-**For the UI** (c2c_ui, the page of a route or of a waypoint): make **one** call with the `bbox` (or `a`) of the
-document as today (without one, only the outings of the reference come back), plus `for_route=<id>` or
-`for_waypoint=<id>`, and `date` for the window to show (up to 366 days). Group the items by `relation`: "partner
-outings of this route" (`route`, with `match` to say which route it is), "of this summit" (`summit`: for a route, the
-outings that went to one of its summits, not those that only started from a parking associated to it), and "nearby"
-(`nearby`). Do **not** apply the client-side distance filter to the `route` and `summit`
-items (they are far on purpose), only to `nearby`; keep excluding the c2c outings the page already lists above. An
-item without `relation` (an unknown id, or a client that does not send the parameter) is `nearby`.
+**For the UI**: one call with the `bbox` (or `a`) of the page plus `for_route` or `for_waypoint` (see
+[c2corg/c2c_ui#5550](https://github.com/c2corg/c2c_ui/issues/5550)); items without `relation` count as `nearby`.
 
 ## Waypoints of the outings
 
