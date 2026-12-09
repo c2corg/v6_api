@@ -610,7 +610,7 @@
       "type": "backend",
       "label": "GET /partner-outings",
       "sublabel": "UNION ALL c2c · Redis 120 s",
-      "explanation": "Partner rows (selected columns: never texts) and the c2c outings of the same window in one UNION ALL, so order, paging and total are those of the union. The default window is 14 days; the date span of a listing is 31 days at most, and up to 366 days with w (a c2c waypoint).",
+      "explanation": "Partner rows (selected columns: never texts) and the c2c outings of the same window in one UNION ALL, so order, paging and total are those of the union. The default window is 14 days; the date span of a listing is 31 days at most, and up to 366 days with w, for_route or for_waypoint (when the id resolves). for_route and for_waypoint (exclusive) label each item with a relation: route, summit or nearby; the outings of the route or waypoint are added wherever they are.",
       "sources": [
         {
           "path": "c2corg_api/web/partner_outings.py",
