@@ -89,7 +89,9 @@ uvx bandit -c bandit.yml <changed .py files>
   a fixed argv and no shell (B404, B603, B607) and placeholder values in test fixtures (B105) are reported.
   Silence a reviewed finding with `# nosec <code>` on the flagged line, never a bare `# nosec`, and say
   why in the PR description. Do not silence real findings.
-- **After merging to `master`:** the post-merge run deploys to preprod, then production. Check the
-  `record` job of that run and the health endpoints (`/health` reports the deployed commit):
-  `gh api repos/c2corg/v6_api/commits/<sha>/check-runs` and `curl https://api.preprod.camptocamp.org/health`.
-  A `record` failure means the commit is not live.
+- **After merging to `master`:** the `Deployments` workflow does not deploy anything. It waits up to 20
+  minutes for preprod to report the new commit, then records the result on the environment page. Check its
+  `record` job and each environment's health endpoint, which reports the commit it runs (`/health`):
+  `gh api repos/c2corg/v6_api/commits/<sha>/check-runs` and `curl https://api.preprod.camptocamp.org/health`,
+  `curl https://api.camptocamp.org/health`. A `record` failure only means the commit was not live when the
+  wait ended: it may be live later, or already in production. Trust the health endpoints, not the job.
