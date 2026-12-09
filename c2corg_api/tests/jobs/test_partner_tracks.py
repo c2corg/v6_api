@@ -170,6 +170,57 @@ def test_a_new_file_is_read_again(db):
     assert (track.status, track.gpx_url, track.attempts) == ('ok', GPX + 'b.gpx', 1)
 
 
+def has_points(db, external_id):
+    db.expire_all()
+    return db.scalar(
+        select(PartnerTrack.geom.is_not(None)).where(
+            PartnerTrack.external_id == external_id
+        )
+    )
+
+
+def test_a_removed_link_deletes_the_stored_track_at_the_next_run(db):
+    job.upsert_outings(
+        db, [outing('1', GPX + 'a.gpx'), outing('2', GPX + 'b.gpx')], NOW
+    )
+    run(db, Answers({}))
+    assert has_points(db, '1') and has_points(db, '2')
+    # the report no longer links to a GPX file: the points are not kept
+    job.upsert_outings(db, [outing('1', None)], NOW)
+    assert has_points(db, '1')  # the outings job does not touch the tracks
+    transport = Answers({})
+    run(db, transport, NOW + datetime.timedelta(minutes=15))
+    assert transport.calls == []
+    assert set(stored(db)) == {'2'}  # the others are unaffected
+    assert has_points(db, '2')
+
+
+def test_a_replaced_link_erases_the_old_points_until_the_new_file_is_read(db):
+    job.upsert_outings(db, [outing('1', GPX + 'a.gpx')], NOW)
+    run(db, Answers({}))
+    assert has_points(db, '1')
+    job.upsert_outings(db, [outing('1', GPX + 'b.gpx')], NOW)
+    # the new file fails: the old file's points must not stay under the new link
+    run(db, Answers({GPX + 'b.gpx': SourceDown('timeout')}))
+    track = stored(db)['1']
+    assert (track.gpx_url, track.status) == (GPX + 'b.gpx', 'failed')
+    assert not has_points(db, '1')
+    # read at last: replaced
+    run(db, Answers({}), NOW + tracks.retry_delay(1) + datetime.timedelta(minutes=1))
+    assert stored(db)['1'].status == 'ok'
+    assert has_points(db, '1')
+
+
+def test_the_stale_tracks_go_when_the_phase_is_off(db):
+    job.upsert_outings(db, [outing('1', GPX + 'a.gpx')], NOW)
+    run(db, Answers({}))
+    job.upsert_outings(db, [outing('1', None)], NOW)
+    off = {**SETTINGS, 'partners.tracks_per_run': '0'}
+    harvester = job.PartnerHarvester(GulliverAdapter, off)
+    assert harvester._tracks(db, NOW) is None
+    assert stored(db) == {}
+
+
 def test_a_file_read_ok_is_read_once_more_while_the_outing_is_recent(db):
     """The site may replace the file at the same link: one more read, a day later."""
     job.upsert_outings(

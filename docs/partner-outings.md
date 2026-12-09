@@ -636,7 +636,9 @@ the outings), the file is public (no key); the key is never sent to it.
   (`partners/gpx.py`, defusedxml: no DTD, no entity, no external reference; at most 5 MB, read in a stream and cut
   beyond; at most 200 000 points) keeps the longitude and latitude of the points of the tracks and routes only; the
   waypoints, the times, the extensions and the metadata are never stored. Elevations are not stored (2D, as the c2c
-  geometries).
+  geometries). The points are not kept once the outing stops linking to the file: each run of the phase (also when it
+  is off, `partners.tracks_per_run=0`) deletes the track of an outing whose `gpx_url` is now empty, and erases the points
+  of a track read from another file than the current link until the new file is read (the API serves nothing meanwhile).
 - **Big files.** The limit is 5 MiB (5 242 880 bytes), read in a stream and cut beyond it: a bigger file is `invalid`
   (`too large`) and not tried again. skitour.fr authors attach exports of Strava and the like, with a time and a
   heart rate for each point: one real file of 5.2 MB (16 075 points, 0.4 s to read, 1 868 points kept) is under the

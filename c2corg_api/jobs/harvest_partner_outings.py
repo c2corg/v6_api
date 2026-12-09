@@ -30,7 +30,12 @@ from sqlalchemy.orm import Session
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.jobs.partner_locations import resolve_locations
-from c2corg_api.jobs.partner_tracks import harvest_tracks, track_transport
+from c2corg_api.jobs.partner_tracks import (
+    clear_stale_tracks,
+    harvest_tracks,
+    has_tracks,
+    track_transport,
+)
 from c2corg_api.jobs.partner_waypoints import link_waypoints
 from c2corg_api.models import DBSession, schema
 from c2corg_api.models.partner_outing import (
@@ -630,6 +635,10 @@ class PartnerHarvester(Harvester):
             )
             transport = track_transport(self.adapter_cls, self.settings, directory)
             if transport is None:
+                # the phase is off: what an outing no longer links to goes anyway
+                if has_tracks(self.adapter_cls):
+                    clear_stale_tracks(session, self.adapter_cls.name)
+                    session.commit()
                 return None
             return harvest_tracks(
                 session, self.adapter_cls, transport, now, self.settings

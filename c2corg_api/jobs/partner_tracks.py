@@ -15,7 +15,10 @@ unless the outing links to another file. A block (403, challenge) stops the
 phase for this run. A file read OK is read once more a day later while its outing
 is under a week old (a replaced file at the same link); after that, a changed
 link is the only reason to read an outing again. The API serves a track only
-while it is the file the outing still links to (`gpx_url`).
+while it is the file the outing still links to (`gpx_url`), and the phase
+(`clear_stale_tracks`, once per run, also when the phase is off) does not keep
+the rest: the row of an outing that no longer links to a GPX file is deleted,
+the points of a track of another file are erased until the new file is read.
 
 Only the sources that declare a licence for their tracks (`TRACK_LICENCE` on
 the adapter: gulliver.it, CC BY-NC-ND) have this phase. Backfilling the tracks
@@ -90,6 +93,39 @@ def track_transport(adapter_cls, settings, fixtures_dir=None):
         log.info('Partner tracks %s: synthetic fixtures not allowed', name)
         return None
     return transport
+
+
+def clear_stale_tracks(session, source):
+    """Forget the tracks of the files an outing no longer links to; return the count.
+
+    Deletes the row of an outing whose `gpx_url` is NULL, and erases the points
+    of a row read from another file than the one the outing links to now (the
+    new file replaces them when it is read). Does not commit.
+    """
+    removed = session.execute(
+        text(
+            """
+            DELETE FROM guidebook.partner_tracks t
+            USING guidebook.partner_outings p
+            WHERE t.source = :source AND p.source = t.source
+              AND p.external_id = t.external_id AND p.gpx_url IS NULL"""
+        ),
+        {'source': source},
+    ).rowcount
+    erased = session.execute(
+        text(
+            """
+            UPDATE guidebook.partner_tracks t SET geom = NULL
+            FROM guidebook.partner_outings p
+            WHERE t.source = :source AND p.source = t.source
+              AND p.external_id = t.external_id AND t.geom IS NOT NULL
+              AND p.gpx_url IS NOT NULL AND t.gpx_url <> p.gpx_url"""
+        ),
+        {'source': source},
+    ).rowcount
+    if removed or erased:
+        log.info('Partner tracks %s: %d deleted, %d erased', source, removed, erased)
+    return removed + erased
 
 
 def _due(session, source, now, limit):
@@ -174,6 +210,8 @@ def harvest_tracks(session, adapter_cls, transport, now, settings):
     """
     counts = {'ok': 0, 'failed': 0, 'invalid': 0}
     source = adapter_cls.name
+    clear_stale_tracks(session, source)
+    session.commit()
     due = _due(session, source, now, transport.rate.max_requests_per_run)
     for external_id, url in due:
         track = _row(session, source, external_id, url, now)
