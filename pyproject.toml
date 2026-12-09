@@ -36,7 +36,7 @@ dependencies = [
     "redis==7.4.1",
     "requests==2.34.2",
     "shapely==2.2.0",
-    "sqlalchemy==2.1.4",
+    "sqlalchemy==2.1.10",
     "gunicorn==27.0.1",
     # the ASGI server, run by gunicorn: -k uvicorn_worker.UvicornWorker
     "uvicorn==0.54.0",
