@@ -159,15 +159,39 @@ class TestOpenApiSecurity:
         assert operation['x-required-role'] == 'moderator'
         assert {'400', '401', '403', '422'} <= set(operation['responses'])
 
+    def test_removal_route(self):
+        # the account removals: authenticated for the route, a moderator of
+        # the topoguide or of the forum for the view (views.user_removal)
+        operations = _operations(_document(_app()))
+        for key in (
+            ('GET', '/users/removals'),
+            ('GET', '/users/removals/count'),
+            ('POST', '/users/removals'),
+            ('PUT', '/users/removals/{id}'),
+            ('POST', '/users/removals/{id}/validate'),
+            ('POST', '/users/removals/{id}/unvalidate'),
+            ('POST', '/users/removals/{id}/cancel'),
+        ):
+            operation = operations[key]
+            assert operation['security'] == [{'jwt': []}], key
+            assert operation['x-required-role'] == 'moderator', key
+            assert 'of the forum' in operation['description'], key
+            assert 'forum' in operation['responses']['403']['description'], key
+
     def test_security_follows_the_permission(self):
         # every operation as its endpoint's `permission` (routes.txt): none
-        # for a public route, the token for the others, and the role
+        # for a public route, the token for the others; the role from
+        # `required_role` when the view checks it, else from the permission
         app = _app()
         operations = _operations(_document(app))
         for route in app.router.routes:
             if not isinstance(route, APIRoute) or not route.include_in_schema:
                 continue
             permission = getattr(route.endpoint, 'permission', None)
+            required_role = getattr(route.endpoint, 'required_role', None)
+            if required_role:
+                assert permission == 'authenticated', route.path_format
+            moderator = permission == 'moderator' or bool(required_role)
             for method in route.methods - {'HEAD'}:
                 operation = operations.get((method, route.path_format))
                 if operation is None:
@@ -176,5 +200,6 @@ class TestOpenApiSecurity:
                     method,
                     route.path_format,
                 )
-                expected_role = permission if permission == 'moderator' else None
-                assert operation.get('x-required-role') == expected_role
+                assert operation.get('x-required-role') == (
+                    'moderator' if moderator else None
+                ), (method, route.path_format)

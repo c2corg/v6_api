@@ -35,7 +35,9 @@ does not replace the default.
 
 The routes that need a user carry `security: [{jwt: []}]` (a lock in Swagger UI); those of the moderators also
 `x-required-role: moderator` and "**Moderator only.**" in their description. Both come from the `permission` of the
-route's endpoint, the one listed in `c2corg_api/tests/contract/routes.txt`.
+route's endpoint, the one listed in `c2corg_api/tests/contract/routes.txt`. A route whose view checks the role itself tells which
+one in `required_role` (for the documentation only): the account removals (`/users/removals*`) are `authenticated`
+for the route, and open to the moderators of the topoguide or of the forum.
 
 To call them with "Try it out":
 
