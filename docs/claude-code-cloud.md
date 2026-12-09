@@ -69,3 +69,27 @@ $DC stop                 # stop, keeping the data
 ```
 
 The stack is lost when the cloud container is reclaimed: run `scripts/sandbox-up.sh` again.
+
+## Before committing: the checks CI and Codacy run
+
+CI (`.github/workflows/ci.yml`) and Codacy gate the PR, and a merge to `master` deploys. Run these
+on the files you changed before pushing (Python tools via `uv run --frozen`, Bandit via `uvx`):
+
+```bash
+uv run --frozen ruff check c2corg_api es_migration scripts
+uv run --frozen ruff format --check c2corg_api es_migration scripts
+uvx bandit -c bandit.yml <changed .py files>
+```
+
+- **Python syntax:** Python 3.15 (`requires-python` in `pyproject.toml`) allows `except A, B:` without
+  parentheses (PEP 758), but flake8 and the Codacy analyzers reject it (E999). `ruff format` rewrites a
+  parenthesized `except (A, B):` back to the unparenthesized form, so neither spelling passes both tools.
+  Use a named tuple instead: `FILE_READ_ERRORS = (OSError, ValueError)` and `except FILE_READ_ERRORS:`.
+- **Bandit:** Codacy runs it with `bandit.yml`, which only skips `assert` in tests. Subprocess calls with
+  a fixed argv and no shell (B404, B603, B607) and placeholder values in test fixtures (B105) are reported.
+  Silence a reviewed finding with `# nosec <code>` on the flagged line, never a bare `# nosec`, and say
+  why in the PR description. Do not silence real findings.
+- **After merging to `master`:** the post-merge run deploys to preprod, then production. Check the
+  `record` job of that run and the health endpoints (`/health` reports the deployed commit):
+  `gh api repos/c2corg/v6_api/commits/<sha>/check-runs` and `curl https://api.preprod.camptocamp.org/health`.
+  A `record` failure means the commit is not live.

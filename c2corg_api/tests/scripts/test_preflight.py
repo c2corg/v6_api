@@ -21,7 +21,7 @@ def test_empty_variable_is_missing():
 
 
 def test_placeholder_is_refused():
-    env = {**GOOD, 'jwt_secret_key': 'CHANGE_ME_TO_A_REAL_SECRET______'}
+    env = {**GOOD, 'jwt_secret_key': 'CHANGE_ME_TO_A_REAL_SECRET______'}  # nosec B105
     assert check_environment(env) == ['jwt_secret_key: still a placeholder']
 
 
