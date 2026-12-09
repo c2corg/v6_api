@@ -235,6 +235,15 @@ REPLACED by the ones found (a summit removed loses its link, one added gets it, 
 adapter returns `()` for an outing without `sommets` and `depart`, as its listing is read every run. The links are written
 in the same transaction as the outings, after their upsert (`_store`).
 
+**Cost.** What a place matches is cached in `partner_lookups` under the source, as the summit hints are: `link:summit:<folded
+name>|<altitude>|<country>` (the waypoints the hint can be) and `link:start:<lon>,<lat>` (the access found), misses too,
+expiring with the other lookups (`partners.lookup_retention_days`). A run that reads again an outing with the same
+places (skitour.fr is read again over 2 days every 15 minutes) so makes no scan of the titles and no geography query,
+only primary-key reads; a changed place is another key and is matched again. The price is the delay of the summit hints:
+a waypoint created, retitled or redirected in c2c is seen after the cached match expires. Several uncached summits still
+share one scan (`partner_locations._candidates`, [see above](#outings-without-coordinates)); the altitude prefilter
+stays per scan, not per place: a place without altitude needs the whole scan anyway.
+
 No backfill: the places are not stored (`summit_name` is not either), so the outings are linked as the runs read
 them; the links of the older ones appear when a run reads them again, or after a re-harvest of the window.
 

@@ -2,12 +2,14 @@
 
 import datetime
 from collections import Counter
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from c2corg_api.jobs import harvest_partner_outings as job
+from c2corg_api.jobs import partner_waypoints as waypoints_job
 from c2corg_api.jobs.partner_waypoints import link_waypoints
 from c2corg_api.models.partner_outing import PartnerOuting, PartnerOutingWaypoint
 from c2corg_api.models.waypoint import Waypoint
@@ -50,11 +52,17 @@ def summit(name, elevation=None, lon=None, lat=None):
     return HarvestedPlace('summit', name=name, elevation=elevation, lon=lon, lat=lat)
 
 
-def store(db, *outings, now=NOW):
+def store(db, *outings, now=NOW, lookups=None):
     """Run what a source run does with its outings: `_store`."""
     result = FetchResult(outings=list(outings))
     return job._store(
-        db, result, datetime.timedelta(0), now, SETTINGS, Counter(), MemoryLookupCache()
+        db,
+        result,
+        datetime.timedelta(0),
+        now,
+        SETTINGS,
+        Counter(),
+        MemoryLookupCache() if lookups is None else lookups,
     )
 
 
@@ -228,8 +236,8 @@ def test_a_batch_mixes_outings_whose_places_were_read_and_not(db, world):
     assert set(links(db, '4')) == {('summit', world['test'])}
     assert links(db, '5') == {}
     # the same through link_waypoints: it counts the rows it wrote, per role
-    assert link_waypoints(db, batch) == Counter(summit=2)
-    assert link_waypoints(db, (outing('2'),)) == Counter()
+    assert link_waypoints(db, MemoryLookupCache(), batch) == Counter(summit=2)
+    assert link_waypoints(db, MemoryLookupCache(), (outing('2'),)) == Counter()
 
 
 def test_the_counts_are_the_rows_written(db, world):
@@ -240,7 +248,9 @@ def test_the_counts_are_the_rows_written(db, world):
         ('summit', world['test']): 0,
         ('summit', world['col']): 2,  # the rank among the places, gaps included
     }
-    assert link_waypoints(db, [outing('1', places=twice)]) == Counter(summit=2)
+    assert link_waypoints(
+        db, MemoryLookupCache(), [outing('1', places=twice)]
+    ) == Counter(summit=2)
     db.execute(
         PartnerOutingWaypoint.__table__.update()
         .where(PartnerOutingWaypoint.document_id == world['col'])
@@ -248,7 +258,9 @@ def test_the_counts_are_the_rows_written(db, world):
     )
     db.flush()
     # a found link that a manual one holds is not written, nor counted
-    assert link_waypoints(db, [outing('1', places=twice)]) == Counter(summit=1)
+    assert link_waypoints(
+        db, MemoryLookupCache(), [outing('1', places=twice)]
+    ) == Counter(summit=1)
 
 
 def test_a_manual_link_is_never_replaced_nor_deleted(db, world):
@@ -282,3 +294,48 @@ def test_the_links_follow_the_outing_and_the_waypoint(db, world):
     db.execute(PartnerOuting.__table__.delete())
     db.flush()
     assert db.scalars(select(PartnerOutingWaypoint)).all() == []
+
+
+def test_an_outing_read_again_with_the_same_places_costs_no_scan(db, world):
+    places = (
+        summit('Pic Test', 2500, 6.5004, 45.5),
+        summit('Pic Inconnu', 2500),  # a miss is cached too
+        HarvestedPlace('start', lon=6.4005, lat=45.4),
+        HarvestedPlace('start', lon=7.9, lat=44.0),  # no parking: cached as well
+    )
+    lookups = MemoryLookupCache()
+    with (
+        patch.object(
+            waypoints_job, '_candidates', wraps=waypoints_job._candidates
+        ) as scan,
+        patch.object(
+            waypoints_job, '_nearest_access', wraps=waypoints_job._nearest_access
+        ) as access,
+    ):
+        store(db, outing('1', places=places), lookups=lookups)
+        first = links(db)
+        assert (scan.call_count, access.call_count) == (1, 2)
+        # the next run: the same places, the links are written again as they were
+        store(
+            db, outing('1', places=places), outing('2', places=places), lookups=lookups
+        )
+        assert (scan.call_count, access.call_count) == (1, 2)
+        assert links(db) == first == links(db, '2')
+        assert {k[0] for k in first} == {'summit', 'start'}
+        # a place that changed (another altitude, another start point) is matched again
+        store(
+            db,
+            outing(
+                '1',
+                places=(
+                    summit('Pic Test', 2300),
+                    HarvestedPlace('start', lon=6.4005, lat=45.4001),
+                ),
+            ),
+            lookups=lookups,
+        )
+        assert (scan.call_count, access.call_count) == (2, 3)
+        assert set(links(db)) == {
+            ('summit', world['test_far']),
+            ('start', world['parking']),
+        }

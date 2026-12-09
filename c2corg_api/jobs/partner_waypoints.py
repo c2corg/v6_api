@@ -33,6 +33,13 @@ that are no longer found (a summit removed, a better name) are deleted. An
 outing whose places were not read (`places_of` gives None: nothing known, a
 detail page that was not read) keeps its links. The `manual` links are never
 replaced nor deleted.
+
+Cost. What a place matches is cached in `partner_lookups` (`link:summit:<key of
+the hint>` like `resolve:summit:`, `link:start:<lon>,<lat>`; misses too, expiring
+with the other lookups): an outing read again with the same places costs two
+primary-key reads per place, no scan of the titles (about 1.5 s on the
+production database) and no geography query. A waypoint created, redirected or
+retitled in c2c is seen by the places not met in `partners.lookup_retention_days`.
 """
 
 import logging
@@ -142,7 +149,49 @@ def _pick_summit(place, found):
     return None
 
 
-def _pick_start(session, place):
+def _summit_matches(session, lookups, hints):
+    """Return `{hint: [{'waypoint_id', 'lon', 'lat'}]}`, from the cache or one scan.
+
+    The uncached hints share one scan of the titles (`_candidates`); each result
+    is cached (`link:summit:...`, none too), so an outing read again with the
+    same places costs no scan.
+    """
+    found = {}
+    missing = []
+    for hint in hints:
+        cached = lookups.get(hint.link_key)
+        if cached is not None:
+            found[hint] = cached['matches']
+        else:
+            missing.append(hint)
+    if missing:
+        candidates = _candidates(session, missing)
+        for hint in missing:
+            rows = [
+                {k: row[k] for k in ('waypoint_id', 'lon', 'lat')}
+                for row in matches(hint, candidates)
+            ]
+            found[hint] = rows
+            lookups.put(hint.link_key, {'matches': rows})
+    return found
+
+
+def _pick_start(session, lookups, place):
+    """Return `(document_id, 'geom', distance)` of the access of a start, or None.
+
+    Cached by the point (`link:start:...`, none too).
+    """
+    key = f'link:start:{place.lon!r},{place.lat!r}'
+    cached = lookups.get(key)
+    if cached is None:
+        cached = _nearest_access(session, place)
+        lookups.put(key, cached)
+    if cached['document_id'] is None:
+        return None
+    return cached['document_id'], 'geom', round(cached['dist'], 1)
+
+
+def _nearest_access(session, place):
     row = session.execute(
         text(ACCESS_SQL),
         {
@@ -152,15 +201,19 @@ def _pick_start(session, place):
             'distance': ACCESS_DISTANCE,
         },
     ).first()
-    return (row.document_id, 'geom', round(row.dist, 1)) if row else None
+    return (
+        {'document_id': row.document_id, 'dist': row.dist}
+        if row
+        else {'document_id': None}
+    )
 
 
-def link_waypoints(session, outings):
+def link_waypoints(session, lookups, outings):
     """Link the outings to the c2c waypoints; return a Counter by role.
 
     `outings` are stored ones (their row exists: `(source, external_id)`). The
     non-manual links of those whose places were read are replaced. Does not
-    commit.
+    commit; writes the lookups.
     """
     read = [(o, p) for o in outings if (p := places_of(o)) is not None]
     if not read:
@@ -173,7 +226,7 @@ def link_waypoints(session, outings):
                 hint = _hint(outing, place)
                 if hint is not None:
                     hints[hint] = None
-    candidates = _candidates(session, list(hints)) if hints else None
+    summits = _summit_matches(session, lookups, list(hints))
 
     rows = {}  # outing id -> [(document id, role, position, method, score)]
     for outing, outing_places in read:
@@ -190,9 +243,9 @@ def link_waypoints(session, outings):
             if place.role == 'summit':
                 hint = _hint(outing, place)
                 if hint is not None:
-                    found = _pick_summit(place, matches(hint, candidates))
+                    found = _pick_summit(place, summits[hint])
             elif place.role == 'start' and place.lon is not None:
-                found = _pick_start(session, place)
+                found = _pick_start(session, lookups, place)
             if found:
                 links.append((found[0], place.role, positions[place.role], *found[1:]))
             positions[place.role] += 1

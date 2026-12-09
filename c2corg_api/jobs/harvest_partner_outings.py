@@ -536,7 +536,7 @@ def _store(session, result, shift, now, settings, skipped, lookups):
         log.info('Partner outings located from their hints: %s', dict(located))
     ids = upsert_outings(session, kept, now, area_ids)
     assign_areas(session, ids)
-    link_waypoints(session, kept)
+    link_waypoints(session, lookups, kept)
     return len(ids)
 
 

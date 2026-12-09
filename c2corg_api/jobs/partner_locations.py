@@ -49,13 +49,21 @@ class _Hint:
 
     @property
     def cache_key(self):
+        return self._key('resolve:summit:')
+
+    @property
+    def link_key(self):
+        """The key of the waypoints a hint can be (`jobs.partner_waypoints`)."""
+        return self._key('link:summit:')
+
+    def _key(self, prefix):
         name = self.full
         tail = f'|{self.altitude or ""}|{self.country}'
-        room = KEY_LENGTH - len('resolve:summit:') - len(tail)
+        room = KEY_LENGTH - len(prefix) - len(tail)
         if len(name) > room:
             digest = hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:10]
             name = f'{name[: room - 11]}~{digest}'
-        return f'resolve:summit:{name}{tail}'
+        return f'{prefix}{name}{tail}'
 
 
 def resolve_locations(session, lookups, outings):
