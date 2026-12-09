@@ -238,12 +238,14 @@ migrations compatible with the version still serving.
   Elasticsearch replaces it entirely otherwise). **Bump it in a PR that changes the mappings in a way that needs
   a reindex** (field added, removed, new type or analyzer), the deployment then stops until `reindex_es` ran.
   `es_mapping_version <config_uri>` shows it; `es_mapping_version <config_uri> --bootstrap` records the version
-  of the code in indices that have none (created before), without a reindex.
+  of the code in indices that have none (created before), without a reindex (run it while the syncer is
+  stopped, or right before the first deployment: it does not lock against the syncer's writes).
 - `scripts/check_migrations.py --base origin/master` (CI, job `migrations`): a single alembic head, and no
   drop or rename (`drop_table`, `drop_column`, `rename_table`, `alter_column(new_column_name=...)`, `DROP
   TABLE|COLUMN|SCHEMA` or `RENAME` in the SQL of `upgrade()`) in the migrations added by the PR. The contract
   step of an expand/contract change, once no deployed version uses the column, is allowed by a comment in the
-  migration: `# cd: allow-destructive <reason>`. Changing an enum with `ALTER TYPE ... RENAME` is flagged too
+  migration: `# cd: allow-destructive <reason>`. Known limits: only `upgrade()` is read, not the helpers it calls,
+  and the SQL must be in the `execute()`/`text()` call, not in a variable. Changing an enum with `ALTER TYPE ... RENAME` is flagged too
   and needs that comment (give the reason: the old value is no longer written).
 
 ## Versions

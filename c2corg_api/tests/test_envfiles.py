@@ -1,4 +1,9 @@
-from c2corg_api.envfiles import file_values, known_names
+from c2corg_api.envfiles import (
+    file_values,
+    known_names,
+    load_env_files,
+    resolved_files,
+)
 
 
 def test_known_names(tmp_path):
@@ -35,3 +40,32 @@ def test_empty_unreadable_or_binary_file_gives_nothing(tmp_path):
     for path in (empty, binary, tmp_path / 'missing', tmp_path):
         environ = {'db_password_FILE': str(path), 'db_password': ''}
         assert file_values(environ, {'db_password'}) == {}
+
+
+def test_file_variable_given_by_an_env_file(tmp_path):
+    secret = tmp_path / 'secret'
+    secret.write_text('s3cret')
+    default = tmp_path / 'env.default'
+    default.write_text('db_password="test"\n')
+    dotenv = tmp_path / '.env'
+    dotenv.write_text(f'db_password_FILE={secret}\n')
+    assert resolved_files([default, dotenv], {}) == {'db_password': 's3cret'}
+    # the environment wins
+    assert resolved_files([default, dotenv], {'db_password': 'v'}) == {}
+
+
+def test_file_values_are_used_by_the_dependent_defaults(tmp_path, monkeypatch):
+    monkeypatch.delenv('ui_url', raising=False)
+    monkeypatch.delenv('cors', raising=False)
+    secret = tmp_path / 'url'
+    secret.write_text('https://www.example.org')
+    default = tmp_path / 'env.default'
+    default.write_text('ui_url="https://demo"\ncors="${ui_url} https://other"\n')
+    monkeypatch.setenv('ui_url_FILE', str(secret))
+
+    env = load_env_files([str(default)], override=False)
+
+    assert env['ui_url'] == 'https://www.example.org'
+    assert env['cors'] == 'https://www.example.org https://other'
+    monkeypatch.delenv('ui_url')
+    monkeypatch.delenv('cors')

@@ -14,6 +14,10 @@ compatible with the previous version (expand/contract):
      `ALTER TYPE ... RENAME VALUE` / `RENAME TO` (the usual way to change an enum)
      is flagged too, and needs the comment below.
 
+Known limitations: only the body of upgrade() is read, not the helper functions it
+calls; the SQL must be written in the call to execute()/text(), not in a variable.
+Review those by hand.
+
 A migration that does it on purpose (the contract step, once no deployed version
 uses the column) says so with a comment, anywhere in the file:
 
@@ -27,16 +31,18 @@ only. Exit status 0 if all good, 1 if a check fails.
 
 import argparse
 import ast
+import io
 import re
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 DEFAULT_VERSIONS_DIR = (
     Path(__file__).resolve().parent.parent / 'alembic_migration/versions'
 )
 
-ALLOW_RE = re.compile(r'#\s*cd:\s*allow-destructive\s+(\S.*)')
+ALLOW_RE = re.compile(r'#[ \t]*cd:[ \t]*allow-destructive[ \t]+(\S[^\n]*)')
 DESTRUCTIVE_CALLS = {'drop_table', 'drop_column', 'rename_table'}
 DESTRUCTIVE_SQL = re.compile(
     r'\bDROP\s+(?:TABLE|COLUMN|SCHEMA)\b|\bRENAME\b', re.IGNORECASE
@@ -129,9 +135,17 @@ def find_destructive(source, filename='<migration>'):
 
 
 def allow_reason(source):
-    """Return the reason given by `# cd: allow-destructive <reason>`, if any."""
-    match = ALLOW_RE.search(source)
-    return match.group(1).strip() if match else None
+    """Return the reason given by `# cd: allow-destructive <reason>`, if any.
+
+    Only a real comment counts, not the same text in a string or a docstring.
+    """
+    tokens = tokenize.generate_tokens(io.StringIO(source).readline)
+    for token in tokens:
+        if token.type == tokenize.COMMENT:
+            match = ALLOW_RE.match(token.string)
+            if match:
+                return match.group(1).strip()
+    return None
 
 
 def added_migrations(base, versions_dir):

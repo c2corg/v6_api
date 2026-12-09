@@ -23,7 +23,7 @@ import sys
 from collections import namedtuple
 from pathlib import Path
 
-from c2corg_api.envfiles import load_env_files
+from c2corg_api.envfiles import resolved_files
 
 EXIT_OK = 0
 EXIT_MISSING_ENV = 1
@@ -125,28 +125,30 @@ def check_es_mapping(config_uri):
     """
     from c2corg_api.config import get_appsettings
     from c2corg_api.search import configure_es_from_config
-    from c2corg_api.search.index_meta import ES_MAPPING_VERSION, get_mapping_version
+    from c2corg_api.search.index_meta import ES_MAPPING_VERSION, get_mapping_versions
 
     logging.getLogger('elasticsearch').setLevel(logging.ERROR)
     try:
         configure_es_from_config(get_appsettings(config_uri))
-        live = get_mapping_version()
+        versions = get_mapping_versions()
     except Exception as e:
         return EXIT_ERROR, f'ElasticSearch mapping version not checked: {e!r}'
-    if live is None:
+    if not versions or None in versions.values():
         return (
             EXIT_NO_MAPPING_VERSION,
             'The ElasticSearch indices have no mapping version (or do not exist): '
             'run es_mapping_version --bootstrap if their mapping is the one of '
             f'this image (version {ES_MAPPING_VERSION})',
         )
-    if live != ES_MAPPING_VERSION:
+    if set(versions.values()) != {ES_MAPPING_VERSION}:
+        found = ', '.join(f'{name}: {v}' for name, v in sorted(versions.items()))
         return (
             EXIT_MAPPING_VERSION_DIFFERS,
-            f'ElasticSearch mapping version: the indices have {live}, this image '
-            f'needs {ES_MAPPING_VERSION}: a reindex (reindex_es) is needed first',
+            f'ElasticSearch mapping version: the indices have {found}, this image '
+            f'needs {ES_MAPPING_VERSION} everywhere: a reindex (reindex_es) is '
+            'needed first',
         )
-    return EXIT_OK, f'ElasticSearch mapping version {live}: ok'
+    return EXIT_OK, f'ElasticSearch mapping version {ES_MAPPING_VERSION}: ok'
 
 
 def main(argv=sys.argv):
@@ -157,9 +159,14 @@ def main(argv=sys.argv):
         sys.exit(EXIT_ERROR)
     config_uri = args[0] if args else os.environ.get('C2C_API_CONFIG', 'production.ini')
 
-    # the environment as scripts/env_replace sees it, minus config/env.default, whose
-    # values are what is being checked: the container's, then `.env` (--keep-env)
-    environ = load_env_files(['.env'], override=False)
+    # what scripts/env_replace renders (entrypoint.sh: config/env.default, then .env,
+    # --keep-env): the container's environment wins, else config/env.default, which
+    # is what is being checked. `.env` comes after it, so it cannot give these
+    # variables: only the environment and the *_FILE count.
+    environ = {
+        **os.environ,
+        **resolved_files(['config/env.default', '.env'], os.environ),
+    }
     problems = check_environment(environ)
     if problems:
         print('Preflight FAILED, the environment is incomplete:', file=sys.stderr)

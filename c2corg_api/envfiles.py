@@ -5,8 +5,10 @@ and `c2corg_api_preflight`, so that the preflight sees what the rendering sees).
 
 `docker/scripts/entrypoint.sh` renders the .ini files from the environment of the
 container (what Compose gives it), then `config/env.default` and `.env` for what the
-environment does not set (`--keep-env`). `NAME_FILE=/path` gives `NAME` the content
-of the file (Docker secrets), for the names `config/env.default` knows.
+environment does not set (`--keep-env`: the first file wins, so `.env` only
+gives the names `config/env.default` does not define). `NAME_FILE=/path` gives
+`NAME` the content of the file (Docker secrets), for the names of
+`config/env.default`.
 """
 
 import os
@@ -42,12 +44,29 @@ def file_values(environ, known):
     return values
 
 
-def load_env_files(env_files, override=True):
-    """Load the env files into `os.environ`, and return the environment, `*_FILE` read.
+def resolved_files(env_files, environ):
+    """Return `file_values` of the environment and of the `*_FILE` of the env files.
 
-    With `override=False` (`--keep-env`) the variables already set win.
+    As for the other variables, the environment wins, then the first env file.
     """
-    from_files = file_values(os.environ, known_names(env_files))
+    names = {}
+    for path in env_files:
+        for key, value in dotenv_values(path).items():
+            if key.endswith('_FILE') and value:
+                names.setdefault(key, value)
+    return file_values({**names, **environ}, known_names(env_files))
+
+
+def load_env_files(env_files, override=True):
+    """Load the env files into `os.environ`, and return the environment.
+
+    The `*_FILE` are resolved first, so that the defaults that depend on a variable
+    (`ui_url`...) are expanded with the value of the file. With `override=False`
+    (`--keep-env`) the variables already set win.
+    """
+    from_files = resolved_files(env_files, os.environ)
+    os.environ.update(from_files)
     for path in env_files:
         load_dotenv(path, override=override)
-    return {**os.environ, **from_files}
+    os.environ.update(from_files)
+    return dict(os.environ)

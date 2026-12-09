@@ -162,3 +162,18 @@ def test_annotated_revisions(tmp_path):
     )
     (tmp_path / 'b.py').write_text("revision: str = 'b'\ndown_revision: str = 'a'\n")
     assert cm.find_heads(tmp_path) == ['b']
+
+
+def test_reason_must_be_on_the_line_of_the_marker():
+    source = '# cd: allow-destructive\ndef upgrade():\n    pass\n'
+    assert cm.allow_reason(source) is None
+
+
+def test_marker_in_a_string_is_not_a_comment():
+    source = (
+        'def upgrade():\n'
+        '    """Write `# cd: allow-destructive <reason>` to allow it."""\n'
+        "    op.execute('# cd: allow-destructive because')\n"
+    )
+    assert cm.allow_reason(source) is None
+    assert cm.allow_reason(source + '# cd: allow-destructive ok\n') == 'ok'

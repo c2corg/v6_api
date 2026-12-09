@@ -1,3 +1,5 @@
+import pytest
+
 from c2corg_api.scripts import preflight
 from c2corg_api.scripts.preflight import REQUIREMENTS, check_environment, read_variable
 
@@ -67,18 +69,33 @@ def test_main_exit_status_and_message(monkeypatch, capsys, tmp_path):
     assert 'db_name' in err and 'FAILED' in err
 
 
-def test_main_reads_the_dotenv_file_like_env_replace(monkeypatch, capsys, tmp_path):
-    # `--keep-env .env`: gives what the environment does not set, loses to it
+def test_dotenv_cannot_give_what_env_default_defines(monkeypatch, capsys, tmp_path):
+    # entrypoint.sh: `env_replace config/env.default --keep-env .env`: the first file
+    # wins, so the default is what is rendered, whatever `.env` says
     monkeypatch.chdir(tmp_path)
-    (tmp_path / '.env').write_text('db_name=from_dotenv\ndb_host=ignored\n')
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config' / 'env.default').write_text('db_name="c2corg"\n')
+    (tmp_path / '.env').write_text('db_name=from_dotenv\n')
     monkeypatch.setattr(
-        preflight.os,
-        'environ',
-        {k: v for k, v in GOOD.items() if k != 'db_name'},
+        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_name'}
+    )
+    with pytest.raises(SystemExit) as e:
+        preflight.main(['preflight'])
+    assert e.value.code == preflight.EXIT_MISSING_ENV
+    assert 'db_name' in capsys.readouterr().err
+
+
+def test_file_variable_of_the_dotenv_file_counts(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config' / 'env.default').write_text('db_name="c2corg"\n')
+    (tmp_path / 'secret').write_text('c2corg_prod\n')
+    (tmp_path / '.env').write_text(f'db_name_FILE={tmp_path / "secret"}\n')
+    monkeypatch.setattr(
+        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_name'}
     )
     preflight.main(['preflight'])
     assert 'Environment: ok' in capsys.readouterr().out
-    assert preflight.os.environ['db_host'] == GOOD['db_host']
 
 
 def test_main_ok(monkeypatch, capsys, tmp_path):
@@ -93,7 +110,8 @@ def _es_check(monkeypatch, live):
 
     monkeypatch.setattr('c2corg_api.config.get_appsettings', lambda uri: {})
     monkeypatch.setattr('c2corg_api.search.configure_es_from_config', lambda s: None)
-    monkeypatch.setattr(index_meta, 'get_mapping_version', lambda: live)
+    versions = live if isinstance(live, dict) else {'c2corg_w': live, 'c2corg_r': live}
+    monkeypatch.setattr(index_meta, 'get_mapping_versions', lambda: versions)
     return preflight.check_es_mapping('x.ini')
 
 
@@ -109,3 +127,17 @@ def test_es_mapping_version_status(monkeypatch):
     assert (
         _es_check(monkeypatch, current + 1)[0] == preflight.EXIT_MAPPING_VERSION_DIFFERS
     )
+
+
+def test_es_indices_that_disagree_are_refused(monkeypatch):
+    from c2corg_api.search import index_meta as meta
+
+    status = _es_check(
+        monkeypatch,
+        {'c2corg_w': meta.ES_MAPPING_VERSION + 1, 'c2corg_r': meta.ES_MAPPING_VERSION},
+    )
+    assert status[0] == preflight.EXIT_MAPPING_VERSION_DIFFERS
+    assert _es_check(monkeypatch, {'c2corg_w': None, 'c2corg_r': 1})[0] == (
+        preflight.EXIT_NO_MAPPING_VERSION
+    )
+    assert _es_check(monkeypatch, {})[0] == preflight.EXIT_NO_MAPPING_VERSION

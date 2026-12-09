@@ -138,3 +138,10 @@ def test_update_of_a_missing_index_raises_with_the_fake(fake_es, monkeypatch):
     # reading is tolerant
     assert get_meta() == {}
     assert get_mapping_version() is None
+
+
+def test_versions_that_disagree(fake_es):
+    fake_es['c2corg_w'][MAPPING_VERSION_KEY] = 1
+    fake_es['c2corg_r'][MAPPING_VERSION_KEY] = 2
+    assert index_meta.get_mapping_versions() == {'c2corg_w': 1, 'c2corg_r': 2}
+    assert get_mapping_version() == 1

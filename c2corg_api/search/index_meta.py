@@ -53,20 +53,26 @@ def update_meta(updates, indices=None):
         client.indices.put_mapping(index=name, meta={**meta, **updates})
 
 
+def get_mapping_versions(indices=None):
+    """Return `{index: version or None}` of the given indices (default: the served)."""
+    return {
+        name: None
+        if meta.get(MAPPING_VERSION_KEY) is None
+        else int(meta[MAPPING_VERSION_KEY])
+        for name, meta in get_meta(indices).items()
+    }
+
+
 def get_mapping_version(indices=None):
     """Return the version of the mapping of the given indices (default: the served).
 
-    The lowest one if they differ; None if one of them has none, or does not
-    exist.
+    The lowest one if they differ (`get_mapping_versions` tells); None if one of
+    them has none, or does not exist.
     """
-    versions = []
-    metas = get_meta(indices)
-    for meta in metas.values():
-        version = meta.get(MAPPING_VERSION_KEY)
-        if version is None:
-            return None
-        versions.append(int(version))
-    return min(versions, default=None)
+    versions = get_mapping_versions(indices)
+    if None in versions.values():
+        return None
+    return min(versions.values(), default=None)
 
 
 def bootstrap_mapping_version(version=ES_MAPPING_VERSION, indices=None):
@@ -74,7 +80,9 @@ def bootstrap_mapping_version(version=ES_MAPPING_VERSION, indices=None):
 
     For the indices created before the version existed, whose mapping is known
     to be the one of `version`. The indices that already have one are left
-    alone. Returns the names of the indices written.
+    alone. Returns the names of the indices written. Run it while the syncer is
+    stopped, or right before the first deployment: it reads then writes the `_meta`,
+    as the syncer does for its progress, and the two are not serialized.
     """
     written = []
     for name, meta in get_meta(indices).items():
