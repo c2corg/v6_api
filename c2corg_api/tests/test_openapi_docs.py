@@ -1,5 +1,6 @@
 """The API documentation: Swagger UI at /docs, ReDoc at /redoc (#2878)."""
 
+import re
 from pathlib import Path
 
 from starlette.testclient import TestClient
@@ -132,7 +133,10 @@ class TestGuide:
             assert f'\n## {section}\n' in f'\n{description}'
         # the title is the document's own
         assert not description.startswith('# ')
-        assert 'https://api.camptocamp.org' in description
+        # the base URL, in its own line of the overview
+        assert re.search(
+            r'^- \*\*Base URL\*\*: `https://api\.camptocamp\.org`', description, re.M
+        )
         assert 'Authorization: JWT token="<token>"' in description
 
     def test_package_data(self):
