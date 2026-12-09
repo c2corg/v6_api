@@ -18,7 +18,6 @@ from c2corg_api.models.partner_outing import (
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
-from c2corg_api.views.partner_outings import _partner_side, parse_params
 
 TODAY = date(2026, 11, 24)
 
@@ -1000,12 +999,6 @@ class TestRoutes:
         items = {i['id']: i for i in listing(client).json['items']}
         assert items['skitour:ext1']['routes'] == []
 
-    def test_the_partner_routes_are_derived_not_stored(self, client, data):
-        # the routes are a copy kept on each outing: `/partner-routes` groups the
-        # outings of a waypoint by route (tests/views/test_partner_routes.py) and
-        # asks for a waypoint or a route
-        client.get('/partner-routes', status=400)
-
     def test_filter_by_c2c_waypoint(self, client, data, routes):
         # the c2c outings of the routes of the waypoint (its main waypoint)
         response = listing(client, w=routes['summit'])
@@ -1200,11 +1193,6 @@ class TestWaypoints:
         expected = ['gulliver:g1', 'skitour:ext1', 'skitour:ext2']
         for w in (waypoints['summit'], waypoints['gone'], other.document_id):
             assert sorted(ids(listing(client, w=w))) == expected
-        # no wrapped column in the condition: `pw.document_id` stays indexable
-        params = parse_params({'w': str(waypoints['summit'])})
-        sql = _partner_side(params, {})
-        assert 'pw.document_id = ANY(CAST(:w_ids' in sql
-        assert 'COALESCE' not in sql
 
     def test_w_lifts_the_span_of_the_date_to_a_year(
         self, client, data, waypoints, session

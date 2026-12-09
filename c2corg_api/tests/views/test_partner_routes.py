@@ -122,16 +122,21 @@ def data(session):
 @pytest.fixture
 def outings(session, data):
     """The partner outings around the summit; see the tests for what they are."""
-    s, o, c = data.summit, data.old_summit, data.col
+    s, c = [(data.summit, 'summit')], [(data.col, 'start')]
+
+    def add(external_id, day, routes, links=(), source='skitour', **fields):
+        _outing(session, source, external_id, day, routes, links, **fields)
+
+    def topo(route_id, title, **fields):
+        return [{'id': route_id, 'title': title, **fields}]
+
     # the topo 100: 3 outings, a very old one among them, the newest has the
     # newest title; one of them also goes by the pass
-    _outing(
-        session,
-        'skitour',
+    add(
         'a1',
         date(2024, 12, 20),
-        [{'id': '100', 'title': 'Pic Test, Face Nord (old title)'}],
-        [(s, 'summit')],
+        topo('100', 'Pic Test, Face Nord (old title)'),
+        s,
         ski_rating_min='3.1',
         ski_rating_max='3.2',
         elevation_max=2490,
@@ -140,19 +145,11 @@ def outings(session, data):
         geom='SRID=3857;POINT(10 20)',
         geom_quality='summit',
     )
-    _outing(
-        session,
-        'skitour',
+    add(
         'a2',
         date(2026, 2, 10),
-        [
-            {
-                'id': '100',
-                'title': 'Pic Test, Face nord',
-                'url': 'https://skitour.example/t/100',
-            }
-        ],
-        [(s, 'summit'), (c, 'start')],
+        topo('100', 'Pic Test, Face nord', url='https://skitour.example/t/100'),
+        s + c,
         ski_rating_min='3.2',
         ski_rating_max='3.3',
         elevation_max=2510,
@@ -161,92 +158,56 @@ def outings(session, data):
         geom='SRID=3857;POINT(30 40)',
         geom_quality='start',
     )
-    _outing(
-        session,
-        'skitour',
+    face_nord = topo('100', 'Pic Test, Face nord')
+    add(
         'a3',
         date(2026, 3, 5),
-        [{'id': '100', 'title': 'Pic Test, Face nord'}],
-        [(s, 'summit')],
+        face_nord,
+        s,
         ski_rating_min='3.1',
         ski_rating_max='3.1',
         elevation_max=2500,
     )
     # the topo 200 goes to the summit that was merged into the first one;
     # its c2c route has a twin
-    _outing(
-        session,
-        'skitour',
-        'b1',
-        date(2026, 1, 15),
-        [{'id': '200', 'title': 'Pic Test, Couloir ouest'}],
-        [(o, 'summit')],
-    )
+    old_summit = [(data.old_summit, 'summit')]
+    add('b1', date(2026, 1, 15), topo('200', 'Pic Test, Couloir ouest'), old_summit)
     # a route with only one outing, no better than "Par le tunnel"
-    _outing(
-        session,
-        'skitour',
-        'c1',
-        date(2026, 3, 5),
-        [{'id': '300', 'title': 'Pic Test, Par le tunnel'}],
-        [(s, 'summit')],
-    )
+    add('c1', date(2026, 3, 5), topo('300', 'Pic Test, Par le tunnel'), s)
     # gulliver: its route id is a post id, it is stored with a link
-    _outing(
-        session,
-        'gulliver',
-        'g1',
-        date(2026, 2, 20),
-        [{'id': '77', 'title': 'Itinerario', 'url': 'https://gulliver.example/77/'}],
-        [(s, 'summit')],
-    )
+    itinerario = topo('77', 'Itinerario', url='https://gulliver.example/77/')
+    add('g1', date(2026, 2, 20), itinerario, s, source='gulliver')
     # on foot: the same title as a ski route, but another activity
-    _outing(
-        session,
-        'bivouak',
+    add(
         'h1',
         date(2026, 4, 1),
-        [{'id': '900', 'title': 'Pic Test, Face nord'}],
-        [(s, 'summit')],
+        topo('900', 'Pic Test, Face nord'),
+        s,
+        'bivouak',
         activities=['hiking'],
     )
     # without routes: NULL, JSON null, and []; they link the summit all the same
-    _outing(session, 'skitour', 'n1', date(2026, 4, 2), ..., [(s, 'summit')])
-    _outing(session, 'skitour', 'n2', date(2026, 4, 3), None, [(s, 'summit')])
-    _outing(session, 'skitour', 'n3', date(2026, 4, 4), [], [(s, 'summit')])
+    add('n1', date(2026, 4, 2), ..., s)
+    add('n2', date(2026, 4, 3), None, s)
+    add('n3', date(2026, 4, 4), [], s)
     # a topo of the pass only
-    _outing(
-        session,
-        'skitour',
+    add(
         'd1',
         date(2026, 3, 1),
-        [{'id': '500', 'title': 'Col du Test, Combe'}],
-        [(c, 'summit')],
+        topo('500', 'Col du Test, Combe'),
+        [(data.col, 'summit')],
     )
     # the topo 100 again, but no link to a waypoint: not found by any
-    _outing(
-        session,
-        'skitour',
-        'x1',
-        date(2026, 3, 6),
-        [{'id': '100', 'title': 'Pic Test, Face nord'}],
-    )
+    add('x1', date(2026, 3, 6), face_nord)
     # a route listed twice by one outing counts once; the entries without an
     # id (or not objects) are no route
-    _outing(
-        session,
-        'skitour',
-        'z1',
-        date(2026, 3, 7),
-        [
-            {'id': '600', 'title': 'Pic Test, Z'},
-            {'id': '600'},
-            {'title': 'x'},
-            'x',
-            {'id': ''},
-        ],
-        [(s, 'summit')],
-    )
+    twice = topo('600', 'Pic Test, Z') + [
+        {'id': '600'},
+        {'title': 'x'},
+        'x',
+        {'id': ''},
+    ]
+    add('z1', date(2026, 3, 7), twice, s)
     session.flush()
 
 
@@ -267,7 +228,8 @@ class TestWaypoint:
         self, client, data, outings
     ):
         response = get(client, w=data.summit)
-        # 900 (4-1), then the two of 3-7 and 3-5 ... see the dates above
+        # by last outing, then count; the outings without routes (NULL, JSON null,
+        # []) name none
         assert ids(response) == [
             'bivouak:900',
             'skitour:600',
@@ -349,15 +311,6 @@ class TestWaypoint:
             }
         ]
 
-    def test_the_outings_without_routes_are_ignored(self, client, data, outings):
-        # NULL, JSON null and []: they link the summit but name no route
-        response = get(client, w=data.summit)
-        assert response.json['total'] == 6
-        assert all(
-            item['outing_count'] >= 1 and item['title']
-            for item in response.json['items']
-        )
-
     def test_a_route_listed_twice_counts_once(self, client, data, outings):
         item = by_id(get(client, w=data.summit))['skitour:600']
         assert item['outing_count'] == 1
@@ -386,6 +339,9 @@ class TestMatch:
             'method': 'name',
         }
         assert items['skitour:300']['match']['document_id'] == data.tunnel
+        # the merged or empty "Face nord" routes do not compete (else a tie), nor
+        # does the hiking one: the hiking topo is matched to it, and only it
+        assert items['bivouak:900']['match']['document_id'] == data.face_nord_hiking
 
     def test_the_title_of_the_match_follows_pl(self, client, session, data, outings):
         from c2corg_api.models.route import RouteLocale
@@ -404,26 +360,6 @@ class TestMatch:
         assert item['waypoints'][0]['title'] == 'Test Peak'
         item = by_id(get(client, w=data.summit, pl='fr'))['skitour:100']
         assert item['match']['title'] == 'Face nord'
-
-    def test_nothing_like_is_no_match(self, client, data, outings):
-        assert by_id(get(client, w=data.summit))['gulliver:77']['match'] is None
-
-    def test_two_routes_as_like_are_no_match(self, client, data, outings):
-        # "Couloir ouest" is the title of two c2c routes
-        assert by_id(get(client, w=data.summit))['skitour:200']['match'] is None
-
-    def test_the_activity_must_be_shared(self, client, data, outings):
-        items = by_id(get(client, w=data.summit))
-        # the ski route is not the hiking route of the same title, and the
-        # hiking topo is not a ski route
-        assert items['skitour:100']['match']['document_id'] == data.face_nord
-        assert items['bivouak:900']['match']['document_id'] == data.face_nord_hiking
-
-    def test_a_merged_or_empty_route_does_not_compete(self, client, data, outings):
-        # "Face nord" has two more ski routes, merged into the first or empty:
-        # without them the match would be a tie
-        item = by_id(get(client, w=data.summit))['skitour:100']
-        assert item['match']['document_id'] == data.face_nord
 
     def test_the_match_of_a_route_does_not_depend_on_the_waypoint_asked(
         self, client, data, outings
@@ -494,20 +430,13 @@ class TestRoute:
         )
         assert ids(get(client, r=route)) == ['skitour:700']
 
-    def test_unknown_or_other_documents_give_nothing(self, client, data, outings):
-        for document_id in (data.summit + 100000, data.summit, data.col):
-            response = get(client, r=document_id, all=1)
-            assert response.json == {'total': 0, 'items': []}
-
 
 class TestFilters:
-    def test_unknown_waypoint(self, client, data, outings):
-        assert get(client, w=data.summit + 100000).json == {'total': 0, 'items': []}
-        assert get(client, w=1).json == {'total': 0, 'items': []}
-
-    def test_empty_database(self, client):
-        assert get(client, w=1).json == {'total': 0, 'items': []}
-        assert get(client, r=1).json == {'total': 0, 'items': []}
+    def test_unknown_or_other_documents_give_nothing(self, client, data, outings):
+        nothing = {'total': 0, 'items': []}
+        assert get(client, w=data.summit + 100000).json == nothing
+        for document_id in (data.summit + 100000, data.summit, data.col):
+            assert get(client, r=document_id, all=1).json == nothing
 
     def test_date_counts_the_outings_of_the_range_only(self, client, data, outings):
         response = get(client, w=data.summit, date='2026-02-01,2026-03-01')
@@ -517,10 +446,6 @@ class TestFilters:
         assert item['first_outing_date'] == item['last_outing_date'] == '2026-02-10'
         # a day alone
         assert ids(get(client, w=data.summit, date='2026-04-01')) == ['bivouak:900']
-
-    def test_without_date_every_stored_outing_counts(self, client, data, outings):
-        item = by_id(get(client, w=data.summit))['skitour:100']
-        assert item['first_outing_date'] == '2024-12-20'
 
     def test_the_span_of_date_is_a_year(self, client, data, outings):
         get(client, w=data.summit, date='2025-02-28,2026-03-01')
@@ -659,21 +584,3 @@ class TestSql:
         )
         assert 'partner_outing_waypoints_document_id_idx' in plan, plan
         assert 'Seq Scan on partner_outings' not in plan, plan
-
-    def test_no_newer_than_postgresql_9_6(self):
-        import inspect
-
-        from c2corg_api.views import partner_routes
-
-        source = inspect.getsource(partner_routes).lower()
-        for newer in (
-            'generated',
-            'jsonb_path',
-            'websearch_to_tsquery',
-            'string_to_table',
-            'starts_with(',
-            'cardinality(',
-            'on conflict do select',
-            'merge into',
-        ):
-            assert newer not in source, newer

@@ -1,14 +1,9 @@
 """The routes of the partner sites, derived from their outings."""
-# `GET /partner-routes` has no table behind it. A partner route is a pair
-# (source, route id) found in the `routes` of the partner outings
-# (`guidebook.partner_outings.routes`, one copy per outing), and it is asked
-# for through the c2c waypoints its outings are linked to
-# (`guidebook.partner_outing_waypoints`, see jobs/partner_waypoints.py): the
-# outings linked to the waypoints are read, grouped by route, and each group is
-# matched to the c2c routes of the same summits (partners/route_matching.py).
-# Nothing is stored: the match is computed for every answer, on the few routes
-# of one waypoint or one route. The SQL is plain PostgreSQL 9.6, as the
-# listing's, and every value reaches it as a bound parameter.
+# No table behind it: a partner route is a (source, route id) found in the `routes`
+# of the partner outings linked to the c2c waypoints asked for
+# (`guidebook.partner_outing_waypoints`), matched at every answer to the c2c routes
+# of the same summits (partners/route_matching.py). Plain PostgreSQL 9.6, every
+# value a bound parameter.
 
 import datetime
 from collections import Counter
@@ -27,12 +22,14 @@ from c2corg_api.views.partner_outings import (
     InvalidParam,
     _act,
     _array,
+    _bool,
     _credit,
     _date,
     _id,
     _lang,
     _limit,
     _offset,
+    _resolve,
     _tokens,
     cache_key,
 )
@@ -41,9 +38,6 @@ CACHE_EXPIRATION = 120
 
 # the part of the answer cache key that tells it from the listing's
 CACHE_KIND = 'partner-routes'
-
-_TRUE = ('true', '1')
-_FALSE = ('false', '0')
 
 
 # parameters
@@ -57,22 +51,13 @@ def _sources(value):
     return sources
 
 
-def _all(value):
-    value = value.strip().lower()
-    if value in _TRUE:
-        return True
-    if value in _FALSE:
-        return False
-    raise InvalidParam('all')
-
-
 _PARSERS = {
     'w': _id('w'),
     'r': _id('r'),
     'act': _act,
     'sources': _sources,
     'date': _date,
-    'all': _all,
+    'all': _bool('all'),
     'pl': _lang,
     'limit': _limit,
     'offset': _offset,
@@ -80,12 +65,10 @@ _PARSERS = {
 
 
 def parse_params(raw):
-    """Return the normalised parameters of a listing, or raise `InvalidParam`.
+    """Return the normalised parameters, or raise `InvalidParam`.
 
-    `raw` maps the names to the strings of the query (or None, or empty, for
-    the parameters not given). The result has every one: None when a filter is
-    not given, `all` is a boolean. `w` or `r` is required, not both. There is no
-    default window: without `date`, every stored outing counts.
+    Every key is there, None when not given (`all` is a boolean). `w` or `r` is
+    required, not both; no default `date` window.
     """
     params = {}
     for name, parse in _PARSERS.items():
@@ -108,21 +91,6 @@ def parse_params(raw):
 
 
 # SQL
-
-# the waypoints asked for, each as the one it was merged into (`redirects_to`),
-# with every id merged into it: the links and the routes of a merged waypoint
-# may hold either id. `(target, id)` pairs, the target itself included. The
-# first CTE reads the primary key of the documents, the join the partial index
-# of `redirects_to`
-RESOLVE_SQL = """
-    WITH base AS (
-        SELECT DISTINCT COALESCE(d.redirects_to, d.document_id) AS target
-        FROM guidebook.documents d
-        WHERE d.document_id = ANY(CAST(:ids AS integer[])))
-    SELECT b.target AS target, b.target AS document_id FROM base b
-    UNION
-    SELECT b.target, d.document_id FROM base b
-        JOIN guidebook.documents d ON d.redirects_to = b.target"""
 
 # a route of c2c, as the c2c branch of the outings sees the documents: not
 # redirected (merged), not empty
@@ -170,23 +138,6 @@ C2C_ROUTES_SQL = f"""
     WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
 
 
-def _resolve(session, document_ids):
-    """Return {waypoint: [ids]}: each one as what it was merged into, and the ids.
-
-    The ids are the waypoint itself and every id merged into it, sorted. A
-    document that does not exist is not in the answer.
-    """
-    if not document_ids:
-        return {}
-    rows = session.execute(
-        text(RESOLVE_SQL), {'ids': _array(sorted(document_ids))}
-    ).all()
-    resolved = {}
-    for target, document_id in rows:
-        resolved.setdefault(target, set()).add(document_id)
-    return {target: sorted(ids) for target, ids in resolved.items()}
-
-
 def _route_waypoints(session, r):
     """Return `(route id, [waypoint ids])` of a route shown, or `(None, [])`.
 
@@ -201,11 +152,10 @@ def _route_waypoints(session, r):
 
 
 def outing_routes_query(params, w_ids):
-    """Return `(sql, binds)` that read the routes of the outings of the waypoints.
+    """Return `(sql, binds)`: one row per outing and route entry, newest outing first.
 
-    One row per outing and route entry (an outing without `routes`, NULL or
-    `[]`, gives none), the newest outing first. The outings are found by the
-    index of the links by waypoint, then their rows by primary key.
+    An outing without `routes` (NULL or `[]`) gives none. The outings are found by
+    the index of the links by waypoint, then their rows by primary key.
     """
     where = [
         'p.id IN (SELECT pw.outing_id FROM guidebook.partner_outing_waypoints pw'
@@ -427,9 +377,8 @@ def _summits(group, links):
 def _match(group, links, titles, routes_of, queried):
     """Return `{document_id, score, method}`, or None: the c2c route a group is.
 
-    The candidates are the c2c routes of the queried waypoints and of the summits
-    of the group's outings (so that the answer for a route does not depend on
-    which of its waypoints was asked), see `partners/route_matching.py`.
+    The candidates are the c2c routes of the queried waypoints and of the group's
+    summits, so the match does not depend on which waypoint was asked.
     """
     summits = _summits(group, links)
     candidates = [row for t in queried | summits for row in routes_of.get(t, ())]

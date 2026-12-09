@@ -1,45 +1,27 @@
 """Link the partner outings to the c2c waypoints they pass by.
 
-`partner_outing_waypoints` (`PartnerOutingWaypoint`), written in the same
-transaction as the outings (`link_waypoints(session, outings)`, after their
-upsert). There is no backfill: the places of an outing are not stored (the
-adapters give them, the hints are partly derived), so the outings are linked
-when a run reads them, and the links of the older ones appear as they are
-re-read.
+`partner_outing_waypoints`, written in the same transaction as the outings
+(`link_waypoints(session, outings)`, after their upsert). There is no backfill:
+the places of an outing are not stored, so the outings are linked when a run
+reads them. The rules and the cost are in docs/partner-outings.md.
 
 The places of an outing (`places_of`) are the ones the adapter gives
-(`HarvestedOuting.places`: skitour.fr lists all the summits and the start of
-an outing), else those derived from the hints every adapter fills: the summit
-(`summit_name`, `elevation_max`, and the point when its quality is `summit`)
-and the start (the point when its quality is `start`). The rules are cheap and
-explainable, the name matching being that of `partner_locations`:
+(`HarvestedOuting.places`), else those derived from the hints every adapter
+fills: the summit (`summit_name`, `elevation_max`, the point when its quality is
+`summit`) and the start (the point when its quality is `start`).
 
-- `summit`: a c2c summit or pass waypoint of the same folded name, the altitude
-  within the tolerance when the place has one (`partner_locations.matches`).
-  With a point: the one within `SUMMIT_DISTANCE` of it (`name_geom`, the score
-  is the distance in metres); when several are, the nearest one within
-  `GEOM_DISTANCE` (`geom`). Without a point: the name alone, when exactly one
-  waypoint has it (`name`).
-- `start`: the nearest c2c `access` waypoint within `ACCESS_DISTANCE` of the
-  point (`geom`, the score is the distance in metres).
+- `summit`: a c2c summit or pass of the same folded name and altitude
+  (`partner_locations.matches`). With a point: the one within `SUMMIT_DISTANCE`
+  (`name_geom`, the score is the distance in metres), when several the nearest
+  within `GEOM_DISTANCE` (`geom`). Without a point: the name alone, when exactly
+  one waypoint has it (`name`).
+- `start`: the nearest `access` waypoint within `ACCESS_DISTANCE` (`geom`).
 
-A waypoint that is redirected to another is never linked. A place that matches
-nothing leaves no link: no guess.
-
-Evolution. An outing can change for a few hours after it is published and each
-run reads again the last `OVERLAP_DAYS` days, overwriting the outing. So the
-links of an outing are REPLACED every time the run read its places: the links
-that are no longer found (a summit removed, a better name) are deleted. An
-outing whose places were not read (`places_of` gives None: nothing known, a
-detail page that was not read) keeps its links. The `manual` links are never
-replaced nor deleted.
-
-Cost. What a place matches is cached in `partner_lookups` (`link:summit:<key of
-the hint>` like `resolve:summit:`, `link:start:<lon>,<lat>`; misses too, expiring
-with the other lookups): an outing read again with the same places costs two
-primary-key reads per place, no scan of the titles (about 1.5 s on the
-production database) and no geography query. A waypoint created, redirected or
-retitled in c2c is seen by the places not met in `partners.lookup_retention_days`.
+A redirected waypoint is never linked, a place that matches nothing leaves no
+link. The links of an outing are REPLACED every time the run read its places
+(`places_of` None: not read, the links stay); the `manual` ones never are.
+What a place matches is cached in `partner_lookups` (`link:summit:...`,
+`link:start:<lon>,<lat>`; misses too, expiring with the other lookups).
 """
 
 import logging

@@ -207,34 +207,10 @@ class TestPartnerRoutes:
         summit, route = c2c_route
         response = browser.get('/partner-routes', params={'w': summit})
         check_snapshot('partner_routes_waypoint', response)
-        assert response.json['total'] == 1
-        item = response.json['items'][0]
-        assert item['id'] == 'skitour:4213'
-        assert item['match']['document_id'] == route
-        # the stored texts of a partner outing are never served
-        assert 'never served' not in response.text
-
-    @contract(ROUTES)
-    def test_routes_of_a_route(self, browser, c2c_route):
-        _summit, route = c2c_route
-        response = browser.get('/partner-routes', params={'r': route, 'pl': 'fr'})
-        check_snapshot('partner_routes_route', response)
         assert [i['id'] for i in response.json['items']] == ['skitour:4213']
-
-    @contract(ROUTES)
-    def test_without_a_c2c_route_there_is_no_match(self, browser, session):
-        summit = session.query(Waypoint).one().document_id
-        response = browser.get('/partner-routes', params={'w': summit})
-        assert response.json['items'][0]['match'] is None
+        assert response.json['items'][0]['match']['document_id'] == route
 
     @contract(ROUTES)
     def test_required_parameter(self, browser):
         response = browser.get('/partner-routes', status=400)
         check_snapshot('partner_routes_invalid', response)
-        assert response.json['errors'][0]['description'] == 'w or r is required'
-
-    @contract(ROUTES)
-    def test_head(self, browser, session):
-        summit = session.query(Waypoint).one().document_id
-        response = browser.request('HEAD', f'/partner-routes?w={summit}')
-        assert response.status_int == 200

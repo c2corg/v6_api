@@ -123,12 +123,10 @@ class HarvestedOuting:
     # alpha-2) and `region` against the areas. Adapters fill what they know.
     summit_name: str | None = None
     country: str | None = None
-    # The route(s) the outing followed, the main one first (a skitour.fr outing
-    # can link several topos). Tri-state, as the outing is re-read for a few
-    # days and can change: None (the default) = this run did not read them (a
-    # detail page deferred...): the stored routes are kept; () = read, the
-    # outing names none: the stored routes are cleared. The sites with no route
-    # concept (skitourenportal.eu, on-ice.it) leave None: not stored (NULL).
+    # The route(s) the outing followed, the main one first. Tri-state (the outing is
+    # re-read and can change): None (default) = not read this run, the stored routes
+    # stay; () = read, none named, they are cleared. Sites with no route concept
+    # leave None.
     routes: tuple[HarvestedRoute, ...] | None = None
     # The places the outing went through, in their order. Tri-state as `routes`:
     # None (the default) = the adapter gives no places: the job derives them

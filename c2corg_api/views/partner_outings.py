@@ -144,13 +144,16 @@ def _trat(value):
     return low or None, high or None
 
 
-def _steep(value):
-    value = value.strip().lower()
-    if value in _TRUE:
-        return True
-    if value in _FALSE:
-        return False
-    raise InvalidParam('steep')
+def _bool(name):
+    def parse(value):
+        value = value.strip().lower()
+        if value in _TRUE:
+            return True
+        if value in _FALSE:
+            return False
+        raise InvalidParam(name)
+
+    return parse
 
 
 def _sources(value):
@@ -205,7 +208,7 @@ _PARSERS = {
     'date': _date,
     'act': _act,
     'trat': _trat,
-    'steep': _steep,
+    'steep': _bool('steep'),
     'sources': _sources,
     # the c2c waypoint of the outings
     'w': _id('w'),
@@ -323,28 +326,38 @@ def _partner_side(params, binds):
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
 
 
-# the waypoint `w` asked for and the ones merged into it (documents
-# `redirects_to`): `w` may be the old or the new id, the links and the routes
-# may hold either. Resolved once, so that the filters are plain `= ANY` on
-# indexed columns
-W_IDS_SQL = """
-    WITH target AS (
-        SELECT COALESCE(
-            (SELECT m.redirects_to FROM guidebook.documents m
-             WHERE m.document_id = :w), :w) AS document_id)
-    SELECT document_id FROM target
+# the waypoints asked for, each as the one it was merged into (`redirects_to`),
+# with every id merged into it: the links and the routes of a merged waypoint
+# may hold either id. `(target, id)` pairs, the target itself included. The
+# first CTE reads the primary key of the documents, the join the partial index
+# of `redirects_to`
+RESOLVE_SQL = """
+    WITH base AS (
+        SELECT DISTINCT COALESCE(d.redirects_to, d.document_id) AS target
+        FROM guidebook.documents d
+        WHERE d.document_id = ANY(CAST(:ids AS integer[])))
+    SELECT b.target AS target, b.target AS document_id FROM base b
     UNION
-    SELECT d.document_id FROM guidebook.documents d JOIN target t
-        ON d.redirects_to = t.document_id"""
+    SELECT b.target, d.document_id FROM base b
+        JOIN guidebook.documents d ON d.redirects_to = b.target"""
 
 
-def _waypoint_ids(session, w):
-    """Return the ids a waypoint answers to.
+def _resolve(session, document_ids):
+    """Return {waypoint: [ids]}: each one as what it was merged into, and the ids.
 
-    The one it was merged into and every waypoint merged into that one (itself
-    included).
+    The ids are the waypoint itself and every id merged into it, sorted. A
+    document that does not exist is not in the answer. Resolved once, so that
+    the filters on the ids are plain `= ANY` on indexed columns.
     """
-    return sorted(session.execute(text(W_IDS_SQL), {'w': w}).scalars())
+    if not document_ids:
+        return {}
+    rows = session.execute(
+        text(RESOLVE_SQL), {'ids': _array(sorted(document_ids))}
+    ).all()
+    resolved = {}
+    for target, document_id in rows:
+        resolved.setdefault(target, set()).add(document_id)
+    return {target: sorted(ids) for target, ids in resolved.items()}
 
 
 def _c2c_side(params, binds):
@@ -443,7 +456,8 @@ _ORDER = 'date DESC, source, row_id'
 def _query_page(session, params):
     binds = {}
     if params['w']:
-        binds['w_ids'] = _array(_waypoint_ids(session, params['w']))
+        resolved = _resolve(session, [params['w']])
+        binds['w_ids'] = _array(sorted(i for ids in resolved.values() for i in ids))
     union = _union(params, binds)
     total = session.execute(
         text(f'SELECT count(*) FROM ({union}) u'),  # nosec B608 (constant SQL)

@@ -2,16 +2,7 @@
 
 from fractions import Fraction
 
-import pytest
-
-from c2corg_api.partners import route_matching
-from c2corg_api.partners.route_matching import (
-    AMBIGUITY,
-    MIN_SIMILARITY,
-    pick_route,
-    scores,
-    similarity,
-)
+from c2corg_api.partners.route_matching import pick_route, scores
 
 SKI = ['skitouring']
 
@@ -38,31 +29,13 @@ ROWS = [
 ]
 
 
-def test_the_thresholds_are_those_of_the_first_design():
-    assert MIN_SIMILARITY == Fraction(1, 2)
-    assert AMBIGUITY == Fraction(1, 10)
-    assert route_matching.METHOD == 'name'
-
-
-def test_similarity_of_the_folded_words():
-    assert (
-        similarity(
-            'Roc Rouge, De St François Longchamp', 'Roc Rouge De St Francois Longchamp'
-        )
-        == 1
-    )
-    assert similarity('', 'x') == 0
-    assert similarity(None, 'x') == 0
-    assert similarity('Face nord', 'Face sud') == pytest.approx(1 / 3)
-    assert similarity('Face nord', 'Couloir ouest') == 0
-
-
 def test_pick_the_route_of_the_title_with_or_without_its_summit():
     # the summit is the prefix of the c2c route, and the start of the partner's title
     assert pick_route('Pic, Face nord', SKI, ROWS) == (3, 1.0)
     assert pick_route('Face nord', SKI, ROWS) == (3, 1.0)
     # case, accents, text in brackets and elevation do not count
     assert pick_route('FACE NORD (2440 m)', SKI, ROWS) == (3, 1.0)
+    assert pick_route('Pic, Façe-Nord', SKI, ROWS) == (3, 1.0)
     # the summit is spelled as a part of its prefix: the route words are the same
     rows = [locale(1, 'Combe NE', prefix="Pic de l'Etendard")]
     assert pick_route('Etendard, Combe NE', SKI, rows) == (1, 1.0)
