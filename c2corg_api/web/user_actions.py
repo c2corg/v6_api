@@ -15,6 +15,7 @@ from c2corg_api.views.user_removal import (
     update_removal_request,
     validate_removal_request,
 )
+from c2corg_api.views.user_ui_preferences import update_ui_preferences
 from c2corg_api.web.documents import handler_arguments, include_handler_write
 
 # (path, HTTP method, function)
@@ -32,6 +33,7 @@ WRITES = [
     ('/users/removals/{id:int}/cancel', 'POST', cancel_removal_request),
     ('/users/preferences', 'POST', update_preferences),
     ('/users/mailinglists', 'POST', update_mailinglists),
+    ('/users/ui-preferences', 'PATCH', update_ui_preferences),
 ]
 
 

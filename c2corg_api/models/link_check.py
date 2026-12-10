@@ -1,7 +1,14 @@
 """The checks of the links to other sites (see c2corg_api.linkcheck)."""
 
 from sqlalchemy.sql.schema import Column, ForeignKey, Index
-from sqlalchemy.sql.sqltypes import DateTime, Integer, SmallInteger, String, Text
+from sqlalchemy.sql.sqltypes import (
+    Boolean,
+    DateTime,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+)
 
 from c2corg_api.models import Base, schema, users_schema
 
@@ -21,9 +28,12 @@ DEAD = 'dead'
 BLOCKED = 'blocked'
 STATUSES = (UNCHECKED, OK, MOVED, OFFSITE, PARKED, SUSPECT, FAILING, DEAD, BLOCKED)
 
-# the reviews of the moderators: a link still leads to the right page, or
-# its domain was taken over; a host whose links are all genuine
+# the reviews of the moderators: a link still leads to the right page, it
+# does not any more (gone, or sent to a generic page: checked by hand, on a
+# site the checker cannot read), or its domain was taken over; a host whose
+# links are all genuine
 GENUINE = 'genuine'
+GONE = 'gone'
 TAKEN_OVER = 'taken_over'
 TRUSTED = 'trusted'
 
@@ -37,6 +47,11 @@ class LinkHost(Base):
 
     # one request at a time per host, whichever process makes it
     next_request_at = Column(DateTime(timezone=True))
+
+    # consecutive answers telling nothing (403 to robots, 429, 5xx,
+    # timeouts...): a host that keeps refusing us is asked again later and
+    # later (see linkcheck.checker.HOST_BACKOFF_AFTER)
+    inconclusive = Column(SmallInteger, nullable=False, default=0, server_default='0')
 
     # as received (None: none, allows everything), and when
     robots_txt = Column(Text)
@@ -68,12 +83,19 @@ class LinkCheck(Base):
     # the HTTP status of the last answer, or the kind of error (dns, tls,
     # refused, timeout, private, too_many_redirects..., or home / login /
     # closed: a page redirected to the home page, to a login page, to the page
-    # of a hosting platform saying the site is no more)
+    # of a hosting platform saying the site is no more; title_changed /
+    # spam_title: why a page is suspect; local_file: a file of
+    # the computer of the writer, http://file:///C:/...; malformed: the scheme
+    # written twice, http://http://...)
     http_status = Column(SmallInteger)
     error = Column(String(30))
 
-    # where the redirections led, when elsewhere
+    # where the redirections led, when elsewhere; whether by permanent
+    # redirections only (301, 308: the address may be replaced in the texts
+    # without a doubt) or not (a 302 from blogspot.fr to blogspot.com...);
+    # unknown (NULL) until checked again
     final_url = Column(Text)
+    permanent = Column(Boolean)
 
     # the title of the page when first seen (or when reviewed genuine) and
     # now: a page whose title changed completely is suspect
@@ -91,7 +113,8 @@ class LinkCheck(Base):
     # last time a text of a collaborative document linked it
     last_seen_at = Column(DateTime(timezone=True), nullable=False)
 
-    # by a moderator: GENUINE (until the title changes completely) or TAKEN_OVER
+    # by a moderator: GENUINE (until the title changes completely), GONE or
+    # TAKEN_OVER; when and by whom (a check by hand)
     review = Column(String(20))
     reviewed_by = Column(Integer, ForeignKey(users_schema + '.user.id'))
     reviewed_at = Column(DateTime(timezone=True))

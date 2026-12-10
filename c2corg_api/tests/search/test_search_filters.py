@@ -1,8 +1,8 @@
 import pytest
 from elasticsearch_dsl.query import (
     Bool,
+    Exists,
     GeoBoundingBox,
-    Missing,
     Range,
     Script,
     Term,
@@ -12,7 +12,8 @@ from elasticsearch_dsl.query import (
 from c2corg_api.search import (
     SCORE_SORT,
     create_search,
-    get_text_query_on_title,
+    get_text_query,
+    search_filters,
     search_preference,
 )
 from c2corg_api.search.mappings.image_mapping import SearchImage
@@ -20,9 +21,12 @@ from c2corg_api.search.mappings.outing_mapping import SearchOuting
 from c2corg_api.search.mappings.route_mapping import SearchRoute
 from c2corg_api.search.mappings.waypoint_mapping import SearchWaypoint
 from c2corg_api.search.search_filters import (
+    PERIOD_SCRIPT,
     build_query,
     create_bbox_filter,
     create_filter,
+    get_sort_keys,
+    sortable_fields,
 )
 
 
@@ -32,13 +36,13 @@ def test_build_query():
     query = build_query(params, meta_params, 'w')
     expected_query = (
         create_search('w')
-        .query(get_text_query_on_title('search word'))
+        .query(get_text_query('search word', 'w'))
         .sort(*SCORE_SORT)
         .filter(Term(available_locales='fr'))
         .filter(Terms(areas=[1234, 4567]))
         .filter(Range(elevation={'gte': 1500}))
-        .fields([])
-        .extra(from_=0, size=10)
+        .source(False)
+        .extra(from_=0, size=10, track_total_hits=True)
     )
     assert_query_equal(query, expected_query)
 
@@ -68,7 +72,7 @@ def test_build_query_bbox():
     query = build_query(params, meta_params, 'w')
     expected_query = (
         create_search('w')
-        .query(get_text_query_on_title('search word'))
+        .query(get_text_query('search word', 'w'))
         .sort(*SCORE_SORT)
         .filter(Range(elevation={'gte': 1500}))
         .filter(
@@ -79,11 +83,10 @@ def test_build_query_bbox():
                     'right': 6.28369744,
                     'top': 46.03191439,
                 },
-                type='indexed',
             )
         )
-        .fields([])
-        .extra(from_=0, size=10)
+        .source(False)
+        .extra(from_=0, size=10, track_total_hits=True)
     )
     assert_query_equal(query, expected_query)
 
@@ -94,10 +97,10 @@ def test_build_query_limit_offset():
     query = build_query(params, meta_params, 'w')
     expected_query = (
         create_search('w')
-        .query(get_text_query_on_title('search word'))
+        .query(get_text_query('search word', 'w'))
         .sort(*SCORE_SORT)
-        .fields([])
-        .extra(from_=40, size=20)
+        .source(False)
+        .extra(from_=40, size=20, track_total_hits=True)
     )
     assert_query_equal(query, expected_query)
 
@@ -109,18 +112,65 @@ def test_build_query_sort_outing():
     expected_query = (
         create_search('o')
         .filter(Term(activities='skitouring'))
-        .fields([])
+        .source(False)
         .sort({'date_end': {'order': 'desc'}}, {'id': {'order': 'desc'}})
-        .extra(from_=40, size=20)
+        .extra(from_=40, size=20, track_total_hits=True)
     )
     assert_query_equal(query, expected_query)
+
+
+def test_build_query_sort_keys():
+    params = {'sort': '-elevation_max,height_diff_up'}
+    query = build_query(params, {'limit': 20, 'offset': 0}, 'r')
+    assert query.to_dict()['sort'] == [
+        {'elevation_max': {'order': 'desc'}},
+        'height_diff_up',
+    ]
+
+
+@pytest.mark.parametrize(
+    ('sort', 'keys'),
+    [
+        # text fields, unknown fields, scripts: ignored
+        ('title_fr,description_fr', []),
+        ('nothing,-global_rating', ['-global_rating']),
+        ('_script,--id,-id', ['-id']),
+        # each field once, whatever its order
+        ('id,id,-id', ['id']),
+        (
+            'elevation_max,-elevation_min,height_diff_up,elevation_max',
+            ['elevation_max', '-elevation_min', 'height_diff_up'],
+        ),
+        ('', []),
+        (None, []),
+    ],
+)
+def test_get_sort_keys(sort, keys):
+    assert get_sort_keys(sort, 'r') == keys
+
+
+def test_ignored_sort_keys_give_the_default_sort():
+    query = build_query({'sort': 'description_fr'}, {'limit': 20, 'offset': 0}, 'r')
+    assert query.to_dict()['sort'] == [{'id': {'order': 'desc'}}]
+
+
+def test_sortable_fields():
+    # the fields the UI sorts by (sortable fields of c2c_ui)
+    assert {'id', 'elevation_max', 'global_rating', 'route_length'} <= (
+        sortable_fields('r')
+    )
+    assert {'date_end', 'condition_rating', 'elevation_access'} <= (
+        sortable_fields('o')
+    )
+    assert 'title_fr' not in sortable_fields('r')
 
 
 def assert_query_equal(query1, query2):
     q1 = query1.to_dict()
     q2 = query2.to_dict()
 
-    assert q1.get('fields') == q2.get('fields')
+    assert q1.get('_source') == q2.get('_source')
+    assert q1.get('track_total_hits') == q2.get('track_total_hits')
     assert q1['from'] == q2['from']
     assert q1['size'] == q2['size']
     assert q1.get('sort') == q2.get('sort')
@@ -212,9 +262,9 @@ def test_create_filter_enum_range_min_max():
                 Range(climbing_rating_min={'gt': 17}),
                 Range(climbing_rating_max={'lt': 5}),
                 Bool(
-                    must=[
-                        Missing(field='climbing_rating_min'),
-                        Missing(field='climbing_rating_max'),
+                    must_not=[
+                        Exists(field='climbing_rating_min'),
+                        Exists(field='climbing_rating_max'),
                     ]
                 ),
             ]
@@ -235,9 +285,9 @@ def test_create_filter_integer_range():
                 Range(elevation_min={'gt': 2400}),
                 Range(elevation_max={'lt': 1200}),
                 Bool(
-                    must=[
-                        Missing(field='elevation_min'),
-                        Missing(field='elevation_max'),
+                    must_not=[
+                        Exists(field='elevation_min'),
+                        Exists(field='elevation_max'),
                     ]
                 ),
             ]
@@ -248,7 +298,12 @@ def test_create_filter_integer_range():
             should=[
                 Range(height_min={'gt': 2400}),
                 Range(height_max={'lt': 1200}),
-                Bool(must=[Missing(field='height_min'), Missing(field='height_max')]),
+                Bool(
+                    must_not=[
+                        Exists(field='height_min'),
+                        Exists(field='height_max'),
+                    ]
+                ),
             ]
         )
     )
@@ -314,6 +369,36 @@ def test_create_filter_has_track():
     assert create_filter('trk', 'true', SearchWaypoint) is None
 
 
+@pytest.mark.parametrize('value', ['true', '1'])
+def test_build_query_public_transport(monkeypatch, value):
+    """`rtp` keeps the routes with an access waypoint near a stop."""
+    monkeypatch.setattr(
+        search_filters, 'get_served_access_waypoint_ids', lambda: [12, 34]
+    )
+    meta_params = {'limit': 10, 'offset': 0}
+    query = build_query({'rtp': value}, meta_params, 'r')
+    assert {'terms': {'waypoints': [12, 34]}} in query.to_dict()['query']['bool'][
+        'filter'
+    ]
+
+
+def test_build_query_public_transport_off(monkeypatch):
+    """No filter when `rtp` is not true, nor for the other documents."""
+
+    def fail():
+        raise AssertionError('the stops are not read')
+
+    monkeypatch.setattr(search_filters, 'get_served_access_waypoint_ids', fail)
+    meta_params = {'limit': 10, 'offset': 0}
+    for params, doc_type in (
+        ({'rtp': 'false'}, 'r'),
+        ({'rtp': ''}, 'r'),
+        ({'rtp': 'true'}, 'w'),
+        ({'rtp': 'true'}, 'o'),
+    ):
+        assert 'query' not in build_query(params, meta_params, doc_type).to_dict()
+
+
 def test_create_filter_area_ids():
     assert create_filter('a', '', SearchWaypoint) is None
     assert create_filter('a', 'invalid id', SearchWaypoint) is None
@@ -353,6 +438,20 @@ def test_create_filter_date_range():
     )
 
 
+def test_create_filter_open_date_range():
+    # from a date on: the outings which end on or after it
+    assert create_filter('date', '2016-01-01,', SearchOuting) == Range(
+        date_end={'gte': '2016-01-01'}
+    )
+    # up to a date: the outings which start on or before it
+    assert create_filter('date', ',2016-01-03', SearchOuting) == Range(
+        date_start={'lte': '2016-01-03'}
+    )
+    assert create_filter('date', ',', SearchOuting) is None
+    assert create_filter('date', ',invalid date', SearchOuting) is None
+    assert create_filter('date', 'invalid date,', SearchOuting) is None
+
+
 def test_create_filter_period():
     assert create_filter('period', '', SearchOuting) is None
     assert create_filter('period', 'invalid date', SearchOuting) is None
@@ -362,14 +461,87 @@ def test_create_filter_period():
     assert create_filter('period', '2016-10-01, 12-31', SearchOuting) is None
     assert create_filter('period', '12-31, 2016-10-01', SearchOuting) is None
 
-    script_expected_string = "doc['date_end'].value%31556952000 >= min && doc['date_start'].value%31556952000 <= max"  # noqa: E501
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
 
     assert create_filter('period', '2016-01-02,2019-01-02', SearchOuting) == Script(
-        script=script_expected_string, params={'min': 73008000, 'max': 96552000}
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 1, 'max': 1},
+        }
     )
     assert create_filter('period', '2017-10-04,2016-10-10', SearchOuting) == Script(
-        script=script_expected_string,
-        params={'min': 23898456000, 'max': 24437808000},
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 276, 'max': 282},
+        }
+    )
+
+
+def test_create_filter_open_period():
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
+
+    # from a day to the end of the year
+    assert create_filter('period', '2016-01-02,', SearchOuting) == Script(
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 1, 'max': 364},
+        }
+    )
+    # from the start of the year to a day
+    assert create_filter('period', ',2019-01-02', SearchOuting) == Script(
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 0, 'max': 1},
+        }
+    )
+    assert create_filter('period', ',', SearchOuting) is None
+    assert create_filter('period', ',invalid date', SearchOuting) is None
+    # from January 1st: the whole year, whatever the year given
+    assert create_filter('period', '2016-01-01,', SearchOuting) == Script(
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 0, 'max': 364},
+        }
+    )
+    # not in the calendar
+    assert create_filter('period', '2026-02-30,', SearchOuting) is None
+    assert create_filter('period', '2026-02-30,2026-03-01', SearchOuting) is None
+
+
+def test_create_filter_period_day_of_year():
+    script_expected_string = PERIOD_SCRIPT.format(start='date_start', end='date_end')
+
+    # the same days whatever the year, a leap year included
+    for year in ('2016', '2025', '2026'):
+        assert create_filter(
+            'period', f'{year}-03-01,{year}-03-31', SearchOuting
+        ) == Script(
+            script={
+                'source': script_expected_string,
+                'lang': 'painless',
+                'params': {'min': 59, 'max': 89},
+            }
+        )
+    # over the new year: its end before its start in the year
+    assert create_filter('period', '2016-12-15,2017-02-15', SearchOuting) == Script(
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 348, 'max': 45},
+        }
+    )
+    # February 29th is the 28th
+    assert create_filter('period', '2016-02-29,2016-02-29', SearchOuting) == Script(
+        script={
+            'source': script_expected_string,
+            'lang': 'painless',
+            'params': {'min': 58, 'max': 58},
+        }
     )
 
 
@@ -387,6 +559,12 @@ def test_create_filter_date():
     )
     assert create_filter('idate', '2016-01-01,2016-01-03', SearchImage) == Range(
         date_time={'gte': '2016-01-01', 'lte': '2016-01-03'}
+    )
+    assert create_filter('idate', '2016-01-01,', SearchImage) == Range(
+        date_time={'gte': '2016-01-01'}
+    )
+    assert create_filter('idate', ',2016-01-03', SearchImage) == Range(
+        date_time={'lte': '2016-01-03'}
     )
 
 
@@ -418,7 +596,6 @@ def test_create_bbox_filter():
                 'right': 6.28369744,
                 'top': 46.03191439,
             },
-            type='indexed',
         ).to_dict(),
     )
 

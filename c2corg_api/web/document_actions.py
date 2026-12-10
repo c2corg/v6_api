@@ -26,8 +26,10 @@ from c2corg_api.views.document_trash import (
 from c2corg_api.views.document_unmerge import unmerge_document
 from c2corg_api.views.document_version_mask import mask_version, unmask_version
 from c2corg_api.views.external_links import (
+    read_document_external_links,
     read_external_links,
     recheck_external_link,
+    replace_external_link,
     review_external_host,
     review_external_link,
 )
@@ -38,6 +40,11 @@ from c2corg_api.views.image_duplicates import (
 from c2corg_api.views.image_embeds import read_broken_embeds
 from c2corg_api.views.image_orphans import read_orphan_images
 from c2corg_api.views.image_rotate import rotate_image
+from c2corg_api.views.site_addresses import (
+    read_document_link,
+    read_site_addresses,
+    rewrite_site_addresses,
+)
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -46,6 +53,7 @@ from c2corg_api.web.params import (
     DocType,
     Id,
     ImageType,
+    Lang,
     Limit,
     Offset,
     day,
@@ -72,6 +80,8 @@ WRITES = [
     ('/documents/external-links/review', 'POST', review_external_link),
     ('/documents/external-links/review-host', 'POST', review_external_host),
     ('/documents/external-links/recheck', 'POST', recheck_external_link),
+    ('/documents/external-links/replace', 'POST', replace_external_link),
+    ('/documents/site-addresses/rewrite', 'POST', rewrite_site_addresses),
 ]
 
 
@@ -83,7 +93,10 @@ def include(app):
         ('/images/orphans', orphan_images),
         ('/images/broken-embeds', broken_embeds),
         ('/documents/broken-links', broken_links),
+        ('/documents/site-addresses', site_addresses),
+        ('/documents/link/{id:int}', document_link),
         ('/documents/external-links', external_links),
+        ('/documents/external-links/{id:int}', document_external_links),
         ('/images/duplicates', duplicate_images),
         ('/documents/delete/{id:int}/images', images_of_deletion),
     ):
@@ -213,9 +226,10 @@ def external_links(
         str | None,
         Query(
             max_length=200,
-            description='Comma separated: dead, failing, parked, suspect, offsite, '
-            'moved, blocked, ok, unchecked. By default the ones that need a look '
-            '(dead, failing, parked, suspect, offsite).',
+            description='Comma separated: gone (said so by a moderator), dead, '
+            'failing, parked, suspect, offsite, moved, blocked, ok, unchecked. By '
+            'default the ones that need a look (gone, dead, failing, parked, '
+            'suspect, offsite).',
         ),
     ] = None,
     host: Annotated[
@@ -226,6 +240,26 @@ def external_links(
         Query(
             description='The links reviewed genuine, or of a trusted host, '
             'instead of the others.'
+        ),
+    ] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=300, description='The links whose address contains it.'),
+    ] = None,
+    new: Annotated[
+        bool | None,
+        Query(
+            description='The links added to collaborative texts in the last 30 days '
+            'by contributors and not reviewed yet, whatever their status, the last '
+            'added first.'
+        ),
+    ] = None,
+    hand: Annotated[
+        bool | None,
+        Query(
+            description='The links of the sites the checker cannot read, to '
+            'check by hand (never, or more than a year ago), whatever their '
+            'status.'
         ),
     ] = None,
     offset: Annotated[
@@ -240,10 +274,53 @@ def external_links(
         'status': status,
         'host': host,
         'reviewed': reviewed,
+        'q': q,
+        'hand': hand,
+        'new': new,
         'offset': offset,
         'limit': limit,
     }
     return serve_read(request, user, [typed_values(validated)], read_external_links)
+
+
+def document_external_links(request: Request, user: User, _: Moderator, id: Id):
+    """Return the links to other sites of a document that need a look, marked."""
+    validated = {'id': id}
+    return serve_read(
+        request, user, [typed_values(validated)], read_document_external_links
+    )
+
+
+def site_addresses(
+    request: Request,
+    user: User,
+    _: Moderator,
+    offset: Annotated[
+        Offset | None, Query(description='The first document, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the collaborative documents writing links to the site as addresses."""
+    validated = {'offset': offset, 'limit': limit}
+    return serve_read(request, user, [typed_values(validated)], read_site_addresses)
+
+
+def document_link(
+    request: Request,
+    user: User,
+    id: Id,
+    lang: Annotated[
+        Lang | None, Query(description='The language of the title.')
+    ] = None,
+):
+    """Return a document as a [[type/id|label]] links it: its link and title."""
+    validated = {'id': id, 'lang': lang}
+    return serve_read(request, user, [typed_values(validated)], read_document_link)
+
+
+document_link.described = True
 
 
 def duplicate_images(
@@ -296,6 +373,8 @@ for _endpoint in (
     broken_embeds,
     broken_links,
     external_links,
+    document_external_links,
+    site_addresses,
     duplicate_images,
 ):
     _endpoint.permission = 'moderator'

@@ -6,6 +6,9 @@
 [![Codacy Badge](https://app.codacy.com/project/badge/Coverage/323754cf688042688899e6028fdfeff7)](https://app.codacy.com/gh/c2corg/v6_api/dashboard)
 [![Known Vulnerabilities](https://snyk.io/test/github/c2corg/v6_api/badge.svg)](https://snyk.io/test/github/c2corg/v6_api)
 
+Using the API: read the [guide to the API](docs/api.md) (authentication, rate limiting, errors...), and browse its
+routes at <https://api.camptocamp.org/docs>.
+
 ## Architecture
 
 ### Backend (v6_api)
@@ -40,8 +43,8 @@ recommended.
 - Optional: [VS Code](https://code.visualstudio.com/) with the
   [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
-On Apple Silicon, the published database and Elasticsearch images run under amd64 emulation
-(the Python container is native): it works, the index rebuild is just slower.
+On Apple Silicon, the published database image runs under amd64 emulation (the Python container
+and Elasticsearch 8 are native): it works, the first start is just slower.
 
 ### With VS Code
 
@@ -72,8 +75,9 @@ dc stop                                     # stop, keeping the data
 
 It installs the locked Python dependencies (in `/opt/venv`, outside the workspace) and the git
 pre-commit hook, generates the `*.ini` files, migrates the dev database to the alembic revision of
-your checkout, creates the test database, and keeps the prebuilt search index if it matches the
-indexing code of your checkout (otherwise rebuilds it). It is idempotent: re-run it after pulling
+your checkout, creates the test database, and builds the search indices (one per document type)
+from the dev database, or keeps the ones of the `es_data` volume if they match the indexing code of
+your checkout. It is idempotent: re-run it after pulling
 or switching branches; it keeps your data.
 
 ### Where the commands run
@@ -145,6 +149,7 @@ make run-background-jobs   # scheduled jobs
 ```
 
 Each one stays in the foreground: use one terminal per command. Check <http://localhost:6543/health>.
+Browse the API documentation (Swagger UI) at <http://localhost:6543/docs>, see [docs/openapi.md](docs/openapi.md). The rules of the API for its clients (authentication, rate limiting, errors, caching...): [docs/api.md](docs/api.md).
 
 ### Code layout
 
@@ -170,7 +175,7 @@ pytest c2corg_api/tests/models/test_book.py      # one file
 
 - With `-n`, each [pytest-xdist](https://pytest-xdist.readthedocs.io/) worker uses its own database (`<test database>_gw0`, `_gw1`...), Elasticsearch index and Redis names, created on the first run. The test database user needs the right to create databases.
 - Write new tests as plain functions asking for the fixtures of `c2corg_api/tests/conftest.py` (`client`, `session`, `user_ids`, `tokens`, `settings`...) and the helpers of `c2corg_api.tests` (`auth_headers`, `send_json`...); the shared document scenarios are in `c2corg_api/tests/views/scenarios.py`. See #2610.
-- A warning fails the tests (`filterwarnings` in `pyproject.toml`): fix its cause rather than ignoring it. The only exceptions are the warnings of the Elasticsearch 2 client, still shown until the move to Elasticsearch 8.
+- A warning fails the tests (`filterwarnings` in `pyproject.toml`): fix its cause rather than ignoring it. The only exceptions are listed, with their reason, in `filterwarnings`.
 
 #### API contract tests
 
@@ -205,29 +210,71 @@ app container: commit from the dev container (VS Code does), or install `pre-com
 ### Other
 
 - Flush the Redis cache: `make flush-redis`.
-- Rebuild the whole index without interrupting the search (production): `reindex_es production.ini`.
-  A new timestamped index is built next to the live one, then `elasticsearch.index` is switched to it
-  as an alias, atomically. The first time, if it is still a real index, run once with
-  `--replace-index` (short search gap). `--keep-old` keeps the previous index instead of deleting it.
+- The indices are named `<elasticsearch_index>_<document type>` (e.g. `c2corg_w` for the waypoints). Their
+  settings and mappings are the JSON files of `c2corg_api/search/es_mappings`. To re-create them, run
+  `python -m c2corg_api.scripts.es.create_index development.ini` (it deletes the existing ones), then
+  `fill_es_index` again. If Elasticsearch has authentication enabled, set `elasticsearch_scheme`,
+  `elasticsearch_user` and `elasticsearch_passwd` in `config/env.local`.
+- Rebuild all the indices without interrupting the search (production): `reindex_es production.ini`.
+  New timestamped indices (`<elasticsearch_index>_<type>_<timestamp>`) are built next to the live ones,
+  then the names of the document types (`c2corg_w`...) are switched to them as aliases, atomically.
+  The first time, if they are still real indices, run once with `--replace-index` (short search gap).
+  `--keep-old` keeps the previous indices instead of deleting them.
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
 
-## Current state of the development stack (November 2026)
+## Continuous deployment
 
-| Component     | `master` (this branch)                                                                 | Work in progress |
-|---------------|----------------------------------------------------------------------------------------|------------------|
-| Python        | 3.15, dependencies managed with uv                                                     | |
-| Web framework | FastAPI, served by uvicorn                                                             | |
-| PostgreSQL    | Dev: PostgreSQL 18 + PostGIS 3.6, image `ghcr.io/c2corg/c2corg-dev-db` (anonymized extract) | Production servers to PostgreSQL 18 + PostGIS 3.6: branch `pg18-postgis36-migration` of the infra repository |
-| Elasticsearch | dev image `ghcr.io/c2corg/c2corg-dev-es` with the index built | **8.19**: branch [`feat/elasticsearch-8`](https://github.com/c2corg/v6_api/tree/feat/elasticsearch-8), not merged |
-| Redis         | 7.2                                                                                    | |
+The image is deployed alone (the infra repository pulls it): it says what it needs, and CI keeps the
+migrations compatible with the version still serving.
+
+- `c2corg_api_preflight [--check-es-mapping] [config_uri]`, run in the image before `alembic upgrade head`.
+  It lists the environment variables that are missing (`REQUIREMENTS` in `c2corg_api/scripts/preflight.py`:
+  the ones whose default in `config/env.default` is wrong in a deployed API, like `jwt_secret_key` or
+  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets, for the names of
+  `config/env.default`; the container environment then `.env` are read as `scripts/env_replace` does, see
+  `c2corg_api/envfiles.py`). Exit status: 0 ok,
+  1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
+  is not the one of the image. `--check-es-mapping` is the last two checks.
+- `c2corg_api_smoke [--revision SHA] [base_url]`, run by the infra repository after each instance is
+  restarted (in its container, `http://127.0.0.1:8080`): `/health` answers 200 with PostgreSQL, Elasticsearch
+  and Redis `ok` (and, with `--revision`, the build of that commit), `/waypoints?limit=1` returns a document,
+  `/search` answers 200. Read-only, five requests. Exit status 0 ok, 1 a check failed (listed), 2 usage.
+- The mapping of the Elasticsearch indices has a version, `ES_MAPPING_VERSION` in
+  `c2corg_api/search/index_meta.py`, written in the `_meta` of the indices when they are created (next to the
+  progress of the syncer, `c2corg_last_sync`: both are always written by merging into the existing `_meta`,
+  Elasticsearch replaces it entirely otherwise). **Bump it in a PR that changes the mappings in a way that needs
+  a reindex** (field added, removed, new type or analyzer), the deployment then stops until `reindex_es` ran.
+  `es_mapping_version <config_uri>` shows it; `es_mapping_version <config_uri> --bootstrap` records the version
+  of the code in indices that have none (created before), without a reindex (run it while the syncer is
+  stopped, or right before the first deployment: it does not lock against the syncer's writes).
+- `scripts/check_migrations.py --base origin/master` (CI, job `migrations`): a single alembic head, and no
+  drop or rename (`drop_table`, `drop_column`, `rename_table`, `alter_column(new_column_name=...)`, `DROP
+  TABLE|COLUMN|SCHEMA` or `RENAME` in the SQL of `upgrade()`) in the migrations added by the PR. The contract
+  step of an expand/contract change, once no deployed version uses the column, is allowed by a comment in the
+  migration: `# cd: allow-destructive <reason>`. Known limits: only `upgrade()` is read, not the helpers it calls,
+  and the SQL must be in the `execute()`/`text()` call, not in a variable. Changing an enum with `ALTER TYPE ... RENAME` is flagged too
+  and needs that comment (give the reason: the old value is no longer written).
+
+## Versions
+
+Production and the dev stack run the same versions:
+
+| Component     | Version                                                                                       |
+|---------------|-----------------------------------------------------------------------------------------------|
+| Python        | 3.15, dependencies managed with uv                                                            |
+| Web framework | FastAPI, served by uvicorn                                                                    |
+| PostgreSQL    | PostgreSQL 18 + PostGIS 3.6 (dev: image `ghcr.io/c2corg/c2corg-dev-db`, an anonymized extract) |
+| Elasticsearch | 8.19 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally         |
+| Redis         | 8.6                                                                                           |
+
+The `prod` job of the CI (`.github/workflows/ci.yml`) runs the tests on these versions; bump them together.
 
 **One source for the dev services.** The dev container (`.devcontainer/docker-compose.yml`) and the manual setup
-(`docker-compose.yml`) use the same two images, published together with the same tag by
-[`scripts/dev-database/publish.sh`](scripts/dev-database/README.md). Changing the version of PostgreSQL or
-Elasticsearch is done there (`scripts/dev-database/Dockerfile*`), followed by a new publication: both setups then
-follow, with no Dockerfile of their own. Until the Elasticsearch 8 images are published, `feat/elasticsearch-8` has
-to build its index locally (`make init-elastic`).
+(`docker-compose.yml`) use the same database image, published by
+[`scripts/dev-database/publish.sh`](scripts/dev-database/README.md), and the same Elasticsearch 8 image, built from
+`docker/Dockerfile.elasticsearch`. There is no prebuilt index: both setups build it from the database
+(`make init-elastic`, about 5 minutes) and keep it in their `es_data` volume.
 
 ## Useful links
 

@@ -1,12 +1,16 @@
-from elasticsearch_dsl import Boolean, Date, Integer, Long, String
+from elasticsearch_dsl import Boolean, Date, Integer, Long, Text
 
 # this module contains classes to mark the fields of a mapping that can be
 # used in a search.
 
 meta_param_keys = ('pl', 'limit', 'offset')
 
+# the filter of the routes having an access waypoint near a public transport
+# stop (`rtp=true`): not a field of the index, see search_filters
+public_transport_param = 'rtp'
+
 # parameters used for the search service that can not be used as query fields
-reserved_query_fields = meta_param_keys + ('q', 'bbox')
+reserved_query_fields = meta_param_keys + ('q', 'bbox', public_transport_param)
 
 
 class QueryableMixin:
@@ -83,12 +87,12 @@ def get_as_queryable(clazz):
     return QClass
 
 
-class Enum(String):
-    """Field type for enums that should not be analyzed before indexing."""
+class Enum(Text):
+    """Field type for enums.
 
-    def __init__(self, *args, **kwargs):
-        kwargs['index'] = 'not_analyzed'
-        super().__init__(*args, **kwargs)
+    Only a marker: the mappings actually applied to the indices are the JSON files
+    in `es_mappings`.
+    """
 
 
 class EnumArray(Enum):

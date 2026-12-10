@@ -5,6 +5,33 @@ def test_get(client):
 
     assert data['es'] == 'ok'
     assert data['redis'] == 'ok'
+    # no CI Docker build arguments in the tests: present but empty
+    assert data['version']
+    assert data['describe'] == ''
+    assert data['commit_date'] == ''
+
+
+def test_describe(monkeypatch, fastapi_app, client):
+    # given by the CI Docker build (common.ini.in), next to the version
+    settings = fastapi_app.state.settings
+    monkeypatch.setitem(settings, 'version.describe', 'v6.45.0-12-gabc1234')
+    monkeypatch.setitem(settings, 'version.commit_date', '2026-11-20T10:02:03+01:00')
+
+    r = client.get('/health', status=200)
+    assert r.json['describe'] == 'v6.45.0-12-gabc1234'
+    assert r.json['commit_date'] == '2026-11-20T10:02:03+01:00'
+    assert r.json['version'] == settings['cache_version']
+
+
+def test_describe_missing(monkeypatch, fastapi_app, client):
+    # a common.ini generated before these settings existed: empty, no error
+    settings = fastapi_app.state.settings
+    monkeypatch.delitem(settings, 'version.describe', raising=False)
+    monkeypatch.delitem(settings, 'version.commit_date', raising=False)
+
+    r = client.get('/health', status=200)
+    assert r.json['describe'] == ''
+    assert r.json['commit_date'] == ''
 
 
 def test_maintenance_mode(tmp_path, monkeypatch, client):
@@ -42,6 +69,8 @@ def test_es_alias(monkeypatch, client):
     r = client.get('/health', status=200)
     assert r.json['es'] == 'ok'
     assert r.json['es_indexed_docs'] == 42
+    # the stub has no mappings: the sync progress is unknown, ES is still ok
+    assert r.json['last_es_syncer_run'] == ''
 
 
 def test_es_down(monkeypatch, client):
@@ -51,7 +80,7 @@ def test_es_down(monkeypatch, client):
 
     from c2corg_api.search import elasticsearch_config
 
-    unreachable = Elasticsearch(['localhost:1'], max_retries=0, timeout=1)
+    unreachable = Elasticsearch('http://localhost:1', max_retries=0, request_timeout=1)
     monkeypatch.setitem(elasticsearch_config, 'client', unreachable)
 
     r = client.get('/health', status=200)

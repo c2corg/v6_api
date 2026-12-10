@@ -10,8 +10,14 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
-from c2corg_api.models.partner_outing import PartnerOuting, PartnerSource
+from c2corg_api.models.partner_outing import (
+    PartnerOuting,
+    PartnerOutingWaypoint,
+    PartnerSource,
+)
+from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 
 TODAY = date(2026, 11, 24)
 
@@ -36,15 +42,17 @@ class Data:
     c_empty: int
     c_old: int
     outing_user: str
+    outing_user_id: int
 
 
-def _outing(session, title_by_lang, day, geom=None, **fields):
+def _outing(session, title_by_lang, day, geom=None, conditions=None, **fields):
+    conditions = conditions or {}
     outing = Outing(
         activities=fields.pop('activities', ['skitouring']),
-        date_start=day,
+        date_start=fields.pop('date_start', day),
         date_end=day,
         locales=[
-            OutingLocale(lang=lang, title=title)
+            OutingLocale(lang=lang, title=title, conditions=conditions.get(lang))
             for lang, title in title_by_lang.items()
         ],
         **fields,
@@ -95,9 +103,18 @@ def data(session, user_ids) -> Data:
         ski_rating='3.2',
         height_diff_up=900,
         elevation_max=2500,
+        # two days: the item ends on its last
+        date_start=date(2026, 11, 19),
+        # those of the locale of the title
+        conditions={'en': 'Powder **on the glacier**\n', 'it': '  '},
     )
     c2 = _outing(
-        session, {'fr': 'C2 fr'}, date(2026, 11, 22), '5000 5000', ski_rating='4.2'
+        session,
+        {'fr': 'C2 fr'},
+        date(2026, 11, 22),
+        '5000 5000',
+        ski_rating='4.2',
+        conditions={'fr': 'neige ' * 100},
     )
     c3 = _outing(
         session,
@@ -199,7 +216,9 @@ def data(session, user_ids) -> Data:
     )
     _partner(session, 'skitour', 'old', date(2026, 9, 1))
     session.flush()
-    return Data(area_a, area_b, c1, c2, c3, c4, c_redirect, c_empty, c_old, author)
+    return Data(
+        area_a, area_b, c1, c2, c3, c4, c_redirect, c_empty, c_old, author, first
+    )
 
 
 C2C_ORDER = ['c1', 'c2', 'c3', 'c4']
@@ -453,6 +472,7 @@ class TestItems:
             if i['id'] == c2c_id(data.c1)
         )
         assert item == {
+            'type': 'o',
             'id': c2c_id(data.c1),
             'source': 'c2c',
             'document_id': data.c1,
@@ -460,7 +480,9 @@ class TestItems:
             'title': 'C1 en',
             'lang': 'en',
             'date': '2026-11-20',
-            'author': {'name': data.outing_user, 'url': None},
+            'date_start': '2026-11-19',
+            'date_end': '2026-11-20',
+            'author': {'user_id': data.outing_user_id, 'name': data.outing_user},
             'activities': ['skitouring'],
             'source_activity': None,
             'rating': {
@@ -476,6 +498,8 @@ class TestItems:
             'snow': None,
             'gpx_url': None,
             'has_track': False,
+            'routes': [],
+            'waypoints': [],
             'region': None,
             'geometry': {
                 'geom': '{"type":"Point","coordinates":[100,100]}',
@@ -497,6 +521,7 @@ class TestItems:
                 'site': 'camptocamp.org',
                 'site_url': 'https://www.camptocamp.org',
             },
+            'conditions': 'Powder **on the glacier**',
         }
 
     def test_c2c_titles_use_the_best_locale(self, client, data):
@@ -517,6 +542,22 @@ class TestItems:
             'France',
         ]
 
+    def test_c2c_conditions(self, client, data):
+        def conditions(document_id, **params):
+            items = listing(client, sources='c2c', **params).json['items']
+            return next(i for i in items if i['document_id'] == document_id)[
+                'conditions'
+            ]
+
+        # those of the locale of the title, None when blank or missing
+        assert conditions(data.c1, pl='en') == 'Powder **on the glacier**'
+        assert conditions(data.c1, pl='it') is None
+        assert conditions(data.c3) is None
+        # truncated to 500 characters on a word boundary, then "…"
+        truncated = conditions(data.c2)
+        assert truncated == ('neige ' * 83).rstrip() + '…'
+        assert len(truncated) <= 501
+
     def test_c2c_without_author_geometry_rating(self, client, data):
         items = {i['id']: i for i in listing(client).json['items']}
         c3 = items[c2c_id(data.c3)]
@@ -530,15 +571,19 @@ class TestItems:
         item = next(
             i for i in listing(client).json['items'] if i['id'] == 'skitour:ext1'
         )
+        # no document: no document_id, and the author's profile on the site is
+        # not served
         assert item == {
+            'type': 'o',
             'id': 'skitour:ext1',
             'source': 'skitour',
-            'document_id': None,
             'url': 'https://skitour.example/ext1',
             'title': 'P1 Etendard',
             'lang': 'fr',
             'date': '2026-11-22',
-            'author': {'name': 'jdoe', 'url': 'https://skitour.example/u/jdoe'},
+            'date_start': '2026-11-22',
+            'date_end': '2026-11-22',
+            'author': {'name': 'jdoe'},
             'activities': ['skitouring'],
             'source_activity': None,
             'rating': {
@@ -554,6 +599,8 @@ class TestItems:
             'snow': {'top_cm': 40},
             'gpx_url': 'https://skitour.example/ext1.gpx',
             'has_track': False,
+            'routes': [],
+            'waypoints': [],
             'region': 'Grandes Rousses',
             'geometry': {
                 'geom': '{"type":"Point","coordinates":[110,110]}',
@@ -567,6 +614,8 @@ class TestItems:
                 }
             ],
             'credit': {'site': 'skitour.fr', 'site_url': 'https://skitour.fr'},
+            # its texts are not served
+            'conditions': None,
         }
 
     def test_texts_are_never_served(self, client, data):
@@ -807,6 +856,7 @@ class TestRequest:
             ('limit', 'x'),
             ('offset', '-1'),
             ('offset', 'x'),
+            ('w', 'x'),
         ],
     )
     def test_invalid_parameters(self, client, name, value):
@@ -856,3 +906,326 @@ class TestSql:
             'merge into',
         ):
             assert newer not in source, newer
+
+
+class TestRoutes:
+    """The routes of the outings: the copy each outing keeps, both sides alike."""
+
+    @pytest.fixture
+    def routes(self, data, session):
+        summit = Waypoint(
+            waypoint_type='summit',
+            elevation=3464,
+            locales=[WaypointLocale(lang='fr', title='Etendard')],
+        )
+        session.add(summit)
+        session.flush()
+        c2c_route = Route(
+            activities=['skitouring'],
+            main_waypoint_id=summit.document_id,
+            locales=[RouteLocale(lang='fr', title='Combe NE', title_prefix='Etendard')],
+        )
+        session.add(c2c_route)
+        session.flush()
+        session.add(
+            Association(
+                parent_document_id=c2c_route.document_id,
+                parent_document_type='r',
+                child_document_id=data.c1,
+                child_document_type='o',
+            )
+        )
+        outings = {
+            (o.source, o.external_id): o for o in session.query(PartnerOuting).all()
+        }
+        # skitour and gulliver: a built link (nothing stored), a stored one
+        outings['skitour', 'ext1'].routes = [
+            {'id': '12', 'title': 'Etendard, Combe NE'},
+            {'id': '13', 'title': 'Col, Nord'},
+        ]
+        outings['skitour', 'ext2'].routes = []
+        outings['gulliver', 'g1'].routes = [
+            {
+                'id': '10191',
+                'title': 'Cialma',
+                'url': 'https://gulliver.example/itinerari/cialma/',
+            }
+        ]
+        outings['gulliver', 'g2'].routes = [{'id': '77', 'title': 'No page'}]
+        session.flush()
+        return {'route': c2c_route.document_id, 'summit': summit.document_id}
+
+    def test_both_sides_give_their_routes_the_same_way(self, client, data, routes):
+        items = {i['id']: i for i in listing(client).json['items']}
+        # skitour builds the link of a topo from its id; the order is the stored one
+        assert items['skitour:ext1']['routes'] == [
+            {
+                'id': 'skitour:12',
+                'source': 'skitour',
+                'url': 'https://skitour.fr/topos/12',
+                'title': 'Etendard, Combe NE',
+            },
+            {
+                'id': 'skitour:13',
+                'source': 'skitour',
+                'url': 'https://skitour.fr/topos/13',
+                'title': 'Col, Nord',
+            },
+        ]
+        assert items['skitour:ext2']['routes'] == []  # read: none
+        # gulliver cannot build it: the link stored with the entry
+        assert items['gulliver:g1']['routes'] == [
+            {
+                'id': 'gulliver:10191',
+                'source': 'gulliver',
+                'url': 'https://gulliver.example/itinerari/cialma/',
+                'title': 'Cialma',
+            }
+        ]
+        # neither built nor stored: null
+        assert items['gulliver:g2']['routes'][0]['url'] is None
+        assert items[c2c_id(data.c1)]['routes'] == [
+            {
+                'id': f'c2c:{routes["route"]}',
+                'source': 'c2c',
+                'url': None,
+                'title': 'Combe NE',
+            }
+        ]
+        assert items[c2c_id(data.c2)]['routes'] == []
+
+    def test_an_outing_with_unknown_routes_has_none(self, client, data):
+        # NULL (never read) is [] for the client
+        items = {i['id']: i for i in listing(client).json['items']}
+        assert items['skitour:ext1']['routes'] == []
+
+    def test_filter_by_c2c_waypoint(self, client, data, routes):
+        # the c2c outings of the routes of the waypoint (its main waypoint)
+        response = listing(client, w=routes['summit'])
+        assert ids(response) == [c2c_id(data.c1)]
+        assert listing(client, w=routes['summit'] + 1000).json['total'] == 0
+
+    def test_filter_by_a_waypoint_associated_to_the_route(
+        self, client, data, routes, session
+    ):
+        # not the main waypoint of the route: a waypoint associated to it
+        col = Waypoint(
+            waypoint_type='pass',
+            elevation=2900,
+            locales=[WaypointLocale(lang='fr', title='Col')],
+        )
+        session.add(col)
+        session.flush()
+        session.add(
+            Association(
+                parent_document_id=col.document_id,
+                parent_document_type='w',
+                child_document_id=routes['route'],
+                child_document_type='r',
+            )
+        )
+        session.flush()
+        assert ids(listing(client, w=col.document_id)) == [c2c_id(data.c1)]
+
+    def test_filter_follows_a_merged_waypoint(self, client, data, routes, session):
+        # a route whose main waypoint was merged into the summit: found by
+        # the old and by the new id
+        old = Waypoint(
+            waypoint_type='summit',
+            elevation=3464,
+            locales=[WaypointLocale(lang='fr', title='Etendard (doublon)')],
+        )
+        session.add(old)
+        session.flush()
+        route = Route(
+            activities=['skitouring'],
+            main_waypoint_id=old.document_id,
+            locales=[RouteLocale(lang='fr', title='Autre', title_prefix='Etendard')],
+        )
+        session.add(route)
+        session.flush()
+        session.add(
+            Association(
+                parent_document_id=route.document_id,
+                parent_document_type='r',
+                child_document_id=data.c2,
+                child_document_type='o',
+            )
+        )
+        old.redirects_to = routes['summit']
+        session.flush()
+        both = [c2c_id(data.c1), c2c_id(data.c2)]
+        assert sorted(ids(listing(client, w=routes['summit']))) == sorted(both)
+        assert sorted(ids(listing(client, w=old.document_id))) == sorted(both)
+        # a waypoint nothing leads to
+        assert listing(client, w=old.document_id + 1000).json['total'] == 0
+
+
+class TestWaypoints:
+    """The c2c waypoints a partner outing goes through, and the filter `w`."""
+
+    @pytest.fixture
+    def waypoints(self, data, session):
+        def waypoint(title, kind='summit'):
+            wp = Waypoint(
+                waypoint_type=kind,
+                elevation=2000,
+                locales=[WaypointLocale(lang='fr', title=title)],
+            )
+            session.add(wp)
+            session.flush()
+            return wp.document_id
+
+        ids = {
+            'summit': waypoint('Etendard'),
+            'col': waypoint('Col du Glandon', 'pass'),
+            'parking': waypoint('Parking', 'access'),
+            'gone': waypoint('Redirected'),
+        }
+        session.get(Waypoint, ids['gone']).redirects_to = ids['summit']
+        outings = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        for outing, document, role, position in (
+            (('skitour', 'ext1'), 'col', 'summit', 1),
+            (('skitour', 'ext1'), 'summit', 'summit', 0),
+            (('skitour', 'ext1'), 'parking', 'start', 0),
+            (('skitour', 'ext1'), 'gone', 'summit', 2),
+            (('gulliver', 'g1'), 'summit', 'start', 0),
+        ):
+            session.add(
+                PartnerOutingWaypoint(
+                    outing_id=outings[outing],
+                    document_id=ids[document],
+                    role=role,
+                    position=position,
+                    method='name',
+                )
+            )
+        session.flush()
+        return ids
+
+    def test_items_give_their_waypoints(self, client, data, waypoints):
+        items = {i['id']: i for i in listing(client).json['items']}
+        # by role, then position; the redirected waypoint is not served
+        assert items['skitour:ext1']['waypoints'] == [
+            {'document_id': waypoints['summit'], 'role': 'summit', 'position': 0},
+            {'document_id': waypoints['col'], 'role': 'summit', 'position': 1},
+            {'document_id': waypoints['parking'], 'role': 'start', 'position': 0},
+        ]
+        assert items['skitour:ext2']['waypoints'] == []
+        assert items[c2c_id(data.c1)]['waypoints'] == []
+        assert all('waypoints' in item for item in items.values())
+
+    def test_filter_by_waypoint_any_role(self, client, data, waypoints):
+        # the partner outings that go through it (as a summit or a start)
+        assert sorted(ids(listing(client, w=waypoints['summit']))) == [
+            'gulliver:g1',
+            'skitour:ext1',
+        ]
+        assert ids(listing(client, w=waypoints['parking'])) == ['skitour:ext1']
+        assert listing(client, w=waypoints['summit'] + 1000).json['total'] == 0
+
+    def test_a_link_to_a_merged_waypoint_is_served_and_found_as_the_other(
+        self, client, data, waypoints, session
+    ):
+        """A is redirected to B after the link: w=A and w=B both find the outing."""
+        outings = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        # skitour:ext2 only knows the old waypoint
+        session.add(
+            PartnerOutingWaypoint(
+                outing_id=outings['skitour', 'ext2'],
+                document_id=waypoints['gone'],
+                role='summit',
+                position=0,
+                method='name',
+            )
+        )
+        session.flush()
+        items = {i['id']: i for i in listing(client).json['items']}
+        assert items['skitour:ext2']['waypoints'] == [
+            {'document_id': waypoints['summit'], 'role': 'summit', 'position': 0}
+        ]
+        # ext1 links both the old and the new one: served once
+        summits = [
+            w for w in items['skitour:ext1']['waypoints'] if w['role'] == 'summit'
+        ]
+        assert [w['document_id'] for w in summits] == [
+            waypoints['summit'],
+            waypoints['col'],
+        ]
+        expected = ['gulliver:g1', 'skitour:ext1', 'skitour:ext2']
+        assert sorted(ids(listing(client, w=waypoints['summit']))) == expected
+        assert sorted(ids(listing(client, w=waypoints['gone']))) == expected
+
+    def test_the_filter_keeps_the_other_filters(self, client, data, waypoints):
+        response = listing(client, w=waypoints['summit'], sources='gulliver')
+        assert ids(response) == ['gulliver:g1']
+
+    def test_w_is_resolved_to_the_merged_ids_the_index_can_use(
+        self, client, data, waypoints, session
+    ):
+        """The links are compared to ids, not to the merge target of their column."""
+        outings = {
+            (o.source, o.external_id): o.id for o in session.query(PartnerOuting).all()
+        }
+        other = Waypoint(
+            waypoint_type='summit',
+            elevation=3000,
+            locales=[WaypointLocale(lang='fr', title='Autre doublon')],
+            redirects_to=waypoints['summit'],
+        )
+        session.add(other)
+        session.flush()
+        # two waypoints merged into the summit: ext2 links the second one
+        session.add(
+            PartnerOutingWaypoint(
+                outing_id=outings['skitour', 'ext2'],
+                document_id=other.document_id,
+                role='summit',
+                position=0,
+                method='name',
+            )
+        )
+        session.flush()
+        expected = ['gulliver:g1', 'skitour:ext1', 'skitour:ext2']
+        for w in (waypoints['summit'], waypoints['gone'], other.document_id):
+            assert sorted(ids(listing(client, w=w))) == expected
+
+    def test_w_lifts_the_span_of_the_date_to_a_year(
+        self, client, data, waypoints, session
+    ):
+        # an outing 100 days old (the default window is 14 days)
+        old = date(2026, 8, 16)
+        assert (TODAY - old).days == 100
+        _partner(session, 'skitour', 'ancient', old)
+        session.flush()
+        ancient = session.query(PartnerOuting).filter_by(external_id='ancient').one()
+        session.add(
+            PartnerOutingWaypoint(
+                outing_id=ancient.id,
+                document_id=waypoints['summit'],
+                role='summit',
+                position=0,
+                method='name',
+            )
+        )
+        session.flush()
+        year = '2025-12-01,2026-11-24'  # 358 days
+        found = ids(listing(client, w=waypoints['summit'], date=year))
+        assert 'skitour:ancient' in found and 'skitour:ext1' in found
+        # the default window stays 14 days
+        assert 'skitour:ancient' not in ids(listing(client, w=waypoints['summit']))
+        # without `w`: refused as before, 31 days at most
+        for params in ({'date': year}, {'date': '2026-10-22,2026-11-23'}):
+            client.get('/partner-outings', params=params, status=400)
+        listing(client, date='2026-10-22,2026-11-22')
+        # with `w` 366 days apart are fine, 367 are not
+        listing(client, w=waypoints['summit'], date='2025-11-23,2026-11-24')
+        client.get(
+            '/partner-outings',
+            params={'w': waypoints['summit'], 'date': '2025-11-22,2026-11-24'},
+            status=400,
+        )

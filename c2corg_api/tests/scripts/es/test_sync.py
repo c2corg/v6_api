@@ -30,6 +30,7 @@ from c2corg_api.scripts.es.sync import (
     sync_documents,
     sync_es,
 )
+from c2corg_api.search import sync_status
 from c2corg_api.tests import global_userids
 from c2corg_api.views.document import create_new_version
 
@@ -48,7 +49,7 @@ class Docs:
 @pytest.fixture(autouse=True)
 def docs(session, user_ids) -> Docs:
     _, date_now = es_sync.get_status(session)
-    es_sync.mark_as_updated(session, date_now)
+    sync_status.set_last_update(date_now)
 
     waypoint1 = Waypoint(
         document_id=71171,
@@ -163,7 +164,7 @@ def docs(session, user_ids) -> Docs:
 
 
 def test_get_changed_documents(session):
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
 
     changed_documents = get_changed_documents(session, last_update)
     assert len(changed_documents) == 5
@@ -177,7 +178,7 @@ def test_get_changed_documents(session):
 
 
 def test_get_changed_documents_for_associations(session, docs):
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
 
     changed_documents = get_changed_documents_for_associations(session, last_update)
     # W1 -> R1 and W2 -> W1 give R1 and O1 each, R1 -> O1 and U -> O1 give O1
@@ -202,7 +203,7 @@ def test_get_changed_documents_for_associations(session, docs):
 
 
 def test_get_changed_routes_and_outings_wr(session, docs):
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
 
     # the outings of R1 list the waypoints of R1, so they have to be
     # updated too when W1 -> R1 changes
@@ -228,7 +229,7 @@ def test_get_changed_users(session, user_ids):
     user.name = 'changed'
     session.flush()
 
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
 
     changed_users = get_changed_users(session, last_update)
     assert len(changed_users) == 1
@@ -247,7 +248,7 @@ def test_get_deleted_locale_documents(session, docs):
     )
     session.flush()
 
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
 
     changed_documents = get_deleted_locale_documents(session, last_update)
 
@@ -404,7 +405,7 @@ def test_sync_es_reads_late_commits(mock, session, docs, age, synced):
     # after it: its `deleted_at` is older than `last_update`
     search_documents = []
     mock.side_effect = _create_mock_match(search_documents)
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
     session.add(
         ESDeletedDocument(document_id=987654, type='w', deleted_at=last_update - age)
     )
@@ -438,7 +439,7 @@ def _create_mock_match(actions):
 
 
 def test_get_changed_outings_oc(session, user_ids, docs):
-    last_update, _ = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
     article = Article(categories=['site_info'], article_type='collab')
     session.add(article)
     session.flush()

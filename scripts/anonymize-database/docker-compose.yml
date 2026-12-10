@@ -1,7 +1,8 @@
-version: '2'
-
 services:
   postgresql:
     build: '.'
+    environment:
+      # Only for the server of this container, which is not published on any port
+      POSTGRES_PASSWORD: anonymize
     volumes:
     - .:/share

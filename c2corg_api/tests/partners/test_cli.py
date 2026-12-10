@@ -23,6 +23,9 @@ def site(tmp_path, monkeypatch):
     """
     root = tmp_path / 'site'
     shutil.copytree(FIXTURES, root)
+    # "today" is the day of the newest recording: the default window of a
+    # live run (today - DEFAULT_DAYS) then still holds the recorded outings
+    monkeypatch.setattr(cli, '_today', lambda: _newest_recording())
     monkeypatch.setenv('SKITOUR_API_KEY', 'test-key')
     monkeypatch.setattr(
         cli,
@@ -30,6 +33,16 @@ def site(tmp_path, monkeypatch):
         lambda adapter: FixtureTransport(root, adapter.name, rate=adapter.rate),
     )
     return root
+
+
+def _newest_recording():
+    """Return the date of the newest recording of the fixtures."""
+    return max(
+        datetime.date.fromisoformat(
+            json.loads(path.read_text(encoding='utf-8'))['recorded_at']
+        )
+        for path in FIXTURES.glob('*/manifest.json')
+    )
 
 
 def _edit(path, change):

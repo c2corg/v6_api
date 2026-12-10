@@ -17,7 +17,12 @@ from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.image import IMAGE_TYPE, Image
 from c2corg_api.views.document_links import linking_documents
 from c2corg_api.views.document_trash import _user, _users
-from c2corg_api.views.image_embeds import document_titles, embedding_documents
+from c2corg_api.views.image_embeds import (
+    document_locales,
+    document_titles,
+    embedding_documents,
+    title_fields,
+)
 
 LIMIT_DEFAULT = 30
 LIMIT_MAX = 100
@@ -57,6 +62,11 @@ def list_orphan_images(offset, limit, image_type=None):
         + [unlink['user_id'] for unlink in unlinked.values()]
     )
     titles = document_titles(ids)
+    # the document a link was removed from: its title, with the main waypoint
+    # of a route
+    unlinked_titles = document_locales(
+        {unlink['document_id'] for unlink in unlinked.values()}
+    )
     # an orphan shown in a text, or linked from one, is used: associate it
     # again rather than delete it
     embedded_in = embedding_documents(ids)
@@ -71,7 +81,9 @@ def list_orphan_images(offset, limit, image_type=None):
                 'title': titles.get(row.document_id),
                 'created_at': _iso(created.get(row.document_id, (None, None))[0]),
                 'author': _user(users, created.get(row.document_id, (None, None))[1]),
-                'last_unlink': _unlink(unlinked.get(row.document_id), users),
+                'last_unlink': _unlink(
+                    unlinked.get(row.document_id), users, unlinked_titles
+                ),
                 'embedded_in': embedded_in.get(row.document_id, []),
                 'linked_from': linked_from.get(row.document_id, []),
             }
@@ -141,12 +153,13 @@ def _last_unlinks(ids):
     return result
 
 
-def _unlink(unlink, users):
+def _unlink(unlink, users, titles):
     if unlink is None:
         return None
     return {
         'document_id': unlink['document_id'],
         'document_type': unlink['document_type'],
+        **title_fields(titles, unlink['document_id']),
         'by': _user(users, unlink['user_id']),
         'at': _iso(unlink['written_at']),
     }

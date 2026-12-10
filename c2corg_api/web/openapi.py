@@ -1,15 +1,24 @@
-"""The OpenAPI document of the routes with typed parameters."""
+"""The OpenAPI document of the routes with typed parameters, and its UIs."""
 # Off by default (setting `api.openapi`). Only the routes whose endpoint is
 # marked `described` are in it: the others still read their parameters in
-# the view classes, so FastAPI knows nothing of them (#2512).
+# the view classes, so FastAPI knows nothing of them (#2512). When on, the
+# document is served at /openapi.json, Swagger UI at /docs and ReDoc at
+# /redoc (#2878).
 
 import copy
+import logging
 import re
 import warnings
+from importlib import metadata, resources
+from urllib.parse import urlsplit
 
 from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 from pydantic.json_schema import PydanticJsonSchemaWarning, models_json_schema
+
+from c2corg_api.views import cors_policy
+
+log = logging.getLogger(__name__)
 
 
 def enabled(settings):
@@ -154,20 +163,53 @@ _PARTNER_CREDIT = {
     'required': ['site', 'site_url'],
     'properties': {'site': {'type': 'string'}, 'site_url': {'type': 'string'}},
 }
+_PARTNER_ROUTE_REF = {
+    'title': 'PartnerRouteRef',
+    'type': 'object',
+    'description': 'A route, the same for both sides: `id` is `<source>:<id on the '
+    'source>`, `c2c:<document_id>`. A partner route is no document: it is the '
+    'copy each outing keeps of it (read the most recent outing of an `id` for '
+    'its up-to-date title and link).',
+    'required': ['id', 'source', 'title'],
+    'properties': {
+        'id': {'type': 'string'},
+        'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
+        'url': {
+            'type': ['string', 'null'],
+            'description': 'The route on the partner site (built from its id, or '
+            'the one stored with the outing), `null` when the site has none we '
+            'know, and for c2c.',
+        },
+        'title': {'type': 'string'},
+    },
+}
 _PARTNER_OUTING = {
     'title': 'PartnerOuting',
     'type': 'object',
-    'description': 'An outing of a partner site, or of c2c (`source` `c2c`).',
-    'required': ['id', 'source', 'title', 'date', 'activities', 'credit'],
+    'description': 'An outing of a partner site, or of c2c (`source` `c2c`), shaped as '
+    'a c2c outing where the fields are the same.',
+    'required': [
+        'type',
+        'id',
+        'source',
+        'title',
+        'date',
+        'date_start',
+        'date_end',
+        'activities',
+        'credit',
+    ],
     'properties': {
+        'type': {'type': 'string', 'enum': ['o'], 'description': 'An outing.'},
         'id': {
             'type': 'string',
             'description': '`<source>:<id on the source>`, `c2c:<document_id>`.',
         },
         'source': {'type': 'string', 'description': 'A source, or `c2c`.'},
         'document_id': {
-            'type': ['integer', 'null'],
-            'description': 'The outing, for a c2c outing only.',
+            'type': 'integer',
+            'description': 'The c2c outing; absent for a partner outing, which is no '
+            'document (`id` identifies it).',
         },
         'url': {
             'type': ['string', 'null'],
@@ -175,12 +217,16 @@ _PARTNER_OUTING = {
         },
         'title': {'type': 'string'},
         'lang': {'type': ['string', 'null']},
-        'date': {'type': 'string', 'format': 'date'},
+        'date': {'type': 'string', 'format': 'date', 'description': 'The last day.'},
+        'date_start': {'type': 'string', 'format': 'date'},
+        'date_end': {'type': 'string', 'format': 'date'},
         'author': {
             'type': ['object', 'null'],
+            'description': '`{user_id, name}` for a c2c outing, `{name}` (on the '
+            'partner site) for a partner outing.',
             'properties': {
-                'name': {'type': ['string', 'null']},
-                'url': {'type': ['string', 'null']},
+                'user_id': {'type': 'integer'},
+                'name': {'type': 'string'},
             },
         },
         'activities': {'type': 'array', 'items': {'type': 'string'}},
@@ -208,6 +254,35 @@ _PARTNER_OUTING = {
             'type': 'boolean',
             'description': 'The outing has a track: `GET /partner-outings/{id}/track`.',
         },
+        'routes': {
+            'type': 'array',
+            'description': 'The route(s) of the outing: those of the partner site '
+            '(a skitour.fr topo, a gulliver.it itinerary...), the main one first; '
+            'the routes the c2c outing is associated with.',
+            'items': {'$ref': '#/components/schemas/PartnerRouteRef'},
+        },
+        'waypoints': {
+            'type': 'array',
+            'description': 'The c2c waypoints a partner outing goes through (its '
+            'summits, its start), found by the harvest from the places of the '
+            'partner or the hints of the outing; by `role` then `position`. Empty '
+            'for c2c (its routes lead to its waypoints). The filter `w` uses them.',
+            'items': {
+                'type': 'object',
+                'required': ['document_id', 'role', 'position'],
+                'properties': {
+                    'document_id': {'type': 'integer'},
+                    'role': {
+                        'type': 'string',
+                        'enum': ['summit', 'start', 'end', 'hut'],
+                    },
+                    'position': {
+                        'type': 'integer',
+                        'description': 'The order among the places of the role.',
+                    },
+                },
+            },
+        },
         'region': {'type': ['string', 'null']},
         'geometry': {
             'type': ['object', 'null'],
@@ -229,6 +304,12 @@ _PARTNER_OUTING = {
             },
         },
         'credit': _PARTNER_CREDIT,
+        'conditions': {
+            'type': ['string', 'null'],
+            'description': 'The conditions (markdown) of a c2c outing, in the locale '
+            'of its title, truncated to 500 characters on a word boundary then '
+            '`…`; `null` when empty, and for a partner outing.',
+        },
     },
 }
 _PARTNER_SOURCE = {
@@ -280,6 +361,143 @@ _PARTNER_OUTINGS = {
         },
     },
 }
+_PARTNER_ROUTE = {
+    'title': 'PartnerRoute',
+    'type': 'object',
+    'description': 'A route of a partner site, derived from the partner outings that '
+    'name it and are linked to the c2c waypoints asked for: its counts and dates '
+    'are those of those outings only, its title and link those of the most recent '
+    'one. It is no document and has no stored data.',
+    'required': [
+        'id',
+        'source',
+        'title',
+        'outing_count',
+        'first_outing_date',
+        'last_outing_date',
+        'activities',
+        'waypoints',
+        'credit',
+        'match',
+    ],
+    'properties': {
+        'id': {'type': 'string', 'description': '`<source>:<id on the source>`.'},
+        'source': {'type': 'string'},
+        'url': {
+            'type': ['string', 'null'],
+            'description': 'The route on the partner site (the link stored with its '
+            'most recent outing, or built from its id), `null` when none is known.',
+        },
+        'title': {
+            'type': ['string', 'null'],
+            'description': 'The title of the most recent outing that has one.',
+        },
+        'outing_count': {
+            'type': 'integer',
+            'description': 'The outings that name the route among those linked to '
+            'the waypoints asked for (and in `date`, `act`).',
+        },
+        'first_outing_date': {'type': 'string', 'format': 'date'},
+        'last_outing_date': {'type': 'string', 'format': 'date'},
+        'activities': {
+            'type': 'array',
+            'description': 'The activities of its outings (the union).',
+            'items': {'type': 'string'},
+        },
+        'orientations': {
+            'type': 'array',
+            'description': 'Those of the most recent outing that has some.',
+            'items': {'type': 'string'},
+        },
+        'height_diff_up': {
+            'type': ['integer', 'null'],
+            'description': 'That of the most recent outing that has one.',
+        },
+        'elevation_max': {
+            'type': ['integer', 'null'],
+            'description': 'The highest of its outings.',
+        },
+        'ski_rating_min': {
+            'type': ['string', 'null'],
+            'description': 'The lowest ski rating of its outings.',
+        },
+        'ski_rating_max': {
+            'type': ['string', 'null'],
+            'description': 'The highest ski rating of its outings.',
+        },
+        'waypoints': {
+            'type': 'array',
+            'description': 'The c2c waypoints its outings are linked to (all of '
+            'them, not only the one asked for), the summits first, then the '
+            'most visited; a merged waypoint is served as the one it was merged '
+            'into.',
+            'items': {
+                'type': 'object',
+                'required': ['document_id', 'role', 'outing_count'],
+                'properties': {
+                    'document_id': {'type': 'integer'},
+                    'title': {
+                        'type': ['string', 'null'],
+                        'description': 'In the language `pl`, else the usual order.',
+                    },
+                    'role': {
+                        'type': 'string',
+                        'enum': ['summit', 'start', 'end', 'hut'],
+                    },
+                    'outing_count': {
+                        'type': 'integer',
+                        'description': 'The outings of the route linked to it in '
+                        'this role.',
+                    },
+                },
+            },
+        },
+        'geometry': {
+            'type': ['object', 'null'],
+            'description': 'The point of the most recent outing that has one: '
+            '`geom` is a GeoJSON string (EPSG:3857), `quality` how precisely '
+            'the point is known (`summit`, `start`, `area_centroid`...).',
+            'properties': {
+                'geom': {'type': 'string'},
+                'quality': {'type': 'string'},
+            },
+        },
+        'credit': _PARTNER_CREDIT,
+        'match': {
+            'type': ['object', 'null'],
+            'description': 'The c2c route this one is, found by comparing the '
+            'titles with those of the c2c routes of the same waypoints that share '
+            'an activity; `null` when none is sure (nothing like enough, or '
+            'several as like).',
+            'required': ['document_id', 'score', 'method'],
+            'properties': {
+                'document_id': {'type': 'integer'},
+                'title': {
+                    'type': ['string', 'null'],
+                    'description': 'The title of the c2c route, in `pl`.',
+                },
+                'score': {
+                    'type': 'number',
+                    'description': 'The similarity of the titles, 0.5 to 1.',
+                },
+                'method': {'type': 'string', 'enum': ['name']},
+            },
+        },
+    },
+}
+_PARTNER_ROUTES = {
+    'title': 'PartnerRoutes',
+    'type': 'object',
+    'required': ['total', 'items'],
+    'properties': {
+        'total': {'type': 'integer'},
+        'items': {
+            'type': 'array',
+            'description': 'By last outing, newest first, then by outing count.',
+            'items': {'$ref': '#/components/schemas/PartnerRoute'},
+        },
+    },
+}
 _PARTNER_SOURCES = {
     'title': 'PartnerSources',
     'type': 'object',
@@ -322,16 +540,34 @@ _PARTNER_TRACK = {
         },
     },
 }
+_UI_PREFERENCES = {
+    'title': 'UiPreferences',
+    'type': 'object',
+    'description': 'The UI preferences of the user, by key: the value and when '
+    'the server stored it.',
+    'additionalProperties': {
+        'type': 'object',
+        'required': ['v', 't'],
+        'properties': {
+            'v': {'description': 'The value, any JSON but null.'},
+            't': {'type': 'string', 'format': 'date-time'},
+        },
+    },
+}
 RESPONSES = {
     'PartnerTrack': _PARTNER_TRACK,
     'PartnerOuting': _PARTNER_OUTING,
+    'PartnerRouteRef': _PARTNER_ROUTE_REF,
     'PartnerSource': _PARTNER_SOURCE,
     'PartnerOutings': _PARTNER_OUTINGS,
+    'PartnerRoute': _PARTNER_ROUTE,
+    'PartnerRoutes': _PARTNER_ROUTES,
     'PartnerSources': _PARTNER_SOURCES,
     'License': _LICENSE,
     'Document': _DOCUMENT,
     'Documents': _DOCUMENTS,
     'Version': _VERSION,
+    'UiPreferences': _UI_PREFERENCES,
 }
 
 
@@ -387,16 +623,6 @@ def request_bodies(document, routes):
             responses = operation['responses']
             responses['422'] = _INVALID
             responses['400'] = _REFUSED
-            if route.endpoint.permission:
-                responses['403'] = {
-                    'description': 'Not allowed: authentication or a role '
-                    f'(`{route.endpoint.permission}`) is required.',
-                    'content': {
-                        'application/json': {
-                            'schema': {'$ref': '#/components/schemas/Errors'}
-                        }
-                    },
-                }
     return document
 
 
@@ -412,8 +638,153 @@ def _path_parameters(route, operation):
             yield {'name': name, 'in': 'path', 'required': True, 'schema': schema}
 
 
+# The token of `POST /users/login`, in the header web.auth parses. An
+# `apiKey` scheme, not `http`: the value is `JWT token="<token>"`, which no
+# HTTP scheme of OpenAPI describes, and Swagger UI sends it as it is pasted.
+SECURITY_SCHEME = 'jwt'
+SECURITY_SCHEMES = {
+    SECURITY_SCHEME: {
+        'type': 'apiKey',
+        'in': 'header',
+        'name': 'Authorization',
+        'description': 'The token answered by `POST /users/login` (`token`, '
+        'valid until `expire`; `POST /users/renew` gives a new one), sent as '
+        '`Authorization: JWT token="<token>"`. In Swagger UI, paste '
+        '`JWT token="<token>"` whole in "Authorize".\n\n'
+        'Without a token, or without the role a route requires, the answer is '
+        '403. An unknown or expired token is answered 401 on every route, '
+        'public ones included.',
+    }
+}
+_ERRORS_CONTENT = {
+    'application/json': {'schema': {'$ref': '#/components/schemas/Errors'}}
+}
+_UNAUTHORIZED = {
+    'description': 'Unknown or expired token.',
+    'content': _ERRORS_CONTENT,
+}
+# the 403 of a route, by the role it requires
+_FORBIDDEN = {
+    'authenticated': {
+        'description': 'No token: authentication is required. Also a blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+    'moderator': {
+        'description': 'No token, or the user is not a moderator. Also a '
+        'blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+    'topoguide_or_forum_moderator': {
+        'description': 'No token, or the user may not act: a moderator neither '
+        'of the topoguide nor of the forum, or not of the side the action is '
+        'for (`side`). The author of a removal request cannot validate it, '
+        'and nobody validates both of its sides. Also a blocked account.',
+        'content': _ERRORS_CONTENT,
+    },
+}
+# the roles above authentication: `x-required-role`, and what heads the
+# description of the operation
+_ROLES = {
+    'moderator': ('moderator', '**Moderator only.**'),
+    # the account removals (views.user_removal): checked by the view
+    'topoguide_or_forum_moderator': (
+        'moderator',
+        '**Moderator only**: of the topoguide or of the forum.',
+    ),
+}
+
+
+def security_requirements(document, routes):
+    """Describe the authentication and the role each operation requires."""
+    # from the `permission` of the endpoint (web.documents, web.users...),
+    # also read by the route inventory of the contract tests: None for a
+    # public route, else `authenticated` or `moderator`. A route whose view
+    # checks a role itself tells which one in `required_role`.
+    document.setdefault('components', {}).setdefault('securitySchemes', {}).update(
+        SECURITY_SCHEMES
+    )
+    for route in routes:
+        permission = getattr(route.endpoint, 'permission', None)
+        if not permission:
+            continue
+        role = getattr(route.endpoint, 'required_role', None) or permission
+        for method in route.methods:
+            operation = document['paths'][route.path_format][method.lower()]
+            operation['security'] = [{SECURITY_SCHEME: []}]
+            responses = operation['responses']
+            responses['401'] = _UNAUTHORIZED
+            responses['403'] = _FORBIDDEN[role]
+            if role in _ROLES:
+                required_role, note = _ROLES[role]
+                operation['x-required-role'] = required_role
+                description = operation.get('description')
+                operation['description'] = (
+                    f'{note}\n\n{description}' if description else note
+                )
+    return document
+
+
+TITLE = 'camptocamp.org API'
+# The guide to the rules of the API (authentication, rate limiting, errors...)
+# heads the document: Swagger UI and ReDoc render its Markdown (#2878). Package
+# data, so that it is in the installed package (the Docker image installs it,
+# without docs/); docs/api.md links to it.
+GUIDE = 'api_guide.md'
+# without the guide (a package built without its data)
+FALLBACK_DESCRIPTION = (
+    'The API of [camptocamp.org](https://www.camptocamp.org). See the '
+    '[guide to the API](https://github.com/c2corg/v6_api/blob/master/docs/api.md).'
+)
+
+
+def description():
+    """Return the description of the document: the guide, without its title."""
+    # the title is the document's own (`info.title`)
+    try:
+        guide = resources.files(__package__).joinpath(GUIDE).read_text('utf-8')
+    except OSError:
+        log.warning('%s not found: the OpenAPI document has no guide', GUIDE)
+        return FALLBACK_DESCRIPTION
+    lines = guide.lstrip().splitlines()
+    if lines and lines[0].startswith('# '):
+        lines = lines[1:]
+    return '\n'.join(lines).strip() + '\n'
+
+
+def version(settings):
+    """Return the version of the API: of the package, else of the cache."""
+    # the version of pyproject.toml; without an installed package (sources
+    # run as they are), the commit (cache_version, `version` of
+    # config/env.default)
+    try:
+        return metadata.version('c2corg_api')
+    except metadata.PackageNotFoundError:
+        return str(settings.get('cache_version') or '0')
+
+
+def servers(settings):
+    """Return the `servers` of the document: the public URL of the API."""
+    # where "Try it out" sends its requests (setting `api.openapi.server_url`);
+    # without one, the server serving the document
+    url = str(settings.get('api.openapi.server_url') or '').strip()
+    return [{'url': url}] if url else None
+
+
+def docs_origins(settings):
+    """Return the origin of the public URL of the API, where /docs is."""
+    # Browsers send an Origin on the writes of "Try it out", even to the
+    # page's own server: the API answers a 400 to an origin it does not
+    # allow. Only the pages of the API itself have this origin.
+    parts = urlsplit(str(settings.get('api.openapi.server_url') or '').strip())
+    if parts.scheme in ('http', 'https') and parts.netloc:
+        return (f'{parts.scheme}://{parts.netloc}',)
+    return ()
+
+
 def include(app, excluded=()):
-    """Serve /openapi.json, with the described routes only."""
+    """Serve /openapi.json with the described routes only, /docs and /redoc."""
+    settings = app.state.settings
+    cors_policy['docs_origins'] = docs_origins(settings)
 
     def openapi():
         if app.openapi_schema is None:
@@ -422,8 +793,10 @@ def include(app, excluded=()):
                 request_bodies(
                     error_responses(
                         get_openapi(
-                            title='camptocamp.org API',
-                            version=str(app.state.settings.get('cache_version') or '0'),
+                            title=TITLE,
+                            version=version(settings),
+                            description=description(),
+                            servers=servers(settings),
                             routes=routes,
                         )
                     ),
@@ -431,8 +804,56 @@ def include(app, excluded=()):
                 ),
                 routes,
             )
+            app.openapi_schema = security_requirements(app.openapi_schema, routes)
         return app.openapi_schema
 
     app.openapi = openapi
+    # the URL of the setting only: FastAPI would add the root path of the
+    # server before it
+    app.root_path_in_servers = servers(settings) is None
+    app.title = TITLE
     app.openapi_url = '/openapi.json'
+    # FastAPI's own routes (get_swagger_ui_html, get_redoc_html): out of the
+    # document, and the URL of the document under the root path of the
+    # server. No OAuth2 redirection: the token is an `Authorization` header.
+    app.docs_url = '/docs'
+    app.redoc_url = '/redoc'
+    app.swagger_ui_oauth2_redirect_url = None
     app.setup()
+    for route in app.router.routes:
+        if getattr(route, 'path', None) == app.openapi_url:
+            route.app = _cached(route.app)
+
+
+# the document changes only with a new version of the API: kept by the
+# browsers and the proxies for a few minutes, as no cache is in front of the
+# API (#2878)
+CACHE_CONTROL = 'public, max-age=300'
+
+
+def _cached(asgi_app):
+    """Wrap the ASGI app of a route to answer with CACHE_CONTROL."""
+    # Vary: Origin, also without an Origin: the CORS headers depend on it
+    # (web.cors), and a copy kept for a request of the same origin must not
+    # answer a cross-origin one
+
+    async def app(scope, receive, send):
+        async def send_cached(message):
+            if message['type'] == 'http.response.start':
+                headers = []
+                vary = []
+                for k, v in message.get('headers', []):
+                    if k.lower() == b'vary':
+                        vary += [x.strip() for x in v.split(b',') if x.strip()]
+                    elif k.lower() != b'cache-control':
+                        headers.append((k, v))
+                if b'origin' not in (x.lower() for x in vary):
+                    vary.append(b'Origin')
+                headers.append((b'cache-control', CACHE_CONTROL.encode()))
+                headers.append((b'vary', b', '.join(vary)))
+                message = {**message, 'headers': headers}
+            await send(message)
+
+        await asgi_app(scope, receive, send_cached)
+
+    return app

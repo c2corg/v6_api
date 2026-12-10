@@ -346,6 +346,8 @@ def test_list_and_details(client, session, docs):  # noqa: F811
     assert outing['lang'] is None
     assert outing['deleted_by']['forum_username'] == 'moderator'
     assert outing['author']['forum_username'] == 'contributor'
+    assert outing['deleted_by']['moderator'] is True
+    assert outing['author']['moderator'] is False
     assert outing['created_at'] is not None
     assert outing['fields'] == {
         'date_start': '2016-01-01',
@@ -442,12 +444,14 @@ def test_list_filters(client, session, user_ids, docs):  # noqa: F811
     _delete(client, docs.waypoint3.document_id, 'fr')
     _delete(client, docs.outing1.document_id)
     contributor, moderator = user_ids['contributor'], user_ids['moderator']
-    # deleted before
+    today = datetime.datetime.now(datetime.UTC).date()
+    # deleted two days ago: relative to today, the listing hides the entries
+    # older than RETENTION
+    before = today - datetime.timedelta(days=2)
     _entry(session, docs.article1.document_id).deleted_at = datetime.datetime(
-        2026, 11, 2, 12, tzinfo=datetime.UTC
+        before.year, before.month, before.day, 12, tzinfo=datetime.UTC
     )
     session.flush()
-    today = datetime.datetime.now(datetime.UTC).date()
 
     def listed(query):
         body = client.get(
@@ -463,11 +467,12 @@ def test_list_filters(client, session, user_ids, docs):  # noqa: F811
     ]
     assert listed(f'deleted_by={contributor}') == []
     assert len(listed(f'deleted_by={moderator}')) == 3
-    assert listed('deleted_since=2026-11-01&deleted_until=2026-11-02') == [
+    day_before = before - datetime.timedelta(days=1)
+    assert listed(f'deleted_since={day_before}&deleted_until={before}') == [
         (docs.article1.document_id, None)
     ]
     assert len(listed(f'deleted_since={today}')) == 2
-    assert listed('deleted_until=2026-11-01') == []
+    assert listed(f'deleted_until={day_before}') == []
 
     for query in ('type=q', 'author=me', 'deleted_since=yesterday'):
         client.get('/documents/deleted?' + query, headers=_moderator(), status=422)
@@ -855,6 +860,7 @@ def test_images_of_deletion_texts(client, session, docs):  # noqa: F811
         'document_id': route_id,
         'document_type': 'r',
         'title': docs.route1.locales[0].title,
+        'title_prefix': docs.route1.locales[0].title_prefix,
         'langs': [docs.route1.locales[0].lang],
     }
     assert body['embedded_in'] == [route1]

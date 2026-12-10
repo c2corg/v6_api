@@ -1,5 +1,7 @@
 {
   "body": {
+    "commit_date": "str",
+    "describe": "str",
     "es": "str",
     "es_indexed_docs": "int",
     "harvest": {},

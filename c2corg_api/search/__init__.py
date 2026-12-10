@@ -4,7 +4,7 @@ import re
 from elasticsearch import Elasticsearch
 from elasticsearch_dsl import Search
 from elasticsearch_dsl.connections import connections
-from elasticsearch_dsl.query import Bool, MultiMatch
+from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Term
 from kombu import Exchange, Queue, pools
 from kombu.connection import Connection
 
@@ -37,18 +37,25 @@ SEARCH_LIMIT_MAX = 50
 # document type in a search request)
 SEARCH_LIMIT_DEFAULT = 10
 
-elasticsearch_config = {'client': None, 'index': None, 'host': None, 'port': None}
+elasticsearch_config = {
+    'client': None,
+    'index': None,
+    'host': None,
+    'port': None,
+}
 
 
 def client_from_config(settings):
+    user = settings.get('elasticsearch.user')
+    passwd = settings.get('elasticsearch.passwd')
+    scheme = settings.get('elasticsearch.scheme') or 'http'
     return Elasticsearch(
         [
-            {
-                'host': settings['elasticsearch.host'],
-                'port': int(settings['elasticsearch.port']),
-            }
+            f'{scheme}://{settings["elasticsearch.host"]}:{settings["elasticsearch.port"]}'
         ],
-        maxsize=int(settings['elasticsearch.pool']),
+        # ElasticSearch 8 refuses anonymous requests unless security is disabled
+        basic_auth=(user, passwd or '') if user else None,
+        connections_per_node=int(settings['elasticsearch.pool']),
     )
 
 
@@ -59,6 +66,33 @@ def configure_es_from_config(settings):
     elasticsearch_config['index'] = settings['elasticsearch.index']
     elasticsearch_config['host'] = settings['elasticsearch.host']
     elasticsearch_config['port'] = int(settings['elasticsearch.port'])
+
+
+def index_prefix():
+    """Return the prefix shared by the indices, e.g. `c2corg`.
+
+    The configured name may be given as a pattern (`c2corg_*`).
+    """
+    return elasticsearch_config['index'].rstrip('*').rstrip('_')
+
+
+def index_name(document_type):
+    """Return the name of the index of a document type, e.g. `c2corg_w`.
+
+    Since ElasticSearch 6 an index holds a single mapping type, so there is
+    one index per document type.
+    """
+    return f'{index_prefix()}_{document_type}'
+
+
+def index_pattern():
+    """Return the indices of all document types, to give to ElasticSearch.
+
+    The names of the document types, not a wildcard: during a reindex the new
+    indices (`c2corg_w_<timestamp>`) exist next to the ones being served, and
+    must not be searched before they are switched in.
+    """
+    return ','.join(index_name(document_type) for document_type in search_documents)
 
 
 def get_queue_config(settings):
@@ -79,8 +113,7 @@ def get_queue_config(settings):
 def create_search(document_type):
     return Search(
         using=elasticsearch_config['client'],
-        index=elasticsearch_config['index'],
-        doc_type=search_documents[document_type],
+        index=index_name(document_type),
     )
 
 
@@ -259,6 +292,53 @@ def get_text_query_on_title(search_term, search_lang=None):
             )
 
     return Bool(should=should, minimum_should_match=1)
+
+
+# Weight of a waypoint in a text search, by waypoint type (1 when not listed).
+# Many titles share a name ("la Meije" is a summit, a pass, a glacier, a hut,
+# a shop...) and match the search term about equally well: the type then
+# decides, the most searched ones first. The weights stay close to 1, so a
+# better title match still wins: with a summit at 1.5 and a lake at 1.15,
+# "Aiguille du Lac Blanc" ranked above the lakes named "Lac Blanc".
+WAYPOINT_TYPE_WEIGHTS = {
+    'summit': 1.2,
+    'hut': 1.12,
+    'pass': 1.12,
+    'climbing_outdoor': 1.12,
+    'access': 1.05,
+    'lake': 1.05,
+    'shelter': 1.05,
+    'bivouac': 1.05,
+    'gite': 1.05,
+    'locality': 0.9,
+    'virtual': 0.9,
+    'local_product': 0.8,
+    'camp_site': 0.8,
+    'weather_station': 0.8,
+    'webcam': 0.8,
+    'misc': 0.8,
+}
+
+
+def get_text_query(search_term, doc_type, search_lang=None):
+    """Build the text query of a document type: the title query, weighted.
+
+    Only waypoints are weighted, by type (see WAYPOINT_TYPE_WEIGHTS).
+    """
+    query = get_text_query_on_title(search_term, search_lang)
+    if doc_type != WAYPOINT_TYPE:
+        return query
+    return FunctionScore(
+        query=query,
+        functions=[
+            {'filter': Term(waypoint_type=waypoint_type), 'weight': weight}
+            for waypoint_type, weight in WAYPOINT_TYPE_WEIGHTS.items()
+        ],
+        # a waypoint has one type, so at most one function applies; none
+        # (a type not listed) leaves the score as it is
+        score_mode='first',
+        boost_mode='multiply',
+    )
 
 
 search_documents = {

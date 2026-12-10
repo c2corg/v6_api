@@ -37,6 +37,7 @@ from c2corg_api.search.advanced_search import (
 from c2corg_api.views import to_json_dict
 from c2corg_api.views.document import (
     LIMIT_DEFAULT,
+    LIMIT_MAX,
     NUM_RECENT_OUTINGS,
     collection_get,
     create_document,
@@ -49,7 +50,7 @@ from c2corg_api.views.document_associations import get_first_column
 from c2corg_api.views.document_info import document_info
 from c2corg_api.views.document_listings import get_documents_for_ids
 from c2corg_api.views.document_schemas import (
-    outing_documents_config,
+    recent_outing_documents_config,
     route_documents_config,
     waypoint_documents_config,
     waypoint_schema_adaptor,
@@ -333,7 +334,7 @@ def set_recent_outings(waypoint, lang):
     )
 
     waypoint.associations['recent_outings'] = get_documents_for_ids(
-        recent_outing_ids, lang, outing_documents_config, total
+        recent_outing_ids, lang, recent_outing_documents_config, total
     )
 
 
@@ -449,7 +450,9 @@ def list_reachable_waypoints(request):
 
     meta_params = {
         'offset': validated.get('offset', 0),
-        'limit': validated.get('limit', LIMIT_DEFAULT),
+        # capped as the other listings: each page loads its waypoints and their
+        # associations from the database
+        'limit': min(validated.get('limit', LIMIT_DEFAULT), LIMIT_MAX),
         'lang': validated.get('lang'),
     }
 

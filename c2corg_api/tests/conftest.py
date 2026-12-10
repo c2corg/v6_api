@@ -165,7 +165,19 @@ def mock_navitia_requests():
     (``api.navitia.io``) so that the ``process_new_waypoint`` SQLAlchemy
     event listener never hits the real endpoint.  Non-Navitia requests are
     forwarded to the real ``requests.get``."""
-    with patch('c2corg_api.requests.get', side_effect=_selective_get):
+    # nor counts its calls in the Navitia budget (tested in test_navitia)
+    with (
+        patch('c2corg_api.requests.get', side_effect=_selective_get),
+        patch('c2corg_api.views.navitia.consume_navitia_budget'),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def no_navitia_rate_limit():
+    """Never limit the Navitia routes: their counters stay in Redis between tests."""
+    # tested in security/test_anonymous_rate_limiting and views/test_navitia
+    with patch('c2corg_api.web.navitia.navitia_rate_limited', return_value=False):
         yield
 
 
@@ -201,3 +213,10 @@ def discourse(settings):
     discourse = FakeDiscourse(settings)
     yield discourse
     discourse.restore()
+
+
+@pytest.fixture(autouse=True)
+def links_sent_inline():
+    """Send the links of the password resets in the test, not in a thread."""
+    with patch('c2corg_api.views.user.in_background', side_effect=lambda op: op()):
+        yield

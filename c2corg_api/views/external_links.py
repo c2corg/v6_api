@@ -3,18 +3,26 @@
 The link checker of the scheduler (c2corg_api.linkcheck) keeps
 guidebook.link_checks: the moderators list the links that need a look, by
 host, with the documents showing them, and review them: a link still
-genuine (it may lose rel="nofollow ugc" later), a domain taken over, a host
-trusted; or ask for a check again.
+genuine (it may lose rel="nofollow ugc" later), gone (not the right page any
+more), a domain taken over, a host trusted; or ask for a check again. The
+links of a site the checker cannot read (it refuses robots) are checked by
+hand, again after a year (`hand`).
 """
 
-from datetime import UTC, datetime
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
-from c2corg_api.linkcheck import rel
-from c2corg_api.linkcheck.checker import RECHECK_AT
+from c2corg_api.httpexceptions import HTTPBadRequest
+from c2corg_api.linkcheck import checker, rel, replace
+from c2corg_api.linkcheck import classify as c
+from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
+from c2corg_api.linkcheck.fetch import Answer
+from c2corg_api.markdown import get_url_host
 from c2corg_api.models import DBSession
+from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
@@ -22,6 +30,7 @@ from c2corg_api.models.link_check import (
     DEAD,
     FAILING,
     GENUINE,
+    GONE,
     MOVED,
     OFFSITE,
     OK,
@@ -34,8 +43,11 @@ from c2corg_api.models.link_check import (
     LinkCheck,
     LinkHost,
 )
+from c2corg_api.models.user import User
 from c2corg_api.schemas.base import Schema, body_validator
-from c2corg_api.schemas.types import OneOf, Str
+from c2corg_api.schemas.types import Bool, OneOf, Str
+from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.views.document import update_version
 from c2corg_api.views.document_links import collaborative
 from c2corg_api.views.image_embeds import (
     LIMIT_DEFAULT,
@@ -43,16 +55,45 @@ from c2corg_api.views.image_embeds import (
     document_locales,
     title_fields,
 )
+from c2corg_api.views.markdown import field_url, get_locale_references, markdown_keys
 from c2corg_api.views.resource import write
 
+# a status of the list (not of the checks): a link a moderator said gone
+# (not the right page any more), whatever the checker says
+GONE_STATUS = GONE
+
 # listed by default: the links that need a look
-DEFAULT_STATUSES = (DEAD, FAILING, PARKED, SUSPECT, OFFSITE)
+DEFAULT_STATUSES = (GONE_STATUS, DEAD, FAILING, PARKED, SUSPECT, OFFSITE)
 
 # the order of the statuses in the counts
-STATUS_ORDER = (DEAD, FAILING, PARKED, SUSPECT, OFFSITE, MOVED, BLOCKED, OK, UNCHECKED)
+STATUS_ORDER = (
+    GONE_STATUS,
+    DEAD,
+    FAILING,
+    PARKED,
+    SUSPECT,
+    OFFSITE,
+    MOVED,
+    BLOCKED,
+    OK,
+    UNCHECKED,
+)
+
+# a link of a site the checker cannot read, checked by hand: again after
+HAND_CHECK_VALID = timedelta(days=365)
+
+# the status of a link in the list: gone when a moderator said so
+_listed_status = case((LinkCheck.review == GONE, GONE_STATUS), else_=LinkCheck.status)
+
+# a host the checker cannot read: it keeps answering nothing conclusive
+_uncheckable = LinkHost.inconclusive >= HOST_BACKOFF_AFTER
 
 # the documents shown per link at most (the others are counted)
 DOCUMENTS_MAX = 20
+
+# new links: added to a collaborative text that recently (by a contributor,
+# not a moderator), and not reviewed yet
+NEW_LINKS_DAYS = 30
 
 
 def _shown_urls():
@@ -64,78 +105,238 @@ def _shown_urls():
     )
 
 
-def _conditions(host=None, reviewed=False):
+def _search(q):
+    """Return the condition (SQL) of the links whose address contains a text."""
+    escaped = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+    return LinkCheck.url.ilike(f'%{escaped}%', escape='\\')
+
+
+def _hand_check_due(now):
+    """Return the condition (SQL) of the links to check by hand (again)."""
+    # of a site the checker cannot read, never checked by hand or a year ago,
+    # but those said gone or taken over (listed as such)
+    return and_(
+        _uncheckable,
+        func.coalesce(LinkCheck.review, '').notin_((GONE, TAKEN_OVER)),
+        or_(
+            LinkCheck.reviewed_at.is_(None),
+            LinkCheck.reviewed_at < now - HAND_CHECK_VALID,
+        ),
+    )
+
+
+def _new_urls(now):
+    """Select the URLs added lately to collaborative texts, and when last."""
+    # by a contributor (a moderator's links, a replacement by a moderator, are
+    # not new to review); the links of a document since merged or deleted are
+    # not shown
+    return (
+        select(
+            ExternalLink.url,
+            func.max(ExternalLink.added_at).label('added_at'),
+        )
+        .join(Document, Document.document_id == ExternalLink.document_id)
+        .join(User, User.id == ExternalLink.added_by)
+        .where(
+            ExternalLink.added_at >= now - timedelta(days=NEW_LINKS_DAYS),
+            User.moderator.is_(False),
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+        .group_by(ExternalLink.url)
+        .subquery()
+    )
+
+
+def _not_reviewed():
+    """Return the condition (SQL) of a link nobody reviewed, of a site not trusted."""
+    return and_(
+        LinkCheck.review.is_(None),
+        func.coalesce(LinkHost.review, '') != TRUSTED,
+    )
+
+
+def _conditions(host=None, reviewed=False, q=None):
     """Return the conditions on the checks (SQL), but their status."""
     conditions = [LinkCheck.url.in_(_shown_urls())]
     if host:
         conditions.append(LinkCheck.host == host.lower())
+    if q:
+        conditions.append(_search(q))
+    if reviewed is None:
+        return conditions
     # reviewed: a link said genuine, or one of a trusted host (no takeover);
     # a link taken over stays listed until removed. A review does not keep a
-    # page from being gone: the dead and failing links are listed either way
+    # link the review does not credit from being listed either way: dead,
+    # failing, parked, gone, and suspect (but reviewed genuine since); nor a
+    # link redirected to an address it may be replaced by (still to do)
     is_reviewed = or_(
         func.coalesce(LinkCheck.review, '') == GENUINE,
         func.coalesce(LinkHost.review, '') == TRUSTED,
     )
-    failed = LinkCheck.status.in_((DEAD, FAILING))
+    failed = or_(
+        LinkCheck.status.in_((DEAD, FAILING, PARKED)),
+        and_(
+            LinkCheck.status == SUSPECT,
+            func.coalesce(LinkCheck.review, '') != GENUINE,
+        ),
+        func.coalesce(LinkCheck.review, '') == GONE,
+        replace.replaceable(),
+    )
     conditions.append(is_reviewed if reviewed else or_(~is_reviewed, failed))
     return conditions
 
 
-def list_external_links(statuses, host, reviewed, offset, limit):
+def list_external_links(
+    statuses, host, reviewed, offset, limit, q=None, hand=False, new=False, now=None
+):
     """Return the checked links to other sites of collaborative documents, by host."""
+    # hand: the links to check by hand (again), whatever their status and
+    # review, the never checked by hand first. new: the links added lately
+    # (NEW_LINKS_DAYS) and not reviewed, whatever their status, the last
+    # added first.
+    now = now or datetime.now(UTC)
     base = select(LinkCheck).join(
         LinkHost, LinkHost.host == LinkCheck.host, isouter=True
     )
-    conditions = _conditions(host, reviewed)
+    conditions = _conditions(host, reviewed, q)
     counts = dict(
         DBSession.execute(
-            base.with_only_columns(LinkCheck.status, func.count())
+            base.with_only_columns(_listed_status, func.count())
             .where(*conditions)
-            .group_by(LinkCheck.status)
+            .group_by(_listed_status)
         ).all()
     )
-    selected = [*conditions, LinkCheck.status.in_(statuses)]
+    searched = _conditions(host, None, q)
+    hand_checks = DBSession.execute(
+        base.with_only_columns(func.count()).where(*searched, _hand_check_due(now))
+    ).scalar()
+    new_urls = _new_urls(now)
+    with_new = base.join(new_urls, new_urls.c.url == LinkCheck.url)
+    new_links = DBSession.execute(
+        with_new.with_only_columns(func.count()).where(*searched, _not_reviewed())
+    ).scalar()
+    if new:
+        base = with_new
+        selected = [*searched, _not_reviewed()]
+        order = (new_urls.c.added_at.desc(), LinkCheck.url)
+    elif hand:
+        selected = [*searched, _hand_check_due(now)]
+        order = (LinkCheck.host, LinkCheck.reviewed_at.nulls_first(), LinkCheck.url)
+    else:
+        selected = [*conditions, _listed_status.in_(statuses)]
+        order = (LinkCheck.host, LinkCheck.url)
     total = DBSession.execute(
         base.with_only_columns(func.count()).where(*selected)
     ).scalar()
     rows = DBSession.execute(
-        base.add_columns(LinkHost.review.label('host_review'))
+        base.add_columns(
+            LinkHost.review.label('host_review'),
+            func.coalesce(_uncheckable, False).label('uncheckable'),
+        )
         .where(*selected)
-        .order_by(LinkCheck.host, LinkCheck.url)
+        .order_by(*order)
         .offset(offset)
         .limit(limit)
     ).all()
     documents = _documents([row.LinkCheck.url for row in rows])
+    added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
     )
+    # import here: document_trash imports the views of the documents
+    from c2corg_api.views.document_trash import _user, _users
+
+    users = _users(
+        [row.LinkCheck.reviewed_by for row in rows]
+        + [
+            document['added_by']
+            for docs in documents.values()
+            for document in docs
+            if document['added_by'] is not None
+        ]
+    )
+    for docs in documents.values():
+        for document in docs:
+            document['added_by'] = _user(users, document['added_by'])
     return {
         'total': total,
         'counts': {status: counts.get(status, 0) for status in STATUS_ORDER},
+        'hand_checks': hand_checks,
+        # the links added lately, not reviewed (see `new`)
+        'new_links': new_links,
         'links': [
-            _link(
-                row.LinkCheck,
-                row.host_review,
-                documents.get(row.LinkCheck.url, []),
-                titles,
-            )
+            {
+                **_link(
+                    row.LinkCheck,
+                    row.host_review,
+                    documents.get(row.LinkCheck.url, []),
+                    titles,
+                ),
+                'reviewed_by': _user(users, row.LinkCheck.reviewed_by),
+                'host_uncheckable': row.uncheckable,
+                'hand_check_due': row.uncheckable
+                and _is_hand_check_due(row.LinkCheck, now),
+                # one of the new links (see `new`), whatever the list
+                'new': row.LinkCheck.url in added_lately
+                and row.LinkCheck.review is None
+                and row.host_review != TRUSTED,
+            }
             for row in rows
         ],
     }
+
+
+def _added_lately(urls, new_urls):
+    """Return the URLs among some added lately by a contributor (see _new_urls)."""
+    if not urls:
+        return set()
+    return set(
+        DBSession.execute(
+            select(new_urls.c.url).where(new_urls.c.url.in_(urls))
+        ).scalars()
+    )
+
+
+def _is_hand_check_due(check, now):
+    """Tell whether a link of a site the checker cannot read needs a hand check."""
+    if check.review in (GONE, TAKEN_OVER):
+        return False
+    return check.reviewed_at is None or check.reviewed_at < now - HAND_CHECK_VALID
 
 
 def _documents(urls):
     """Return the collaborative documents linking each URL: {url: [doc]}."""
     if not urls:
         return {}
+    # when the link was last added to the document (any of its langs), and
+    # by whom (None: before it was recorded)
     rows = DBSession.execute(
         select(
             ExternalLink.url,
             ExternalLink.document_id,
             Document.type,
+            # the langs of its texts linking it, and its fields (`url`: the
+            # site of a hut...) holding it
             array_agg(
                 aggregate_order_by(ExternalLink.lang.distinct(), ExternalLink.lang)
-            ),
+            ).filter(ExternalLink.lang.isnot(None)),
+            array_agg(
+                aggregate_order_by(ExternalLink.field.distinct(), ExternalLink.field)
+            ).filter(ExternalLink.field.isnot(None)),
+            # the labels of the link in its texts, and whether a text writes
+            # the address alone
+            array_agg(
+                aggregate_order_by(ExternalLink.label.distinct(), ExternalLink.label)
+            ).filter(ExternalLink.label.isnot(None)),
+            func.bool_or(ExternalLink.label.is_(None) & ExternalLink.field.is_(None)),
+            func.max(ExternalLink.added_at),
+            array_agg(
+                aggregate_order_by(
+                    ExternalLink.added_by,
+                    ExternalLink.added_at.desc().nulls_last(),
+                )
+            )[1],
         )
         .join(Document, Document.document_id == ExternalLink.document_id)
         .where(
@@ -147,9 +348,28 @@ def _documents(urls):
         .order_by(ExternalLink.url, ExternalLink.document_id.desc())
     ).all()
     documents = {}
-    for url, document_id, document_type, langs in rows:
+    for (
+        url,
+        document_id,
+        document_type,
+        langs,
+        fields,
+        labels,
+        bare,
+        added_at,
+        added_by,
+    ) in rows:
         documents.setdefault(url, []).append(
-            {'document_id': document_id, 'document_type': document_type, 'langs': langs}
+            {
+                'document_id': document_id,
+                'document_type': document_type,
+                'langs': langs or [],
+                'fields': fields or [],
+                'labels': labels or [],
+                'bare': bool(bare),
+                'added_at': _iso(added_at),
+                'added_by': added_by,
+            }
         )
     return documents
 
@@ -168,6 +388,10 @@ def _link(check, host_review, documents, titles):
         # the kind of error (dns, tls, home, login...)
         'error': check.error,
         'final_url': check.final_url,
+        # by permanent redirections only (None: not known yet)
+        'permanent': check.permanent,
+        # it may be replaced by final_url in the texts (see linkcheck.replace)
+        'replaceable': replace.can_replace(check),
         'first_title': check.first_title,
         'last_title': check.last_title,
         'failures': check.failures,
@@ -189,12 +413,17 @@ def _statuses(value):
     """Return the statuses asked (comma separated), else the default ones."""
     if not value:
         return list(DEFAULT_STATUSES)
-    return [status for status in value.split(',') if status in STATUSES]
+    return [
+        status
+        for status in value.split(',')
+        if status in STATUSES or status == GONE_STATUS
+    ]
 
 
 def read_external_links(request):
     """List the checked links to other sites of collaborative documents."""
-    # GET /documents/external-links?status=dead,failing&host=&reviewed=&offset=&limit=
+    # GET /documents/external-links?status=dead,failing&host=&reviewed=&q=&hand=
+    # &new=&offset=&limit=
     validated = request.validated
     return list_external_links(
         _statuses(validated.get('status')),
@@ -202,13 +431,103 @@ def read_external_links(request):
         bool(validated.get('reviewed')),
         validated.get('offset') or 0,
         min(validated.get('limit') or LIMIT_DEFAULT, LIMIT_MAX),
+        q=(validated.get('q') or '').strip() or None,
+        hand=bool(validated.get('hand')),
+        new=bool(validated.get('new')),
     )
+
+
+# the marks of the links on a document page, for the moderators: not the
+# page any more (red), doubtful (orange), of a site the checker cannot read
+# to check by hand (again: grey), moved to an address to use (blue)
+MARK_BROKEN = 'broken'
+MARK_DOUBTFUL = 'doubtful'
+MARK_HAND = 'hand'
+MARK_MOVED = 'moved'
+
+
+def link_mark(check, host_review, uncheckable=False, now=None):
+    """Return the mark of a link on a document page (see MARK_*), else None."""
+    # uncheckable: its host is one the checker cannot read (see `hand`)
+    # as the To review list: a review does not clear a link that failed; an
+    # offsite link needs one (or a trusted host)
+    if check.review in (GONE, TAKEN_OVER) or check.status == DEAD:
+        return MARK_BROKEN
+    if check.status in (FAILING, PARKED) or (
+        check.status == SUSPECT and check.review != GENUINE
+    ):
+        return MARK_DOUBTFUL
+    if check.status == OFFSITE and check.review is None and host_review != TRUSTED:
+        return MARK_DOUBTFUL
+    if uncheckable and _is_hand_check_due(check, now or datetime.now(UTC)):
+        return MARK_HAND
+    if replace.can_replace(check):
+        return MARK_MOVED
+    return None
+
+
+def list_document_external_links(document_id, now=None):
+    """Return the marked links to other sites of a collaborative document."""
+    now = now or datetime.now(UTC)
+    rows = DBSession.execute(
+        select(
+            LinkCheck,
+            LinkHost.review.label('host_review'),
+            func.coalesce(_uncheckable, False),
+            array_agg(
+                aggregate_order_by(ExternalLink.lang.distinct(), ExternalLink.lang)
+            ).filter(ExternalLink.lang.isnot(None)),
+            array_agg(
+                aggregate_order_by(ExternalLink.field.distinct(), ExternalLink.field)
+            ).filter(ExternalLink.field.isnot(None)),
+        )
+        .select_from(ExternalLink)
+        .join(Document, Document.document_id == ExternalLink.document_id)
+        .join(LinkCheck, LinkCheck.url == ExternalLink.url)
+        .join(LinkHost, LinkHost.host == LinkCheck.host, isouter=True)
+        .where(
+            ExternalLink.document_id == document_id,
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+        .group_by(LinkCheck.url, LinkHost.host)
+        .order_by(LinkCheck.url)
+    ).all()
+    links = []
+    for check, host_review, uncheckable, langs, fields in rows:
+        mark = link_mark(check, host_review, uncheckable, now)
+        if mark is None:
+            continue
+        links.append(
+            {
+                'url': check.url,
+                'mark': mark,
+                'status': check.status,
+                'review': check.review,
+                'error': check.error,
+                'http_status': check.http_status,
+                'final_url': check.final_url,
+                'last_checked_at': _iso(check.last_checked_at),
+                # the last hand check, or review (None: never)
+                'reviewed_at': _iso(check.reviewed_at),
+                'langs': langs or [],
+                'fields': fields or [],
+            }
+        )
+    return {'links': links}
+
+
+def read_document_external_links(request):
+    """List the links to other sites of a document that need a look (moderation)."""
+    # GET /documents/external-links/{id}: the marks of its page; a document
+    # not collaborative has none (its links are not checked)
+    return list_document_external_links(request.validated['id'])
 
 
 class LinkReviewSchema(Schema):
     url: Str(max_length=2000, min_length=1)
     # None: no review any more
-    review: OneOf([GENUINE, TAKEN_OVER]) = None
+    review: OneOf([GENUINE, GONE, TAKEN_OVER]) = None
 
 
 class HostReviewSchema(Schema):
@@ -218,6 +537,14 @@ class HostReviewSchema(Schema):
 
 class RecheckSchema(Schema):
     url: Str(max_length=2000, min_length=1)
+
+
+class ReplaceSchema(Schema):
+    url: Str(max_length=2000, min_length=1)
+    # the address the moderator saw: the link must still lead there
+    new_url: Str(max_length=2000, min_length=1)
+    # a temporary redirection (302, 307) accepted by the moderator
+    temporary: Bool = False
 
 
 def _validate_url(request, **kwargs):
@@ -240,6 +567,16 @@ def _set_review(row, review, user_id):
     row.reviewed_at = datetime.now(UTC) if review else None
 
 
+def _check_at_next_run(check, host):
+    """Check a link at the next run, before the others (see linkcheck.checker)."""
+    # even the never checked ones
+    check.next_check_at = RECHECK_AT
+    if host is not None and host.inconclusive >= HOST_BACKOFF_AFTER:
+        # a host waiting after answers telling nothing: asked at the next run
+        # all the same (another inconclusive answer makes it wait again)
+        host.next_request_at = None
+
+
 @write(
     validators=[body_validator(LinkReviewSchema), _validate_url],
     permission='moderator',
@@ -258,6 +595,10 @@ def review_external_link(request):
     if review == GENUINE and check.last_title:
         # genuine until its title changes completely: from the one seen now
         check.first_title = check.last_title
+    if review == GENUINE and check.status == SUSPECT:
+        # credited at once; checked again at the next run, against the new
+        # title: ok (or moved, offsite) instead of suspect
+        _check_at_next_run(check, host)
     DBSession.flush()
     if rel.is_credited(check, host_review, now) != credited:
         rel.invalidate(DBSession, [check.url])
@@ -296,7 +637,176 @@ def recheck_external_link(request):
     """Check a link again at the next run of the checker."""
     # `POST` `/documents/external-links/recheck` {'url': ...}
     check = DBSession.get(LinkCheck, request.validated['url'])
-    # before the others, even the never checked ones (see linkcheck.checker)
-    check.next_check_at = RECHECK_AT
+    _check_at_next_run(check, DBSession.get(LinkHost, check.host))
     DBSession.flush()
     return {'url': check.url, 'next_check_at': _iso(check.next_check_at)}
+
+
+# the comment of the new versions (200 characters at most)
+REPLACE_COMMENT = 'Link moved: {old} -> {new}'
+COMMENT_MAX = 200
+
+
+def _comment(old, new):
+    comment = REPLACE_COMMENT.format(old=old, new=new)
+    if len(comment) <= COMMENT_MAX:
+        return comment
+    return comment[: COMMENT_MAX - 1] + '…'
+
+
+def _replace_in_locale(locale, old, new):
+    """Replace an address in the texts of a locale; whether it was replaced."""
+    # only where the texts then link the new address instead of the old one,
+    # the other links unchanged: else (an address written otherwise, escaped
+    # in markdown...) the locale is left as it was, to edit by hand
+    before = set(get_locale_references(locale)[2])
+    originals = {}
+    for key in markdown_keys(locale):
+        value = getattr(locale, key)
+        if isinstance(value, str) and old in value:
+            replaced, count = replace.replace_in_text(value, old, new)
+            if count:
+                originals[key] = value
+                setattr(locale, key, replaced)
+    after = set(get_locale_references(locale)[2])
+    if originals and after == (before - {old}) | {new}:
+        return True
+    for key, value in originals.items():
+        setattr(locale, key, value)
+    return False
+
+
+def _replace_in_field(document, field, old, new):
+    """Replace the address of a field of a document; whether it was replaced."""
+    # only when it holds that address (as the UI links it: a bare domain is
+    # https://) and the new one fits in the column; else left as it was, to
+    # edit by hand
+    column = getattr(type(document), field).property.columns[0]
+    length = getattr(column.type, 'length', None)
+    if field_url(getattr(document, field)) != old:
+        return False
+    if length is not None and len(new) > length:
+        return False
+    setattr(document, field, new)
+    return True
+
+
+def _replace_in_documents(old, new, user_id):
+    """Replace an address in the collaborative documents; (changed, skipped)."""
+    # the texts (by lang) and the address fields (the site of a hut...)
+    rows = DBSession.execute(
+        select(ExternalLink.document_id, ExternalLink.lang, ExternalLink.field)
+        .join(Document, Document.document_id == ExternalLink.document_id)
+        .where(
+            ExternalLink.url == old,
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
+    ).all()
+    langs = defaultdict(set)
+    fields = defaultdict(set)
+    for document_id, lang, field in rows:
+        if field:
+            fields[document_id].add(field)
+        else:
+            langs[document_id].add(lang)
+    changed, skipped = [], []
+    comment = _comment(old, new)
+    for document_id in sorted(set(langs) | set(fields)):
+        document = DBSession.get(Document, document_id)
+        old_versions = document.get_versions()
+        for locale in document.locales:
+            if locale.lang in langs[document_id] and not _replace_in_locale(
+                locale, old, new
+            ):
+                skipped.append({'document_id': document_id, 'lang': locale.lang})
+        for field in sorted(fields[document_id]):
+            if not _replace_in_field(document, field, old, new):
+                skipped.append({'document_id': document_id, 'field': field})
+        DBSession.flush()
+        update_types, changed_langs = document.get_update_type(old_versions)
+        if update_types:
+            update_version(document, user_id, comment, update_types, changed_langs)
+            update_cache_version(document)
+            changed.append(document_id)
+    return changed, skipped
+
+
+def _check_new_address(url, answer, now):
+    """Record the check of the new address: the last answer of the redirections."""
+    # checked now: credited at once, as the old address was (see linkcheck.rel)
+    host = get_url_host(url)
+    if DBSession.get(LinkHost, host) is None:
+        DBSession.add(LinkHost(host=host))
+    check = DBSession.get(LinkCheck, url)
+    if check is None:
+        check = LinkCheck(url=url, host=host, status=UNCHECKED, failures=0)
+        DBSession.add(check)
+    check.last_seen_at = now
+    page = Answer(
+        url=url,
+        urls=[url],
+        statuses=[answer.http_status],
+        http_status=answer.http_status,
+        content_type=answer.content_type,
+        text=answer.text,
+        title=answer.title,
+    )
+    checker.apply(check, c.classify(url, page, check.first_title), page, now)
+    DBSession.flush()
+
+
+@write(
+    validators=[body_validator(ReplaceSchema), _validate_url],
+    permission='moderator',
+    json=True,
+)
+def replace_external_link(request):
+    """Replace a link that moved by its new address in the texts that show it."""
+    # `POST` `/documents/external-links/replace`
+    # {'url': ..., 'new_url': ..., 'temporary': false}
+    # The link is checked again first: still redirected permanently to
+    # new_url (temporarily too with temporary: true), a page that answers.
+    # The address reached now is used when it is the page the moderator saw
+    # (another hop to https...); another page: a 400 whose second error
+    # (final_url) gives it, to replace by once the moderator checked it.
+    # Each document changed gets a new version by the moderator (undone as
+    # any other).
+    check = DBSession.get(LinkCheck, request.validated['url'])
+    new_url = request.validated['new_url']
+    if not replace.can_replace(check):
+        raise HTTPBadRequest('this link cannot be replaced')
+    host = DBSession.get(LinkHost, check.host)
+    now = datetime.now(UTC)
+    allowed, _ = checker.robots_allow(host, check.url, now)
+    if allowed is None:
+        raise HTTPBadRequest(replace.NO_ROBOTS)
+    if not allowed:
+        raise HTTPBadRequest(replace.NOT_ALLOWED)
+    answer = checker.fetch(check.url)
+    # the same page over https: its address to write (not waiting: one request)
+    checker.https_upgrade(answer, pause=False)
+    try:
+        url = replace.new_address(check, answer, request.validated['temporary'])
+    except ValueError as e:
+        raise HTTPBadRequest(str(e)) from e
+    if url != new_url and not replace.same_page(url, new_url):
+        # the address reached now, for the moderator to check and confirm
+        request.errors.add('body', 'new_url', replace.ELSEWHERE)
+        request.errors.add('body', 'final_url', url)
+        return None
+    changed, skipped = _replace_in_documents(
+        check.url, url, request.authenticated_userid
+    )
+    credited = rel.credited_urls(DBSession, [url], now)
+    _check_new_address(url, answer, now)
+    # the other documents linking it already (outings...): rendered again
+    rel.invalidate(DBSession, credited ^ rel.credited_urls(DBSession, [url], now))
+    if changed:
+        notify_es_syncer(request.registry.queue_config)
+    return {
+        'url': check.url,
+        'new_url': url,
+        'documents': changed,
+        'skipped': skipped,
+    }

@@ -522,12 +522,15 @@ def test_get_sort_numeric_enum(client, session, docs):
     assert response_ids == outing_ids
 
 
-def test_get_sort_error(client, session, docs):
-    """Test failure of request (status 500) if an unknown
-    keyword is used.
-    """
+def test_get_sort_unknown_key_ignored(client, session, docs):
+    """Test that an unknown sort key is ignored."""
     reset_search_index(session)
-    client.get(OUTINGS.prefix + '?sort=-elevation_axess', status=500)
+    response = client.get(OUTINGS.prefix + '?sort=-elevation_axess', status=200)
+    response_ids = {d['document_id'] for d in response.json['documents']}
+    outing_ids = {
+        d.document_id for d in [docs.outing, docs.outing2, docs.outing3, docs.outing4]
+    }
+    assert response_ids == outing_ids
 
 
 def test_get_version_without_activity(client, session, docs):

@@ -58,7 +58,11 @@ from c2corg_api.views.document_listings import (
 )
 from c2corg_api.views.forum import rename_topics, topic_texts
 from c2corg_api.views.license import get_license
-from c2corg_api.views.markdown import update_text_references
+from c2corg_api.views.markdown import (
+    check_text_lengths,
+    update_field_links,
+    update_text_references,
+)
 from c2corg_api.views.validation import (
     association_permission_checker,
     association_permission_removal_checker,
@@ -216,7 +220,8 @@ def create_new_version(document, user_id, written_at=None):
     DBSession.add(meta_data)
     DBSession.add_all(versions)
     DBSession.flush()
-    update_text_references(document.locales)
+    update_text_references(document.locales, user_id)
+    update_field_links([document], user_id)
 
 
 def update_version(document, user_id, comment, update_types, changed_langs):
@@ -257,8 +262,11 @@ def update_version(document, user_id, comment, update_types, changed_langs):
     DBSession.flush()
     # the locales whose text changed (none for a merge, a protection...)
     update_text_references(
-        locale for locale in document.locales if locale.lang in changed_langs
+        (locale for locale in document.locales if locale.lang in changed_langs),
+        user_id,
     )
+    # the address fields (the site of a hut...): kept as they are when unchanged
+    update_field_links([document], user_id)
 
 
 def add_unchanged_version(document, user_id, comment, langs):
@@ -282,10 +290,13 @@ def add_unchanged_version(document, user_id, comment, langs):
     DBSession.add(meta_data)
     DBSession.add_all(versions)
     DBSession.flush()
-    # a restored locale lost its embeds with its row
+    # a restored locale lost its embeds with its row (its links were not
+    # added now: no date)
     update_text_references(
-        locale for locale in document.locales if locale.lang in langs
+        (locale for locale in document.locales if locale.lang in langs),
+        record_new=False,
     )
+    update_field_links([document], record_new=False)
 
 
 def _get_document_archive(document, update_types):
@@ -466,6 +477,7 @@ def insert_document(
     else:
         user_id = request.authenticated_userid
 
+    check_text_lengths(document_in)
     document = schema.objectify(document_in)
     document.document_id = None
 
@@ -510,6 +522,7 @@ def put_document(
 ):
     """Update the document of a request, if its versions are current."""
     id = request.validated['id']
+    check_text_lengths(request.validated['document'])
     document_in = schema.objectify(request.validated['document'])
     check_document_id(id, document_in.document_id)
 

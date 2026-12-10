@@ -10,6 +10,7 @@ from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import Route
 from c2corg_api.search import configure_es_from_config, get_queue_config
+from c2corg_api.security.roles import check_secrets
 from c2corg_api.views import configure_cors_policy
 
 log = logging.getLogger(__name__)
@@ -18,8 +19,10 @@ log = logging.getLogger(__name__)
 def create_app(settings):
     """Return the FastAPI application of the API, configured by `settings`."""
     # Configure SQLAlchemy
-    engine = engine_from_config(settings, 'sqlalchemy.')
+    engine = engine_from_config(settings, 'sqlalchemy.', hide_parameters=True)
     DBSession.configure(bind=engine)
+
+    check_secrets(settings)
 
     # Configure ElasticSearch
     configure_es_from_config(settings)
@@ -29,12 +32,14 @@ def create_app(settings):
 
     configure_caches(settings)
     # imported here: the view modules need the package initialized
+    from c2corg_api.markdown import configure_parser
     from c2corg_api.views.license import configure_license
     from c2corg_api.views.markdown import configure_image_url
     from c2corg_api.views.navitia import configure_jobs_redis
 
     configure_jobs_redis(settings)
     configure_image_url(settings)
+    configure_parser(settings)
     configure_license(settings)
 
     # imported here: the FastAPI routes import the views, which need the
@@ -91,9 +96,34 @@ def delete_waypoint_stopareas(connection, waypoint_id):
 NAVITIA_TIMEOUT = 30
 
 
+def _counted_navitia_get(url, **kwargs):
+    """Call Navitia, counted in the daily budget of the calls (views.navitia)."""
+    # imported here: c2corg_api.views imports this package
+    from c2corg_api.views.navitia import consume_navitia_budget
+
+    consume_navitia_budget()
+    return requests.get(url, timeout=NAVITIA_TIMEOUT, **kwargs)
+
+
 @event.listens_for(DocumentGeometry, 'after_insert')
 @event.listens_for(DocumentGeometry, 'after_update')
 def process_new_waypoint(mapper, connection, geometry):
+    """Find the public transports of a waypoint, when the Navitia budget allows."""
+    from c2corg_api.httpexceptions import HTTPServiceUnavailable
+
+    try:
+        _find_public_transports(connection, geometry)
+    except HTTPServiceUnavailable as e:
+        # the waypoint is saved with the stops it had (they are replaced only
+        # once all the calls are made), searched again at its next save
+        log.warning(
+            'Public transports of waypoint %d not searched: %s',
+            geometry.document_id,
+            e.detail,
+        )
+
+
+def _find_public_transports(connection, geometry):
     """Find the public transports of a newly inserted waypoint.
 
     Processes a new waypoint to find its public transports after
@@ -178,11 +208,10 @@ def process_new_waypoint(mapper, connection, geometry):
     }
     navitia_headers = {'Authorization': api_key}
 
-    places_response = requests.get(
+    places_response = _counted_navitia_get(
         places_url,
         headers=navitia_headers,
         params=places_params,
-        timeout=NAVITIA_TIMEOUT,
     )
     places_data = places_response.json()
 
@@ -212,8 +241,8 @@ def process_new_waypoint(mapper, connection, geometry):
 
         # Get informations of stopareas to know its transports
         stop_info_url = f'https://api.navitia.io/v1/places/{stop_id}'
-        stop_info_response = requests.get(
-            stop_info_url, headers=navitia_headers, timeout=NAVITIA_TIMEOUT
+        stop_info_response = _counted_navitia_get(
+            stop_info_url, headers=navitia_headers
         )
         stop_info = stop_info_response.json()
 
@@ -245,15 +274,12 @@ def process_new_waypoint(mapper, connection, geometry):
         waypoint_id,
     )
 
-    log.info('Deleting previously registered stops')
-    delete_waypoint_stopareas(connection, waypoint_id)
-
-    # Only treat selected stopareas
+    # the walking distances first: all the calls to Navitia are made before the
+    # stops of the waypoint are replaced, so that a call refused (the Navitia
+    # budget) keeps the stops it had
+    walked_stops = []
     for place in selected_stops:
         stop_id = place['id']
-        stop_name = place['name']
-        lat_stop = place['stop_area']['coord']['lat']
-        lon_stop = place['stop_area']['coord']['lon']
 
         # Get the travel time by walking - use same parameters as bash script
         journey_url = 'https://api.navitia.io/v1/journeys'
@@ -266,11 +292,10 @@ def process_new_waypoint(mapper, connection, geometry):
             'direct_path': 'only_with_alternatives',
         }
 
-        journey_response = requests.get(
+        journey_response = _counted_navitia_get(
             journey_url,
             headers=navitia_headers,
             params=journey_params,
-            timeout=NAVITIA_TIMEOUT,
         )
         journey_data = journey_response.json()
 
@@ -284,7 +309,17 @@ def process_new_waypoint(mapper, connection, geometry):
         duration = journey_data['journeys'][0].get('duration', 0)
 
         # Convert to distance
-        distance_km = round((duration * walking_speed) / 1000, 2)
+        walked_stops.append((place, round((duration * walking_speed) / 1000, 2)))
+
+    log.info('Deleting previously registered stops')
+    delete_waypoint_stopareas(connection, waypoint_id)
+
+    # Only treat selected stopareas
+    for place, distance_km in walked_stops:
+        stop_id = place['id']
+        stop_name = place['name']
+        lat_stop = place['stop_area']['coord']['lat']
+        lon_stop = place['stop_area']['coord']['lon']
 
         # Check if stop already exists
         existing_stop_query = text(

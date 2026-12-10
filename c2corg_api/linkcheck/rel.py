@@ -4,22 +4,27 @@ The links of the texts are written by users: by default rel="nofollow ugc"
 (see markdown._mark_external_links), so that a domain taken over gains
 nothing from camptocamp. A link known to be genuine is credited: checked
 fine lately, reviewed genuine by a moderator, or of a site they trust.
-Never a link taken over, gone or doubtful (dead, failing, parked, suspect).
+Never a link taken over, gone (said so by a moderator too) or doubtful
+(dead, failing, parked, suspect), but a suspect one reviewed genuine since
+(the checker clears that review when the page changes again).
 The rendering (views.markdown.cook) and the invalidation of the cache of
 the documents showing a link (when the checker or a review changes it) use
 this same rule.
 """
 
+import html
 import re
 from datetime import timedelta
 
 from sqlalchemy import and_, func, or_, select, text
 
+from c2corg_api.markdown.bare_urls import URL_PATTERN, bare_url_href
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
     DEAD,
     FAILING,
     GENUINE,
+    GONE,
     MOVED,
     OK,
     PARKED,
@@ -35,17 +40,24 @@ CREDITED_FOR = timedelta(days=90)
 
 # the statuses that never credit a link, whatever its review
 NOT_CREDITED = (DEAD, FAILING, PARKED, SUSPECT)
+# the reviews that never credit a link, even of a trusted host
+NOT_CREDITED_REVIEWS = (TAKEN_OVER, GONE)
 
 # the http(s) addresses of a text, loosely: the URLs to look up (a link whose
-# address is not found this way keeps rel="nofollow ugc")
-_URL_RE = re.compile(r'https?://[^\s<>"\'\]\[)(|`]+', re.IGNORECASE)
+# address is not found this way keeps rel="nofollow ugc"); written alone too,
+# with www. (markdown.bare_urls)
+_URL_RE = re.compile(URL_PATTERN, re.IGNORECASE)
 
 
 def is_credited(check, host_review, now):
     """Tell whether a link may be credited, from its check (LinkCheck)."""
     if check is None:
         return host_review == TRUSTED
-    if check.review == TAKEN_OVER or check.status in NOT_CREDITED:
+    if check.review in NOT_CREDITED_REVIEWS:
+        return False
+    if check.status == SUSPECT and check.review == GENUINE:
+        return True
+    if check.status in NOT_CREDITED:
         return False
     if check.review == GENUINE or host_review == TRUSTED:
         return True
@@ -58,9 +70,12 @@ def is_credited(check, host_review, now):
 
 def credited_condition(now):
     """Return the condition (SQL) that a checked link may be credited."""
+    reviewed_suspect = and_(
+        LinkCheck.status == SUSPECT, func.coalesce(LinkCheck.review, '') == GENUINE
+    )
     return and_(
-        func.coalesce(LinkCheck.review, '') != TAKEN_OVER,
-        LinkCheck.status.notin_(NOT_CREDITED),
+        func.coalesce(LinkCheck.review, '').notin_(NOT_CREDITED_REVIEWS),
+        or_(LinkCheck.status.notin_(NOT_CREDITED), reviewed_suspect),
         or_(
             func.coalesce(LinkCheck.review, '') == GENUINE,
             func.coalesce(LinkHost.review, '') == TRUSTED,
@@ -77,7 +92,10 @@ def text_urls(texts):
     urls = set()
     for value in texts:
         if isinstance(value, str):
-            urls.update(match.rstrip('.,;:!?') for match in _URL_RE.findall(value))
+            for match in _URL_RE.findall(value):
+                url = bare_url_href(match.rstrip('.,;:!?'))
+                # as written, and as the link has it (&amp; is &)
+                urls.update((url, html.unescape(url)))
     return urls
 
 

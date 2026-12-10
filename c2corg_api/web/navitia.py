@@ -4,11 +4,14 @@
 # declared (#2512): the required ones are checked for their presence only, as
 # their validators did, and the views read them all in the query string.
 
+from functools import wraps
 from inspect import Parameter, Signature
 from typing import Annotated
 
 from fastapi import Depends, Path, Query, Request
 
+from c2corg_api.httpexceptions import HTTPTooManyRequests
+from c2corg_api.security.rate_limiting import navitia_rate_limited
 from c2corg_api.views.navitia import (
     read_isochrone_reachable_routes,
     read_isochrone_reachable_waypoints,
@@ -57,32 +60,38 @@ JOURNEY_REACHABLE = [
     'max_walking_duration_to_pt',
 ]
 
-# (path, function, required parameters, optional parameters)
+# (path, function, required parameters, optional parameters[, rate limit
+# bucket]): the routes calling Navitia are limited per client
+# (security.rate_limiting.NAVITIA_RATE_LIMITS)
 ROUTES = [
-    ('/navitia/journeys', read_journeys, JOURNEY, JOURNEY_OPTIONAL),
+    ('/navitia/journeys', read_journeys, JOURNEY, JOURNEY_OPTIONAL, 'navitia'),
     (
         '/navitia/isochronesreachableroutes',
         read_isochrone_reachable_routes,
         ISOCHRONE,
         [],
+        'navitia',
     ),
     (
         '/navitia/isochronesreachablewaypoints',
         read_isochrone_reachable_waypoints,
         ISOCHRONE,
         [],
+        'navitia',
     ),
     (
         '/navitia/journeyreachableroutes/start',
         start_journey_reachable_routes,
         JOURNEY_REACHABLE,
         [],
+        'navitia_job',
     ),
     (
         '/navitia/journeyreachablewaypoints/start',
         start_journey_reachable_waypoints,
         JOURNEY_REACHABLE,
         [],
+        'navitia_job',
     ),
     (
         '/navitia/journeyreachableroutes/result/{job_id}',
@@ -114,14 +123,31 @@ ROUTES = [
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
-    for path, function, required, optional in ROUTES:
+    for path, function, required, optional, *bucket in ROUTES:
         app.add_api_route(
             path,
-            _endpoint(function, required, optional, '{job_id}' in path),
+            _endpoint(
+                _limited(function, *bucket) if bucket else function,
+                required,
+                optional,
+                '{job_id}' in path,
+            ),
             methods=['GET', 'HEAD'],
             operation_id=function.__name__,
             tags=['navitia'],
         )
+
+
+def _limited(function, bucket):
+    """Return the view, refusing the requests of a client over its limit."""
+
+    @wraps(function)
+    def view(request):
+        if navitia_rate_limited(request, request.registry.settings, bucket):
+            raise HTTPTooManyRequests('Too many public transport searches: retry later')
+        return function(request)
+
+    return view
 
 
 def _endpoint(function, required, optional, job):

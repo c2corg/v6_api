@@ -29,7 +29,12 @@ from c2corg_api.partners.adapter import (
     require_secrets,
 )
 from c2corg_api.partners.lookups import MemoryLookupCache
-from c2corg_api.partners.model import FetchResult, HarvestedOuting, RateLimit
+from c2corg_api.partners.model import (
+    FetchResult,
+    HarvestedOuting,
+    HarvestedRoute,
+    RateLimit,
+)
 from c2corg_api.partners.sources import REGISTRY
 from c2corg_api.partners.transport import FixtureTransport
 
@@ -1311,3 +1316,103 @@ def test_harvest_script_force_runs_anyway():
     settings = {'harvest.partners.enabled': 'false'}
     harvest = run_script(settings, ['x', 'development.ini', '--force'])
     harvest.assert_called_once_with({'harvest.partners.enabled': 'true'})
+
+
+# ------------------------------------------------------------------ routes
+
+
+def stored_routes(db, external_id='1', source='fake'):
+    db.expire_all()
+    return db.scalar(
+        select(PartnerOuting.routes).where(
+            PartnerOuting.source == source, PartnerOuting.external_id == external_id
+        )
+    )
+
+
+def test_the_routes_are_stored_with_the_outing(db):
+    route = HarvestedRoute(external_id='12', title='Summit, North', url='https://x/12')
+    job.upsert_outings(db, [outing('1', routes=(route,))], NOW)
+    # the fake source cannot build the page of a route: the link is stored too
+    assert stored_routes(db) == [
+        {'id': '12', 'title': 'Summit, North', 'url': 'https://x/12'}
+    ]
+
+
+def test_the_link_of_a_route_is_stored_only_where_the_source_cannot_build_it(db):
+    link = 'https://elsewhere.example/page'
+    routes = (HarvestedRoute(external_id='12', title='Topo', url=link),)
+    job.upsert_outings(
+        db,
+        [
+            outing('1', source='skitour', routes=routes),
+            outing('2', source='gulliver', routes=routes),
+        ],
+        NOW,
+    )
+    # skitour builds `https://skitour.fr/topos/12` from the id: nothing stored
+    assert stored_routes(db, '1', 'skitour') == [{'id': '12', 'title': 'Topo'}]
+    assert stored_routes(db, '2', 'gulliver') == [
+        {'id': '12', 'title': 'Topo', 'url': link}
+    ]
+
+
+def test_one_batch_keeps_and_overwrites_the_routes_row_by_row(db):
+    """A multi-row VALUES mixing None (null()) and lists: each row on its own."""
+    old = (HarvestedRoute(external_id='12', title='Old'),)
+    new = (HarvestedRoute(external_id='13', title='New'),)
+    job.upsert_outings(
+        db,
+        [outing(str(n), routes=old) for n in range(1, 5)] + [outing('5')],
+        NOW,
+    )
+    later = NOW + datetime.timedelta(hours=1)
+    job.upsert_outings(
+        db,
+        [
+            outing('1'),  # not read: kept
+            outing('2', routes=new),  # replaced
+            outing('3', routes=()),  # none: cleared
+            outing('4'),  # not read: kept
+            outing('5', routes=new),  # never read before: set
+            outing('6'),  # new row, never read: NULL
+            outing('7', routes=new),  # new row
+        ],
+        later,
+    )
+    assert [stored_routes(db, str(n)) for n in range(1, 8)] == [
+        [{'id': '12', 'title': 'Old'}],
+        [{'id': '13', 'title': 'New'}],
+        [],
+        [{'id': '12', 'title': 'Old'}],
+        [{'id': '13', 'title': 'New'}],
+        None,
+        [{'id': '13', 'title': 'New'}],
+    ]
+
+
+def test_routes_not_read_keep_the_stored_ones_and_none_read_clears_them(db):
+    first = (HarvestedRoute(external_id='12', title='Topo'),)
+    job.upsert_outings(db, [outing('1', routes=first)], NOW)
+    # a run that did not read the routes (None, the default): the outing is
+    # updated, its routes stay
+    later = NOW + datetime.timedelta(hours=1)
+    job.upsert_outings(db, [outing('1', title='Renamed')], later)
+    assert stored_routes(db) == [{'id': '12', 'title': 'Topo'}]
+    assert outings_of(db)[0].title == 'Renamed'
+    # read, and the outing names another topo: replaced
+    other = (HarvestedRoute(external_id='13', title='Other'),)
+    job.upsert_outings(db, [outing('1', routes=other)], later)
+    assert stored_routes(db) == [{'id': '13', 'title': 'Other'}]
+    # read, none any more (the author removed the topo): cleared, not NULL
+    job.upsert_outings(db, [outing('1', routes=())], later)
+    assert stored_routes(db) == []
+    # an outing never read has NULL, not the JSON null
+    job.upsert_outings(db, [outing('2')], later)
+    assert stored_routes(db, '2') is None
+    row = db.execute(
+        select(PartnerOuting.id).where(
+            PartnerOuting.external_id == '2', PartnerOuting.routes.is_(None)
+        )
+    ).first()
+    assert row is not None

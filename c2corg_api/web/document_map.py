@@ -1,4 +1,4 @@
-"""The map overlays of outings and routes: their density and their tracks."""
+"""The map overlays of outings and routes, and the peaks of a panorama."""
 # The routes call the functions of views/document_map.py through
 # web.handlers, as the other read routes do. The search filters of the
 # documents listing (act, date, r, w, a, ...) are read from the query by the
@@ -15,6 +15,7 @@ from c2corg_api.views.document_map import (
     read_outings_tracks,
     read_routes_heatmap,
     read_routes_tracks,
+    read_waypoints_peaks,
     validate_ids,
     validate_recent,
     validate_tracks_overlay_enabled,
@@ -58,6 +59,7 @@ FILTERS = 'The search filters of the documents listing apply as well.'
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
+    include_peaks(app)
     methods = ['GET', 'HEAD']
     for prefix, doc_type, heatmap, tracks in (
         ('outings', OUTING_TYPE, outings_heatmap, outings_tracks),
@@ -90,6 +92,35 @@ def include(app):
             tags=[prefix],
             openapi_extra={'parameters': parameters},
         )
+
+
+def include_peaks(app):
+    """Add the route of the peaks of a panorama."""
+    # described in the OpenAPI document (see web.openapi)
+    waypoints_peaks.described = True
+    app.add_api_route(
+        '/waypoints/map/peaks',
+        waypoints_peaks,
+        methods=['GET', 'HEAD'],
+        operation_id='waypoints_peaks',
+        summary='The summits and the passes in a box, for the names of a panorama.',
+        description='Each peak is `[document_id, waypoint_type, elevation, lon, lat, '
+        'title]` (EPSG:4326, the title in the language of `pl` if it exists). Above '
+        '10000 peaks the answer is cut and `truncated` is set.',
+        tags=['waypoints'],
+    )
+
+
+def waypoints_peaks(
+    request: Request, user: User, bbox: Bbox = None, lang: PreferredLang = None
+):
+    """Return the summits and the passes of a box."""
+    return serve_read(
+        request,
+        user,
+        [validate_bbox, validate_preferred_lang_param],
+        read_waypoints_peaks,
+    )
 
 
 def outings_heatmap(request: Request, user: User, bbox: Bbox = None):

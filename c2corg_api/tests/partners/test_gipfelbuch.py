@@ -8,7 +8,7 @@ import pytest
 from c2corg_api.partners import contract, htmlparse
 from c2corg_api.partners.adapter import ParseError, SourceBlocked, SourceDown
 from c2corg_api.partners.lookups import MemoryLookupCache
-from c2corg_api.partners.model import FetchContext, HarvestedOuting
+from c2corg_api.partners.model import FetchContext, HarvestedOuting, HarvestedRoute
 from c2corg_api.partners.sources import REGISTRY
 from c2corg_api.partners.sources.gipfelbuch import (
     LIST_URL,
@@ -16,6 +16,7 @@ from c2corg_api.partners.sources.gipfelbuch import (
     GipfelbuchAdapter,
     parse_detail,
     parse_region,
+    route_key,
     split_title,
     summit_key,
 )
@@ -95,14 +96,17 @@ def card(
     regions=('CH - Wallis', 'Schweiz'),
     date='24.11.2026',
     author='Anna',
+    route=None,
 ):
+    route_cell = f'<div class="dv-tt">{route}</div>' if route else ''
     cells = ''.join(f'<div class="dv-tt">{r}</div>' for r in regions)
     return (
         f'<article class="item list-item y2026" id="conditions{report_id}">'
         f'<a href="/verhaeltnisse/{report_id}-{slug}">'
         '<div class="item_inner"><div class="listcontent">'
         f'<span class="column main-icon"><i data-tooltip="{label}"></i></span>'
-        f'<span class="column main-title"><div class="main">{title}</div></span>'
+        f'<span class="column main-title"><div class="main">{title}</div>'
+        f'{route_cell}</span>'
         f'<span class="column regions">{cells}</span>'
         '<span class="column information">'
         f'<span class="date" data-tooltip="Datum Tour: {date}">{date}</span>'
@@ -117,6 +121,12 @@ def page(*cards):
     return f'<html><body><div id="conditions-container">{body}</div></body></html>'
 
 
+# a report page with the link of its route in the heading
+ROUTE_MAP = (
+    '<div class="page-title"><div><h2>'
+    '<a href="/routen/21390-gipfel-2000m-nordflanke">Gipfel (2000m): Nordflanke</a>'
+    '</h2></div></div>'
+)
 MAP = (
     '<div id="map-container-inner" data-lat="46.5" data-lon="8.25" '
     'data-zoom="15"></div>'
@@ -158,6 +168,14 @@ def test_fixture_outings():
         lon=10.1592,
         lat=47.4517,
         geom_quality='summit',
+        routes=(
+            HarvestedRoute(
+                external_id='name:riedbergerhorn|1787|von grasgehren',
+                title='Riedbergerhorn: von Grasgehren',
+                # the page read for the summit is about this route
+                url='https://www.gipfelbuch.ch/routen/4634-riedbergerhorn-1787m-von-grasgehren',
+            ),
+        ),
     )
     hike = by_id(result)['2355522']
     assert (hike.activities, hike.source_activity) == (('hiking',), 'wanderung')
@@ -167,7 +185,62 @@ def test_fixture_outings():
     assert lookups.get('summit:riedbergerhorn_1787') == {
         'lat': 47.4517,
         'lon': 10.1592,
+        'route': {
+            'url': 'https://www.gipfelbuch.ch/routen/4634-riedbergerhorn-1787m-von-grasgehren',
+            'name': 'von Grasgehren',
+        },
     }
+    # the route named in the listing, keyed by its names; the other cards name none
+    ids = {o.external_id: [r.external_id for r in o.routes] for o in result.outings}
+    assert {i: r for i, r in ids.items() if r} == {
+        '2355428': ['name:riedbergerhorn|1787|von grasgehren'],
+        '2355522': ['name:pyramidenspitze|1998|normalweg uber steingrube'],
+        '2355569': ['name:furggelenstock|1656|von brunni uber den nordgrat'],
+    }
+
+
+def test_route_of_a_card():
+    # no page link for the route: keyed by its names; one without a name: none
+    result, _, _ = run(Canned(page(card('1', route='Nordflanke'), card('2')), MAP))
+    first, second = result.outings
+    assert (first.routes[0].external_id, first.routes[0].url) == (
+        'name:gipfel|2000|nordflanke',
+        None,
+    )
+    assert second.routes == ()  # the listing is read: none
+    # the page read for the summit is about the same route: the key does not
+    # change, the page link is kept
+    result, _, _ = run(Canned(page(card('1', route='nordflanke')), MAP + ROUTE_MAP))
+    route = result.outings[0].routes[0]
+    assert (route.external_id, route.title, route.url) == (
+        'name:gipfel|2000|nordflanke',
+        'Gipfel: nordflanke',
+        'https://www.gipfelbuch.ch/routen/21390-gipfel-2000m-nordflanke',
+    )
+    # ... or about another one of the summit: no link
+    result, _, _ = run(Canned(page(card('1', route='Südgrat')), MAP + ROUTE_MAP))
+    route = result.outings[0].routes[0]
+    assert (route.external_id, route.url) == ('name:gipfel|2000|sudgrat', None)
+
+
+def test_a_summit_cached_before_the_routes_still_gives_the_route():
+    """The route comes from the listing: a cached summit page without `route` only
+    leaves the page link out."""
+    lookups = MemoryLookupCache()
+    lookups.put('summit:gipfel_2000', {'lat': 46.5, 'lon': 8.25})
+    result, transport, _ = run(
+        Canned(page(card('1', route='Nordflanke')), MAP + ROUTE_MAP), lookups=lookups
+    )
+    assert len(transport.urls) == 1  # the summit is not asked again
+    route = result.outings[0].routes[0]
+    assert (route.external_id, route.url) == ('name:gipfel|2000|nordflanke', None)
+
+
+def test_route_key():
+    assert route_key('Bürglen', 2165, 'Nordflanke') == 'name:burglen|2165|nordflanke'
+    long = route_key('Gipfel', 2000, 'x ' * 200)
+    assert len(long) == 128
+    assert long != route_key('Gipfel', 2000, 'x ' * 201)
 
 
 def test_outings_without_a_resolved_summit_keep_the_hints():
@@ -430,6 +503,10 @@ def test_summit_key():
 
 def test_parse_detail():
     assert parse_detail(MAP) == {'lat': 46.5, 'lon': 8.25}
+    assert parse_detail(ROUTE_MAP + MAP)['route'] == {
+        'url': 'https://www.gipfelbuch.ch/routen/21390-gipfel-2000m-nordflanke',
+        'name': 'Nordflanke',
+    }
     assert parse_detail('<p>no map</p>') is None
     nothing = {'lat': None, 'lon': None}
     for attrs in (

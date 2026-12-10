@@ -220,6 +220,12 @@ def include_handler_write(
 
     # read by the route inventory of the contract tests (routes.txt)
     endpoint.permission = permission
+    # a role the view checks itself, for the OpenAPI document (web.openapi)
+    endpoint.required_role = getattr(handler, 'required_role', None)
+    # its answer, for the OpenAPI document (web.openapi.document_responses)
+    response_schema = getattr(handler, 'response_schema', None)
+    if response_schema is not None:
+        endpoint.response_schema = response_schema
     schema = _body_schema(validators)
     if schema is not None:
         # described in the OpenAPI document with its body (see web.openapi)

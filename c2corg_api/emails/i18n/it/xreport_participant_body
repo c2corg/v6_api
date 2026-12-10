@@ -1,0 +1,8 @@
+Ciao
+
+%(name)s vi ha aggiunto al rapporto di incidente "%(title)s" su Camptocamp.org:
+%(url)s%(comments)s
+
+Se non siete stati coinvolti in questo incidente, potete togliervi modificando il rapporto.
+
+L'equipe Camptocamp.org

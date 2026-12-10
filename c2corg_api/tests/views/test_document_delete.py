@@ -991,6 +991,32 @@ def test_delete_image(client, session, settings, docs):
         scenarios.check_cache_version(session, docs.outing1.document_id, 2)
 
 
+def test_delete_image_keeps_the_files_of_other_images(client, session, docs, user_ids):
+    # another image shows the first file of image1: it stays
+    other = Image(filename='image1.jpg', activities=['paragliding'], height=1500)
+    session.add(other)
+    session.flush()
+    create_new_version(other, user_ids['contributor'])
+    session.flush()
+    call = {'times': 0}
+
+    @all_requests
+    def image_service_mock(url, request):
+        call['times'] += 1
+        call['request.body'] = request.body.split('&')
+        return {'status_code': 200, 'content': ''}
+
+    with HTTMock(image_service_mock):
+        client.delete(
+            f'/documents/delete/{docs.image1.document_id}',
+            headers=auth_headers(username='moderator'),
+            status=200,
+        )
+    assert call['times'] == 1
+    assert call['request.body'].count('filenames=image1.1.jpg') == 1
+    assert 'filenames=image1.jpg' not in call['request.body']
+
+
 def test_delete_image_error_deleting_files(client, session, settings, docs):
     """Test that the delete request is also successful if the image files
     cannot be deleted.

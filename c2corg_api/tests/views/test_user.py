@@ -8,6 +8,7 @@ from urllib.parse import quote, urlencode
 
 import jwt
 import pytest
+from sqlalchemy import event
 
 from c2corg_api.httpexceptions import HTTPBadRequest
 
@@ -21,10 +22,11 @@ from c2corg_api.models.document import (
 )
 from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.models.token import Token
-from c2corg_api.models.user import User
+from c2corg_api.models.user import PasswordUtil, User, hash_nonce
 from c2corg_api.models.user_profile import USERPROFILE_TYPE, UserProfile
 from c2corg_api.scripts.es.sync import sync_es
-from c2corg_api.search import elasticsearch_config, search_documents
+from c2corg_api.search import index_name, search_documents
+from c2corg_api.security import roles
 from c2corg_api.security.discourse_client import (
     DisabledDiscourseClient,
 )
@@ -160,6 +162,24 @@ def test_always_register_non_validated_users(_send_email, client, session):
     assert not user.email_validated
     assert user.tos_validated is not None
     _send_email.check_call_once()
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_register_password_minimum_length(_send_email, client, session):
+    request_body = {
+        'username': 'test',
+        'forum_username': 'test',
+        'name': 'Max Mustermann',
+        'password': 'Super$ecre1',  # nosec B105 (a test password, 11 characters)
+        'email': 'some_user@camptocamp.org',
+    }
+    url = PREFIX + '/register'
+
+    body = send_json(client, 'post', url, request_body, status=400).json
+    assert_errors_contain(body, 'password', 'Password too short')
+
+    request_body['password'] = 'Super$ecret1'  # nosec B105 (12 characters)
+    send_json(client, 'post', url, request_body, status=200)
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
@@ -410,10 +430,9 @@ def test_register_search_index(_send_email, client, session, queue_config):
 
     # check that the profile is not inserted in the search index
     sync_es(session)
-    search_doc = search_documents[USERPROFILE_TYPE].get(
-        id=user_id, index=elasticsearch_config['index'], ignore=404
+    assert not search_documents[USERPROFILE_TYPE].exists(
+        id=user_id, index=index_name(USERPROFILE_TYPE)
     )
-    assert search_doc is None
 
     # Simulate confirmation email validation
     nonce = extract_nonce(_send_email, 'validate_register_email')
@@ -423,11 +442,11 @@ def test_register_search_index(_send_email, client, session, queue_config):
     # check that the profile is inserted in the index after confirmation
     sync_es_queue(session, queue_config)
     search_doc = search_documents[USERPROFILE_TYPE].get(
-        id=user_id, index=elasticsearch_config['index']
+        id=user_id, index=index_name(USERPROFILE_TYPE)
     )
     assert search_doc is not None
 
-    assert search_doc['doc_type'] is not None
+    assert search_doc['c2corg_doc_type'] is not None
     assert search_doc['title_fr'] == 'Max Mustermann testf'
 
 
@@ -453,16 +472,72 @@ def test_register_discourse_down(_send_email, client, settings, discourse):
     send_json(client, 'post', url_api_validation, {}, status=500)
 
 
-def test_forgot_password_non_existing_email(client):
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_non_existing_email(_send_email, client):
+    # the answer of an address of an account (ASVS V2.5.7)
     url = '/users/request_password_change'
+    body = send_json(
+        client, 'post', url, {'email': 'non_existing_oeuhsaeuh@camptocamp.org'}
+    ).json
+    assert body == {}
+    _send_email.assert_not_called()
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_not_validated_sends_the_registration_link(
+    _send_email, client, session
+):
+    request_body = {
+        'username': 'notyet',
+        'forum_username': 'notyet',
+        'name': 'Not Yet',
+        'password': 'Super$ecret1',  # nosec B105 (a test password)
+        'email': 'notyet@camptocamp.org',
+    }
+    user_id = send_json(client, 'post', PREFIX + '/register', request_body).json['id']
+    _send_email.reset_mock()
+
     body = send_json(
         client,
         'post',
-        url,
-        {'email': 'non_existing_oeuhsaeuh@camptocamp.org'},
-        status=400,
+        '/users/request_password_change',
+        {'email': 'notyet@camptocamp.org'},
     ).json
-    assert_errors_contain(body, 'email', 'No user with this email')
+    assert body == {}
+
+    # the link of the registration again, which validates the account
+    _send_email.assert_called_once()
+    assert _send_email.call_args.args[0] == 'notyet@camptocamp.org'
+    nonce = extract_nonce(_send_email, 'validate_register_email')
+    send_json(client, 'post', f'/users/validate_register_email/{nonce}', {})
+    assert session.get(User, user_id).email_validated
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_link_sent_in_the_background(
+    _send_email, client, session, user_ids
+):
+    email = session.get(User, user_ids['contributor']).email
+    with patch('c2corg_api.views.user.in_background') as in_background:
+        send_json(client, 'post', '/users/request_password_change', {'email': email})
+    # the answer is sent before the email: its time tells nothing
+    _send_email.assert_not_called()
+    [[operation], _] = in_background.call_args
+    operation()
+    _send_email.assert_called_once()
+    assert _send_email.call_args.args[0] == email
+
+
+@patch(
+    'c2corg_api.emails.email_service.EmailService._send_email',
+    side_effect=OSError('smtp down'),
+)
+def test_forgot_password_email_failure_is_logged(
+    _send_email, client, session, user_ids, caplog
+):
+    email = session.get(User, user_ids['contributor']).email
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    assert 'Error sending a link' in caplog.text
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
@@ -496,6 +571,122 @@ def test_forgot_password_discourse_up(_send_email, client, session, user_ids):
     modified_encoded_password = user.password
 
     assert initial_encoded_password != modified_encoded_password
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_nonce_stored_hashed(_send_email, client, session, user_ids):
+    user_id = user_ids['contributor']
+    email = session.get(User, user_id).email
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    nonce = extract_nonce(_send_email, 'change_password')
+
+    session.expire_all()
+    user = session.get(User, user_id)
+    # whoever reads the database cannot use it
+    assert user.validation_nonce == hash_nonce(nonce)
+    assert nonce not in user.validation_nonce
+    send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{user.validation_nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+        status=400,
+    )
+    # valid for a day
+    remaining = user.validation_nonce_expire - datetime.datetime.now(datetime.UTC)
+    assert datetime.timedelta(hours=23) < remaining <= datetime.timedelta(days=1)
+
+    send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+    )
+
+
+def test_nonce_stored_in_clear_refused(client, session, user_ids):
+    # a nonce stored in clear (as before 2026-12-04) is no longer read
+    user = session.get(User, user_ids['contributor'])
+    nonce = 'newpass_' + 'ab' * 32
+    user.validation_nonce = nonce
+    user.validation_nonce_expire = datetime.datetime.now(
+        datetime.UTC
+    ) + datetime.timedelta(days=2)
+    session.flush()
+
+    send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+        status=400,
+    )
+
+
+def _reset_password(client, send_email, email):
+    """Reset the password through the link of the email; return the answer."""
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    nonce = extract_nonce(send_email, 'change_password')
+    return send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+    ).json
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_tells_the_user(_send_email, client, session, user_ids):
+    _reset_password(
+        client, _send_email, session.get(User, user_ids['contributor']).email
+    )
+
+    # the link to reset, then the notice of the change
+    assert _send_email.call_count == 2
+    notice = _send_email.call_args
+    assert notice.args[0] == 'contributor@camptocamp.org'
+    assert notice.kwargs['subject'] != _send_email.call_args_list[0].kwargs['subject']
+    assert 'http://localhost:6553/auth' in notice.kwargs['body']
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_ends_the_sessions(
+    _send_email, client, session, settings, user_ids, passwords, discourse
+):
+    user_id = user_ids['contributor']
+    token = login(client, settings, passwords, 'contributor').json['token']
+
+    body = _reset_password(client, _send_email, session.get(User, user_id).email)
+
+    body = get_json_with_token(client, '/users/account', token, status=401)
+    assert_errors_contain(body, 'Unauthorized', 'Invalid token')
+    discourse.client.logout.assert_called_once_with(user_id)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_opens_a_new_session(
+    _send_email, client, session, user_ids, discourse
+):
+    user_id = user_ids['contributor']
+
+    body = _reset_password(client, _send_email, session.get(User, user_id).email)
+
+    body = get_json_with_token(client, '/users/account', body['token'], status=200)
+    assert_body_equal(body, 'name', 'Contributor')
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_with_the_forum_down(
+    _send_email, client, session, settings, user_ids, passwords, discourse
+):
+    discourse.down()
+    user_id = user_ids['contributor']
+    token = login(client, settings, passwords, 'contributor').json['token']
+
+    _reset_password(client, _send_email, session.get(User, user_id).email)
+
+    get_json_with_token(client, '/users/account', token, status=401)
+    discourse.client.logout.assert_called_once_with(user_id)
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
@@ -535,14 +726,17 @@ def test_forgot_password_discourse_down(
     )
 
 
-def test_forgot_password_blocked_account(client, session, user_ids):
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_forgot_password_blocked_account(_send_email, client, session, user_ids):
     user_id = user_ids['contributor']
     user = session.get(User, user_id)
     user.blocked = True
     session.flush()
 
+    # the answer of any address, and no email
     url = '/users/request_password_change'
-    send_json(client, 'post', url, {'email': user.email}, status=403)
+    assert send_json(client, 'post', url, {'email': user.email}).json == {}
+    _send_email.assert_not_called()
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
@@ -666,6 +860,8 @@ def test_logout_from_forum(settings):
 def test_login_success_discourse_up(client, settings, passwords):
     body = login(client, settings, passwords, 'moderator', status=200).json
     assert 'token' in body
+    # nothing stored yet (see test_user_ui_preferences)
+    assert body['ui_preferences'] == {}
 
 
 def test_login_success_discourse_down(client, settings, passwords):
@@ -862,6 +1058,171 @@ def test_discourse_redirect_unauthenticated(client):
     )
 
 
+@pytest.fixture
+def low_limits(settings, monkeypatch):
+    """Lower the limits per account, with no counter left from another run."""
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    monkeypatch.setitem(settings, 'rate_limiting.login_failures_limit', '3')
+    monkeypatch.setitem(settings, 'rate_limiting.account_recovery_limit', '2')
+    redis_client = _get_anonymous_rate_limit_redis_client()
+
+    def clear():
+        for pattern in ('login_failures', 'account_recovery'):
+            for key in redis_client.scan_iter(_key(settings, pattern, '*')):
+                redis_client.delete(key)
+
+    clear()
+    yield
+    clear()
+
+
+def test_counter_left_without_expiry_gets_one(client, settings, user_ids, low_limits):
+    # a counter written without its expiry (by an older version) must not
+    # lock the account for good
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'login_failures', f'user:{user_ids["contributor"]}')
+    redis_client.set(key, 1)
+
+    _failed_login(client, 'contributor')
+    assert int(redis_client.get(key)) == 2
+    assert 0 < redis_client.ttl(key) <= 900
+
+
+def test_counter_at_the_limit_without_expiry_gets_one(
+    client, settings, user_ids, low_limits
+):
+    # refused logins do not count: the check itself gives it an expiry
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'login_failures', f'user:{user_ids["contributor"]}')
+    redis_client.set(key, 3)
+
+    _failed_login(client, 'contributor', status=429)
+    assert int(redis_client.get(key)) == 3
+    assert 0 < redis_client.ttl(key) <= 900
+
+
+def _failed_login(client, username, status=401):
+    body = {'username': username, 'password': 'not-the-password'}  # nosec
+    return send_json(client, 'post', '/users/login', body, status=status).json
+
+
+def test_login_refused_after_failures(client, settings, passwords, low_limits):
+    for _ in range(3):
+        _failed_login(client, 'contributor')
+
+    # the right password too, until the window ends
+    body = login(client, settings, passwords, 'contributor', status=429).json
+    assert_errors_contain(body, 'Too Many Requests', 'Too many failed logins')
+    # by email as well: the same account
+    _failed_login(client, 'contributor@camptocamp.org', status=429)
+    # the other accounts are not concerned
+    login(client, settings, passwords, 'moderator')
+
+
+def test_successful_logins_do_not_count(client, settings, passwords, low_limits):
+    for _ in range(2):
+        _failed_login(client, 'contributor')
+    # more than the limit, each one released
+    for _ in range(4):
+        login(client, settings, passwords, 'contributor')
+    # the third failure only reaches it
+    _failed_login(client, 'contributor')
+    login(client, settings, passwords, 'contributor', status=429)
+
+
+def test_concurrent_attempts_reserved_before_the_password(
+    settings, user_ids, low_limits
+):
+    # attempts that all arrive before any password is checked: the limit
+    # holds, they are counted when admitted
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+        release_login_attempt,
+        reserve_login_attempt,
+    )
+
+    account = f'user:{user_ids["contributor"]}'
+    admitted = [reserve_login_attempt(settings, account) for _ in range(5)]
+    assert admitted == [True, True, True, False, False]
+
+    # a release frees one place, never below zero, never without expiry
+    release_login_attempt(settings, account)
+    assert reserve_login_attempt(settings, account)
+    for _ in range(5):
+        release_login_attempt(settings, account)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'login_failures', account)
+    assert int(redis_client.get(key)) == 0
+    assert 0 < redis_client.ttl(key) <= 900
+
+    # releasing an account never counted creates no counter
+    release_login_attempt(settings, 'name:never-tried')
+    never_tried = _key(settings, 'login_failures', 'name:never-tried')
+    assert redis_client.get(never_tried) is None
+
+
+def test_unknown_names_are_refused_alike(client, low_limits):
+    for _ in range(3):
+        _failed_login(client, 'nobody-here')
+    _failed_login(client, 'nobody-here', status=429)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_emails_are_limited(
+    _send_email, client, session, user_ids, low_limits
+):
+    email = session.get(User, user_ids['contributor']).email
+    url = '/users/request_password_change'
+    for _ in range(2):
+        send_json(client, 'post', url, {'email': email})
+    send_json(client, 'post', url, {'email': email}, status=429)
+    assert _send_email.call_count == 2
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_limit_counts_unknown_addresses(_send_email, client, low_limits):
+    # the 429 of an address of an account
+    url = '/users/request_password_change'
+    for _ in range(2):
+        send_json(client, 'post', url, {'email': 'nobody@example.org'})
+    send_json(client, 'post', url, {'email': 'Nobody@example.org '}, status=429)
+
+
+def test_login_unknown_name_checks_a_password(client):
+    # the time of a password check, as for an account (ASVS V2.2.2)
+    with patch.object(
+        PasswordUtil, 'is_password_valid', return_value=False
+    ) as is_password_valid:
+        _failed_login(client, 'nobody-here')
+    is_password_valid.assert_called_once()
+
+
+def test_login_not_validated_checks_the_password(client, session, user_ids):
+    user = session.get(User, user_ids['contributor'])
+    user.email_validated = False
+    session.flush()
+    with patch.object(
+        PasswordUtil, 'is_password_valid', return_value=False
+    ) as is_password_valid:
+        _failed_login(client, 'contributor')
+    is_password_valid.assert_called_once()
+
+
 def test_login_failure(client, settings, passwords):
     body = login(
         client,
@@ -981,6 +1342,19 @@ def test_logout_invalidates_the_token(client, settings, passwords):
     post_json_with_token(client, '/users/logout', token, status=401)
 
 
+def test_logout_keeps_the_forum_sessions(client, settings, passwords, discourse):
+    # the UI closes the forum session of its browser itself: the other devices
+    # keep theirs, as their camptocamp.org sessions
+    token = login(client, settings, passwords, 'contributor').json['token']
+
+    body = post_json_with_token(
+        client, '/users/logout', token, body={'discourse': True}
+    )
+
+    discourse.client.logout.assert_not_called()
+    assert 'logged_out_discourse_user' not in body
+
+
 def test_logout_keeps_the_other_sessions(client, settings, passwords):
     # two logins, most likely in the same second
     token = login(client, settings, passwords, 'contributor').json['token']
@@ -1041,17 +1415,226 @@ def test_renew_keeps_the_lifetime(client, settings, passwords):
         assert _lifetime(settings, body['token']) == days * 24 * 3600
 
 
-def test_renew_of_a_token_without_iat(client, session, settings, user_ids):
-    # a token issued before the lifetimes (no `iat`): remembered
+@pytest.mark.parametrize('claim', ['exp', 'iat', 'sub', 'jti'])
+def test_a_token_without_a_claim_is_refused(client, session, settings, user_ids, claim):
+    # every token issued has them: one without is not one of the API's
     user = session.get(User, user_ids['contributor'])
-    exp = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3)
-    claims = create_claims(user, datetime.datetime.now(datetime.UTC), exp)
-    del claims['iat']
+    now = datetime.datetime.now(datetime.UTC)
+    exp = now + datetime.timedelta(days=3)
+    claims = create_claims(user, now, exp)
+    del claims[claim]
     token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
     add_token(token, exp, user.id)
 
+    get_json_with_token(client, '/users/account', token, status=403)
+    post_json_with_token(client, '/users/renew', token, status=403)
+
+
+GOOD_SECRET = 'x' * 32  # nosec B105
+
+
+def _secrets():
+    return {
+        'jwt.private_key': GOOD_SECRET,
+        'discourse.sso_secret': GOOD_SECRET,
+        'image_backend.secret_key': GOOD_SECRET,
+    }
+
+
+@pytest.mark.parametrize(
+    'name', ['jwt.private_key', 'discourse.sso_secret', 'image_backend.secret_key']
+)
+def test_a_short_or_placeholder_secret_is_logged(caplog, name):
+    from c2corg_api.security.roles import check_secrets
+
+    check_secrets({**_secrets(), name: 'short'})
+    assert f'{name} is shorter than 32 bytes' in caplog.text
+
+    caplog.clear()
+    # the placeholders of config/env.default are long enough
+    check_secrets({**_secrets(), name: 'CHANGE_ME_TO_A_REAL_SECRET______'})
+    assert f'{name} is a placeholder' in caplog.text
+
+    caplog.clear()
+    settings = _secrets()
+    del settings[name]
+    check_secrets(settings)
+    assert f'{name} is shorter than 32 bytes' in caplog.text
+
+
+def test_good_secrets_are_not_logged(caplog):
+    from c2corg_api.security.roles import check_secrets
+
+    check_secrets(_secrets())
+    assert caplog.text == ''
+
+
+def test_the_forum_secret_is_not_checked_without_a_forum(caplog):
+    from c2corg_api.security.roles import check_secrets
+
+    # no secret without a forum
+    settings = {**_secrets(), 'discourse.sso_secret': '', 'discourse.enabled': 'false'}  # nosec B105
+    check_secrets(settings)
+    assert caplog.text == ''
+
+
+def _claims(settings, token):
+    return jwt.decode(token, settings['jwt.private_key'], algorithms=['HS256'])
+
+
+def _days(days):
+    return datetime.timedelta(days=days)
+
+
+def _old_session(session, settings, user_ids, started, issued=1, **claims):
+    """Store a remembered token of a session that started days ago."""
+    # a token of 14 days issued days ago: the UI renews it with 7 days left
+    user = session.get(User, user_ids['contributor'])
+    now = datetime.datetime.now(datetime.UTC)
+    issued = now - _days(issued)
+    exp = issued + _days(14)
+    token_claims = create_claims(user, issued, exp, now - _days(started))
+    token_claims.update(claims)
+    token = jwt.encode(token_claims, settings['jwt.private_key'], algorithm='HS256')
+    add_token(token, exp, user.id)
+    return token
+
+
+def test_login_starts_the_session(client, settings, passwords):
+    claims = _claims(settings, _login_remember(client, passwords, True)['token'])
+    assert claims['auth_time'] == claims['iat']
+    assert 'app' not in claims
+
+
+def test_login_from_the_installed_app(client, settings, passwords):
+    body = {
+        'username': 'contributor',
+        'password': passwords['contributor'],
+        'installed': True,
+    }
+    token = send_json(client, 'post', '/users/login', body).json['token']
+    assert _claims(settings, token)['app'] is True
+
+
+def test_renew_keeps_the_start_of_the_session(client, settings, passwords):
+    body = {
+        'username': 'contributor',
+        'password': passwords['contributor'],
+        'installed': True,
+    }
+    token = send_json(client, 'post', '/users/login', body).json['token']
+    renewed = post_json_with_token(client, '/users/renew', token)['token']
+
+    claims = _claims(settings, renewed)
+    assert claims['auth_time'] == _claims(settings, token)['auth_time']
+    assert claims['app'] is True
+
+
+def test_renew_stops_at_the_maximum_age(client, session, settings, user_ids):
+    # started 80 days ago, its token ends in 5 days: renewed for 10, not 14
+    token = _old_session(session, settings, user_ids, started=80, issued=9)
+    body = post_json_with_token(client, '/users/renew', token)
+    assert_expire_almost_equal(body['expire'], 10, 5)
+
+
+def test_renew_refused_at_the_maximum_age(client, session, settings, user_ids):
+    # started 85 days ago, its token ends with the maximum age, in 5 days
+    token = _old_session(session, settings, user_ids, started=85, issued=9)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'session too old')
+
+    # the token goes on until it expires: the UI does not forget the session
+    get_json_with_token(client, '/users/account', token, status=200)
+
+
+def test_renew_of_the_installed_app_after_the_browser_maximum(
+    client, session, settings, user_ids
+):
+    token = _old_session(session, settings, user_ids, started=100, app=True)
     body = post_json_with_token(client, '/users/renew', token)
     assert_expire_almost_equal(body['expire'], 14, 5)
+
+
+def test_renew_of_the_installed_app_refused_after_a_year(
+    client, session, settings, user_ids
+):
+    token = _old_session(session, settings, user_ids, started=360, issued=9, app=True)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'session too old')
+
+
+def test_renew_of_a_token_without_auth_time(client, session, settings, user_ids):
+    # issued before auth_time: its session counts from its issue
+    token = _old_session(session, settings, user_ids, started=0)
+    claims = _claims(settings, token)
+    del claims['auth_time']
+    token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
+    add_token(
+        token,
+        datetime.datetime.fromtimestamp(claims['exp'], datetime.UTC),
+        user_ids['contributor'],
+    )
+
+    renewed = post_json_with_token(client, '/users/renew', token)['token']
+    assert _claims(settings, renewed)['auth_time'] == claims['iat']
+
+
+def test_renew_twice_the_same_token_refused(client, settings, passwords):
+    token = _login_remember(client, passwords, True)['token']
+    renewed = post_json_with_token(client, '/users/renew', token)['token']
+
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'token already renewed')
+    get_json_with_token(client, '/users/account', renewed, status=200)
+
+
+@pytest.fixture
+def user_locks(db_connection, user_ids):
+    """Record the users whose row a request locks (SELECT ... FOR UPDATE)."""
+    locks = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if 'FOR UPDATE' in statement and 'users."user"' in statement:
+            locks.append(parameters)
+
+    event.listen(db_connection, 'before_cursor_execute', record)
+    yield locks
+    event.remove(db_connection, 'before_cursor_execute', record)
+
+
+def test_login_locks_the_user(client, settings, passwords, user_locks):
+    # a login waits for a change of the password running at the same time
+    login(client, settings, passwords, 'contributor')
+    assert len(user_locks) == 1
+
+
+def test_renew_locks_the_user(client, tokens, user_locks):
+    # a renewal waits for a revocation running at the same time
+    post_json_with_token(client, '/users/renew', tokens['contributor'])
+    assert len(user_locks) == 1
+
+
+def test_concurrent_renewals_give_one_token(client, settings, passwords, monkeypatch):
+    # two renewals of a token read its expiry before either revokes it: the
+    # second one finds the token renewed when it revokes it, and is refused
+    token = login(client, settings, passwords, 'contributor').json['token']
+    stale = roles.token_expire(token)
+    post_json_with_token(client, '/users/renew', token)
+
+    monkeypatch.setattr(roles, 'token_expire', lambda _token: stale)
+    body = post_json_with_token(client, '/users/renew', token, status=403)
+    assert_errors_contain(body, 'Forbidden', 'token already renewed')
+
+
+def test_earlier_renewal_finishing_last_refused(client, settings, passwords):
+    # A reads the expiry, then B renews the token; A started earlier (its
+    # grace ends before B's), it finds the token renewed all the same
+    token = login(client, settings, passwords, 'contributor').json['token']
+    read_by_a = roles.token_expire(token)
+    a_started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=30)
+    post_json_with_token(client, '/users/renew', token)
+
+    assert not roles._expire_soon(token, a_started, read_by_a)
 
 
 def test_token_check(client, settings, user_ids, passwords):
@@ -1087,7 +1670,7 @@ def test_token_claims(client, settings, user_ids, passwords):
     before = int(time.time())
     token = login(client, settings, passwords, 'contributor').json['token']
     claims = jwt.decode(token, settings['jwt.private_key'], algorithms=['HS256'])
-    assert set(claims) == {'sub', 'username', 'iat', 'exp', 'jti'}
+    assert set(claims) == {'sub', 'username', 'iat', 'exp', 'jti', 'auth_time'}
     assert claims['sub'] == str(user_ids['contributor'])
     assert before <= claims['iat'] <= int(time.time())
     assert claims['exp'] - claims['iat'] == 14 * 24 * 3600

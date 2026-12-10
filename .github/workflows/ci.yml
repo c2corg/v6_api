@@ -23,33 +23,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.1"
       - name: Check the locked dependencies for known vulnerabilities
         run: make audit
 
-  test:
-    name: test (${{ matrix.services }})
+  migrations:
+    name: migrations
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Same versions as production (see c2corg/v6-docker-compose):
-          # the production PostgreSQL image (PostgreSQL 9.6.1, PostGIS 2.3)
-          # and Redis 5. Bump them together with production.
-          - services: prod
-            postgres: c2corg/c2corg_pgsql:9.6
-            redis: redis:5
-          # Latest releases, to see early what a server upgrade would break.
-          - services: latest
-            postgres: postgis/postgis:latest
-            redis: redis:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the history, to find the migrations added by the pull request
+          fetch-depth: 0
+      - name: Check the migrations (single head, no unannounced drop or rename)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # standard library only. The destructive changes are only checked in
+          # pull requests: the base is the branch they target
+          if [ -n "$BASE_REF" ]; then
+            python3 scripts/check_migrations.py --base "origin/$BASE_REF"
+          else
+            python3 scripts/check_migrations.py
+          fi
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
+    # image of the production database) and Redis 8.6. Elasticsearch (8.19) is
+    # set in docker/Dockerfile.elasticsearch. Bump them together with production.
     services:
       redis:
-        image: ${{ matrix.redis }}
+        image: redis:8.6
         # Set health checks to wait until redis has started
         options: >-
           --health-cmd "redis-cli ping"
@@ -59,7 +69,7 @@ jobs:
         ports:
           - 6379:6379
       postgres:
-        image: ${{ matrix.postgres }}
+        image: postgis/postgis:18-3.6
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test
@@ -72,11 +82,11 @@ jobs:
           - 5432:5432
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.1"
           enable-cache: true
@@ -98,14 +108,16 @@ jobs:
           PGPORT: 5432
       - name: Create config from templates
         run: make CONFIG=config/env.test load-env
-      - name: Run (old) elasticsearch
-        # Elasticsearch 2.4 as in production, with the ICU analysis plugin
-        # the index settings need. Started here rather than as a service
-        # container, because a service cannot install the plugin first.
+      - name: Run elasticsearch
+        # Elasticsearch 8 with the ICU analysis plugin the index settings
+        # need. Built here rather than started as a service container,
+        # because a service cannot install the plugin first.
         run: |
+          docker build --tag c2corg_es --file docker/Dockerfile.elasticsearch docker
           docker run --detach --name elasticsearch --publish 9200:9200 \
-            elasticsearch:2.4.6-alpine \
-            sh -c 'bin/plugin install --batch analysis-icu && exec /docker-entrypoint.sh elasticsearch'
+            --env discovery.type=single-node --env xpack.security.enabled=false \
+            --env ES_JAVA_OPTS='-Xms512m -Xmx512m' \
+            c2corg_es
           for i in $(seq 1 90); do
             if curl -sf http://localhost:9200; then exit 0; fi
             sleep 1
@@ -131,15 +143,15 @@ jobs:
           pytest -n 4 --cov-report term --cov-report xml --cov=c2corg_api -k "not test_navitia"
       - name: Send coverage to codacy
         # secrets are not available for PR from forks, and dependabot PRs
-        if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' && matrix.services == 'prod' }}
-        uses: codacy/codacy-coverage-reporter-action@v1
+        if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
+        uses: codacy/codacy-coverage-reporter-action@89d6c85cfafaec52c72b6c5e8b2878d33104c699 # v1.3.0
         with:
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
           coverage-reports: coverage.xml
 
   Docker:
     # only publish if tests passed
-    needs: test
+    needs: [test, migrations]
     # secrets are not available for PR from forks, and dependabot PRs, we don't want to build them
     if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
@@ -149,38 +161,43 @@ jobs:
       packages: write
     steps:
       - name: Login to DockerHub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the whole history and the tags, for git describe
+          fetch-depth: 0
+      - name: Describe the commit
+        # shown by /health next to the version (the SHA): where the commit
+        # sits relative to the releases (v6.45.0-12-gabc1234), and its date
+        id: git_info
+        run: |
+          echo "describe=$(git describe --tags --always "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          echo "commit_date=$(git log -1 --format=%cI "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - name: Docker meta
         id: docker_meta
-        uses: docker/metadata-action@v6.2.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/c2corg/v6_api
-      - name: Checkout repository
-        uses: actions/checkout@v7
+          labels: |
+            org.c2corg.git.describe=${{ steps.git_info.outputs.describe }}
+            org.c2corg.git.commit-date=${{ steps.git_info.outputs.commit_date }}
       - run: git archive --format=tar --output project.tar "$GITHUB_SHA"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Publish the docker image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./docker/Dockerfile
-          provenance: false # true creates issues with the old docker compose used in prod
-          # BuildKit defaults to OCI media types under the docker-container
-          # driver, which some environments still consuming this image
-          # cannot read at all (unlike provenance, this isn't optional
-          # metadata - it silently breaks `docker pull` with a generic
-          # "not found"). Force the classic Docker manifest format instead.
-          # Naming stays on the `tags:` input below (handled as repeated
-          # --tag flags, so multiple tags work fine) - buildx's --output
-          # name= does NOT accept a comma-separated list of tags, it errors
-          # on the second one (verified locally before pushing this).
+          push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.docker_meta.outputs.tags }}
-          outputs: type=image,push=${{ github.event_name != 'pull_request' }},oci-mediatypes=false
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.sha }}
+            GIT_DESCRIBE=${{ steps.git_info.outputs.describe }}
+            COMMIT_DATE=${{ steps.git_info.outputs.commit_date }}

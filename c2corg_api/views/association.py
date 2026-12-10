@@ -11,6 +11,9 @@ from c2corg_api.models.common.associations import valid_associations
 from c2corg_api.models.document import Document
 from c2corg_api.models.feed import update_feed_association_update
 from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.participant_notification import (
+    schedule_participant_notification,
+)
 from c2corg_api.models.route import ROUTE_TYPE, Route
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
@@ -97,6 +100,7 @@ def add_association(request):
 
     DBSession.add(association)
     DBSession.add(association.get_log(request.authenticated_userid))
+    schedule_participant_notification(association, request.authenticated_userid)
 
     update_cache_version_associations(
         [
@@ -142,7 +146,7 @@ def remove_association(request):
         if association is None:
             raise HTTPBadRequest('association does not exist')
 
-    _check_required_associations(association)
+    _check_required_associations(association, _allows_orphan(request))
     check_permission_for_association_removal(request, association)
 
     log = association.get_log(request.authenticated_userid, is_creation=False)
@@ -181,7 +185,16 @@ def _load(request, association_in):
     )
 
 
-def _check_required_associations(association):
+def _allows_orphan(request):
+    """Tell whether a moderator asked to leave the image orphan."""
+    # ?allow_orphan=true: the moderator confirmed, the image then shows in the
+    # orphan images tab (views.image_orphans); ignored for the other users
+    return request.params.get('allow_orphan') == 'true' and request.has_permission(
+        'moderator'
+    )
+
+
+def _check_required_associations(association, allow_orphan=False):
     if _is_main_waypoint_association(association):
         raise HTTPBadRequest(
             'as the main waypoint of the route, this waypoint can not be disassociated'
@@ -198,7 +211,8 @@ def _check_required_associations(association):
         raise HTTPBadRequest(
             'as the last user of the outing, this user can not be disassociated'
         )
-    check_image_keeps_a_document(association)
+    if not allow_orphan:
+        check_image_keeps_a_document(association)
 
 
 def _is_main_waypoint_association(association):

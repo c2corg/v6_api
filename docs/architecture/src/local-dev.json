@@ -28,7 +28,7 @@
       ]
     },
     {
-      "id": "redis", "type": "messagebus", "label": "Redis 7.2", "sublabel": ":6379 · queue db 6, cache db 7",
+      "id": "redis", "type": "messagebus", "label": "Redis 8.6", "sublabel": ":6379 · queue db 6, cache db 7",
       "pos": [680, 40], "size": [180, 64],
       "sources": [
         { "path": ".devcontainer/docker-compose.yml", "line": 75, "end_line": 81, "label": "dev container" },
@@ -50,7 +50,7 @@
       ]
     },
     {
-      "id": "es", "type": "database", "label": "Elasticsearch 2.4", "sublabel": ":9200 · index c2corg",
+      "id": "es", "type": "database", "label": "Elasticsearch 8.19", "sublabel": ":9200 · index c2corg",
       "pos": [800, 370], "size": [170, 64],
       "sources": [
         { "path": ".devcontainer/docker-compose.yml", "line": 54, "end_line": 73, "label": "dev container" },
@@ -64,7 +64,7 @@
       "sources": [ { "path": "Makefile", "line": 151, "end_line": 152 } ]
     },
     {
-      "id": "ghcr", "type": "cloud", "label": "ghcr.io dev images", "sublabel": "c2corg-dev-db · c2corg-dev-es",
+      "id": "ghcr", "type": "cloud", "label": "ghcr.io dev image", "sublabel": "c2corg-dev-db",
       "tag": "anonymized extract",
       "pos": [660, 700], "size": [200, 64],
       "sources": [ { "path": "scripts/dev-database/README.md", "line": 1, "end_line": 29 } ]
@@ -88,7 +88,6 @@
     { "id": "api-search", "from": "api", "to": "es", "label": "search" },
     { "id": "scheduler-purge", "from": "scheduler", "to": "pg", "label": "purge" },
     { "id": "devdb-image", "from": "ghcr", "to": "pg", "label": "dev-db image", "variant": "dashed" },
-    { "id": "deves-image", "from": "ghcr", "to": "es", "label": "dev-es image", "variant": "dashed" },
     { "id": "ui-images", "from": "vite", "to": "images", "label": "upload", "variant": "dashed" },
     { "id": "ui-tracking", "from": "vite", "to": "tracking", "label": "trackers", "variant": "dashed" },
     { "id": "tracking-db", "from": "tracking", "to": "trackdb", "label": "SQL" }
@@ -108,8 +107,8 @@
       "title": "Dev data",
       "items": [
         "c2corg-dev-db: PostgreSQL 18 + PostGIS restoring a ~110 MB anonymized extract of production on first start, already at the latest alembic revision; test accounts moderator, user, blocked, unvalidated",
-        "c2corg-dev-es: Elasticsearch 2.4 with the index of that database, published with the same tag",
-        "Both setups use this pair: .devcontainer/docker-compose.yml and the root docker-compose.yml (manual setup) start the same images, with separate volumes"
+        "Elasticsearch 8.19 + analysis-icu, built from docker/Dockerfile.elasticsearch: no prebuilt index, make init-elastic builds it from that database (about 5 min) and keeps it in the es_data volume",
+        "Both setups use the same images: .devcontainer/docker-compose.yml and the root docker-compose.yml (manual setup), with separate volumes"
       ]
     },
     {

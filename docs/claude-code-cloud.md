@@ -3,7 +3,8 @@
 The [dev container stack](../README.md#getting-started-dev-container-recommended) runs unchanged in a
 Claude Code cloud environment (Docker is available), but two sandbox restrictions need a workaround,
 which `.devcontainer/docker-compose.sandbox.yml` provides. The "demo database" is the anonymized dev
-database (`ghcr.io/c2corg/c2corg-dev-db`) with its Elasticsearch index: restored at the first start.
+database (`ghcr.io/c2corg/c2corg-dev-db`), restored at the first start; its Elasticsearch 8 index is
+built from it by `setup.sh` (`make init-elastic`, a minute or two), there is no prebuilt index image.
 
 Only `c2corg/v6_api` and `c2corg/c2c_ui` are needed; the infra repo (`docker_compose`, CD) is not.
 
@@ -22,11 +23,31 @@ with `moderator` or `user`, password `c2c`. The first run pulls ~2 GB of images 
 
 | Symptom | Cause | Fix in `docker-compose.sandbox.yml` |
 | --- | --- | --- |
-| `error setting rlimit type 7: operation not permitted` when starting elasticsearch | the sandbox refuses the raised `nofile` ulimit | `ulimits` reset (Elasticsearch 2.4 only warns) |
+| `error setting rlimit type 7: operation not permitted` when starting elasticsearch | the sandbox refuses the raised `nofile` ulimit | `ulimits` reset (Elasticsearch only warns: `discovery.type=single-node` skips the bootstrap checks) |
 | `uv`: `invalid peer certificate: UnknownIssuer` in `setup.sh` | the egress proxy re-signs TLS | mounts the CA bundle (`CCR_CA_BUNDLE`, default `/root/.ccr/ca-bundle.crt`) and sets `SSL_CERT_FILE` (and similar variables) |
+| building elasticsearch: `elasticsearch-plugin install analysis-icu` fails, exit code 74, `PKIX path building failed` | the egress proxy re-signs TLS, and the JDK of the image does not trust it | passes the same CA bundle to the build as the secret `ca_bundle`, which `docker/Dockerfile.elasticsearch` trusts for the download only (not kept in the image) |
 
 Other containers named `c2c-db` / `c2c-es` may already exist in the environment: they are unrelated
 (no published ports); leave them.
+
+## Elasticsearch 8
+
+- The environment's network must allow `docker.elastic.co` and `docker-auth.elastic.co` (the Elasticsearch
+  image) and `artifacts.elastic.co` (the plugin): the package managers setting does not cover them.
+- An environment setup script which pre-pulls images should pull
+  `docker.elastic.co/elasticsearch/elasticsearch:8.19.18` (the base of `docker/Dockerfile.elasticsearch`),
+  `ghcr.io/c2corg/c2corg-dev-db:latest` and `docker.io/library/redis:8.6`.
+- Do not use `ghcr.io/c2corg/c2corg-dev-es` in place of the build: it is no longer published, and its last
+  image is Elasticsearch 2.4, which the API's client refuses (`elasticsearch.UnsupportedProductError` in
+  `make init-elastic`, `"es": "error"` in `/health`, HTTP 500 on the lists with a `bbox`).
+- An `es_data` volume filled by that image cannot be read by Elasticsearch 8: remove only that service and its
+  volume (`$DC`: see [Daily commands](#daily-commands)), then run `scripts/sandbox-up.sh` again. It rebuilds the
+  image (with its CA bundle fallback), starts the whole stack, and its `setup.sh` builds the index:
+
+  ```bash
+  $DC rm -sf elasticsearch && docker volume rm v6-api-dev_es_data
+  scripts/sandbox-up.sh
+  ```
 
 ## The `.env` file
 
@@ -48,3 +69,29 @@ $DC stop                 # stop, keeping the data
 ```
 
 The stack is lost when the cloud container is reclaimed: run `scripts/sandbox-up.sh` again.
+
+## Before committing: the checks CI and Codacy run
+
+CI (`.github/workflows/ci.yml`) and Codacy gate the PR, and a merge to `master` deploys. Run these
+on the files you changed before pushing (Python tools via `uv run --frozen`, Bandit via `uvx`):
+
+```bash
+uv run --frozen ruff check c2corg_api es_migration scripts
+uv run --frozen ruff format --check c2corg_api es_migration scripts
+uvx bandit -c bandit.yml <changed .py files>
+```
+
+- **Python syntax:** Python 3.15 (`requires-python` in `pyproject.toml`) allows `except A, B:` without
+  parentheses (PEP 758), but flake8 and the Codacy analyzers reject it (E999). `ruff format` rewrites a
+  parenthesized `except (A, B):` back to the unparenthesized form, so neither spelling passes both tools.
+  Use a named tuple instead: `FILE_READ_ERRORS = (OSError, ValueError)` and `except FILE_READ_ERRORS:`.
+- **Bandit:** Codacy runs it with `bandit.yml`, which only skips `assert` in tests. Subprocess calls with
+  a fixed argv and no shell (B404, B603, B607) and placeholder values in test fixtures (B105) are reported.
+  Silence a reviewed finding with `# nosec <code>` on the flagged line, never a bare `# nosec`, and say
+  why in the PR description. Do not silence real findings.
+- **After merging to `master`:** the `Deployments` workflow does not deploy anything. It waits up to 20
+  minutes for preprod to report the new commit, then records the result on the environment page. Check its
+  `record` job and each environment's health endpoint, which reports the commit it runs (`/health`):
+  `gh api repos/c2corg/v6_api/commits/<sha>/check-runs` and `curl https://api.preprod.camptocamp.org/health`,
+  `curl https://api.camptocamp.org/health`. A `record` failure only means the commit was not live when the
+  wait ended: it may be live later, or already in production. Trust the health endpoints, not the job.

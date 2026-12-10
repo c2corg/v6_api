@@ -3,7 +3,7 @@
 Published with GitHub Pages (Settings > Pages > Deploy from a branch: `master`, folder `/docs`): no workflow to maintain.
 
 - `index.html`: the landing page.
-- `architecture/<name>.html`: one standalone diagram per subject (preprod infra, legacy production infra, frontend, backend, background jobs
+- `architecture/<name>.html`: one standalone diagram per subject (preprod infra, frontend, backend, background jobs
   and harvesters (`batch`), partner outings (`metaskirando`, linked from `batch`), images, tracker, local development,
   CI/CD).
 - `architecture/src/<name>.json`: the source of each diagram.
@@ -11,6 +11,10 @@ Published with GitHub Pages (Settings > Pages > Deploy from a branch: `master`, 
 
 Other documentation:
 
+- [`api.md`](api.md): the guide to the API (authentication, rate limiting, errors, caching, pagination...), for
+  its clients.
+- [`openapi.md`](openapi.md): the OpenAPI document of the API, browsed with Swagger UI at `/docs`, and how to
+  enable it.
 - [`harvest.md`](harvest.md): the background harvester, the stored avalanche bulletins, and how the partner outings
   run on it ([`partner-outings.md`](partner-outings.md), drawn in `architecture/metaskirando.html`).
 
@@ -32,7 +36,7 @@ node <archify>/bin/archify.mjs finalize <type> src/<name>.json <name>.html --rep
 ```
 
 `<type>` is `diagram_type` in the JSON (`architecture`, `sequence`, ...). `<repository>` is a checkout of the repository
-named in `meta.repository` (`../..` for v6_api, a clone of v6-docker-compose for the infra diagrams): Archify checks
+named in `meta.repository` (`../..` for v6_api, a clone of the infrastructure repository for the infra diagrams): Archify checks
 every `sources` line range against the commit `meta.repository.revision`, which must be in that checkout (a shallow
 clone may need `git fetch --depth=1 origin <revision>`). When the sources cite new code, set the revision to a pushed
 commit holding it. Commit the JSON and the HTML together (not the `*.delivery.json` receipts written next to the HTML).

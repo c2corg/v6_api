@@ -17,8 +17,10 @@ from c2corg_api.views.user import (
     MINIMUM_PASSWORD_LENGTH,
     PASSWORD_STRENGTH_ERROR,
     VALIDATION_EXPIRE_DAYS,
+    end_other_sessions,
     is_password_strong_enough,
     is_unused_user_attribute,
+    send_account_notice,
 )
 
 log = logging.getLogger(__name__)
@@ -105,9 +107,10 @@ def update_account(request):
     email_link = None
     if 'email' in validated and validated['email'] != user.email:
         user.email_to_validate = validated['email']
-        user.update_validation_nonce(Purpose.change_email, VALIDATION_EXPIRE_DAYS)
+        nonce = user.update_validation_nonce(
+            Purpose.change_email, VALIDATION_EXPIRE_DAYS
+        )
         email_service = get_email_service(request)
-        nonce = user.validation_nonce
         settings = request.registry.settings
         link = settings['mail.validate_change_email_url_template'].format('#', nonce)
         email_link = link
@@ -147,8 +150,17 @@ def update_account(request):
         log.warning('Error persisting user', exc_info=True)
         raise HTTPInternalServerError('Error persisting user') from e
 
+    if 'newpassword' in validated:
+        # this session stays, the others end
+        end_other_sessions(request, user, keep=request.authorization.token)
+
     if email_link:
         email_service.send_change_email_confirmation(user, link)
+        # the current address learns it too: the change may not be the user's
+        send_account_notice(request, user, 'send_email_change_requested')
+
+    if 'newpassword' in validated:
+        send_account_notice(request, user, 'send_password_changed')
 
     if update_search_index:
         # when user name changes, the search index has to be updated

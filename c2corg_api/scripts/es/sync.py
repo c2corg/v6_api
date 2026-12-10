@@ -24,7 +24,12 @@ from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.utils import chunked_query, windowed_query
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.scripts.es.es_batch import ElasticBatch
-from c2corg_api.search import elasticsearch_config, search_documents
+from c2corg_api.search import (
+    elasticsearch_config,
+    index_name,
+    search_documents,
+    sync_status,
+)
 from c2corg_api.views.document_listings import add_load_for_profiles
 
 log = logging.getLogger(__name__)
@@ -41,7 +46,18 @@ SYNC_OVERLAP = datetime.timedelta(minutes=10)
 
 
 def sync_es(session, batch_size=1000):
-    last_update, date_now = es_sync.get_status(session)
+    # the progress is the one of the indices (search/sync_status.py); the
+    # database only gives the time
+    database_update, date_now = es_sync.get_status(session)
+    last_update = sync_status.get_last_update()
+    if last_update is None and database_update:
+        # indices filled before the progress moved into them: start once from
+        # the database row, which they were synced with
+        log.warning(
+            'No sync progress in the indices, starting from the database one '
+            f'({database_update})'
+        )
+        last_update = database_update
     log.info(f'Last update time: {last_update}')
 
     if not last_update:
@@ -70,7 +86,7 @@ def sync_es(session, batch_size=1000):
     if deleted_documents:
         sync_deleted_documents(session, deleted_documents, batch_size)
 
-    es_sync.mark_as_updated(session, date_now)
+    sync_status.set_last_update(date_now)
     log.info('Sync has finished')
 
 
@@ -397,15 +413,13 @@ def sync_documents(session, changed_documents, batch_size):
 def sync_deleted_documents(session, deleted_documents, batch_size):
     client = elasticsearch_config['client']
     batch = ElasticBatch(client, batch_size)
-    index = elasticsearch_config['index']
     n = 0
     with batch:
         for document_id, doc_type in deleted_documents:
             batch.add(
                 {
-                    '_index': index,
+                    '_index': index_name(doc_type),
                     '_id': document_id,
-                    '_type': doc_type,
                     'id': document_id,
                     '_op_type': 'delete',
                 }
@@ -495,7 +509,7 @@ def get_documents(
 
 def create_search_documents(doc_type, documents, batch):
     to_search_document = search_documents[doc_type].to_search_document
-    index = elasticsearch_config['index']
+    index = index_name(doc_type)
     n = 0
     for doc in documents:
         batch.add(to_search_document(doc, index))

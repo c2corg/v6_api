@@ -20,12 +20,20 @@ sqlalchemy.max_overflow=10
 server.threads = {server_threads}
 
 # serve the OpenAPI document of the routes with typed parameters at
-# /openapi.json (#2512)
-# api.openapi = false
+# /openapi.json, with Swagger UI at /docs and ReDoc at /redoc (#2512, #2878)
+api.openapi = {api_openapi}
+# the public URL of the API in the document (its `servers`), where the "Try it
+# out" of Swagger UI sends the requests, e.g. https://api.camptocamp.org;
+# empty: the server that serves the document
+api.openapi.server_url = {api_openapi_server_url}
 
 elasticsearch.host = {elasticsearch_host}
 elasticsearch.port = {elasticsearch_port}
 elasticsearch.index = {elasticsearch_index}
+# empty user: no authentication
+elasticsearch.scheme = {elasticsearch_scheme}
+elasticsearch.user = {elasticsearch_user}
+elasticsearch.passwd = {elasticsearch_passwd}
 elasticsearch.pool = 50
 
 # batch size for fill_index
@@ -64,6 +72,11 @@ redis.cache_status_refresh_period = {redis_cache_status_refresh_period}
 
 cache_version = {version}
 cache_version_timestamp = False
+# shown by /health next to the version (the commit): git describe --tags
+# --always and the committer date (ISO 8601) of the commit, given by the CI
+# Docker build (see docker/Dockerfile), empty elsewhere
+version.describe = {git_describe}
+version.commit_date = {commit_date}
 
 # User id to use for anonymous contributions in the guidebook
 guidebook.anonymous_user_account = {guidebook_anonymous_user_account}
@@ -172,6 +185,11 @@ image_backend.url = {image_backend_url}
 image_backend.secret_key = {image_backend_secret_key}
 image_url = {image_url}
 
+# markdown parsing in child processes (per API process), each parsing killed
+# after the timeout (seconds); 0 processes: in the API process, no limit
+markdown.processes = {markdown_processes}
+markdown.timeout = {markdown_timeout}
+
 # Rate limiting settings
 # Window timespan in seconds:
 rate_limiting.window_span = {rate_limiting_window_span}
@@ -181,6 +199,8 @@ rate_limiting.limit_moderator = {rate_limiting_limit_moderator}
 rate_limiting.limit_robot = {rate_limiting_limit_robot}
 # Max number of times a user can be rate limited before being blocked:
 rate_limiting.max_times = {rate_limiting_max_times}
+# Seconds without being rate limited after which that count starts again from 0:
+rate_limiting.max_times_reset_after = {rate_limiting_max_times_reset_after}
 # Email address rate limiting alert messages are sent to
 rate_limiting.alert_address = {rate_limiting_alert_address}
 
@@ -193,3 +213,10 @@ rate_limiting.alert_address = {rate_limiting_alert_address}
 rate_limiting.anonymous_window_span = {rate_limiting_anonymous_window_span}
 # Max number of attempts allowed per IP and per bucket during a window:
 rate_limiting.anonymous_limit = {rate_limiting_anonymous_limit}
+# Failed logins of an account, from any address, before its logins are
+# refused until the end of the window (seconds):
+rate_limiting.login_failures_window_span = {rate_limiting_login_failures_window_span}
+rate_limiting.login_failures_limit = {rate_limiting_login_failures_limit}
+# Password reset emails to an account during a window (seconds):
+rate_limiting.account_recovery_window_span = {rate_limiting_account_recovery_window_span}
+rate_limiting.account_recovery_limit = {rate_limiting_account_recovery_limit}

@@ -50,28 +50,6 @@
       ]
     },
     {
-      "id": "sngm",
-      "type": "external",
-      "label": "SNGM (pro-montagne)",
-      "sublabel": "SSO partner service",
-      "pos": [
-        40,
-        250
-      ],
-      "size": [
-        170,
-        64
-      ],
-      "sources": [
-        {
-          "path": "c2corg_api/views/sso.py",
-          "line": 54,
-          "end_line": 60,
-          "label": "sso_sync_validator"
-        }
-      ]
-    },
-    {
       "id": "haproxy",
       "type": "cloud",
       "label": "HAProxy + Varnish",
@@ -552,7 +530,6 @@
       "label": "Outside the API",
       "wraps": [
         "tracking",
-        "sngm",
         "smtp",
         "images",
         "discourse",
@@ -573,13 +550,6 @@
       "from": "tracking",
       "to": "haproxy",
       "label": "GET /users/token",
-      "variant": "security"
-    },
-    {
-      "id": "c-sso",
-      "from": "sngm",
-      "to": "haproxy",
-      "label": "POST /sso_sync",
       "variant": "security"
     },
     {
@@ -764,7 +734,7 @@
       "items": [
         "Map overlays /outings/map/heatmap and /map/tracks (on master, after v6.33.1); TRACKS_OVERLAY_ENABLED and TRACKS_OVERLAY_MAX_TRACKS",
         "GET /users/token lets c2c_tracking check that a token was not revoked",
-        "Tokens and SSO keys stored as SHA-256 hashes",
+        "Tokens stored as SHA-256 hashes; the partner SSO (/sso_sync, /sso_login) removed",
         "discourse.enabled = false runs the API without a forum (preprod)",
         "Route suggestions from a GPS track, /users/partners, forum comment topics renamed and watched",
         "The syncer reads only the changed documents; Python 3.15 and uv"

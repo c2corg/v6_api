@@ -1,11 +1,13 @@
 from geoalchemy2 import Geometry
 from sqlalchemy import (
     ARRAY,
+    REAL,
     Boolean,
     CheckConstraint,
     Column,
     Date,
     DateTime,
+    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -42,6 +44,14 @@ SOURCE_STATUSES = (
     'failing',
     'disabled',
 )
+
+
+# the part a c2c waypoint plays in a partner outing (`partner_outing_waypoints`):
+# `end` and `hut` have no producer yet (a topo-guide route could give them)
+WAYPOINT_ROLES = ('summit', 'start', 'end', 'hut')
+# how a link was found: by hand, by the name (and altitude) of the summit, by
+# the position only, or by both (see jobs/partner_waypoints.py)
+WAYPOINT_METHODS = ('manual', 'name', 'geom', 'name_geom')
 
 
 def _in_list(column, values):
@@ -106,6 +116,12 @@ class PartnerOuting(Base):
     # 'conditions', 'access'...: see HarvestedOuting.texts). Stored, NEVER
     # served by the API (the partners' licences forbid republishing them).
     texts = Column(JSONB)
+    # The routes (itineraries, topos) the outing followed, the main one first:
+    # [{"id": "<the id of the route on the site, or a key made of its names>",
+    # "title": "...", "url": "..."}] (see HarvestedRoute). NULL: not known (the
+    # run did not read them: the stored value is kept); [] : read, none. The
+    # route data lives here, on each outing: a route has no row of its own.
+    routes = Column(JSONB)
     geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
     geom_quality = Column(
         String(16), nullable=False, default='none', server_default='none'
@@ -121,6 +137,49 @@ class PartnerOuting(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     fetched_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PartnerOutingWaypoint(Base):
+    """A c2c waypoint a partner outing passes by: its summit, its start.
+
+    Found by the job (jobs/partner_waypoints.py) from the places the partner
+    gives, or from the hints of the outing: the links of an outing are replaced
+    each time the outing is read with its places, except the `manual` ones,
+    which nothing touches. `position`: the order among the places of the same
+    role (skitour.fr lists several summits). `score`: the distance in metres
+    (`geom`, `name_geom`), none for a name alone.
+    """
+
+    __tablename__ = 'partner_outing_waypoints'
+    __table_args__ = (
+        CheckConstraint(
+            _in_list('role', WAYPOINT_ROLES), name='partner_outing_waypoints_role_check'
+        ),
+        CheckConstraint(
+            _in_list('method', WAYPOINT_METHODS),
+            name='partner_outing_waypoints_method_check',
+        ),
+        Index('partner_outing_waypoints_document_id_idx', 'document_id'),
+        {'schema': schema},
+    )
+
+    outing_id = Column(
+        Integer,
+        ForeignKey(f'{schema}.partner_outings.id', ondelete='CASCADE'),
+        primary_key=True,
+    )
+    document_id = Column(
+        Integer,
+        ForeignKey(f'{schema}.documents.document_id', ondelete='CASCADE'),
+        primary_key=True,
+    )
+    role = Column(String(16), primary_key=True)
+    position = Column(SmallInteger, nullable=False, default=0, server_default=text('0'))
+    method = Column(String(16), nullable=False)
+    score = Column(REAL)
+    matched_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 

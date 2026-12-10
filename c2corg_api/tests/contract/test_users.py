@@ -1,16 +1,11 @@
 from dataclasses import dataclass
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from c2corg_api.models.sso import SsoExternalId, SsoKey
-from c2corg_api.models.user import User
-from c2corg_api.security.roles import hash_token
 from c2corg_api.tests import extract_nonce
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.tests.contract.test_documents import POINT
-from c2corg_api.views.sso import sso_expire_from_now
 
 SEND_EMAIL = 'c2corg_api.emails.email_service.EmailService._send_email'
 
@@ -161,6 +156,28 @@ class TestAccount:
             browser.get('/users/preferences', user='contributor'),
         )
 
+    @contract(('GET', '/users/ui-preferences'), ('PATCH', '/users/ui-preferences'))
+    def test_ui_preferences(self, browser):
+        patched = browser.request(
+            'PATCH',
+            '/users/ui-preferences',
+            {'onboarding.done': True},
+            user='contributor',
+        )
+        check_snapshot('users_ui_preferences_update', patched)
+        check_snapshot(
+            'users_ui_preferences',
+            browser.get('/users/ui-preferences', user='contributor'),
+        )
+        invalid = browser.request(
+            'PATCH',
+            '/users/ui-preferences',
+            {'Invalid key': 1},
+            user='contributor',
+            status=400,
+        )
+        check_snapshot('users_ui_preferences_invalid', invalid)
+
     @contract(('GET', '/users/mailinglists'), ('POST', '/users/mailinglists'))
     def test_mailinglists(self, browser):
         posted = browser.post(
@@ -260,6 +277,7 @@ class TestBlock:
 USER_READS = [
     ('/users/account', 'authenticated', False),
     ('/users/preferences', 'authenticated', False),
+    ('/users/ui-preferences', 'authenticated', False),
     ('/users/mailinglists', 'authenticated', False),
     ('/users/following', 'authenticated', True),
     ('/users/following-user/{id}', 'authenticated', True),
@@ -314,6 +332,20 @@ class TestUserReads:
         assert response.headers['Pragma'] == 'no-cache'
         assert 'Expires' in response.headers
         assert 'Last-Modified' in response.headers
+
+    @contract(*[('GET', path) for path, _, _ in USER_READS])
+    def test_reads_are_not_cached(self, browser, user_ids):
+        # private answers: neither a shared cache nor the browser keeps them
+        for path, _, _ in USER_READS:
+            response = browser.get(user_url(user_ids, path), user='moderator')
+            expected = (
+                # kept by the browser, asked again each time with its ETag:
+                # a 304 when nothing changed (see views.user_ui_preferences)
+                'private, no-cache'
+                if path == '/users/ui-preferences'
+                else 'max-age=0, must-revalidate, no-cache, no-store'
+            )
+            assert response.headers['Cache-Control'] == expected, path
 
     @contract(('GET', '/users/token'))
     def test_token(self, user_ids, browser):
@@ -508,34 +540,3 @@ class TestFavourites:
         check_snapshot('favourites_folder_unknown', response)
         response = browser.request('DELETE', url, user='contributor', status=404)
         check_snapshot('favourites_folder_unknown', response)
-
-
-@pytest.fixture
-def external_id(session, user_ids):
-    """Add an SSO key and the external id of the contributor."""
-    session.add(SsoKey(domain='external.domain.net', key=hash_token('sso_test_key')))
-    contributor = session.get(User, user_ids['contributor'])
-    external_id = SsoExternalId(
-        domain='external.domain.net', external_id='1', user=contributor
-    )
-    session.add(external_id)
-    session.flush()
-    return external_id
-
-
-@pytest.mark.usefixtures('discourse')
-class TestSso:
-    @contract(('POST', '/sso_sync'), ('POST', '/sso_login'))
-    def test_sync_then_login(self, session, browser, external_id):
-        synced = browser.post(
-            '/sso_sync',
-            {'sso_key': 'sso_test_key', 'external_id': '1'},
-        )
-        check_snapshot('sso_sync', synced)
-        session.expire(external_id)
-        external_id.expire = sso_expire_from_now()
-        session.flush()
-        # the token is in the URL answered: the database keeps its hash
-        token = parse_qs(urlparse(synced.json['url']).query)['token'][0]
-        login = browser.post('/sso_login', {'token': token})
-        check_snapshot('sso_login', login)

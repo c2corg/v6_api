@@ -38,7 +38,7 @@ updates:
   # Held back on purpose; each one is listed with its reason in the stack
   # upgrade tracking issue (#2355). Remove the entry when the reason goes away.
   ignore:
-    # tied to the Elasticsearch 2.4 server (ES 8 migration: #2211)
+    # the client major version follows the Elasticsearch server's
     - dependency-name: "elasticsearch"
       update-types: ["version-update:semver-major"]
     - dependency-name: "elasticsearch-dsl"
@@ -49,6 +49,9 @@ updates:
     # redis-py >= 7 needs kombu 5.7 (#2358); the kombu 5.7 PR is the signal
     - dependency-name: "redis"
       versions: [">=7"]
+    # 3.11.4 made valid links quadratic (19 s on 50 KB of links)
+    - dependency-name: "markdown"
+      versions: ["3.11.4"]
 - package-ecosystem: docker
   # the Dockerfiles are in docker/, not at the root
   directory: "/docker"
