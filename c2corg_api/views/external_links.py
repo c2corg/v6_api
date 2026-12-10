@@ -767,6 +767,9 @@ def replace_external_link(request):
     # {'url': ..., 'new_url': ..., 'temporary': false}
     # The link is checked again first: still redirected permanently to
     # new_url (temporarily too with temporary: true), a page that answers.
+    # The address reached now is used when it is the page the moderator saw
+    # (another hop to https...); another page: a 400 whose second error
+    # (final_url) gives it, to replace by once the moderator checked it.
     # Each document changed gets a new version by the moderator (undone as
     # any other).
     check = DBSession.get(LinkCheck, request.validated['url'])
@@ -787,8 +790,11 @@ def replace_external_link(request):
         url = replace.new_address(check, answer, request.validated['temporary'])
     except ValueError as e:
         raise HTTPBadRequest(str(e)) from e
-    if url != new_url:
-        raise HTTPBadRequest(replace.ELSEWHERE)
+    if url != new_url and not replace.same_page(url, new_url):
+        # the address reached now, for the moderator to check and confirm
+        request.errors.add('body', 'new_url', replace.ELSEWHERE)
+        request.errors.add('body', 'final_url', url)
+        return None
     changed, skipped = _replace_in_documents(
         check.url, url, request.authenticated_userid
     )

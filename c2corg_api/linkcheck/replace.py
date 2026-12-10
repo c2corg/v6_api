@@ -96,6 +96,22 @@ def new_address(check, answer, temporary=False):
     return url
 
 
+def same_page(url, other):
+    """Whether two addresses are the same page: http or https, www. or not."""
+    # a trailing slash of the path ignored too (/a and /a/); an address that
+    # cannot be read ('http://[') is no page
+    try:
+        return _page(url) == _page(other)
+    except ValueError:
+        return False
+
+
+def _page(url):
+    parts = urlsplit(url)
+    host = parts.netloc.lower().removeprefix('www.')
+    return host, parts.path.rstrip('/'), parts.query, parts.fragment
+
+
 def _with_fragment(url, old):
     """Keep the #fragment of the old address (as browsers do after a redirection)."""
     parts = urlsplit(url)

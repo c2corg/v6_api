@@ -210,3 +210,20 @@ def test_google_short_addresses_kept(host):
         final_url='https://www.youtube.com/watch?v=abc&feature=youtu.be',
     )
     assert not r.can_replace(check)
+
+
+@pytest.mark.parametrize(
+    ('url', 'other', 'same'),
+    [
+        ('http://a.example/x', 'https://a.example/x', True),
+        ('https://www.a.example/x/', 'http://a.example/x', True),
+        ('https://A.example/x', 'https://a.example/x', True),
+        ('https://a.example/x', 'https://a.example/y', False),
+        ('https://a.example/x', 'https://b.example/x', False),
+        ('https://a.example/x?p=1', 'https://a.example/x?p=2', False),
+        ('https://a.example/X', 'https://a.example/x', False),
+        ('https://a.example/x', 'http://[', False),
+    ],
+)
+def test_same_page(url, other, same):
+    assert r.same_page(url, other) is same
