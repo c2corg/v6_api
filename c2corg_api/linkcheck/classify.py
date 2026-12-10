@@ -267,9 +267,6 @@ def classify(url, answer, reference_title=None):
         return PARKED
     host = urlsplit(url).hostname or ''
     final_host = urlsplit(answer.final_url).hostname or ''
-    if host in SHORTENERS:
-        # it leads elsewhere by design: what matters is that it leads somewhere
-        return OK
     if answer.final_url != url:
         if _CLOSED_SITE_RE.search(answer.final_url):
             return CLOSED
@@ -280,6 +277,10 @@ def classify(url, answer, reference_title=None):
     # too (a link reviewed genuine there loses its review)
     if suspect_reason(title, reference_title):
         return SUSPECT
+    if host in SHORTENERS:
+        # it leads elsewhere by design: what matters is that it leads to a
+        # page, not a dead, closed, login or spam one (checked above)
+        return OK
     if not same_site(host, final_host) and not same_page_elsewhere(
         url, answer.final_url
     ):

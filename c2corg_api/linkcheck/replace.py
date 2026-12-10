@@ -41,9 +41,17 @@ NOT_ALLOWED = 'the site refuses the link checker'
 NO_ROBOTS = 'the site does not answer, try later'
 
 
+# the short addresses of Google kept as written: they lead to the page, and
+# the long address (youtube.com/watch?...&feature=youtu.be, google.fr/maps/@...
+# with share parameters) is no better in a text
+KEPT_SHORT = ('youtu.be', 'goo.gl', 'maps.app.goo.gl')
+
+
 def can_replace(check):
     """Whether a link may be replaced by the address it leads to (a LinkCheck)."""
     if not check.final_url or check.review in (GONE, TAKEN_OVER):
+        return False
+    if check.host in KEPT_SHORT:
         return False
     return check.status in (OK, MOVED) or (
         check.status == OFFSITE and check.review == GENUINE
@@ -57,6 +65,7 @@ def replaceable():
     return and_(
         LinkCheck.final_url.isnot(None),
         review.notin_((GONE, TAKEN_OVER)),
+        LinkCheck.host.notin_(KEPT_SHORT),
         or_(
             LinkCheck.status.in_((OK, MOVED)),
             and_(LinkCheck.status == OFFSITE, review == GENUINE),

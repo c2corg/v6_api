@@ -82,7 +82,9 @@ class Answer:
     def final_url(self):
         if self.upgraded:
             return self.upgraded
-        return self.urls[-1] if self.urls else self.url
+        if not self.urls:
+            return self.url
+        return _without_consent_marker(self.urls[-1], self.urls[:-1])
 
     @property
     def permanently_moved(self):
@@ -92,6 +94,25 @@ class Answer:
         if not redirections:
             return bool(self.upgraded)
         return all(s in (301, 308) for s in redirections)
+
+
+# the cookie consent page of Google (EU), on the way to a page of Google or
+# YouTube: it sends a client without cookies back with ?ucbcb=1 added, a
+# marker of no use to a visitor (not an address to write in a text)
+_CONSENT_HOST_RE = re.compile(r'^consent\.(?:google|youtube)\.[a-z.]+$')
+_CONSENT_MARKER = 'ucbcb=1'
+
+
+def _without_consent_marker(url, before):
+    """Drop the marker the consent page added (before: the urls before it)."""
+    if not any(_CONSENT_HOST_RE.match(urlsplit(u).hostname or '') for u in before):
+        return url
+    parts = urlsplit(url)
+    params = parts.query.split('&')
+    if _CONSENT_MARKER not in params:
+        return url
+    query = '&'.join(p for p in params if p != _CONSENT_MARKER)
+    return urlunsplit(parts._replace(query=query))
 
 
 class FetchError(Exception):
