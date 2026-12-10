@@ -222,11 +222,15 @@ def include_handler_write(
     endpoint.permission = permission
     # a role the view checks itself, for the OpenAPI document (web.openapi)
     endpoint.required_role = getattr(handler, 'required_role', None)
-    schema = _body_schema(validators)
-    if schema is not None:
-        # described in the OpenAPI document with its body (see web.openapi)
-        endpoint.described = True
-        endpoint.body_schema = schema
+    # described in the OpenAPI document (see web.openapi), with its body when
+    # it has one: the schema of its body validator, else the one its view
+    # declares for the documentation (`@write(body=...)`); `write`: its path
+    # parameters and its errors are added there, as the view reads them
+    endpoint.described = True
+    endpoint.write = True
+    endpoint.body_schema = _body_schema(validators) or getattr(
+        handler, 'body_schema', None
+    )
     app.add_api_route(
         path,
         endpoint,

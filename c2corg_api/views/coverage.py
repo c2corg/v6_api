@@ -4,6 +4,7 @@ import json
 import logging
 import math
 
+from pydantic import BaseModel, Field
 from shapely.errors import ShapelyError
 from shapely.geometry import shape
 from sqlalchemy import func
@@ -48,7 +49,20 @@ def validate_geom_detail(request, **kwargs):
         request.errors.add('body', 'geom_detail', 'invalid geom_detail')
 
 
-@write(validators=[validate_geom_detail], json=False)
+class PolygonCoverage(BaseModel):
+    """A geometry, to find the coverages it intersects."""
+
+    # The body of POST /getpolygoncoverage, for the OpenAPI document only:
+    # validate_geom_detail checks it; other keys are ignored.
+    geom_detail: str = Field(
+        description='A GeoJSON geometry (e.g. the polygon of an isochrone), as '
+        'a string, in longitude and latitude (EPSG:4326). Not a string, or not '
+        'a GeoJSON geometry: 400.',
+        examples=['{"type": "Point", "coordinates": [6, 45]}'],
+    )
+
+
+@write(validators=[validate_geom_detail], json=False, body=PolygonCoverage)
 def coverage_of_a_polygon(request):
     """Return the coverages for a geom_detail polygon.
 

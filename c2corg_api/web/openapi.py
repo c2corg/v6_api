@@ -71,9 +71,11 @@ ERRORS = {
         },
     },
 }
-# a valid body that breaks a rule of the API (an association...)
+# a valid body that breaks a rule of the API (an association...), and the
+# other refusals of the checks of a write (an unknown id, a disallowed Origin)
 _REFUSED = {
-    'description': 'Not allowed by the rules of the API.',
+    'description': 'Not allowed by the rules of the API, or refused by the '
+    'checks of the route (e.g. an unknown document, a disallowed `Origin`).',
     'content': {
         'application/json': {'schema': {'$ref': '#/components/schemas/Errors'}}
     },
@@ -581,8 +583,12 @@ def request_bodies(document, routes):
     """Describe the bodies of the write routes, and their path parameters."""
     # The write routes still read their body and their path parameters in
     # their view functions (web.request): their body comes from the schema of
-    # their body validator, set as `body_schema` on the endpoint.
-    with_body = [r for r in routes if getattr(r.endpoint, 'body_schema', None)]
+    # their body validator (or the one declared for the documentation), set
+    # as `body_schema` on the endpoint. A write without a body (logout, a
+    # deletion...) has no `requestBody`, but its path parameters and the 400
+    # of its checks (the Origin, its validators, its view).
+    writes = [r for r in routes if getattr(r.endpoint, 'write', False)]
+    with_body = [r for r in writes if r.endpoint.body_schema is not None]
     schemas = document.setdefault('components', {}).setdefault('schemas', {})
     if with_body:
         with warnings.catch_warnings():
@@ -594,19 +600,22 @@ def request_bodies(document, routes):
                 ref_template='#/components/schemas/{model}',
             )
         schemas.update(definitions.get('$defs', {}))
-    for route in with_body:
-        schema = keys[(route.endpoint.body_schema, 'validation')]
+    for route in writes:
+        body_schema = route.endpoint.body_schema
         for method in route.methods:
             operation = document['paths'][route.path_format][method.lower()]
-            operation['requestBody'] = {
-                'required': True,
-                'content': {'application/json': {'schema': schema}},
-            }
-            operation.setdefault('parameters', []).extend(
-                _path_parameters(route, operation)
-            )
             responses = operation['responses']
-            responses['422'] = _INVALID
+            if body_schema is not None:
+                schema = keys[(body_schema, 'validation')]
+                operation['requestBody'] = {
+                    'required': True,
+                    'content': {'application/json': {'schema': schema}},
+                }
+                # an invalid body (or not JSON)
+                responses['422'] = _INVALID
+            parameters = list(_path_parameters(route, operation))
+            if parameters:
+                operation.setdefault('parameters', []).extend(parameters)
             responses['400'] = _REFUSED
     return document
 

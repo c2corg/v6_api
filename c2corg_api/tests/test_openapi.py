@@ -5,34 +5,16 @@ from openapi_spec_validator import OpenAPIV31SpecValidator
 from starlette.convertors import IntegerConvertor
 
 from c2corg_api.app import create_fastapi_app
+from c2corg_api.models.common.attributes import mailinglists
 from c2corg_api.tests.client import Client
 from c2corg_api.web.checks import REQUIRED
-
-# The routes not in the document yet: writes without a body schema, which
-# `include_handler_write` (web.documents) does not mark `described`. The list
-# may only shrink: phase 3 of #2878 empties it.
-KNOWN_UNDESCRIBED = {
-    ('POST', '/routes/update_public_transportation_rating'),
-    ('POST', '/cooker'),
-    ('POST', '/getpolygoncoverage'),
-    ('POST', '/users/validate_register_email/{nonce}'),
-    ('POST', '/users/request_password_change'),
-    ('POST', '/users/validate_new_password/{nonce}'),
-    ('POST', '/users/validate_change_email/{nonce}'),
-    ('POST', '/users/renew'),
-    ('POST', '/users/logout'),
-    ('POST', '/users/mailinglists'),
-    ('DELETE', '/favourites/folders/{id}'),
-    ('DELETE', '/documents/delete/{id}'),
-    ('DELETE', '/documents/delete/{id}/{lang}'),
-    ('POST', '/documents/deleted/{id}/restore'),
-    ('POST', '/documents/merged/{id}/unmerge'),
-}
 
 # The operations whose 2xx answer has no schema (`application/json: {}`).
 # Each phase 4 PR of #2878 lowers it, down to 0. 136: master's count when
 # this guard landed (GET /documents/external-links/{id} came just before it).
-MAX_UNTYPED_RESPONSES = 136
+# 151: + 15, the write routes without a body schema described by phase 3
+# (logout, the deletions...), whose answers phase 4 describes.
+MAX_UNTYPED_RESPONSES = 151
 
 _METHODS = {'get', 'put', 'post', 'delete', 'patch', 'options', 'head', 'trace'}
 
@@ -81,22 +63,97 @@ class TestOpenApiRoutes:
         app = _app()
         routes = _routes(app)
         operations = set(_operations(_document(app)))
-        missing = routes - operations - KNOWN_UNDESCRIBED
+        # no exception: the write routes are all described since phase 3 of
+        # #2878, with or without a body (include_handler_write)
+        missing = routes - operations
         assert missing == set(), (
             'routes missing from /openapi.json: mark their endpoint `described`'
         )
         # nothing in the document that is not a route
         assert operations <= routes
 
-    def test_known_undescribed_only_shrinks(self):
-        app = _app()
-        operations = set(_operations(_document(app)))
-        described = KNOWN_UNDESCRIBED & operations
-        assert described == set(), (
-            'these routes are described now: remove them from KNOWN_UNDESCRIBED'
-        )
-        # and the list names routes of the app
-        assert KNOWN_UNDESCRIBED <= _routes(app)
+
+# The write routes phase 3 of #2878 described: (method, path) -> path
+# parameters, the component of their body (None: no body), the role they
+# require (None: public)
+WRITES_OF_PHASE_3 = {
+    ('POST', '/routes/update_public_transportation_rating'): ([], None, 'moderator'),
+    ('POST', '/cooker'): ([], 'Markdowns', None),
+    ('POST', '/getpolygoncoverage'): ([], 'PolygonCoverage', None),
+    ('POST', '/users/validate_register_email/{nonce}'): (['nonce'], None, None),
+    ('POST', '/users/request_password_change'): ([], 'PasswordChangeRequest', None),
+    ('POST', '/users/validate_new_password/{nonce}'): (['nonce'], 'NewPassword', None),
+    ('POST', '/users/validate_change_email/{nonce}'): (['nonce'], None, None),
+    ('POST', '/users/renew'): ([], None, 'authenticated'),
+    ('POST', '/users/logout'): ([], None, 'authenticated'),
+    ('POST', '/users/mailinglists'): ([], 'MailinglistStatuses', 'authenticated'),
+    ('DELETE', '/favourites/folders/{id}'): (['id'], None, 'authenticated'),
+    ('DELETE', '/documents/delete/{id}'): (['id'], None, 'authenticated'),
+    ('DELETE', '/documents/delete/{id}/{lang}'): (['id', 'lang'], None, 'moderator'),
+    ('POST', '/documents/deleted/{id}/restore'): (['id'], None, 'moderator'),
+    ('POST', '/documents/merged/{id}/unmerge'): (['id'], None, 'moderator'),
+}
+
+
+class TestOpenApiWriteRoutes:
+    def test_writes_of_phase_3(self):
+        operations = _operations(_document(_app()))
+        for key, (parameters, body, role) in WRITES_OF_PHASE_3.items():
+            operation = operations[key]
+            # the path parameters, read by the view: an integer id
+            path_parameters = {
+                p['name']: p
+                for p in operation.get('parameters', [])
+                if p['in'] == 'path'
+            }
+            assert sorted(path_parameters) == sorted(parameters), key
+            for name, parameter in path_parameters.items():
+                assert parameter['required'] is True, key
+                expected = 'integer' if name == 'id' else 'string'
+                assert parameter['schema']['type'] == expected, key
+            # the body, if the route reads one
+            responses = operation['responses']
+            if body is None:
+                assert 'requestBody' not in operation, key
+                assert '422' not in responses, key
+            else:
+                content = operation['requestBody']['content']['application/json']
+                assert content['schema'] == {'$ref': f'#/components/schemas/{body}'}
+                assert '422' in responses, key
+            # the refusals of the checks (Origin, validators, view)
+            assert '400' in responses, key
+            # the security, from the permission of the route
+            if role is None:
+                assert 'security' not in operation, key
+            else:
+                assert operation['security'] == [{'jwt': []}], key
+                assert operation.get('x-required-role') == (
+                    'moderator' if role == 'moderator' else None
+                ), key
+
+    def test_documented_bodies(self):
+        # the bodies the views check themselves (`@write(body=...)`): as
+        # their validators accept them
+        schemas = _document(_app())['components']['schemas']
+        email = schemas['PasswordChangeRequest']
+        assert email['required'] == ['email']
+        assert email['properties']['email']['type'] == 'string'
+        password = schemas['NewPassword']
+        assert password['required'] == ['password']
+        assert password['properties']['password']['minLength'] == 12
+        polygon = schemas['PolygonCoverage']
+        assert polygon['required'] == ['geom_detail']
+        assert polygon['properties']['geom_detail']['type'] == 'string'
+        markdowns = schemas['Markdowns']
+        assert markdowns['type'] == 'object'
+        assert markdowns['additionalProperties'] is True
+        # every known list, a boolean, none required, no other one
+        statuses = schemas['MailinglistStatuses']
+        assert set(statuses['properties']) == set(mailinglists)
+        assert {p['type'] for p in statuses['properties'].values()} == {'boolean'}
+        assert not any('default' in p for p in statuses['properties'].values())
+        assert 'required' not in statuses
+        assert statuses['additionalProperties'] is False
 
 
 class TestOpenApiDocument:

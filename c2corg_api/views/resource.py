@@ -9,13 +9,17 @@ import re
 JSON = ['application/json']
 
 
-def write(validators=(), permission=None, json=False):
+def write(validators=(), permission=None, json=False, body=None):
     """Declare the checks of a write view, read by web.documents.handler_arguments."""
     # permission: None, 'authenticated' or 'moderator'; json: the body must
-    # be JSON (a request with another Content-Type answers 415)
+    # be JSON (a request with another Content-Type answers 415); body: the
+    # schema of the body for the OpenAPI document only, when the validators
+    # check it themselves (no `body_validator`): it validates nothing
 
     def wrapper(func):
         func.checks = (list(validators), permission, JSON if json else None)
+        if body is not None:
+            func.body_schema = body
         return func
 
     return wrapper
