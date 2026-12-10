@@ -298,6 +298,35 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             c.OFFSITE,
         ),
         (_answer('https://bit.ly/x', final_url='https://topo.example/'), None, c.OK),
+        # a shortener to a dead, spam or changed page: as any other link
+        (
+            _answer('https://goo.gl/x', final_url='https://topo.example/', status=404),
+            None,
+            c.FAILURE,
+        ),
+        (
+            _answer(
+                'https://goo.gl/x',
+                final_url='https://casino.example/',
+                title='Best online casino 2026',
+            ),
+            None,
+            c.SUSPECT,
+        ),
+        (
+            _answer('https://bit.ly/x', final_url='https://b.example/', title='Achat'),
+            'Topo du Vercors',
+            c.SUSPECT,
+        ),
+        (
+            _answer(
+                'https://maps.app.goo.gl/x',
+                final_url='https://www.google.fr/maps/@44.3,6.1',
+                title='Google Maps',
+            ),
+            'Google Maps',
+            c.OK,
+        ),
         (_answer('http://a.example/', text='This domain is for sale!'), None, c.PARKED),
         (
             _answer('http://a.example/', text='<a href="https://dan.com/x">'),
