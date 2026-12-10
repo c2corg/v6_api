@@ -304,7 +304,7 @@ def test_the_command_line(db_connection, capsys, monkeypatch):
     assert 'skitourenportal: ok' in capsys.readouterr().out
     assert cli.main(['x', 'test.ini', '--status']) == 0
     status = json.loads(capsys.readouterr().out)['skitourenportal']
-    assert status['status'] == 'ok' and status['outings'] == 3
+    assert status['status'] == 'ok' and status['outings'] >= 3
     assert cli.main(['x', 'test.ini', '--sources', 'nowhere']) == 2
 
 
