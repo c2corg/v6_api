@@ -379,7 +379,7 @@ class _Run:
                 values['author_url'] = urljoin(LIST_URL, author['href'])
         rating = kpis.get('Difficulté')
         if rating:
-            values['rating_raw'] = rating[:50]
+            values['rating_raw'] = rating[:32]
             if 'ski' in sports and normalise.ski_rating(rating):
                 values.update(
                     ski_rating_min=rating,

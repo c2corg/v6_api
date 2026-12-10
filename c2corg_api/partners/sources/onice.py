@@ -414,7 +414,7 @@ class _Run:
             values['texts'] = detail.get('texts') or None
             rating = detail.get('rating')
             if rating:
-                values['rating_raw'] = rating[:50]
+                values['rating_raw'] = rating[:32]
                 parsed = normalise.blachere(rating)
                 if parsed and 'skitouring' in values['activities']:
                     low, high, steep = parsed
