@@ -116,6 +116,15 @@ def test_patch_invalid_key(client, key):
     assert client.get(PREFIX, status=200, headers=headers).json == {}
 
 
+@pytest.mark.parametrize(
+    'value', ['a\x00', ['a', 'b\x00'], {'a': {'b\x00': 1}}, {'a\x00': 1}]
+)
+def test_patch_nul_character(client, value):
+    # refused by JSONB: a 400, not a 500 at the flush
+    response = _patch(client, {'a': value}, status=400)
+    assert get_error(errors_of(response.json), 'a') is not None
+
+
 @pytest.mark.parametrize('body', [{}, [], ['a']])
 def test_patch_not_an_object(client, body):
     response = _patch(client, body, status=400)

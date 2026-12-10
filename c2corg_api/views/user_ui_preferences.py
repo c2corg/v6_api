@@ -42,6 +42,18 @@ UiPreferencesChanges = RootModel[
 ]
 
 
+def _has_nul(value):
+    """Tell whether a JSON value has a NUL character, which JSONB refuses."""
+    # in a string, or in a key of a nested object
+    if isinstance(value, str):
+        return '\x00' in value
+    if isinstance(value, dict):
+        return any(_has_nul(k) or _has_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_nul(item) for item in value)
+    return False
+
+
 def _size(preferences):
     """Return the size in bytes of the stored preferences."""
     return len(json.dumps(preferences, separators=(',', ':')).encode('utf-8'))
@@ -67,11 +79,14 @@ def validate_changes(request, **kwargs):
     if len(body) > MAX_KEYS:
         request.errors.add('body', 'body', f'At most {MAX_KEYS} preferences')
         return
-    for key in body:
-        if not KEY_PATTERN.match(key):
+    for key, value in body.items():
+        # fullmatch: `$` of match() accepts a key ending with a newline
+        if not KEY_PATTERN.fullmatch(key):
             request.errors.add(
                 'body', key, f'Invalid key, expected {KEY_PATTERN.pattern}'
             )
+        elif _has_nul(value):
+            request.errors.add('body', key, 'The NUL character cannot be stored')
     request.validated['changes'] = body
 
 

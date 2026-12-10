@@ -23,8 +23,9 @@ class _Response:
         self.status = None
 
 
-# an ETag of If-None-Match, weak (W/"...") or strong ("..."), as WebOb read them
-_ETAG = re.compile(r'(?:^|\s)(W/)?"((?:\\"|.)*?)"')
+# an ETag of If-None-Match, weak (W/"...") or strong ("..."), as WebOb read them;
+# after the start, a space or a comma: `"a",W/"b"` is a list of two tags
+_ETAG = re.compile(r'(?:^|[\s,])(W/)?"((?:\\"|.)*?)"')
 
 
 class _AnyETag:
