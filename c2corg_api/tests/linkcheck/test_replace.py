@@ -222,6 +222,7 @@ def test_google_short_addresses_kept(host):
         ('https://a.example/x', 'https://b.example/x', False),
         ('https://a.example/x?p=1', 'https://a.example/x?p=2', False),
         ('https://a.example/X', 'https://a.example/x', False),
+        ('https://a.example/x', 'http://[', False),
     ],
 )
 def test_same_page(url, other, same):

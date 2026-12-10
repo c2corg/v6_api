@@ -98,8 +98,12 @@ def new_address(check, answer, temporary=False):
 
 def same_page(url, other):
     """Whether two addresses are the same page: http or https, www. or not."""
-    # a trailing slash of the path ignored too (/a and /a/)
-    return _page(url) == _page(other)
+    # a trailing slash of the path ignored too (/a and /a/); an address that
+    # cannot be read ('http://[') is no page
+    try:
+        return _page(url) == _page(other)
+    except ValueError:
+        return False
 
 
 def _page(url):

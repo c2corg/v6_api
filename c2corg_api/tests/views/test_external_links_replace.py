@@ -211,6 +211,14 @@ def test_replace_elsewhere_gives_the_address(client, session, docs, moved):  # n
     assert body['new_url'] == newer
 
 
+def test_replace_malformed_new_url(client, session, docs, moved):  # noqa: F811
+    # an address that cannot be read: refused as another address, no 500
+    body = _post(client, 'replace', {'url': OLD, 'new_url': 'http://['}, status=400)
+    assert 'now leads to another address' in str(body.json)
+    session.expire_all()
+    assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
+
+
 def test_replace_not_replaceable(client, session, moved):
     session.get(LinkCheck, OLD).status = 'failing'
     session.flush()
