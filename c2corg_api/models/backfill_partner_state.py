@@ -29,6 +29,8 @@ class BackfillPartnerState(Base):
     requests = Column(Integer, nullable=False, server_default='0')
     fetched = Column(Integer, nullable=False, server_default='0')
     upserted = Column(Integer, nullable=False, server_default='0')
+    # GPX files read by the backfill (skitour.fr, gulliver.it)
+    tracks = Column(Integer, nullable=False, server_default='0')
     # the last step
     last_run_at = Column(DateTime(timezone=True))
     last_status = Column(String(16))

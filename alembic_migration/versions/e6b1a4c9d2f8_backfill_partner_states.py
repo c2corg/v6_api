@@ -5,7 +5,7 @@ Dropped once the history is imported (c2corg/v6_api#2763): a later migration
 drops the table (see `downgrade`), nothing else depends on it.
 
 Revision ID: e6b1a4c9d2f8
-Revises: c4e2a9d7b1f3
+Revises: d5a9e3b7f2c4
 Create Date: 2026-11-28 12:00:00.000000
 
 """
@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 # revision identifiers, used by Alembic.
 revision = 'e6b1a4c9d2f8'
-down_revision = 'c4e2a9d7b1f3'
+down_revision = 'd5a9e3b7f2c4'
 branch_labels = None
 depends_on = None
 
@@ -32,6 +32,7 @@ def upgrade():
         sa.Column('requests', sa.Integer, nullable=False, server_default='0'),
         sa.Column('fetched', sa.Integer, nullable=False, server_default='0'),
         sa.Column('upserted', sa.Integer, nullable=False, server_default='0'),
+        sa.Column('tracks', sa.Integer, nullable=False, server_default='0'),
         sa.Column('last_run_at', sa.DateTime(timezone=True)),
         sa.Column('last_status', sa.String(16)),
         sa.Column('last_detail', sa.String(500)),

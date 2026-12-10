@@ -223,14 +223,15 @@ class _BivouakRun(bivouak._Run):
 class BivouakBackfill:
     """The pages of the list of each sport, then the detail pages (10 s apart).
 
-    `robots.txt` asks for 10 s between two requests: a step of 5 pages and 10
-    detail pages takes 2.5 minutes. The outings over the cap of detail pages
-    keep their hints (massif, summit of the title), located by the job.
+    `robots.txt` asks for 10 s between two requests: a step of 2 pages and 60
+    detail pages takes 10 minutes. The topo of an outing (its route) is only on
+    its detail page, and an outing over the cap is stored without it: the cap
+    covers the 60 cards of 2 pages, so that none is left without its route.
     """
 
     name = 'bivouak'
-    pages_per_run = 5
-    details_per_run = 10
+    pages_per_run = 2
+    details_per_run = 60
 
     def requests(self, pages, details):
         return pages + details

@@ -23,7 +23,14 @@
   "depart": {
    "lat": "45.8028",
    "lng": "6.385"
-  }
+  },
+  "topos": [
+   {
+    "id": "4521",
+    "nom": "Mont Charvin par le versant sud"
+   }
+  ],
+  "gpx": "/sorties/gpx/188918.gpx"
  },
  {
   "id": "188917",
@@ -49,7 +56,8 @@
   "depart": {
    "lat": "45.8696",
    "lng": "6.4178"
-  }
+  },
+  "topos": []
  },
  {
   "id": "188916",

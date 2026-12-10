@@ -291,8 +291,28 @@ lookups, `partners.lookup_retention_days`), so a run that reads again an outing 
 hints: a waypoint created, retitled or redirected in c2c is seen after the cached match expires. Several uncached
 summits share one scan (`partner_locations._candidates`).
 
-No backfill: the places are not stored (`summit_name` is not either), so the outings are linked as the runs read
-them; the links of the older ones appear when a run reads them again, or after a re-harvest of the window.
+The places are not stored (`summit_name` is not either), so the outings are linked as the runs read them; the older
+ones are linked by the [backfill](#backfill-temporary), or when a run reads them again.
+
+## Backfill (temporary)
+
+The older outings are imported by `jobs/backfill_partner_outings.py`
+([c2corg/v6_api#2763](https://github.com/c2corg/v6_api/issues/2763), deleted once the history is in). A step reads a few
+pages of a source's older listings with the adapter's own code and stores them with the harvest's `_store`, so a
+backfilled outing has what a harvested one has: its `routes`, its `partner_outing_waypoints` (same matcher, same
+`partner_lookups`) and its `gpx_url`. Then the GPX files of the source (skitour.fr, gulliver.it) are read, newest
+outings first, `PARTNERS_BACKFILL_TRACKS` at a time (100), 2 s apart: the harvest's tracks phase (3 files a run) could
+not catch up. bivouak reads a detail page per card (its topo is only there): 2 pages and 60 detail pages a step.
+
+**Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
+environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
+unset it when every source is `done`. `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (5 seasons back),
+`PARTNERS_BACKFILL_TRACKS` and `PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS` tune it.
+
+**State.** `GET /partner-outings/backfill` (public, read only): per source the walk (`status`, `cursor`, `done`,
+`steps`, `last_run_at`, `detail`) and what it stored: `outings`, `with_routes` / `routes_unread`, `with_waypoints`,
+`with_gpx`, `tracks`, `tracks_pending`. The same in `backfill_partners.py --status`; the raw rows are in
+`guidebook.backfill_partner_states`.
 
 ## Local demo
 

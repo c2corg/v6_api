@@ -26,10 +26,13 @@ import os
 from collections import Counter
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from c2corg_api.jobs.harvest_partner_outings import (
+    DEFAULT_FIXTURES_DIR as HARVEST_FIXTURES_DIR,
+)
 from c2corg_api.jobs.harvest_partner_outings import (
     MAX_ITEM_ERROR_RATIO,
     MIN_ITEM_ERRORS,
@@ -41,8 +44,15 @@ from c2corg_api.jobs.harvest_partner_outings import (
     enabled_sources,
     synthetic_allowed,
 )
+from c2corg_api.jobs.partner_tracks import (
+    TIMEOUT_S,
+    harvest_tracks,
+    has_tracks,
+    track_transport,
+)
 from c2corg_api.models import DBSession
 from c2corg_api.models.backfill_partner_state import BackfillPartnerState
+from c2corg_api.partners import gpx
 from c2corg_api.partners.adapter import (
     ParseError,
     SourceBlocked,
@@ -56,14 +66,19 @@ from c2corg_api.partners.backfill_transport import (
 )
 from c2corg_api.partners.model import FetchContext, RateLimit
 from c2corg_api.partners.sources import REGISTRY
-from c2corg_api.partners.transport import FixtureTransport
+from c2corg_api.partners.transport import FixtureTransport, HttpTransport
 
 log = logging.getLogger(__name__)
 
 # the default floor: the start of the season 5 seasons ago (2022-09-01 in
 # November 2026)
 DEFAULT_SEASONS = 5
-DEFAULT_EVERY_MINUTES = 60
+DEFAULT_EVERY_MINUTES = 30
+# the GPX files read after the steps of a source (skitour.fr, gulliver.it):
+# per run, and the seconds between two of them. They are public static files
+# (no API key, no quota): 2 s apart as the other requests of the backfill.
+DEFAULT_TRACKS = 100
+DEFAULT_TRACKS_INTERVAL_S = 2.0
 DEFAULT_FIXTURES_DIR = (
     Path(__file__).resolve().parent.parent / 'tests' / 'partners' / 'backfill_fixtures'
 )
@@ -71,6 +86,11 @@ DEFAULT_FIXTURES_DIR = (
 SOURCES_OPTION = ('partners.backfill.sources', 'PARTNERS_BACKFILL_SOURCES')
 FLOOR_OPTION = ('partners.backfill.floor', 'PARTNERS_BACKFILL_FLOOR')
 EVERY_OPTION = ('partners.backfill.every_minutes', 'PARTNERS_BACKFILL_EVERY_MINUTES')
+TRACKS_OPTION = ('partners.backfill.tracks', 'PARTNERS_BACKFILL_TRACKS')
+TRACKS_INTERVAL_OPTION = (
+    'partners.backfill.tracks_interval_seconds',
+    'PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS',
+)
 
 
 def _option(settings, option):
@@ -281,12 +301,149 @@ def states(session):
     }
 
 
+def tracks_per_step(settings):
+    value = _option(settings, TRACKS_OPTION)
+    return max(int(value), 0) if value else DEFAULT_TRACKS
+
+
+def backfill_tracks(settings, name, now=None, per_run=None):
+    """Read the GPX files of the outings of a source that have no track yet.
+
+    The harvest reads 3 files per run, enough for the new outings, not for the
+    thousands of the backfill: this reads `per_run` more (newest outings first,
+    the harvest's own phase and rules: `harvest_tracks`), after the steps of the
+    source, whether or not its walk is done. Each file is committed on its own.
+    Returns the counts (`ok`, `failed`, `invalid`), None when the source has no
+    tracks or the phase is off. Never raises.
+    """
+    adapter_cls = REGISTRY[name]
+    per_run = tracks_per_step(settings) if per_run is None else per_run
+    if per_run <= 0 or not has_tracks(adapter_cls):
+        return None
+    now = now or datetime.datetime.now(datetime.UTC)
+    try:
+        interval = float(
+            _option(settings, TRACKS_INTERVAL_OPTION) or DEFAULT_TRACKS_INTERVAL_S
+        )
+        kind = str(settings.get('partners.transport') or 'http').strip().lower()
+        if kind == 'http':
+            transport = HttpTransport(
+                RateLimit(interval, per_run, TIMEOUT_S),
+                max_bytes=gpx.MAX_BYTES,
+                same_host_redirects=True,
+            )
+        else:
+            directory = settings.get('partners.fixtures_dir') or HARVEST_FIXTURES_DIR
+            transport = track_transport(
+                adapter_cls,
+                {**settings, 'partners.tracks_per_run': per_run},
+                directory,
+            )
+        if transport is None:
+            return None
+        with Session(
+            DBSession.get_bind(), join_transaction_mode='create_savepoint'
+        ) as session:
+            counts = harvest_tracks(session, adapter_cls, transport, now, settings)
+            state = session.get(BackfillPartnerState, name)
+            if state is not None and counts['ok']:
+                state.tracks = (state.tracks or 0) + counts['ok']
+                session.commit()
+        return counts
+    except Exception:
+        log.exception('Backfill of the tracks of %s failed', name)
+        return None
+
+
+def report(session):
+    """Return where the backfill is, by source: the state row and what it stored.
+
+    Per source: the walk (`status`, `cursor`, `floor`, `steps`...), then counts
+    over the stored outings: `outings`, `with_routes` (read) / `routes_unread`
+    (NULL: no detail page read yet), `with_waypoints` (linked to a c2c
+    waypoint), `with_gpx` (links a GPX file), `tracks` (points stored) and
+    `tracks_pending` (a file still to read).
+    """
+    rows = states(session)
+    counts = {
+        row.source: row
+        for row in session.execute(
+            text(
+                """
+                SELECT p.source,
+                    count(*) AS outings,
+                    count(*) FILTER (WHERE jsonb_array_length(p.routes) > 0)
+                        AS with_routes,
+                    count(*) FILTER (WHERE p.routes IS NULL) AS routes_unread,
+                    count(*) FILTER (WHERE EXISTS (
+                        SELECT 1 FROM guidebook.partner_outing_waypoints w
+                        WHERE w.outing_id = p.id)) AS with_waypoints,
+                    count(*) FILTER (WHERE p.gpx_url IS NOT NULL) AS with_gpx,
+                    count(*) FILTER (WHERE t.status = 'ok'
+                        AND t.geom IS NOT NULL) AS tracks,
+                    count(*) FILTER (WHERE p.gpx_url IS NOT NULL
+                        AND (t.id IS NULL OR t.gpx_url <> p.gpx_url
+                             OR t.status = 'failed')) AS tracks_pending,
+                    min(p.date) AS oldest, max(p.date) AS newest
+                FROM guidebook.partner_outings p
+                LEFT JOIN guidebook.partner_tracks t
+                    ON t.source = p.source AND t.external_id = p.external_id
+                GROUP BY p.source"""
+            )
+        )
+    }
+    report = {}
+    for name in BACKFILLERS:
+        row, count = rows.get(name), counts.get(name)
+        entry = {
+            'status': row.last_status if row else None,
+            'done': bool(row and row.cursor and row.cursor.get('done')),
+            'cursor': row.cursor if row else None,
+            'floor': row.floor.isoformat() if row and row.floor else None,
+            'steps': row.steps if row else 0,
+            'requests': row.requests if row else 0,
+            'upserted': row.upserted if row else 0,
+            'tracks_read': row.tracks if row else 0,
+            'last_run_at': row.last_run_at.isoformat()
+            if row and row.last_run_at
+            else None,
+            'finished_at': row.finished_at.isoformat()
+            if row and row.finished_at
+            else None,
+            'detail': row.last_detail if row else None,
+        }
+        if count is not None:
+            entry.update(
+                outings=count.outings,
+                oldest=count.oldest.isoformat(),
+                newest=count.newest.isoformat(),
+                with_routes=count.with_routes,
+                routes_unread=count.routes_unread,
+                with_waypoints=count.with_waypoints,
+                with_gpx=count.with_gpx,
+                tracks=count.tracks,
+                tracks_pending=count.tracks_pending,
+            )
+        report[name] = entry
+    return report
+
+
 def backfill_partner_outings(
-    settings, sources, floor=None, steps=1, pages=None, details=None, now=None
+    settings,
+    sources,
+    floor=None,
+    steps=1,
+    pages=None,
+    details=None,
+    now=None,
+    tracks=None,
 ):
     """Run up to `steps` steps of each source; return the summaries.
 
-    A source stops early when it is done, busy, or a step failed.
+    A source stops early when it is done, busy, or a step failed. Then the GPX
+    files of its outings are read (`backfill_tracks`, `tracks` files at most,
+    the default when None, 0: none), also once its walk is done: the summary
+    of the last step gets them as `tracks`.
     """
     summaries = []
     for name in sources:
@@ -309,6 +466,11 @@ def backfill_partner_outings(
                 summary.get('cursor') or {}
             ).get('done'):
                 break
+        if summaries and summaries[-1]['source'] == name:
+            if summaries[-1]['status'] != 'busy':
+                counts = backfill_tracks(settings, name, now, tracks)
+                if counts is not None:
+                    summaries[-1]['tracks'] = counts
     return summaries
 
 

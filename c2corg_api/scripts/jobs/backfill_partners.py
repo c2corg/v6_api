@@ -6,6 +6,7 @@ Delete with the other `backfill_*` files (c2corg/v6_api#2763). See
 
 import argparse
 import datetime
+import json
 import logging
 import sys
 
@@ -43,6 +44,13 @@ def _parser():
     parser.add_argument(
         '--details', type=int, help='detail pages, routes or summits per step'
     )
+    parser.add_argument(
+        '--tracks',
+        type=int,
+        help='GPX files to read after the steps of each source (skitour, '
+        'gulliver; default: $PARTNERS_BACKFILL_TRACKS, else '
+        f'{backfill.DEFAULT_TRACKS}, 0: none)',
+    )
     parser.add_argument('--reset', action='store_true', help='start these sources over')
     parser.add_argument(
         '--status', action='store_true', help='print the progress and exit'
@@ -56,16 +64,8 @@ def _parser():
 
 
 def _print_states(session):
-    rows = backfill.states(session)
-    if not rows:
-        print('no backfill yet')
-    for name, row in rows.items():
-        print(
-            f'{name}: {row.last_status or "-"} cursor={row.cursor} '
-            f'floor={row.floor} steps={row.steps} requests={row.requests} '
-            f'upserted={row.upserted} finished={row.finished_at} '
-            f'last={row.last_run_at} {row.last_detail or ""}'
-        )
+    report = backfill.report(session)
+    print(json.dumps(report, indent=2, sort_keys=True))
 
 
 def main(argv=sys.argv):
@@ -102,12 +102,14 @@ def main(argv=sys.argv):
         steps=args.steps,
         pages=args.pages,
         details=args.details,
+        tracks=args.tracks,
     )
     for summary in summaries:
         print(
             f'{summary["source"]}: {summary["status"]} '
             f'{summary["upserted"]} upserted, {summary["requests"]} requests, '
             f'cursor {summary.get("cursor")} {summary.get("detail") or ""}'
+            f'{" tracks " + str(summary["tracks"]) if "tracks" in summary else ""}'
         )
     failed = [s for s in summaries if s['status'] in ('blocked', 'down', 'failing')]
     return 1 if failed else 0

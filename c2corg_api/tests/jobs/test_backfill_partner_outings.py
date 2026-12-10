@@ -4,6 +4,7 @@ Delete with the other `backfill_*` files (c2corg/v6_api#2763).
 """
 
 import datetime
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -302,5 +303,65 @@ def test_the_command_line(db_connection, capsys, monkeypatch):
     assert code == 0
     assert 'skitourenportal: ok' in capsys.readouterr().out
     assert cli.main(['x', 'test.ini', '--status']) == 0
-    assert 'skitourenportal: ok' in capsys.readouterr().out
+    status = json.loads(capsys.readouterr().out)['skitourenportal']
+    assert status['status'] == 'ok' and status['outings'] == 3
     assert cli.main(['x', 'test.ini', '--sources', 'nowhere']) == 2
+
+
+def test_skitour_keeps_the_routes_the_gpx_link_and_the_report_counts_them(db):
+    backfill.backfill_source(db, 'skitour', SETTINGS, NOW, datetime.date(2025, 1, 1))
+    with_topo = db.scalar(
+        select(PartnerOuting).where(
+            PartnerOuting.source == 'skitour', PartnerOuting.external_id == '188918'
+        )
+    )
+    assert with_topo.routes == [
+        {'id': '4521', 'title': 'Mont Charvin par le versant sud'}
+    ]
+    assert with_topo.gpx_url.endswith('/sorties/gpx/188918.gpx')
+    # a topo-less outing: read, none
+    assert (
+        db.scalar(
+            select(PartnerOuting.routes).where(
+                PartnerOuting.source == 'skitour', PartnerOuting.external_id == '188917'
+            )
+        )
+        == []
+    )
+    skitour = backfill.report(db)['skitour']
+    assert skitour['done'] and skitour['outings'] >= 2
+    assert skitour['with_routes'] >= 1 and skitour['routes_unread'] == 0
+    assert skitour['with_gpx'] >= 1 and skitour['tracks_pending'] == skitour['with_gpx']
+    assert backfill.report(db)['onice']['status'] is None
+
+
+def test_the_tracks_of_the_backfilled_outings_are_read_after_the_steps(db_connection):
+    counts = {'ok': 2, 'failed': 0, 'invalid': 0}
+    seen = {}
+
+    def fake_harvest(session, adapter_cls, transport, now, settings):
+        seen['budget'] = transport.rate.max_requests_per_run
+        seen['interval'] = transport.rate.min_interval_s
+        return counts
+
+    settings = {**SETTINGS, 'partners.transport': 'http'}
+    with (
+        patch.object(backfill, 'harvest_tracks', fake_harvest),
+        Session(db_connection, join_transaction_mode='create_savepoint') as session,
+        patch.object(backfill.DBSession, 'get_bind', return_value=db_connection),
+    ):
+        # no state row yet: the files are read, nothing to count
+        assert backfill.backfill_tracks(settings, 'skitour', NOW, per_run=7) == counts
+        assert seen == {'budget': 7, 'interval': backfill.DEFAULT_TRACKS_INTERVAL_S}
+        session.add(BackfillPartnerState(source='skitour'))
+        session.flush()
+        backfill.backfill_tracks(settings, 'skitour', NOW, per_run=7)
+        assert session.get(BackfillPartnerState, 'skitour').tracks == 2
+        # no tracks for this source, or the phase is off
+        assert backfill.backfill_tracks(settings, 'onice', NOW) is None
+        assert backfill.backfill_tracks(settings, 'skitour', NOW, per_run=0) is None
+
+
+def test_the_endpoint_reports_every_source(client):
+    answer = client.get('/partner-outings/backfill', status=200).json
+    assert set(answer['sources']) == set(backfill.BACKFILLERS)
