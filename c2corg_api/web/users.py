@@ -45,6 +45,7 @@ from c2corg_api.views.user_removal import (
     read_removal_requests,
     read_removal_requests_count,
 )
+from c2corg_api.views.user_ui_preferences import read_ui_preferences
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -82,6 +83,7 @@ def include(app):
         ('/users/account', account),
         ('/users/token', token),
         ('/users/preferences', preferences),
+        ('/users/ui-preferences', ui_preferences),
         ('/users/mailinglists', mailinglists),
         ('/users/following', following),
         ('/users/following-user/{id:int}', is_following_user),
@@ -161,6 +163,15 @@ def preferences(
     validated = {'lang': lang}
     return _not_cached(
         serve_read(request, user, [typed_values(validated)], read_preferences)
+    )
+
+
+def ui_preferences(request: Request, user: User):
+    """Return the UI preferences of the authenticated user, for all their devices."""
+    # cached by the browser, asked again each time with its ETag (see the
+    # view): not _not_cached
+    return serve_read(
+        request, user, [], read_ui_preferences, permission='authenticated'
     )
 
 
@@ -282,12 +293,14 @@ for _endpoint in (
     account,
     token,
     preferences,
+    ui_preferences,
     mailinglists,
     following,
     is_following_user,
     partners,
 ):
     _endpoint.permission = 'authenticated'
+ui_preferences.response_schema = 'UiPreferences'
 # the view checks the role: a moderator of the forum is not always one of the
 # topoguide (shown in the OpenAPI document as `required_role`)
 for _endpoint in (removals, removals_count):
@@ -299,6 +312,7 @@ for _endpoint in (
     account,
     token,
     preferences,
+    ui_preferences,
     mailinglists,
     following,
     is_following_user,

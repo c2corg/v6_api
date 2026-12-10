@@ -521,6 +521,8 @@ def token_to_response(user, token, request):
         'roles': roles,
         'id': user.id,
         'lang': user.lang,
+        # read at sign-in and renewal: no request more (#2694)
+        'ui_preferences': user.ui_preferences,
     }
 
 

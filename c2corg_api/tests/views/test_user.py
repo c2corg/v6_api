@@ -860,6 +860,8 @@ def test_logout_from_forum(settings):
 def test_login_success_discourse_up(client, settings, passwords):
     body = login(client, settings, passwords, 'moderator', status=200).json
     assert 'token' in body
+    # nothing stored yet (see test_user_ui_preferences)
+    assert body['ui_preferences'] == {}
 
 
 def test_login_success_discourse_down(client, settings, passwords):
