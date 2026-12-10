@@ -1921,7 +1921,14 @@ def test_update_all_routes(client, session, docs):
     session.refresh(docs.route)
     assert docs.route.public_transportation_rating == 'poor service'
 
-    # Test case 3: Moderators can, without waypoints_extrapolation
+    # Test case 3: waypoint_extrapolation=false turns the extrapolation off:
+    # without it, the route has no starting or ending point
+    client.post(prefix + '?waypoint_extrapolation=false', headers=headers, status=200)
+    session.flush()
+    session.refresh(docs.route)
+    assert docs.route.public_transportation_rating == 'unknown service'
+
+    # Test case 4: Moderators can, without waypoints_extrapolation
     docs.route.route_types = ['traverse']
     session.flush()
     client.post(prefix + '?waypoint_extrapolation=false', headers=headers, status=200)
