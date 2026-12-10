@@ -1,5 +1,6 @@
 import pytest
 
+from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.linkcheck import replace as r
 from c2corg_api.models.link_check import LinkCheck
@@ -152,3 +153,60 @@ def test_permanently_moved():
     assert _answer([301, 308, 200], [OLD, OLD, OLD]).permanently_moved
     assert not _answer([200], [OLD]).permanently_moved
     assert not _answer([301, 302, 200], [OLD, OLD, OLD]).permanently_moved
+
+
+SEARCH = 'https://www.google.com/search?q=git+for+dummies'
+CONSENT = 'https://consent.google.com/ml?continue=https://www.google.com/search'
+
+
+@pytest.mark.parametrize(
+    ('urls', 'final_url'),
+    [
+        # back from the consent page of Google: the marker is no address part
+        ([SEARCH, CONSENT, SEARCH + '&ucbcb=1'], SEARCH),
+        (
+            [
+                'https://maps.app.goo.gl/F9M9',
+                'https://www.google.fr/maps/@44.3,6.1?entry=tts',
+                'https://consent.google.fr/ml?continue=x',
+                'https://www.google.fr/maps/@44.3,6.1?ucbcb=1&entry=tts',
+            ],
+            'https://www.google.fr/maps/@44.3,6.1?entry=tts',
+        ),
+        (
+            [
+                'https://youtube.com/x',
+                'https://consent.youtube.com/m',
+                'https://youtube.com/x?ucbcb=1',
+            ],
+            'https://youtube.com/x',
+        ),
+        # no consent page on the way: the address as it is
+        (
+            ['https://a.example/x', 'https://a.example/y?ucbcb=1'],
+            'https://a.example/y?ucbcb=1',
+        ),
+        (['https://a.example/x?ucbcb=1'], 'https://a.example/x?ucbcb=1'),
+    ],
+)
+def test_final_url_without_consent_marker(urls, final_url):
+    answer = _answer([302] * (len(urls) - 1) + [200], urls)
+    assert answer.final_url == final_url
+
+
+def test_consent_page_only_is_no_redirection():
+    # a link to a Google search: ok, nothing to replace (it was "moved")
+    answer = _answer([302, 303, 200], [SEARCH, CONSENT, SEARCH + '&ucbcb=1'])
+    assert c.classify(SEARCH, answer) == c.OK
+    assert answer.final_url == SEARCH
+
+
+@pytest.mark.parametrize('host', ['youtu.be', 'goo.gl', 'maps.app.goo.gl'])
+def test_google_short_addresses_kept(host):
+    check = LinkCheck(
+        url=f'https://{host}/abc',
+        host=host,
+        status='ok',
+        final_url='https://www.youtube.com/watch?v=abc&feature=youtu.be',
+    )
+    assert not r.can_replace(check)
