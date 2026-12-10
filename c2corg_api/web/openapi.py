@@ -540,6 +540,20 @@ _PARTNER_TRACK = {
         },
     },
 }
+_UI_PREFERENCES = {
+    'title': 'UiPreferences',
+    'type': 'object',
+    'description': 'The UI preferences of the user, by key: the value and when '
+    'the server stored it.',
+    'additionalProperties': {
+        'type': 'object',
+        'required': ['v', 't'],
+        'properties': {
+            'v': {'description': 'The value, any JSON but null.'},
+            't': {'type': 'string', 'format': 'date-time'},
+        },
+    },
+}
 RESPONSES = {
     'PartnerTrack': _PARTNER_TRACK,
     'PartnerOuting': _PARTNER_OUTING,
@@ -553,6 +567,7 @@ RESPONSES = {
     'Document': _DOCUMENT,
     'Documents': _DOCUMENTS,
     'Version': _VERSION,
+    'UiPreferences': _UI_PREFERENCES,
 }
 
 
