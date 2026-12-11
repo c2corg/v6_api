@@ -1,6 +1,6 @@
 """Numbers, relaxed searches, and the weights of the text search, end to end."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -295,3 +295,21 @@ def test_search_with_ids_relaxes_like_a_list(client, session):
 
     assert found == [ids[0]]
     assert total == 1
+
+
+# D: the age of the outings in the ranking
+
+
+def test_recent_outings_come_first_among_the_same_titles(client, session):
+    today = datetime.now(UTC).date()
+    # the newest first: the ids break the ties the other way round
+    ages = [timedelta(days=60), timedelta(days=2 * 365), timedelta(days=5 * 365)]
+    outings = [_outing('Dent de Crolles', day=today - age) for age in ages]
+    outings.append(_outing('Dent de Crolles', day=today - timedelta(days=15 * 365)))
+    session.add_all(outings)
+    session.flush()
+    reset_search_index(session)
+
+    result = _search(client, 'Dent de Crolles', 'o')['outings']
+
+    assert _ids(result) == [outing.document_id for outing in outings]

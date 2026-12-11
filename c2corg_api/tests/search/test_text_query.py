@@ -1,10 +1,14 @@
 import pytest
 
+from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.route import ROUTE_TYPE
+from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.search import (
     LEVEL_RELAXED,
     LEVEL_STRICT,
     LEVEL_TYPO,
     close_filter,
+    get_text_query,
     get_text_query_on_title,
     relax_level,
 )
@@ -196,6 +200,51 @@ def test_typo_level_tolerates_a_typo_in_words_of_5_letters_or_more():
     # a word of 4 letters is not tolerant
     _, relaxed = _relaxed('Pic Olan', LEVEL_TYPO)['should']
     assert 'fuzziness' not in str(relaxed)
+
+
+def _functions(doc_type):
+    query = get_text_query('Verte', doc_type).to_dict()['function_score']
+    assert query['score_mode'] == 'multiply'
+    assert query['boost_mode'] == 'multiply'
+    return query['functions']
+
+
+def _weights(functions, field):
+    return {
+        next(iter(f['filter']['term'].values())): f['weight']
+        for f in functions
+        if 'term' in f['filter'] and field in f['filter']['term']
+    }
+
+
+def test_quality_weights_all_types():
+    for doc_type in (WAYPOINT_TYPE, ROUTE_TYPE, OUTING_TYPE):
+        # empty, draft, medium, fine, great
+        assert _weights(_functions(doc_type), 'quality') == {
+            0: 0.8,
+            1: 0.92,
+            2: 1,
+            3: 1.06,
+            4: 1.12,
+        }
+
+
+def test_waypoint_type_weights_are_kept_for_waypoints_only():
+    assert _weights(_functions(WAYPOINT_TYPE), 'waypoint_type')['summit'] == 1.2
+    assert not _weights(_functions(ROUTE_TYPE), 'waypoint_type')
+
+
+def test_outing_age_weights():
+    functions = [f for f in _functions(OUTING_TYPE) if 'range' in f['filter']]
+    assert [f['weight'] for f in functions] == [1.3, 1.2, 1.08]
+    bounds = [f['filter']['range']['date_end'] for f in functions]
+    # rounded to the day, so that the filters can be cached
+    assert bounds == [
+        {'gte': 'now-1y/d'},
+        {'gte': 'now-3y/d', 'lt': 'now-1y/d'},
+        {'gte': 'now-10y/d', 'lt': 'now-3y/d'},
+    ]
+    assert not [f for f in _functions(ROUTE_TYPE) if 'range' in f['filter']]
 
 
 def test_close_filter_lets_the_last_word_be_incomplete():

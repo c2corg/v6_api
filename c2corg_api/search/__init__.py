@@ -4,7 +4,7 @@ import re
 from elasticsearch import Elasticsearch
 from elasticsearch_dsl import Search
 from elasticsearch_dsl.connections import connections
-from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Term
+from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Range, Term
 from kombu import Exchange, Queue, pools
 from kombu.connection import Connection
 
@@ -12,6 +12,7 @@ from c2corg_api.models.area import AREA_TYPE
 from c2corg_api.models.article import ARTICLE_TYPE
 from c2corg_api.models.book import BOOK_TYPE
 from c2corg_api.models.common.attributes import default_langs
+from c2corg_api.models.common.sortable_search_attributes import sortable_quality_types
 from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
@@ -535,23 +536,61 @@ def get_text_query_on_title(search_term, search_lang=None, level=LEVEL_STRICT):
     )
 
 
+# Weight of a document in a text search by its quality (1 when the document
+# has none): among titles that tie, the pages that are filled in come first
+# ("Verte" ranked "Montagne verte", an empty page, before "Aiguille Verte").
+# Kept close to 1, like the waypoint types, so that a better title still wins.
+QUALITY_WEIGHTS = {
+    'empty': 0.8,
+    'draft': 0.92,
+    'medium': 1,
+    'fine': 1.06,
+    'great': 1.12,
+}
+
+# Weight of an outing in a text search by its age: "Dent de Crolles" listed
+# the outings of 2015 and 2008 first. (the oldest bound of the period, in
+# ElasticSearch date math rounded to the day so that the filters are cached,
+# the newest one or None, weight): the periods do not overlap
+OUTING_AGE_WEIGHTS = (
+    ('now-1y/d', None, 1.3),
+    ('now-3y/d', 'now-1y/d', 1.2),
+    ('now-10y/d', 'now-3y/d', 1.08),
+)
+
+
+def _outing_age_function(oldest, newest, weight):
+    bounds = {'gte': oldest}
+    if newest:
+        bounds['lt'] = newest
+    return {'filter': Range(date_end=bounds), 'weight': weight}
+
+
 def get_text_query(search_term, doc_type, search_lang=None, level=LEVEL_STRICT):
     """Build the text query of a document type: the title query, weighted.
 
-    Only waypoints are weighted, by type (see WAYPOINT_TYPE_WEIGHTS).
+    The weights are those of independent families, which multiply each
+    other; inside a family a document matches at most one function: the
+    quality (all the types), the waypoint type (see WAYPOINT_TYPE_WEIGHTS) and
+    the age of the outings (see OUTING_AGE_WEIGHTS).
     """
     query = get_text_query_on_title(search_term, search_lang, level)
-    if doc_type != WAYPOINT_TYPE:
-        return query
-    return FunctionScore(
-        query=query,
-        functions=[
+    functions = [
+        {'filter': Term(quality=sortable_quality_types[quality]), 'weight': weight}
+        for quality, weight in QUALITY_WEIGHTS.items()
+    ]
+    if doc_type == WAYPOINT_TYPE:
+        functions += [
             {'filter': Term(waypoint_type=waypoint_type), 'weight': weight}
             for waypoint_type, weight in WAYPOINT_TYPE_WEIGHTS.items()
-        ],
-        # a waypoint has one type, so at most one function applies; none
-        # (a type not listed) leaves the score as it is
-        score_mode='first',
+        ]
+    elif doc_type == OUTING_TYPE:
+        functions += [_outing_age_function(*period) for period in OUTING_AGE_WEIGHTS]
+    return FunctionScore(
+        query=query,
+        functions=functions,
+        # a function that does not match leaves the score as it is
+        score_mode='multiply',
         boost_mode='multiply',
     )
 
