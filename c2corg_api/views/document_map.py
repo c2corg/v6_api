@@ -14,7 +14,7 @@ from c2corg_api.models.document_map_queries import (
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
-from c2corg_api.search.search_filters import build_query
+from c2corg_api.search.search_filters import build_query, text_search_level
 from c2corg_api.views import get_best_locale
 
 log = logging.getLogger(__name__)
@@ -223,8 +223,10 @@ def get_heatmap(doc_type, params, bbox, document_ids):
 
     They are those of the documents matching the search filters in the bbox.
     """
+    # the relaxed text search of the listing, whatever the viewport
+    level = text_search_level(params, doc_type)
     search = build_query(
-        dict(params, bbox=_bbox_param(bbox)), {'limit': 0, 'offset': 0}, doc_type
+        dict(params, bbox=_bbox_param(bbox)), {'limit': 0, 'offset': 0}, doc_type, level
     )
     if document_ids is not None:
         search = search.filter('ids', values=document_ids)
@@ -249,7 +251,10 @@ def get_heatmap(doc_type, params, bbox, document_ids):
 def _filtered_ids(doc_type, params, document_ids):
     """Return those of the ids that match the search filters."""
     # ids only, in any order: nothing is sorted nor read
-    search = build_query(params, {'limit': len(document_ids), 'offset': 0}, doc_type)
+    level = text_search_level(params, doc_type)
+    search = build_query(
+        params, {'limit': len(document_ids), 'offset': 0}, doc_type, level
+    )
     search = search.filter('ids', values=document_ids).sort()
     return [int(doc.meta.id) for doc in search.execute()]
 
@@ -260,7 +265,8 @@ def _matching_ids(doc_type, params, cap):
     # are: the database then has only these to look at.
     # The count comes first: a broad filter (`act=skitouring`) would otherwise
     # fetch `cap` hits only to drop them.
-    search = build_query(params, {'limit': 0, 'offset': 0}, doc_type).sort()
+    level = text_search_level(params, doc_type)
+    search = build_query(params, {'limit': 0, 'offset': 0}, doc_type, level).sort()
     if search.execute().hits.total.value > cap:
         return None
     return [int(doc.meta.id) for doc in search.extra(size=cap).execute()]

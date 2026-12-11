@@ -19,6 +19,7 @@ from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.models.xreport import XREPORT_TYPE
+from c2corg_api.search.generic_words import is_generic
 from c2corg_api.search.mappings.area_mapping import SearchArea
 from c2corg_api.search.mappings.article_mapping import SearchArticle
 from c2corg_api.search.mappings.book_mapping import SearchBook
@@ -177,8 +178,8 @@ def search_preference(search_term):
     return hashlib.sha1(search_term.encode(), usedforsecurity=False).hexdigest()
 
 
-def get_text_query_on_title(search_term, search_lang=None):
-    """Build the text query used on the titles of the documents.
+def _strict_title_query(search_term, search_lang=None):
+    """Build the strict text query used on the titles of the documents.
 
     The same query is used whatever the number of words (it used to be a
     typo-tolerant prefix query for one word and a stemmed exact query for
@@ -256,6 +257,7 @@ def get_text_query_on_title(search_term, search_lang=None):
                     query=words[-1],
                     fields=ngram_fields,
                     type='best_fields',
+                    operator='and',
                     zero_terms_query='none',
                 )
             )
@@ -266,6 +268,9 @@ def get_text_query_on_title(search_term, search_lang=None):
                 query=search_term,
                 fields=ngram_fields,
                 type='best_fields',
+                # "GR20" is one word, but the analyzer splits it in "gr" and
+                # "20": both must match, or every waypoint with a "20" does
+                operator='and',
                 zero_terms_query='none',
                 boost=_BOOST_PREFIX,
             )
@@ -276,6 +281,7 @@ def get_text_query_on_title(search_term, search_lang=None):
                     query=search_term,
                     fields=ngram_fields,
                     type='best_fields',
+                    operator='and',
                     fuzziness=1,
                     # the first letter is assumed to be right: far fewer
                     # candidate terms, and typos rarely hit the first letter
@@ -292,6 +298,187 @@ def get_text_query_on_title(search_term, search_lang=None):
             )
 
     return Bool(should=should, minimum_should_match=1)
+
+
+# Levels of the text search. The strict one is the rule (users complained of
+# too many loose results); the relaxed ones are only tried when the strict one
+# finds nothing good, see `relax_level`.
+LEVEL_STRICT = 0
+# the generic words ("Mont", "Pic", "Refuge"...) are optional
+LEVEL_RELAXED = 1
+# and the other words of 5+ letters tolerate a typo
+LEVEL_TYPO = 2
+
+# the strict hits stay first in a relaxed result: their clauses are kept in the
+# relaxed query with a boost no relaxed score can reach
+_BOOST_STRICT_KEPT = 1000
+# the generic words matched next to the core ones: a small bonus
+_BOOST_GENERIC = 0.5
+
+# the strict search finds "nothing good" below this number of results...
+_RELAX_BELOW_TOTAL = 5
+# ... when none of them has the words close to each other (slop of the phrase)
+_CLOSE_SLOP = 2
+
+CLOSE_AGGREGATION = 'close'
+
+
+def _split_words(search_term):
+    """Return the words of a term, split into (core words, generic words)."""
+    words = _WORD_RE.findall(search_term)
+    return (
+        [word for word in words if not is_generic(word)],
+        [word for word in words if is_generic(word)],
+    )
+
+
+def relax_level(search_term, total, close):
+    """Decide how far a text search of several words is relaxed.
+
+    The one place of the decision, for the search box, the listings and the
+    maps. `total` is the number of documents of the strict search (of one
+    document type) and `close` how many of them have the words close to each
+    other (the `close` aggregation, which counts all the hits, not the page
+    returned: the decision is the same on every page).
+
+    Returns LEVEL_STRICT when the strict search is kept, which is also the case
+    when the relaxed one would find the same documents.
+    """
+    if len(_WORD_RE.findall(search_term)) < 2:
+        return LEVEL_STRICT
+    core, generic = _split_words(search_term)
+    # nothing tells the documents apart: all of them would match
+    if not core:
+        return LEVEL_STRICT
+    can_relax = bool(generic)
+    can_tolerate_typos = any(len(word) >= _FUZZY_MIN_LENGTH for word in core)
+    if total == 0:
+        if can_tolerate_typos:
+            return LEVEL_TYPO
+        return LEVEL_RELAXED if can_relax else LEVEL_STRICT
+    if total < _RELAX_BELOW_TOTAL and close == 0 and can_relax:
+        return LEVEL_RELAXED
+    return LEVEL_STRICT
+
+
+def relaxation_possible(search_term):
+    """Tell whether a text search could be relaxed (else no need to measure)."""
+    return relax_level(search_term, 0, 0) != LEVEL_STRICT
+
+
+def close_filter(search_term):
+    """Return the filter counting the documents having the words close together."""
+    return MultiMatch(
+        query=search_term,
+        fields=_title_fields('contentheavy', None),
+        # the last word may be incomplete, like in the strict query: "Mont Bla"
+        # is on its way to "Mont Blanc", whose words are close
+        type='phrase_prefix',
+        slop=_CLOSE_SLOP,
+        zero_terms_query='none',
+    )
+
+
+def add_close_aggregation(search, search_term):
+    """Add the count of the close hits to a strict search (not to the others)."""
+    if relaxation_possible(search_term):
+        search.aggs.bucket(
+            CLOSE_AGGREGATION, 'filter', filter=close_filter(search_term)
+        )
+    return search
+
+
+def level_of_response(search_term, response):
+    """Return the level to search with, from the response of a strict search."""
+    if not relaxation_possible(search_term):
+        return LEVEL_STRICT
+    return relax_level(
+        search_term,
+        response.hits.total.value,
+        response.aggregations[CLOSE_AGGREGATION].doc_count,
+    )
+
+
+def _core_word_query(word, stemmed_fields, raw_fields, ngram_fields, prefix, level):
+    """Return the query of a core word, which every document must match."""
+    should = [
+        MultiMatch(
+            query=word,
+            fields=stemmed_fields,
+            type='best_fields',
+            operator='and',
+            zero_terms_query='all' if not prefix else 'none',
+        )
+    ]
+    if prefix and len(word) >= _NGRAM_MIN_LENGTH:
+        should.append(
+            MultiMatch(
+                query=word,
+                fields=ngram_fields,
+                type='best_fields',
+                operator='and',
+                zero_terms_query='none',
+            )
+        )
+    if level >= LEVEL_TYPO and len(word) >= _FUZZY_MIN_LENGTH:
+        # whole words (`raw`), not the ngrams: far fewer false positives
+        should.append(
+            MultiMatch(
+                query=word,
+                fields=raw_fields,
+                type='best_fields',
+                operator='and',
+                fuzziness=1,
+                prefix_length=1,
+                max_expansions=50,
+                zero_terms_query='none',
+                boost=_BOOST_FUZZY,
+            )
+        )
+    if len(should) == 1:
+        return should[0]
+    return Bool(should=should, minimum_should_match=1)
+
+
+def _relaxed_title_query(search_term, search_lang, level):
+    """Return the query of a relaxed level, or None if it is the strict one.
+
+    The core words (the ones that are not generic) must all match, the last
+    word of the term may be incomplete if it is a core word, and the generic
+    words only add a small bonus.
+    """
+    words = _WORD_RE.findall(search_term)
+    core, generic = _split_words(search_term)
+    if len(words) < 2 or not core:
+        return None
+    stemmed_fields = _title_fields('contentheavy', search_lang)
+    raw_fields = _title_fields('raw', search_lang)
+    ngram_fields = _title_fields('ngram', search_lang)
+
+    must = [
+        _core_word_query(
+            word,
+            stemmed_fields,
+            raw_fields,
+            ngram_fields,
+            prefix=index == len(words) - 1,
+            level=level,
+        )
+        for index, word in enumerate(words)
+        if not is_generic(word)
+    ]
+    should = []
+    if generic:
+        should.append(
+            MultiMatch(
+                query=' '.join(generic),
+                fields=raw_fields,
+                type='best_fields',
+                zero_terms_query='none',
+                boost=_BOOST_GENERIC,
+            )
+        )
+    return Bool(must=must, should=should)
 
 
 # Weight of a waypoint in a text search, by waypoint type (1 when not listed).
@@ -320,12 +507,40 @@ WAYPOINT_TYPE_WEIGHTS = {
 }
 
 
-def get_text_query(search_term, doc_type, search_lang=None):
+def get_text_query_on_title(search_term, search_lang=None, level=LEVEL_STRICT):
+    """Build the text query used on the titles of the documents.
+
+    The strict query (see `_strict_title_query`), or, for a `level` above
+    LEVEL_STRICT, the strict one OR the relaxed one (see `relax_level`, which
+    decides the level from the response of the strict query).
+    """
+    strict = _strict_title_query(search_term, search_lang)
+    relaxed = (
+        _relaxed_title_query(search_term, search_lang, level)
+        if level > LEVEL_STRICT
+        else None
+    )
+    if relaxed is None:
+        return strict
+    return Bool(
+        should=[
+            Bool(
+                should=strict.should,
+                minimum_should_match=1,
+                boost=_BOOST_STRICT_KEPT,
+            ),
+            relaxed,
+        ],
+        minimum_should_match=1,
+    )
+
+
+def get_text_query(search_term, doc_type, search_lang=None, level=LEVEL_STRICT):
     """Build the text query of a document type: the title query, weighted.
 
     Only waypoints are weighted, by type (see WAYPOINT_TYPE_WEIGHTS).
     """
-    query = get_text_query_on_title(search_term, search_lang)
+    query = get_text_query_on_title(search_term, search_lang, level)
     if doc_type != WAYPOINT_TYPE:
         return query
     return FunctionScore(
