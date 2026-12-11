@@ -123,7 +123,9 @@ storing, the job (`c2corg_api/jobs/partner_locations.py`) resolves them, in orde
 
 1. **Summit.** The c2c waypoints of type `summit` or `pass` (not redirected) whose title, in any locale (each part of
    `A / B` alone), has the same folded name (`c2corg_api/partners/places.py`: case, accents, `ä`/`ae`, `ß`/`ss`,
-   punctuation, text in brackets and a trailing elevation ignored, `Riedberger Horn` = `Riedbergerhorn`); within
+   punctuation, text in brackets and a trailing elevation ignored, `Riedberger Horn` = `Riedbergerhorn`,
+   `St` = `Saint`, and the Gulliver order put right: `Giradili (Punta)` = `Punta Giradili`, `Aigle (Pitre de l')` =
+   `Pitre de l'Aigle`; only a summit or pass word in the brackets, not `Rifugio`, `Falesia` or a place); within
    50 m of `elevation_max` when the partner gives it; inside the c2c area of the country when it gives one
    (`partners/regions/countries.json`: ISO code -> country area). Failing that, and only with an altitude, the name
    without its generic words (`Pointe de la`, `Piz`, `Monte`, `Gr.`, `Hoher`...): `Galise` (3340 m) finds
@@ -228,11 +230,25 @@ waypoints asked for and of the summits its outings link to, not redirected nor o
 `GET /partner-outings`), one row per locale. For each of them:
 
 - only a route that shares an **activity** with the partner route (the union of its outings') competes;
-- both titles are folded to words (`partners/places.py`: no case, accent, punctuation, bracketed text or elevation),
-  the words of the **summit** are left out of both sides (the titles of the summit waypoints in every language, and the
-  `title_prefix` of the c2c route, where c2c writes the summit: "Roc Rouge" + "De St François Longchamp"), and the
-  **score** is the Jaccard index of the rest (words in common over words of both) of the best locale. A title with no
-  word left (a topo called by its summit) matches nothing;
+- both titles are folded to words (`partners/places.py`: no case, accent, punctuation or elevation, the Gulliver order
+  put right) minus the **stop words** (`da`, `par`, `de la`, `via`, `von`...; `e` and `o` are the compass right after a
+  route word, `Couloir e`, and "and"/"or" otherwise). The **compass** is one word whatever the language and the spelling
+  (`Nord-Ouest`, `nord ovest`, `Nordwest`, `NW`; `Nordflanke` is `N` + `Flanke`; `S` and `SE` stay apart), and the normal
+  route too (`voie normale`, `via normale`, `Normalweg`, `Klassischer Weg`). Text in brackets counts too ("Face N
+  (voie Bibollet)"): a route is scored with and without it, the better of the two;
+- the words of the **summit** are left out of both sides (the titles of the summit waypoints in every language, the
+  summit the partner title names, and the `title_prefix` of the c2c route, where c2c writes the summit: "Roc Rouge" +
+  "De St François Longchamp"), and the **score** is the Jaccard index of the rest (words in common over words of
+  both) of the best locale. A title with no word left (a topo called by its summit) matches nothing. The summit a
+  partner title names is the Gulliver head (`Giradili (Punta) - Gullich` gives `Punta Giradili`), else what comes
+  before the first `, `, `: `, ` - ` or ` da ` ("Rocher Blanc, Par la Combe Madame"); Gulliver has no linked summit
+  to give it;
+- **summit guard**: a locale whose `title_prefix` is another summit than the one the title names does not compete (it
+  neither matches nor blocks): their distinctive words (not `Col`, `Pointe`, `Crête`..., the compass or a stop word)
+  must have more than half of the shorter set in common, and a hut (`Refuge`, `Rifugio`) is not a summit. So the
+  routes of the Colle di Sort or of the Trouma des Boucs are not those of the Cima di Entrelor or of the Mont Gelé.
+  The price: "Pic de la Grande Valloire, Tour anti horaire" no longer finds the route that c2c writes under another
+  summit of the group (Crête de la Marmottane);
 - the best route is the `match` when its score is at least **0.5** and no other competing route is within **0.1** of
   it (a gap of exactly 0.1 is not within; the scores are exact fractions). Two routes of the same name, or of names
   as like the title, give `null`: nothing is claimed that the rules did not settle, as a wrong route next to the
@@ -651,6 +667,10 @@ The trip reports ("gite") of the WordPress API of the site (`/wp-json/gulliver/`
   it lists that the pages did not hold, dated from `since - 7 days` (late posts about older outings), are read with
   `mobile/comments?id=` (at most 15 a run). Paging stops at the first page that reaches back before `since`. No cursor:
   every report read is kept in `partner_lookups` (`report:<id>`), so a report is asked for once.
+- **Summit.** A title in the Gulliver order, `Giradili (Punta) – Wolfgang Gullich`, gives `summit_name` = `Punta Giradili`
+  (the head put right, `places.reversed_summit`; none for `Falesia (...)` or `Cialma (la)...`), which the job resolves
+  with the top altitude of the route when it has one ([Outings without coordinates](#outings-without-coordinates)).
+  Outings harvested before keep their links until the report is read again.
 - **Routes.** `mobile/routes?id=` (heavy: about 600 KB with the media) gives the title, region, start point
   (`geom_quality = 'start'`), top altitude, height difference, exposure and grade. At most 24 new routes a run, those of
   the ski reports first; each kept in `partner_lookups` (`route:<id>`, the extracted fields only; an unknown id, which
