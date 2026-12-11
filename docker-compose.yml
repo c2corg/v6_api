@@ -32,7 +32,7 @@ services:
       start_period: 10m
 
   elasticsearch:
-    # Elasticsearch 8 (+ analysis-icu). `make init-elastic` builds the index of the dev database (about
+    # Elasticsearch 9 (+ analysis-icu). `make init-elastic` builds the index of the dev database (about
     # 5 minutes) and rebuilds it if the indexing code changed since.
     build:
       context: ./docker

@@ -3,7 +3,7 @@
 The [dev container stack](../README.md#getting-started-dev-container-recommended) runs unchanged in a
 Claude Code cloud environment (Docker is available), but two sandbox restrictions need a workaround,
 which `.devcontainer/docker-compose.sandbox.yml` provides. The "demo database" is the anonymized dev
-database (`ghcr.io/c2corg/c2corg-dev-db`), restored at the first start; its Elasticsearch 8 index is
+database (`ghcr.io/c2corg/c2corg-dev-db`), restored at the first start; its Elasticsearch 9 index is
 built from it by `setup.sh` (`make init-elastic`, a minute or two), there is no prebuilt index image.
 
 Only `c2corg/v6_api` and `c2corg/c2c_ui` are needed; the infra repo (`docker_compose`, CD) is not.
@@ -30,17 +30,17 @@ with `moderator` or `user`, password `c2c`. The first run pulls ~2 GB of images 
 Other containers named `c2c-db` / `c2c-es` may already exist in the environment: they are unrelated
 (no published ports); leave them.
 
-## Elasticsearch 8
+## Elasticsearch 9
 
 - The environment's network must allow `docker.elastic.co` and `docker-auth.elastic.co` (the Elasticsearch
   image) and `artifacts.elastic.co` (the plugin): the package managers setting does not cover them.
 - An environment setup script which pre-pulls images should pull
-  `docker.elastic.co/elasticsearch/elasticsearch:8.19.18` (the base of `docker/Dockerfile.elasticsearch`),
+  `docker.elastic.co/elasticsearch/elasticsearch:9.5.7` (the base of `docker/Dockerfile.elasticsearch`),
   `ghcr.io/c2corg/c2corg-dev-db:latest` and `docker.io/library/redis:8.6`.
 - Do not use `ghcr.io/c2corg/c2corg-dev-es` in place of the build: it is no longer published, and its last
   image is Elasticsearch 2.4, which the API's client refuses (`elasticsearch.UnsupportedProductError` in
   `make init-elastic`, `"es": "error"` in `/health`, HTTP 500 on the lists with a `bbox`).
-- An `es_data` volume filled by that image cannot be read by Elasticsearch 8: remove only that service and its
+- An `es_data` volume filled by that image cannot be read by Elasticsearch 9: remove only that service and its
   volume (`$DC`: see [Daily commands](#daily-commands)), then run `scripts/sandbox-up.sh` again. It rebuilds the
   image (with its CA bundle fallback), starts the whole stack, and its `setup.sh` builds the index:
 
