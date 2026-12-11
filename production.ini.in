@@ -12,7 +12,7 @@ sqlalchemy.url = postgresql+psycopg2://{db_user}:{db_password}@{db_host}:{db_por
 ###
 
 [loggers]
-keys = root, c2corg_api, sqlalchemy, c2corg_api_syncer, c2corg_api_sync, c2corg_api_background_jobs, c2corg_api_linkcheck, kombu, gunicorn.error, gunicorn.access, c2corg_api_access, uvicorn.error
+keys = root, c2corg_api, sqlalchemy, c2corg_api_syncer, c2corg_api_sync, c2corg_api_background_jobs, c2corg_api_linkcheck, c2corg_api_backfill, kombu, gunicorn.error, gunicorn.access, c2corg_api_access, uvicorn.error
 
 [handlers]
 keys = console
@@ -54,6 +54,13 @@ qualname = c2corg_api_background_jobs
 level = INFO
 handlers =
 qualname = c2corg_api.linkcheck
+
+# the steps of the partner outings backfill of the scheduler (TEMPORARY: delete
+# with c2corg_api/jobs/backfill_partner_outings.py)
+[logger_c2corg_api_backfill]
+level = INFO
+handlers =
+qualname = c2corg_api.jobs.backfill_partner_outings
 
 [logger_sqlalchemy]
 level = WARN
