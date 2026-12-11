@@ -1,7 +1,7 @@
 import os
 import sys
 
-from elasticsearch_dsl import Index
+from elasticsearch.dsl import Index
 
 from c2corg_api.config import (
     get_appsettings,

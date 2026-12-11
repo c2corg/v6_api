@@ -20,8 +20,7 @@ dependencies = [
     "bcrypt==5.1.0",
     "nh3==0.3.8",
     "dogpile-cache==1.5.0",
-    "elasticsearch==8.19.3",
-    "elasticsearch-dsl==8.18.0",
+    "elasticsearch==9.5.1",
     "geoalchemy2==0.21.0",
     "geojson==3.3.0",
     "geomet==1.1.0",
@@ -170,11 +169,5 @@ markers = [
 # a new warning fails the tests: fix it rather than hide it
 filterwarnings = [
     "error",
-    # shown, not raised: they come from the Elasticsearch 2 client (invalid
-    # escapes in its code, seen when it is compiled) and the urllib3 1.26 it
-    # holds (its vendored six changes http.client's __spec__); they go with
-    # the move to Elasticsearch 8 (#2550)
-    "default::SyntaxWarning:elasticsearch",
-    "default::DeprecationWarning:elasticsearch",
     "default:Module globals:DeprecationWarning",
 ]

@@ -1,6 +1,6 @@
 import logging
 
-from elasticsearch_dsl.search import MultiSearch
+from elasticsearch.dsl.search import MultiSearch
 
 from c2corg_api.search import (
     SCORE_SORT,

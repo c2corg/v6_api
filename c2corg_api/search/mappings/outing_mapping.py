@@ -1,4 +1,4 @@
-from elasticsearch_dsl import Date
+from elasticsearch.dsl import Date
 
 from c2corg_api.models.common.sortable_search_attributes import (
     sortable_climbing_ratings,
