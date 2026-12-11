@@ -95,11 +95,6 @@ def copy_time(timestamp):
     return datetime.strptime(timestamp, '%Y%m%d%H%M%S').replace(tzinfo=UTC)
 
 
-def is_copy(url):
-    """Tell whether an address is one of a copy of the archive."""
-    return bool(COPY_RE.match(url))
-
-
 def due_condition(now):
     """Return the condition (SQL) of the links whose page is gone."""
     review = func.coalesce(LinkCheck.review, '')

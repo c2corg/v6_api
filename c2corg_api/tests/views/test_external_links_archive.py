@@ -98,7 +98,7 @@ def test_use(client, session, dead, user_ids):
         .where(DocumentVersion.document_id == dead.route1.document_id)
     ).scalars()
     assert f'Link archived: {OLD} -> {COPY}' in list(comments)
-    # the copy is linked now, and credited
+    # the copy is linked now, not credited (as Wikipedia)
     assert (
         session.execute(
             select(ExternalLink.document_id).where(ExternalLink.url == COPY)
@@ -106,7 +106,7 @@ def test_use(client, session, dead, user_ids):
         .scalars()
         .all()
     )
-    assert rel.credited_urls(session, [COPY], datetime.now(UTC)) == {COPY}
+    assert rel.credited_urls(session, [COPY], datetime.now(UTC)) == set()
 
     # not to review any more: in the archived ones, with the documents
     # linking the copy
@@ -183,14 +183,14 @@ def test_no_copy(client, session, dead):
     )
 
 
-def test_copies_credited_when_rendered(client, session, dead):
+def test_copies_not_credited_when_rendered(client, session, dead):
     _archive(client, 'use')
     route = dead.route1
     cooked = client.get(
         f'/routes/{route.document_id}?cook={route.locales[0].lang}', status=200
     ).json['cooked']['description']
     assert f'href="{COPY}"' in cooked
-    assert 'nofollow' not in cooked
+    assert 'rel="nofollow ugc"' in cooked
 
 
 def test_archived_document_once(client, session, dead):

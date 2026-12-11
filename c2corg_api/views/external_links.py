@@ -1017,8 +1017,7 @@ def archive_external_link(request):
         _archive_decision(check, None, user_id, now)
     DBSession.flush()
     if changed:
-        # the copies are credited (linkcheck.rel): the documents are rendered
-        # again by their new versions
+        # the texts changed: the documents are indexed again (new versions)
         notify_es_syncer(request.registry.queue_config)
     return {
         'url': check.url,
