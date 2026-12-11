@@ -149,11 +149,15 @@ def unreverse(name: str | None) -> str:
     return ' '.join(part for part in found if part)
 
 
-def full_key(name: str | None) -> str:
-    """Return the folded name: 'Pyramiden Spitze (Tirol)' -> 'pyramidenspitze'."""
+def full_key(name: str | None, plain: bool = False) -> str:
+    """Return the folded name: 'Pyramiden Spitze (Tirol)' -> 'pyramidenspitze'.
+
+    `plain`: without the Gulliver order put right and `st` spelled `saint`, the
+    fold the stored ids were built with (`gipfelbuch.route_key`).
+    """
     if not name:
         return ''
-    text = unreverse(name).lower()
+    text = (name if plain else unreverse(name)).lower()
     for char, spelled in _MULTI:
         text = text.replace(char, spelled)
     text = text.translate(_TABLE)
@@ -166,7 +170,8 @@ def full_key(name: str | None) -> str:
     text = re.sub(_BRACKETS, ' ', text)
     text = re.sub(_UMLAUT_E, r'\1', text)
     text = re.sub(_NOT_ALNUM, ' ', text).strip()
-    text = re.sub(_SAINT, lambda m: 'saint' + m.group(1), text)
+    if not plain:
+        text = re.sub(_SAINT, lambda m: 'saint' + m.group(1), text)
     text = re.sub(_ELEVATION, '', text).strip()
     return re.sub(_SUFFIX, r'\1\2', text)
 
