@@ -28,13 +28,21 @@
 # "Lau Bij" passes even with the query used before 2026-11-11). Prefer
 # assertions on what must be absent over fine-grained ranking.
 
-from dataclasses import dataclass
+import datetime
+from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 import pytest
 
-from c2corg_api.models.document import DocumentGeometry
+from c2corg_api.models.area import Area
+from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.article import Article
+from c2corg_api.models.association import Association
+from c2corg_api.models.book import Book
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale
+from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.route import Route, RouteLocale
+from c2corg_api.models.topo_map import TopoMap
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests.search import reset_search_index
 
@@ -44,20 +52,62 @@ LIMIT = 10
 
 @dataclass(frozen=True)
 class Doc:
-    """A document of the corpus: a waypoint ('w') or a route ('r')."""
+    """A document of the corpus: a waypoint ('w'), a route ('r'), an area ('a'), a
+    book ('b'), an article ('c') or a map ('m').
+    """
 
     type: str
     # {lang: title}, or {lang: (title_prefix, title)} for a route
     titles: dict
     quality: str | None = None
+    # the keys of the areas of the document (see `context`), of the routes of a
+    # waypoint, the number of outings of a route
+    areas: tuple = ()
+    routes: tuple = ()
+    outings: int = 0
+    # what the model needs more: waypoint_type, activities, author, summary...
+    fields: dict = field(default_factory=dict)
 
 
-def _wp(title, quality=None, **others):
-    return Doc('w', {'fr': title, **others}, quality)
+def _wp(title, quality=None, areas=(), routes=(), wtype='summit', **others):
+    return Doc(
+        'w',
+        {'fr': title, **others},
+        quality,
+        areas,
+        routes,
+        fields={'waypoint_type': wtype},
+    )
 
 
-def _route(prefix, title, quality=None):
-    return Doc('r', {'fr': (prefix, title)}, quality)
+def _route(
+    prefix,
+    title,
+    quality=None,
+    areas=(),
+    outings=0,
+    activities=('mountain_climbing',),
+):
+    return Doc(
+        'r',
+        {'fr': (prefix, title)},
+        quality,
+        areas,
+        outings=outings,
+        fields={'activities': list(activities)},
+    )
+
+
+def _area(title):
+    return Doc('a', {'fr': title}, fields={'area_type': 'range'})
+
+
+def _article(title, summary, description):
+    return Doc(
+        'c',
+        {'fr': title},
+        fields={'summary': summary, 'description': description},
+    )
 
 
 CORPUS = {
@@ -152,6 +202,85 @@ CORPUS = {
     'aiguille_verte_fine': _wp('Aiguille Verte', quality='fine'),
     'everest': _route('Everest', 'Voie normale', quality='fine'),
     'everest_empty': _route('Everest', 'Face nord-est', quality='empty'),
+    # [search index 2026-12] A: the abbreviations and the orientations of the titles
+    'stelvio': _wp('Stelvio'),
+    'ste_victoire': _wp('Sainte-Victoire'),
+    'victoria': _wp('Victoria'),
+    'mb_wp': _wp('Mont Blanc'),
+    'eiger_nord': _route('Eiger', 'Face Nord'),
+    'eiger_n': _route('Eiger', 'Face N'),
+    'eiger_sud': _route('Eiger', 'Face Sud'),
+    'eiger_ne': _route('Eiger', 'Arête NE'),
+    'couloir_nw': _route('Pointe Sud', 'Couloir NW'),
+    'couloir_nord_ouest': _route('Aiguille Rouge', 'Couloir nord-ouest'),
+    'couloir_est': _route('Pointe Basse', 'Couloir est'),
+    'couloir_o': _route('Pointe Haute', 'Couloir O'),
+    'dent_est': _wp("Dent de l'Est"),
+    'mont_est': _wp('Mont Estrop'),
+    'aig_midi_route': _route('Aig. du Midi', 'Arête des Cosmiques'),
+    # [search index 2026-12] B: what a document is about besides its title
+    'vercors_area': _area('Vercors'),
+    'vanoise_area': _area('Parc national de la Vanoise'),
+    'ecrins_area': _area('Massif des Écrins'),
+    'mb_area': _area('Massif du Mont-Blanc'),
+    'meije_ski': _route(
+        'La Meije',
+        'Couloir Swan',
+        activities=('skitouring',),
+        areas=('ecrins_area',),
+    ),
+    'meije_climb': _route('La Meije', 'Traversée des arêtes', areas=('ecrins_area',)),
+    'buet_raquettes': _route(
+        'Le Buet', 'Par le col', activities=('snowshoeing',), areas=('mb_area',)
+    ),
+    'vf_vercors': _route(
+        'Roc de Toulau',
+        'Secteur sud',
+        activities=('via_ferrata',),
+        areas=('vercors_area',),
+    ),
+    'vf_vanoise': _route(
+        'Aiguille Doran',
+        'Secteur sud',
+        activities=('via_ferrata',),
+        areas=('vanoise_area',),
+    ),
+    'climb_vercors': _route('Grand Veymont', 'Face est', areas=('vercors_area',)),
+    'ski_vercors': _route(
+        'Pic Saint-Michel',
+        'Couloir nord',
+        activities=('skitouring',),
+        areas=('vercors_area',),
+    ),
+    'hut_vanoise': _wp('Péclet-Polset', wtype='hut', areas=('vanoise_area',)),
+    'summit_vanoise': _wp('Dôme de Chasseforêt', areas=('vanoise_area',)),
+    'summit_vercors': _wp('Moucherotte', areas=('vercors_area',)),
+    'gouter': _wp('Aiguille du Goûter', areas=('mb_area',)),
+    'volodia': Doc(
+        'b',
+        {'fr': 'Alpes du Nord, les plus belles randonnées'},
+        fields={'author': 'Volodia Shahshahani', 'editor': 'Glénat', 'activities': []},
+    ),
+    'map_3333': Doc('m', {'fr': 'Chamonix Mont-Blanc'}, fields={'code': '3333 OT'}),
+    # [search index 2026-12] C: the text of the articles, after their title
+    'article_snow': _article(
+        'Les bases de la neige',
+        'Un cours',
+        'La [b]nivologie[/b] étudie la neige. Plus: https://example.org/avalanche',
+    ),
+    'article_title': _article('Nivologie', 'Introduction', 'Les cristaux.'),
+    'article_rechappe': _article(
+        'Matériel',
+        'Les réchappes',
+        'Une [url=https://example.org/page]réchappe[/url] est une chute retenue.',
+    ),
+    'article_other': _article('Autre sujet', 'Rien', 'Pas de rapport.'),
+    # [search index 2026-12] D: the popularity breaks the ties of the titles. The
+    # unpopular one is the last: without the popularity the greater id wins
+    'gran_sasso': _wp('Gran Sasso', routes=('sasso_popular',)),
+    'sasso_popular': _route('Gran Sasso', 'Voie normale', outings=12),
+    'sasso_unpopular': _route('Gran Sasso', 'Voie normale'),
+    'gran_sasso_decoy': _wp('Gran Sasso'),
 }
 
 
@@ -237,13 +366,7 @@ CASES = [
     Case('grunhorn', 'w', 'own', first='grunhorn'),
     Case('grünhorn', 'w', 'own', first='grunhorn'),
     Case('saint jean', 'w', 'own', first='st_jean'),
-    Case(
-        'st jean',
-        'w',
-        'own',
-        first='st_jean',
-        missing='no synonyms: "st" is not "saint"',
-    ),
+    Case('st jean', 'w', 'own', first='st_jean'),
     Case('jorases', 'w', 'own', first='jorasses', absent=('grande_casse',)),
     Case('grandes jorasses', 'w', 'own', first='jorasses', absent=('grande_casse',)),
     # [search review 2026-12] A: glued letters and digits
@@ -353,14 +476,197 @@ CASES = [
         found=('montagne_verte', 'tour_verte'),
     ),
     Case('Everest', 'r', 'search review 2026-12', first='everest'),
+    # [search index 2026-12] A: the abbreviations of the titles, both ways
+    Case('mt blanc', 'w', 'search index 2026-12', first='mb_wp'),
+    Case('mt blanc', 'r', 'search index 2026-12', found=('mb_normale',)),
+    Case('ste victoire', 'w', 'search index 2026-12', first='ste_victoire'),
+    Case('sainte victoire', 'w', 'search index 2026-12', first='ste_victoire'),
+    Case('aiguille du midi', 'r', 'search index 2026-12', found=('aig_midi_route',)),
+    Case('ag du midi', 'w', 'search index 2026-12', first='aiguille_midi'),
+    Case('ref albert 1er', 'w', 'search index 2026-12', found=('refuge_albert',)),
+    # "st" typed on its way to a word that starts with it
+    Case('st', 'w', 'search index 2026-12', found=('stelvio', 'st_jean')),
+    Case('stel', 'w', 'search index 2026-12', first='stelvio'),
+    # the abbreviations are not expanded in the prefixes: "saint" is not "st"
+    Case(
+        'saint',
+        'w',
+        'search index 2026-12',
+        found=('st_jean',),
+        absent=('stelvio',),
+    ),
+    # the orientations, in full or abbreviated, in the title or in the query
+    Case(
+        'eiger face nord',
+        'r',
+        'search index 2026-12',
+        found=('eiger_nord', 'eiger_n'),
+        absent=('eiger_sud',),
+    ),
+    Case('eiger face n', 'r', 'search index 2026-12', found=('eiger_nord', 'eiger_n')),
+    Case('eiger face north', 'r', 'search index 2026-12', found=('eiger_nord',)),
+    Case(
+        'eiger arete nord est',
+        'r',
+        'search index 2026-12',
+        found=('eiger_ne',),
+        absent=('eiger_nord',),
+    ),
+    Case(
+        'couloir nord ouest',
+        'r',
+        'search index 2026-12',
+        found=('couloir_nw', 'couloir_nord_ouest'),
+        absent=('couloir_est',),
+    ),
+    Case('couloir nw', 'r', 'search index 2026-12', found=('couloir_nord_ouest',)),
+    Case('couloir ouest', 'r', 'search index 2026-12', found=('couloir_o',)),
+    Case('couloir est', 'r', 'search index 2026-12', found=('couloir_est',)),
+    # "est" and "o" are orientations in the raw fields only: no stop word effect,
+    # and a letter typed last neither empties nor floods the results
+    Case("dent de l'est", 'w', 'search index 2026-12', first='dent_est'),
+    Case('mont e', 'w', 'search index 2026-12', found=('mont_est', 'mb_wp')),
+    Case('mont o', 'w', 'search index 2026-12', found=('mb_wp',)),
+    # B: the activity and the area, beyond the title (the fallback of the strict
+    # search)
+    Case(
+        'meije ski',
+        'r',
+        'search index 2026-12',
+        found=('meije_ski',),
+        absent=('meije_climb',),
+    ),
+    Case(
+        'buet raquettes',
+        'r',
+        'search index 2026-12',
+        first='buet_raquettes',
+        absent=('buet_route',),
+    ),
+    Case(
+        'via ferrata vercors',
+        'r',
+        'search index 2026-12',
+        found=('vf_vercors',),
+        absent=('vf_vanoise', 'climb_vercors'),
+    ),
+    Case(
+        'refuge vanoise',
+        'w',
+        'search index 2026-12',
+        found=('hut_vanoise',),
+        absent=('summit_vanoise',),
+    ),
+    Case('ski vercors', 'r', 'search index 2026-12', found=('ski_vercors',)),
+    # "col" is a stop word of some languages: it must not match every document
+    Case(
+        'col ski vercors',
+        'r',
+        'search index 2026-12',
+        absent=('ski_vercors', 'climb_vercors', 'vf_vercors'),
+    ),
+    # an area alone is not a title: the documents of the range stay out
+    Case(
+        'vercors',
+        'w',
+        'search index 2026-12',
+        absent=('summit_vercors',),
+    ),
+    Case(
+        'vercors',
+        'r',
+        'search index 2026-12',
+        absent=('vf_vercors', 'climb_vercors'),
+    ),
+    Case('Mont Blanc', 'w', 'search index 2026-12', first='mb_wp', absent=('gouter',)),
+    # the author of a book, the code of a map
+    Case('Volodia Shahshahani', 'b', 'search index 2026-12', found=('volodia',)),
+    Case('3333 OT', 'm', 'search index 2026-12', found=('map_3333',)),
+    # C: the text of the articles, after the title
+    Case(
+        'nivologie',
+        'c',
+        'search index 2026-12',
+        first='article_title',
+        found=('article_snow',),
+        absent=('article_other',),
+    ),
+    Case(
+        'réchappe',
+        'c',
+        'search index 2026-12',
+        found=('article_rechappe',),
+        absent=('article_other', 'article_snow'),
+    ),
+    # the address of a link is not text
+    Case('avalanche', 'c', 'search index 2026-12', absent=('article_snow',)),
+    # D: the popularity breaks the ties of the titles
+    Case(
+        'gran sasso',
+        'r',
+        'search index 2026-12',
+        first='sasso_popular',
+        found=('sasso_unpopular',),
+    ),
+    Case(
+        'gran sasso',
+        'w',
+        'search index 2026-12',
+        first='gran_sasso',
+        found=('gran_sasso_decoy',),
+    ),
 ]
 
 
 def _make(doc):
     quality = {'quality': doc.quality} if doc.quality else {}
+    if doc.type == 'a':
+        return Area(
+            **quality,
+            **doc.fields,
+            locales=[
+                DocumentLocale(lang=lang, title=title)
+                for lang, title in doc.titles.items()
+            ],
+        )
+    if doc.type == 'b':
+        return Book(
+            **quality,
+            **doc.fields,
+            locales=[
+                DocumentLocale(lang=lang, title=title)
+                for lang, title in doc.titles.items()
+            ],
+        )
+    if doc.type == 'm':
+        return TopoMap(
+            **quality,
+            editor='IGN',
+            scale='25000',
+            **doc.fields,
+            locales=[
+                DocumentLocale(lang=lang, title=title)
+                for lang, title in doc.titles.items()
+            ],
+        )
+    if doc.type == 'c':
+        return Article(
+            **quality,
+            categories=['site_info'],
+            article_type='collab',
+            locales=[
+                DocumentLocale(
+                    lang=lang,
+                    title=title,
+                    summary=doc.fields['summary'],
+                    description=doc.fields['description'],
+                )
+                for lang, title in doc.titles.items()
+            ],
+        )
     if doc.type == 'w':
         return Waypoint(
-            waypoint_type='summit',
+            **{'waypoint_type': 'summit', **doc.fields},
             **quality,
             elevation=2000,
             geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
@@ -371,7 +677,7 @@ def _make(doc):
         )
     return Route(
         **quality,
-        activities=['mountain_climbing'],
+        **doc.fields,
         elevation_max=3000,
         elevation_min=2000,
         locales=[
@@ -381,12 +687,44 @@ def _make(doc):
     )
 
 
+def _associate(session, documents):
+    """Link the documents of the corpus: their areas, the routes of the waypoints
+    and the outings of the routes.
+    """
+    links = []
+    for key, doc in CORPUS.items():
+        document = documents[key]
+        links += [
+            AreaAssociation(
+                document_id=document.document_id,
+                area_id=documents[area].document_id,
+            )
+            for area in doc.areas
+        ]
+        links += [
+            Association.create(document, documents[route]) for route in doc.routes
+        ]
+        for _ in range(doc.outings):
+            outing = Outing(
+                activities=['hiking'],
+                date_start=datetime.date(2026, 1, 1),
+                date_end=datetime.date(2026, 1, 1),
+                locales=[OutingLocale(lang='fr', title='Sortie')],
+            )
+            session.add(outing)
+            session.flush()
+            links.append(Association.create(document, outing))
+    session.add_all(links)
+    session.flush()
+
+
 @pytest.fixture
 def corpus(session):
     """Index the corpus alone, return the document id of each key."""
     documents = {key: _make(doc) for key, doc in CORPUS.items()}
     session.add_all(documents.values())
     session.flush()
+    _associate(session, documents)
     # a new index: the documents of the previous tests are rolled back in the
     # database but stay in the index, and would push the corpus out of the
     # results
@@ -394,7 +732,13 @@ def corpus(session):
     return {key: doc.document_id for key, doc in documents.items()}
 
 
-_RESULT_KEYS = {'w': 'waypoints', 'r': 'routes'}
+_RESULT_KEYS = {
+    'w': 'waypoints',
+    'r': 'routes',
+    'b': 'books',
+    'c': 'articles',
+    'm': 'maps',
+}
 
 
 def _search(client, query, type_):

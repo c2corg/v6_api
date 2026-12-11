@@ -1,15 +1,29 @@
+import json
+from types import SimpleNamespace
+
 import pytest
 
+from c2corg_api.models.area import AREA_TYPE
+from c2corg_api.models.article import ARTICLE_TYPE
+from c2corg_api.models.book import BOOK_TYPE
+from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
+from c2corg_api.models.topo_map import MAP_TYPE
+from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
+from c2corg_api.models.xreport import XREPORT_TYPE
 from c2corg_api.search import (
+    CLOSE_AGGREGATION,
+    LEVEL_CONTEXT,
     LEVEL_RELAXED,
     LEVEL_STRICT,
     LEVEL_TYPO,
     close_filter,
+    context_possible,
     get_text_query,
     get_text_query_on_title,
+    level_of_response,
     relax_level,
 )
 from c2corg_api.search.generic_words import is_generic
@@ -234,7 +248,7 @@ def _weights(functions, field):
     return {
         next(iter(f['filter']['term'].values())): f['weight']
         for f in functions
-        if 'term' in f['filter'] and field in f['filter']['term']
+        if 'term' in f.get('filter', {}) and field in f['filter']['term']
     }
 
 
@@ -256,7 +270,7 @@ def test_waypoint_type_weights_are_kept_for_waypoints_only():
 
 
 def test_outing_age_weights():
-    functions = [f for f in _functions(OUTING_TYPE) if 'range' in f['filter']]
+    functions = [f for f in _functions(OUTING_TYPE) if 'range' in f.get('filter', {})]
     assert [f['weight'] for f in functions] == [1.1, 1.06, 1.03]
     bounds = [f['filter']['range']['date_end'] for f in functions]
     # rounded to the day, so that the filters can be cached
@@ -265,7 +279,7 @@ def test_outing_age_weights():
         {'gte': 'now-3y/d', 'lt': 'now-1y/d'},
         {'gte': 'now-10y/d', 'lt': 'now-3y/d'},
     ]
-    assert not [f for f in _functions(ROUTE_TYPE) if 'range' in f['filter']]
+    assert not [f for f in _functions(ROUTE_TYPE) if 'range' in f.get('filter', {})]
 
 
 def test_close_filter_lets_the_last_word_be_incomplete():
@@ -275,3 +289,115 @@ def test_close_filter_lets_the_last_word_be_incomplete():
     assert body['type'] == 'phrase_prefix'
     assert body['slop'] == 2
     assert all('.contentheavy' in field for field in body['fields'])
+
+
+def _response(total, close=0):
+    return SimpleNamespace(
+        hits=SimpleNamespace(total=SimpleNamespace(value=total)),
+        aggregations={CLOSE_AGGREGATION: SimpleNamespace(doc_count=close)},
+    )
+
+
+@pytest.mark.parametrize(
+    ('term', 'total', 'close', 'level'),
+    [
+        # few strict hits: the context too, also when they are close
+        ('meije ski', 0, 0, LEVEL_TYPO | LEVEL_CONTEXT),
+        ('via ferrata vercors', 4, 0, LEVEL_CONTEXT),
+        ('meije ski', 5, 0, LEVEL_STRICT),
+        # not for one word: every keystroke would search twice
+        ('Vercors', 0, 0, LEVEL_STRICT),
+        ('Vercors', 4, 0, LEVEL_STRICT),
+        ('Mont Blanc', 4, 4, LEVEL_CONTEXT),
+        ('Mont Blanc', 5, 0, LEVEL_STRICT),
+        # on top of the relaxed levels
+        ('Mont Buet', 2, 0, LEVEL_RELAXED | LEVEL_CONTEXT),
+        ('Pierra Mentha', 0, 0, LEVEL_TYPO | LEVEL_CONTEXT),
+    ],
+)
+def test_level_of_response_adds_the_context(term, total, close, level):
+    assert level_of_response(term, WAYPOINT_TYPE, _response(total, close)) == level
+
+
+@pytest.mark.parametrize(
+    'doc_type',
+    [ARTICLE_TYPE, AREA_TYPE, IMAGE_TYPE, USERPROFILE_TYPE, XREPORT_TYPE],
+)
+def test_the_types_without_context_do_not_search_it(doc_type):
+    assert not context_possible('meije ski', doc_type)
+    assert level_of_response('Mont Blanc', doc_type, _response(1, 1)) == LEVEL_STRICT
+
+
+@pytest.mark.parametrize(
+    'doc_type', [WAYPOINT_TYPE, ROUTE_TYPE, OUTING_TYPE, BOOK_TYPE, MAP_TYPE]
+)
+def test_the_types_with_context_search_it(doc_type):
+    assert context_possible('meije ski', doc_type)
+    assert not context_possible('meije', doc_type)
+
+
+def _query(term, level):
+    return json.dumps(get_text_query_on_title(term, 'fr', level).to_dict())
+
+
+def test_context_is_never_in_the_strict_query():
+    assert 'context' not in _query('meije ski', LEVEL_STRICT)
+    assert 'context' not in _query('meije ski', LEVEL_RELAXED)
+    assert 'context' not in json.dumps(
+        get_text_query('meije ski', ROUTE_TYPE).to_dict()
+    )
+
+
+def test_context_query_comes_after_the_strict_and_relaxed_hits():
+    query = get_text_query_on_title('Mont Buet', 'fr', LEVEL_RELAXED | LEVEL_CONTEXT)
+    strict, relaxed, context = query.to_dict()['bool']['should']
+
+    assert strict['bool']['boost'] == 1000
+    assert 'context' in json.dumps(context)
+    assert 'context' not in json.dumps(relaxed)
+    # a constant that no score of the other clauses is as low as
+    assert context['constant_score']['boost'] < 0.1
+
+
+def test_context_query_needs_every_word_and_a_title_or_a_kind_and_an_area():
+    query = get_text_query_on_title('via ferrata vercors', 'fr', LEVEL_CONTEXT)
+    strict, context = query.to_dict()['bool']['should']
+    must = context['constant_score']['filter']['bool']['must']
+
+    # the three words, then the title-or-kind-and-area condition
+    assert len(must) == 4
+    about = must[-1]['bool']
+    assert about['minimum_should_match'] == 1
+    title, kind_and_area = about['should']
+    assert all('.contentheavy' in field for field in title['multi_match']['fields'])
+    fields = [
+        clause['multi_match']['fields'] for clause in kind_and_area['bool']['must']
+    ]
+    assert fields == [['context_kind'], ['context']]
+
+
+def test_articles_search_their_text_after_their_title():
+    query = get_text_query('nivologie', ARTICLE_TYPE).to_dict()['function_score'][
+        'query'
+    ]
+    title, content = query['bool']['should']
+
+    assert 'title_fr.raw' in json.dumps(title)
+    assert content['multi_match']['fields'] == [
+        f'content_{lang}'
+        for lang in ('fr', 'it', 'de', 'en', 'es', 'ca', 'eu', 'sl', 'zh')
+    ]
+    assert content['multi_match']['boost'] < 0.1
+    # only the articles
+    assert 'content_' not in json.dumps(
+        get_text_query('nivologie', ROUTE_TYPE).to_dict()
+    )
+
+
+def test_popularity_is_a_factor_of_the_waypoints_and_the_routes():
+    for doc_type in (WAYPOINT_TYPE, ROUTE_TYPE):
+        functions = _functions(doc_type)
+        assert {
+            'field_value_factor': {'field': 'popularity', 'missing': 1}
+        } in functions
+    assert 'popularity' not in json.dumps(_functions(OUTING_TYPE))

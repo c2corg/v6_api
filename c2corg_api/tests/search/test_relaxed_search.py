@@ -181,12 +181,43 @@ def test_relaxed_search_is_a_second_request_for_the_types_that_need_it(client, b
     # the strict hit first
     assert titles == ['Mont Oreb par le col du Buet', 'Le Buet']
     assert result['waypoints']['total'] == 2
-    # the strict multi-search of the two types, then only the waypoints: the
-    # route "Mont Buet" is what is asked
-    assert calls == [2, 1]
+    # the strict multi-search of the two types, then the two again: the strict
+    # search finds few documents of each (the context is searched when it finds
+    # fewer than 5) and the waypoints are relaxed too
+    assert calls == [2, 2]
 
 
-def test_strict_search_is_a_single_request_when_it_finds_what_is_asked(client, buet):
+@pytest.fixture
+def lakes(session):
+    """Five waypoints that the strict search finds, and a route that it does not."""
+    session.add_all(
+        [_waypoint(f'Lac des Vaches {number}') for number in range(5)]
+        + [_route('Lac des Chevres')]
+    )
+    session.flush()
+    reset_search_index(session)
+
+
+def test_strict_search_is_a_single_request_when_it_finds_enough(client, lakes):
+    calls, patched = _count_multi_searches()
+    with patched:
+        result = _search(client, 'Lac des Vaches', 'w')
+
+    assert result['waypoints']['total'] == 5
+    assert calls == [1]
+
+
+def test_one_word_is_a_single_request(client, buet):
+    calls, patched = _count_multi_searches()
+    with patched:
+        result = _search(client, 'Buet', 'w,r')
+
+    assert result['waypoints']['total'] == 2
+    # one multi-search (of the two types), not a second one for the context
+    assert calls == [2]
+
+
+def test_few_strict_hits_are_searched_again_for_their_context(client, buet):
     calls, patched = _count_multi_searches()
     with patched:
         result = _search(client, 'Refuge Albert 1er', 'w,r')
@@ -194,7 +225,7 @@ def test_strict_search_is_a_single_request_when_it_finds_what_is_asked(client, b
     titles = [d['locales'][0]['title'] for d in result['waypoints']['documents']]
     assert titles[0] == 'Refuge Albert 1er'
     assert 'Lac Albert 1er' not in titles
-    assert calls == [2]
+    assert calls == [2, 2]
 
 
 # C: a list, its pages and its map show the same documents
