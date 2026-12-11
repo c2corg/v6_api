@@ -234,7 +234,9 @@ waypoints asked for and of the summits its outings link to, not redirected nor o
   put right) minus the **stop words** (`da`, `par`, `de la`, `via`, `von`...; `e` and `o` are the compass right after a
   route word, `Couloir e`, and "and"/"or" otherwise). The **compass** is one word whatever the language and the spelling
   (`Nord-Ouest`, `nord ovest`, `Nordwest`, `NW`; `Nordflanke` is `N` + `Flanke`; `S` and `SE` stay apart), and the normal
-  route too (`voie normale`, `via normale`, `Normalweg`, `Klassischer Weg`). Text in brackets counts too ("Face N
+  route too (`voie normale`, `via normale`, `Normalweg`, `Klassischer Weg`), and each kind of route (`arête`, `cresta`,
+  `Grat`; `couloir`, `canale`; `face`, `parete`, `Wand`; `versant`, `versante`, `Flanke`; traverse, loop, pillar,
+  spur, glacier). Text in brackets counts too ("Face N
   (voie Bibollet)"): a route is scored with and without it, the better of the two;
 - the words of the **summit** are left out of both sides (the titles of the summit waypoints in every language, the
   summit the partner title names, and the `title_prefix` of the c2c route, where c2c writes the summit: "Roc Rouge" +
@@ -289,6 +291,8 @@ The rules (`jobs/partner_waypoints.py`), cheap and explainable, the name matchin
 | `summit` | `summit` or `pass`, not redirected, of the same folded name and altitude (50 m); with a point: the one within 500 m of it | `name_geom`, the distance in metres |
 | `summit` | several within 500 m: the nearest one if within 300 m, else none | `geom`, the distance |
 | `summit` | no point: the name alone, when exactly one waypoint has it | `name`, no score |
+| `summit` | no point, several of that name: the only one within 20 km of the start of the outing | `name_geom`, the distance to the start |
+| `summit` | a `rock_climbing` (`ice_climbing`) outing with a start and no summit found: the nearest `climbing_outdoor` or `summit` (`waterfall`) within 300 m of the start, the crag gulliver.it locates its routes at | `geom`, the distance |
 | `start` | the nearest `access` waypoint within 300 m of the point, not redirected | `geom`, the distance |
 | any | a link made by hand | `manual`: never replaced nor deleted |
 
