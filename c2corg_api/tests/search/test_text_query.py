@@ -92,6 +92,23 @@ def test_ngram_clauses_need_all_the_tokens_of_a_word():
                     assert body['operator'] == 'and', term
 
 
+@pytest.mark.parametrize(
+    ('term', 'query', 'field'),
+    [
+        ('GR2', 'GR', 'raw'),
+        ('Tour GR2', 'GR', 'raw'),
+        ('GR20', 'GR20', 'ngram'),
+        ('K2', 'K2', 'ngram'),
+    ],
+)
+def test_last_word_ending_with_one_digit(term, query, field):
+    # the ngram fields have no single character: "2" would match nothing
+    clause = _clauses(term)[-1]
+    body = clause['multi_match'] if 'multi_match' in clause else _bodies(clause)[-1]
+    assert body['query'] == query
+    assert body['fields'][0].endswith(f'.{field}')
+
+
 def _bodies(clause):
     if 'multi_match' in clause:
         return [clause['multi_match']]
@@ -160,11 +177,8 @@ def test_relaxed_query_needs_every_core_word_and_not_the_generic_ones():
     _, relaxed = _relaxed('cabane Albert 1er', LEVEL_RELAXED)['should']
     must = relaxed['bool']['must']
     assert len(must) == 2
-    queries = [
-        clause['multi_match']['query'] if 'multi_match' in clause else clause['bool']
-        for clause in must
-    ]
-    assert queries[0] == 'Albert'
+    queries = {c['multi_match']['query'] for c in must[0]['bool']['should']}
+    assert queries == {'Albert'}
     # the generic word is a bonus, not a condition
     (bonus,) = relaxed['bool']['should']
     assert bonus['multi_match']['query'] == 'cabane'
@@ -177,7 +191,12 @@ def test_relaxed_query_last_core_word_may_be_incomplete():
     suffixes = {
         c['multi_match']['fields'][0].rsplit('.', 1)[1] for c in last['bool']['should']
     }
-    assert suffixes == {'contentheavy', 'ngram'}
+    assert suffixes == {'contentheavy', 'raw', 'ngram'}
+
+
+def test_relaxed_query_never_matches_everything():
+    # "will" is a stop word in English: its clause has no term left there
+    assert "'all'" not in str(_relaxed('will mont', LEVEL_RELAXED)['should'][1])
 
 
 def test_relaxed_query_has_no_typo_tolerance_before_the_typo_level():
@@ -221,11 +240,11 @@ def test_quality_weights_all_types():
     for doc_type in (WAYPOINT_TYPE, ROUTE_TYPE, OUTING_TYPE):
         # empty, draft, medium, fine, great
         assert _weights(_functions(doc_type), 'quality') == {
-            0: 0.8,
-            1: 0.92,
+            0: 0.96,
+            1: 0.98,
             2: 1,
-            3: 1.06,
-            4: 1.12,
+            3: 1.02,
+            4: 1.03,
         }
 
 
@@ -236,7 +255,7 @@ def test_waypoint_type_weights_are_kept_for_waypoints_only():
 
 def test_outing_age_weights():
     functions = [f for f in _functions(OUTING_TYPE) if 'range' in f['filter']]
-    assert [f['weight'] for f in functions] == [1.3, 1.2, 1.08]
+    assert [f['weight'] for f in functions] == [1.1, 1.06, 1.03]
     bounds = [f['filter']['range']['date_end'] for f in functions]
     # rounded to the day, so that the filters can be cached
     assert bounds == [

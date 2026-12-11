@@ -30,6 +30,7 @@ from c2corg_api.search import (
     add_close_aggregation,
     create_search,
     get_text_query,
+    get_text_query_on_title,
     level_of_response,
     relaxation_possible,
     search_documents,
@@ -138,35 +139,30 @@ def build_query(url_params, meta_params, doc_type, level=LEVEL_STRICT):
     return search
 
 
-def text_search_level(url_params, doc_type, refine=None):
+def text_search_level(url_params, doc_type):
     """Return how far the text search of the request is relaxed.
 
-    One answer for the listing, its pages and the map of a search: it only
-    depends on the filters of the request, applied to the strict search, and
-    not on the page. The `bbox` is left out: it is the viewport of a map, and
-    the documents of a list must not change when the user pans it.
-    `refine` adds the other restrictions of a list (e.g. its ids).
+    It only depends on the text, not on the filters, the page or the map
+    viewport: the listing, its pages and its map get the same answer, and a
+    title that exists but is excluded by a filter is not searched more loosely.
     """
     search_term = url_params.get('q', '').strip()
     if not search_term or not relaxation_possible(search_term):
         return LEVEL_STRICT
-    params = {key: url_params.get(key) for key in url_params if key != 'bbox'}
-    search = build_query(params, {'limit': 0, 'offset': 0}, doc_type)
-    if refine:
-        search = refine(search)
-    response = add_close_aggregation(search.sort(), search_term).execute()
+    search = (
+        create_search(doc_type)
+        .query(get_text_query_on_title(search_term))
+        .params(preference=search_preference(search_term))
+        .extra(size=0, track_total_hits=True)
+    )
+    response = add_close_aggregation(search, search_term).execute()
     return level_of_response(search_term, response)
 
 
-def build_relaxed_query(url_params, meta_params, doc_type, refine=None):
-    """Create the query of a search, relaxed if the strict one finds nothing good.
-
-    `refine` is applied to the query (a function of the search): the filters
-    of a list that are not URL parameters.
-    """
-    level = text_search_level(url_params, doc_type, refine)
-    search = build_query(url_params, meta_params, doc_type, level)
-    return refine(search) if refine else search
+def build_relaxed_query(url_params, meta_params, doc_type):
+    """Create the query of a search, relaxed if the strict one finds nothing good."""
+    level = text_search_level(url_params, doc_type)
+    return build_query(url_params, meta_params, doc_type, level)
 
 
 def get_served_access_waypoint_ids():
