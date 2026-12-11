@@ -26,6 +26,7 @@ from c2corg_api.views.document_trash import (
 from c2corg_api.views.document_unmerge import unmerge_document
 from c2corg_api.views.document_version_mask import mask_version, unmask_version
 from c2corg_api.views.external_links import (
+    archive_external_link,
     read_document_external_links,
     read_external_links,
     recheck_external_link,
@@ -81,6 +82,7 @@ WRITES = [
     ('/documents/external-links/review-host', 'POST', review_external_host),
     ('/documents/external-links/recheck', 'POST', recheck_external_link),
     ('/documents/external-links/replace', 'POST', replace_external_link),
+    ('/documents/external-links/archive', 'POST', archive_external_link),
     ('/documents/site-addresses/rewrite', 'POST', rewrite_site_addresses),
 ]
 
@@ -262,6 +264,14 @@ def external_links(
             'status.'
         ),
     ] = None,
+    archived: Annotated[
+        bool | None,
+        Query(
+            description='The links replaced by their archived copy (Wayback '
+            'Machine), the last decided first, with the documents linking the '
+            'copy.'
+        ),
+    ] = None,
     offset: Annotated[
         Offset | None, Query(description='The first link, from 0.')
     ] = None,
@@ -277,6 +287,7 @@ def external_links(
         'q': q,
         'hand': hand,
         'new': new,
+        'archived': archived,
         'offset': offset,
         'limit': limit,
     }

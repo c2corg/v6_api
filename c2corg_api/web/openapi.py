@@ -554,7 +554,62 @@ _UI_PREFERENCES = {
         },
     },
 }
+_LINK_ARCHIVE = {
+    'title': 'LinkArchive',
+    'type': ['object', 'null'],
+    'description': 'The archived copy proposed for a link whose page is gone '
+    '(Wayback Machine), and the decision of a moderator; null: never looked up.',
+    'properties': {
+        'url': {
+            'type': ['string', 'null'],
+            'description': 'https://web.archive.org/web/<14 digits>/<address>; '
+            'null: no copy found.',
+        },
+        'captured_at': {'type': ['string', 'null'], 'format': 'date-time'},
+        'title': {'type': ['string', 'null']},
+        'doubts': {
+            'type': 'array',
+            'description': 'What to look at before using it.',
+            'items': {
+                'type': 'string',
+                'enum': ['file', 'soft_404', 'parked', 'title_changed', 'home'],
+            },
+        },
+        'looked_up_at': {'type': ['string', 'null'], 'format': 'date-time'},
+        'review': {'type': ['string', 'null'], 'enum': ['validated', 'refused', None]},
+        'reviewed_at': {'type': ['string', 'null'], 'format': 'date-time'},
+        'reviewed_by': {
+            'type': ['object', 'null'],
+            'properties': {
+                'user_id': {'type': 'integer'},
+                'name': {'type': ['string', 'null']},
+            },
+        },
+    },
+}
+_ARCHIVE_DECISION = {
+    'title': 'ArchiveDecision',
+    'type': 'object',
+    'required': ['url', 'archive', 'documents', 'skipped'],
+    'properties': {
+        'url': {'type': 'string'},
+        'archive': {'$ref': '#/components/schemas/LinkArchive'},
+        'documents': {
+            'type': 'array',
+            'description': 'The documents changed (a new version each).',
+            'items': {'type': 'integer'},
+        },
+        'skipped': {
+            'type': 'array',
+            'description': 'The texts (document_id, lang) or fields (document_id, '
+            'field) where the address is written otherwise: to change by hand.',
+            'items': {'type': 'object'},
+        },
+    },
+}
 RESPONSES = {
+    'LinkArchive': _LINK_ARCHIVE,
+    'ArchiveDecision': _ARCHIVE_DECISION,
     'PartnerTrack': _PARTNER_TRACK,
     'PartnerOuting': _PARTNER_OUTING,
     'PartnerRouteRef': _PARTNER_ROUTE_REF,

@@ -778,7 +778,9 @@ def test_due_checks_go_round_the_hosts(session):
 )
 def test_requests_per_run_setting(monkeypatch, settings, budget):
     calls = []
-    monkeypatch.setattr(link_checker, 'run', lambda bind, n: calls.append(n))
+    monkeypatch.setattr(
+        link_checker, 'run', lambda bind, n, archive_lookups: calls.append(n)
+    )
     link_checker.check_links(settings)
     assert calls == [budget]
 

@@ -121,9 +121,58 @@ def _with_fragment(url, old):
     return urlunsplit(parts._replace(fragment=fragment))
 
 
-def replace_in_text(text, old, new):
-    """Replace an address in a text where it is written whole; (text, count)."""
+def whole(old):
+    """Return the pattern of an address written whole (regular expression)."""
     # not http://a.example/x in http://a.example/x/y nor http://a.example/x.html:
     # after the address, punctuation then the end of the address only
-    pattern = re.escape(old) + f'(?=[{_PUNCTUATION}]*(?:[{_END}]|$))'
-    return re.subn(pattern, lambda _: new, text)
+    return re.escape(old) + f'(?=[{_PUNCTUATION}]*(?:[{_END}]|$))'
+
+
+def replace_in_text(text, old, new):
+    """Replace an address in a text where it is written whole; (text, count)."""
+    return re.subn(whole(old), lambda _: new, text)
+
+
+# before an address: the target of a link [label](, of raw HTML or BBCode
+_TARGET_BEFORE_RE = re.compile(r'(?:\]\(|href\s*=\s*["\']?|\[url=)$', re.IGNORECASE)
+# before and after an address: the label of a link [... address ...](
+_LABEL_BEFORE_RE = re.compile(r'\[[^\[\]\n]*$')
+_LABEL_AFTER_RE = re.compile(r'^[^\[\]\n]*\]\(')
+# before an address: a copy of the Wayback Machine (any capture) of which it
+# is the end
+_COPY_BEFORE_RE = re.compile(r'web\.archive\.org/web/\d+[a-z_]*/$', re.IGNORECASE)
+
+
+def archive_in_text(text, old, copy):
+    """Make a text link the archived copy of an address; (text, count)."""
+    # The label stays: the target of a link becomes the copy; an address
+    # written alone, or as <address>, becomes [address](copy), so that the
+    # reader still sees what it was. An address in the label of a link is
+    # text, left as it is; so is the end of a copy already written (this
+    # one or another capture).
+    alone = f'[{old}]({copy})'
+    text, count = re.subn('<' + re.escape(old) + '>', lambda _: alone, text)
+
+    def replace(match):
+        nonlocal count
+        before, after = text[: match.start()], text[match.end() :]
+        if _COPY_BEFORE_RE.search(before):
+            return match.group(0)
+        if _TARGET_BEFORE_RE.search(before):
+            count += 1
+            return copy
+        if _LABEL_BEFORE_RE.search(before) and _LABEL_AFTER_RE.search(after):
+            return match.group(0)
+        count += 1
+        return alone
+
+    return re.sub(whole(old), replace, text), count
+
+
+def unarchive_in_text(text, copy, old):
+    """Make a text link an address again instead of its copy; (text, count)."""
+    # [address](copy) written for an address alone is the address alone again
+    alone = re.escape(f'[{old}]({copy})')
+    text, count = re.subn(alone, lambda _: old, text)
+    text, more = replace_in_text(text, copy, old)
+    return text, count + more

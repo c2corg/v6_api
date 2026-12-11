@@ -243,6 +243,16 @@ def suspect_reason(title, reference):
     return None
 
 
+def not_found_title(title):
+    """Tell whether a title says the page does not exist (a 404 served as 200)."""
+    return bool(_NOT_FOUND_TITLE_RE.search(title or ''))
+
+
+def parked_page(text):
+    """Tell whether a page offers its domain for sale, or is parked."""
+    return bool(_PARKED_RE.search(text or ''))
+
+
 def classify(url, answer, reference_title=None):
     """Return the outcome of an answer (fetch.Answer) for a link to `url`."""
     if answer.error:
@@ -261,9 +271,9 @@ def classify(url, answer, reference_title=None):
         # 401, 403, 429, 5xx...: the site answers, the page may be there
         return INCONCLUSIVE
     title = answer.title or ''
-    if _NOT_FOUND_TITLE_RE.search(title):
+    if not_found_title(title):
         return FAILURE
-    if _PARKED_RE.search(answer.text):
+    if parked_page(answer.text):
         return PARKED
     host = urlsplit(url).hostname or ''
     final_host = urlsplit(answer.final_url).hostname or ''
