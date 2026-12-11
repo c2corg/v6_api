@@ -27,6 +27,8 @@ KNOWN_UNDESCRIBED = {
     ('DELETE', '/documents/delete/{id}/{lang}'),
     ('POST', '/documents/deleted/{id}/restore'),
     ('POST', '/documents/merged/{id}/unmerge'),
+    # TEMPORARY (backfill of the partner outings): delete with the backfill_* files
+    ('GET', '/partner-outings/backfill'),
 }
 
 # The operations whose 2xx answer has no schema (`application/json: {}`).
