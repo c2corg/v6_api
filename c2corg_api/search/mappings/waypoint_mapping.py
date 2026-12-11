@@ -1,3 +1,5 @@
+from elasticsearch_dsl import Float
+
 from c2corg_api.models.common.sortable_search_attributes import (
     sortable_access_times,
     sortable_climbing_ratings,
@@ -6,7 +8,7 @@ from c2corg_api.models.common.sortable_search_attributes import (
     sortable_paragliding_ratings,
 )
 from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
-from c2corg_api.search.mapping import BaseMeta, SearchDocument
+from c2corg_api.search.mapping import BaseMeta, SearchDocument, context_field
 from c2corg_api.search.mapping_types import (
     QBoolean,
     QEnum,
@@ -23,6 +25,11 @@ class SearchWaypoint(SearchDocument):
     class Meta(BaseMeta):
         doc_type = WAYPOINT_TYPE
 
+    # what the document is about besides its title, see search/context.py
+    context = context_field()
+    context_kind = context_field()
+    # 1 to 1.05, growing with the number of outings, see sync.popularity
+    popularity = Float()
     elevation = QInteger('walt', range=True)
     prominence = QInteger('prom', range=True)
     waypoint_type = QEnum('wtyp', model_field=Waypoint.waypoint_type)

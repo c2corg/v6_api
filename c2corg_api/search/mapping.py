@@ -6,7 +6,9 @@ from elasticsearch_dsl import GeoPoint, Long, Text
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.common.sortable_search_attributes import sortable_quality_types
 from c2corg_api.models.document import Document
+from c2corg_api.search.context import get_context
 from c2corg_api.search.mapping_types import Enum, QEnumArray, QEnumRange, QLong
+from c2corg_api.search.synonyms import ABBREVIATIONS, ORIENTATIONS
 
 
 class BaseMeta:
@@ -34,9 +36,34 @@ def default_title_field(lang: None):
             fields={
                 'ngram': Text(analyzer='index_ngram', search_analyzer='search_ngram'),
                 'raw': Text(analyzer='index_raw', search_analyzer='search_raw'),
-                'contentheavy': Text(analyzer=f'{lang}_heavy'),
+                'contentheavy': Text(
+                    analyzer=f'{lang}_heavy', search_analyzer=f'{lang}_heavy_search'
+                ),
             },
         )
+
+
+# the language analyzers of the full text fields (`content_<lang>`)
+LANG_ANALYZERS = {
+    'fr': 'french',
+    'it': 'italian',
+    'de': 'german',
+    'en': 'english',
+    'es': 'spanish',
+    'ca': 'catalan',
+    'eu': 'basque',
+    'sl': 'slovene',
+    'zh': 'chinois',
+}
+
+
+def context_field():
+    """Return the field of what a document is about besides its title.
+
+    Whole words (the raw analyzers, no ngram) and no norms: the length of the
+    text does not matter. See search/context.py.
+    """
+    return Text(analyzer='index_raw', search_analyzer='search_raw', norms=False)
 
 
 class SearchDocument(EsDocument):
@@ -136,13 +163,15 @@ class SearchDocument(EsDocument):
             for locale in document.locales:
                 available_locales.append(locale.lang)
                 search_document['title_' + locale.lang] = locale.title
-                # FIXME currently the full-text search only searches the title,
-                # so summary and description are not indexed
-                # search_document['summary_' + locale.lang] = \
-                #     strip_bbcodes(locale.summary)
-                # search_document['description_' + locale.lang] = \
-                #     strip_bbcodes(locale.description)
             search_document['available_locales'] = available_locales
+
+            # not `summary_<lang>` and `description_<lang>` (see the mapping): the
+            # articles have their text in `content_<lang>` (SearchArticle)
+            context, context_kind = get_context(document)
+            if context:
+                search_document['context'] = context
+            if context_kind:
+                search_document['context_kind'] = context_kind
 
             if document.quality:
                 search_document['quality'] = sortable_quality_types[document.quality]
@@ -285,10 +314,23 @@ analysis_settings = {
         # filters for the basque analyzers
         'basque_stop': {'type': 'stop', 'stopwords': '_basque_'},
         'basque_stemmer': {'type': 'stemmer', 'language': 'basque'},
+        # the synonyms of the search analyzers, see search/synonyms.py
+        'abbreviations': {'type': 'synonym_graph', 'synonyms': ABBREVIATIONS},
+        'raw_synonyms': {
+            'type': 'synonym_graph',
+            'synonyms': ABBREVIATIONS + ORIENTATIONS,
+        },
     },
     'similarity': {'c2corgsimilarity': {'type': 'BM25'}},
     'char_filter': {
-        'punctuationgreedy': {'type': 'pattern_replace', 'pattern': '[\\.,]'}
+        'punctuationgreedy': {'type': 'pattern_replace', 'pattern': '[\\.,]'},
+        # what `word_delimiter` splits at the index time: "MontBlanc". The search
+        # analyzers cannot use it before the synonyms (see below)
+        'camel_case': {
+            'type': 'pattern_replace',
+            'pattern': '(\\p{Ll})(\\p{Lu})',
+            'replacement': '$1 $2',
+        },
     },
     'analyzer': {
         'index_ngram': {
@@ -301,9 +343,19 @@ analysis_settings = {
             ],
             'tokenizer': 'icu_tokenizer',
         },
+        # The search analyzers expand the synonyms. ElasticSearch refuses
+        # `word_delimiter` and `unique` before a synonym filter (they cannot parse
+        # the rules), so the splitting is done after it, by the graph version
+        # of `word_delimiter` (the same splits), and `camel_case` does the one that
+        # needs the case before `lowercase`.
         'search_ngram': {
-            'char_filter': ['punctuationgreedy'],
-            'filter': ['word_delimiter', 'lowercase', 'icu_folding', 'unique'],
+            'char_filter': ['punctuationgreedy', 'camel_case'],
+            'filter': [
+                'lowercase',
+                'asciifolding',
+                'word_delimiter_graph',
+                'unique',
+            ],
             'tokenizer': 'standard',
         },
         'index_raw': {
@@ -312,8 +364,14 @@ analysis_settings = {
             'tokenizer': 'standard',
         },
         'search_raw': {
-            'char_filter': ['punctuationgreedy'],
-            'filter': ['word_delimiter', 'lowercase', 'asciifolding', 'unique'],
+            'char_filter': ['punctuationgreedy', 'camel_case'],
+            'filter': [
+                'lowercase',
+                'asciifolding',
+                'raw_synonyms',
+                'word_delimiter_graph',
+                'unique',
+            ],
             'tokenizer': 'standard',
         },
         'index_english': {
@@ -521,3 +579,30 @@ analysis_settings = {
         },
     },
 }
+
+
+def _heavy_search_filters(filters):
+    """Return the filters of a `<lang>_heavy` analyzer, with the abbreviations.
+
+    They go right before the stemmer, which must see the expansion ("saint" is
+    stemmed like the one of the titles), once the words are lowercase. Without such
+    a stemmer: at the end.
+    """
+    filters = list(filters)
+    for index, name in enumerate(filters):
+        if name.endswith('_stemmer') and 'lowercase' in filters[:index]:
+            return [*filters[:index], 'abbreviations', *filters[index:]]
+    return [*filters, 'abbreviations']
+
+
+# the analyzer of the queries on the `contentheavy` fields
+analysis_settings['analyzer'].update(
+    {
+        f'{name}_search': {
+            **analyzer,
+            'filter': _heavy_search_filters(analyzer['filter']),
+        }
+        for name, analyzer in list(analysis_settings['analyzer'].items())
+        if name.endswith('_heavy')
+    }
+)

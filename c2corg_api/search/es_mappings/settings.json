@@ -93,6 +93,36 @@
             "basque_stemmer": {
                 "type": "stemmer",
                 "language": "basque"
+            },
+            "abbreviations": {
+                "type": "synonym_graph",
+                "synonyms": [
+                    "st, saint",
+                    "ste, sainte",
+                    "mt, mont",
+                    "pte, pointe",
+                    "ag, aig, aiguille",
+                    "ref, refuge"
+                ]
+            },
+            "raw_synonyms": {
+                "type": "synonym_graph",
+                "synonyms": [
+                    "st, saint",
+                    "ste, sainte",
+                    "mt, mont",
+                    "pte, pointe",
+                    "ag, aig, aiguille",
+                    "ref, refuge",
+                    "nord ouest, northwest, north west, nw => nord ouest, northwest, north west, nw, no",
+                    "nord est, northeast, north east, ne => nord est, northeast, north east, ne",
+                    "sud ouest, southwest, south west, sw => sud ouest, southwest, south west, sw, so",
+                    "sud est, southeast, south east, se => sud est, southeast, south east, se",
+                    "nord, north => nord, north, n",
+                    "sud, south => sud, south, s",
+                    "est, east => est, east, e",
+                    "ouest, west => ouest, west, w, o"
+                ]
             }
         },
         "similarity": {
@@ -104,6 +134,11 @@
             "punctuationgreedy": {
                 "type": "pattern_replace",
                 "pattern": "[\\.,]"
+            },
+            "camel_case": {
+                "type": "pattern_replace",
+                "pattern": "(\\p{Ll})(\\p{Lu})",
+                "replacement": "$1 $2"
             }
         },
         "analyzer": {
@@ -115,9 +150,16 @@
                 "tokenizer": "icu_tokenizer"
             },
             "search_ngram": {
-                "char_filter": ["punctuationgreedy"],
+                "char_filter": [
+                    "punctuationgreedy",
+                    "camel_case"
+                ],
                 "filter": [
-                    "word_delimiter", "lowercase", "asciifolding", "unique"],
+                    "lowercase",
+                    "asciifolding",
+                    "word_delimiter_graph",
+                    "unique"
+                ],
                 "tokenizer": "standard"
             },
             "index_raw": {
@@ -127,9 +169,17 @@
                 "tokenizer": "standard"
             },
             "search_raw": {
-                "char_filter": ["punctuationgreedy"],
+                "char_filter": [
+                    "punctuationgreedy",
+                    "camel_case"
+                ],
                 "filter": [
-                    "word_delimiter", "lowercase", "asciifolding", "unique"],
+                    "lowercase",
+                    "asciifolding",
+                    "raw_synonyms",
+                    "word_delimiter_graph",
+                    "unique"
+                ],
                 "tokenizer": "standard"
             },
             "index_english": {
@@ -371,6 +421,95 @@
                 "filter": [
                     "lowercase",
                     "icu_folding"
+                ]
+            },
+            "french_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "french_elision",
+                    "french_stop",
+                    "icu_folding",
+                    "lowercase",
+                    "abbreviations",
+                    "french_stemmer"
+                ]
+            },
+            "german_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "german_stop",
+                    "german_stemmer",
+                    "lowercase",
+                    "icu_folding",
+                    "abbreviations"
+                ]
+            },
+            "english_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "english_possessive_stemmer",
+                    "english_stop",
+                    "lowercase",
+                    "icu_folding",
+                    "abbreviations"
+                ]
+            },
+            "italian_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "italian_elision",
+                    "italian_stop",
+                    "lowercase",
+                    "icu_folding",
+                    "abbreviations",
+                    "italian_stemmer"
+                ]
+            },
+            "spanish_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "lowercase",
+                    "spanish_stop",
+                    "abbreviations",
+                    "spanish_stemmer",
+                    "icu_folding"
+                ]
+            },
+            "catalan_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "catalan_elision",
+                    "lowercase",
+                    "catalan_stop",
+                    "abbreviations",
+                    "catalan_stemmer",
+                    "icu_folding"
+                ]
+            },
+            "basque_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "lowercase",
+                    "basque_stop",
+                    "abbreviations",
+                    "basque_stemmer",
+                    "icu_folding"
+                ]
+            },
+            "slovene_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "lowercase",
+                    "icu_folding",
+                    "abbreviations"
+                ]
+            },
+            "chinois_heavy_search": {
+                "tokenizer": "icu_tokenizer",
+                "filter": [
+                    "lowercase",
+                    "icu_folding",
+                    "abbreviations"
                 ]
             }
         }
