@@ -348,7 +348,7 @@ class TestEveryReadDescribed:
         # every GET route is described
         document = _client({'api.openapi': 'true'}).get('/openapi.json').json
         app = create_fastapi_app({})
-        # TEMPORARY backfill route, not in the document: delete with the backfill_* files
+        # TEMPORARY backfill route, not in the document: delete with backfill_*
         paths = {
             re.sub(r':\w+}', '}', route.path)
             for route in app.router.routes
