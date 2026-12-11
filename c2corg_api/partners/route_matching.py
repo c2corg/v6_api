@@ -117,6 +117,8 @@ _HUT = re.compile(
 )
 
 
+# a bare `e`/`o` is a direction only after a route word ("and"/"or" in Italian)
+_BARE = {'e': 'E', 'o': 'W'}
 _BRACKET = re.compile(r'\(([^)0-9]*[^)]*)\)')
 
 
@@ -146,9 +148,9 @@ def _tokens(title: str | None, bracketed: bool = False) -> list[str]:
     result: list[str] = []
     for index, token in enumerate(out):
         previous = out[index - 1] if index else ''
-        if token in ('e', 'o'):
+        if token in _BARE:
             if previous in _ROUTE_WORDS:
-                result.append('E' if token == 'e' else 'W')
+                result.append(_BARE[token])
         elif token in _MERGED:
             result.append(_MERGED[token])
         elif token in _COMPASS:
