@@ -145,6 +145,9 @@ _FUZZY_MIN_LENGTH = 5
 # `autocomplete_filter`, see the analysis settings in search/mapping.py)
 _NGRAM_MIN_LENGTH = 2
 
+# "GR2", on its way to "GR20": a digit glued to letters
+_GLUED_DIGIT_RE = re.compile(r'(?<=[^\W\d]{2})\d$')
+
 
 def _title_fields(suffix, search_lang):
     """Return the `title_<lang>.<suffix>` field of every language.
@@ -160,6 +163,24 @@ def _title_fields(suffix, search_lang):
         f'title_{lang}.{suffix}' + ('^3' if search_lang and lang == search_lang else '')
         for lang in default_langs
     ]
+
+
+def _prefix_query(word, search_lang, **options):
+    """Return the query of a word that may be incomplete."""
+    # the analyzers split "GR2" in "gr" and "2", and a single character is not
+    # in the ngram fields: the digit is left out until the next one is typed,
+    # and the letters must be a whole word ("gr", not "Grenoble")
+    letters = _GLUED_DIGIT_RE.sub('', word)
+    return MultiMatch(
+        query=letters,
+        fields=_title_fields('ngram' if letters == word else 'raw', search_lang),
+        type='best_fields',
+        # "GR20" is one word, but the analyzer splits it in "gr" and "20": both
+        # must match, or every waypoint with a "20" does
+        operator='and',
+        zero_terms_query='none',
+        **options,
+    )
 
 
 # sort of a full-text search: relevance first, then the id to break the ties
@@ -253,29 +274,10 @@ def _strict_title_query(search_term, search_lang=None):
             )
         ]
         if has_prefix:
-            must.append(
-                MultiMatch(
-                    query=words[-1],
-                    fields=ngram_fields,
-                    type='best_fields',
-                    operator='and',
-                    zero_terms_query='none',
-                )
-            )
+            must.append(_prefix_query(words[-1], search_lang))
         should.append(Bool(must=must, boost=_BOOST_PREFIX))
     else:
-        should.append(
-            MultiMatch(
-                query=search_term,
-                fields=ngram_fields,
-                type='best_fields',
-                # "GR20" is one word, but the analyzer splits it in "gr" and
-                # "20": both must match, or every waypoint with a "20" does
-                operator='and',
-                zero_terms_query='none',
-                boost=_BOOST_PREFIX,
-            )
-        )
+        should.append(_prefix_query(search_term, search_lang, boost=_BOOST_PREFIX))
         if len(words[0] if words else '') >= _FUZZY_MIN_LENGTH:
             should.append(
                 MultiMatch(
@@ -400,27 +402,23 @@ def level_of_response(search_term, response):
     )
 
 
-def _core_word_query(word, stemmed_fields, raw_fields, ngram_fields, prefix, level):
+def _core_word_query(word, search_lang, prefix, level):
     """Return the query of a core word, which every document must match."""
+    # `raw` next to the stemmed fields: a word that is a stop word in some
+    # language ("will") is not in them, and must not match every document
+    raw_fields = _title_fields('raw', search_lang)
     should = [
         MultiMatch(
             query=word,
-            fields=stemmed_fields,
+            fields=fields,
             type='best_fields',
             operator='and',
-            zero_terms_query='all' if not prefix else 'none',
+            zero_terms_query='none',
         )
+        for fields in (_title_fields('contentheavy', search_lang), raw_fields)
     ]
     if prefix and len(word) >= _NGRAM_MIN_LENGTH:
-        should.append(
-            MultiMatch(
-                query=word,
-                fields=ngram_fields,
-                type='best_fields',
-                operator='and',
-                zero_terms_query='none',
-            )
-        )
+        should.append(_prefix_query(word, search_lang))
     if level >= LEVEL_TYPO and len(word) >= _FUZZY_MIN_LENGTH:
         # whole words (`raw`), not the ngrams: far fewer false positives
         should.append(
@@ -436,8 +434,6 @@ def _core_word_query(word, stemmed_fields, raw_fields, ngram_fields, prefix, lev
                 boost=_BOOST_FUZZY,
             )
         )
-    if len(should) == 1:
-        return should[0]
     return Bool(should=should, minimum_should_match=1)
 
 
@@ -452,19 +448,9 @@ def _relaxed_title_query(search_term, search_lang, level):
     core, generic = _split_words(search_term)
     if len(words) < 2 or not core:
         return None
-    stemmed_fields = _title_fields('contentheavy', search_lang)
-    raw_fields = _title_fields('raw', search_lang)
-    ngram_fields = _title_fields('ngram', search_lang)
 
     must = [
-        _core_word_query(
-            word,
-            stemmed_fields,
-            raw_fields,
-            ngram_fields,
-            prefix=index == len(words) - 1,
-            level=level,
-        )
+        _core_word_query(word, search_lang, prefix=index == len(words) - 1, level=level)
         for index, word in enumerate(words)
         if not is_generic(word)
     ]
@@ -473,7 +459,7 @@ def _relaxed_title_query(search_term, search_lang, level):
         should.append(
             MultiMatch(
                 query=' '.join(generic),
-                fields=raw_fields,
+                fields=_title_fields('raw', search_lang),
                 type='best_fields',
                 zero_terms_query='none',
                 boost=_BOOST_GENERIC,
@@ -539,13 +525,15 @@ def get_text_query_on_title(search_term, search_lang=None, level=LEVEL_STRICT):
 # Weight of a document in a text search by its quality (1 when the document
 # has none): among titles that tie, the pages that are filled in come first
 # ("Verte" ranked "Montagne verte", an empty page, before "Aiguille Verte").
-# Kept close to 1, like the waypoint types, so that a better title still wins.
+# The weights of a document multiply each other: they are kept close to 1, so
+# that all together they stay under the ratio at which a better title loses
+# (1.3, see WAYPOINT_TYPE_WEIGHTS).
 QUALITY_WEIGHTS = {
-    'empty': 0.8,
-    'draft': 0.92,
+    'empty': 0.96,
+    'draft': 0.98,
     'medium': 1,
-    'fine': 1.06,
-    'great': 1.12,
+    'fine': 1.02,
+    'great': 1.03,
 }
 
 # Weight of an outing in a text search by its age: "Dent de Crolles" listed
@@ -553,9 +541,9 @@ QUALITY_WEIGHTS = {
 # ElasticSearch date math rounded to the day so that the filters are cached,
 # the newest one or None, weight): the periods do not overlap
 OUTING_AGE_WEIGHTS = (
-    ('now-1y/d', None, 1.3),
-    ('now-3y/d', 'now-1y/d', 1.2),
-    ('now-10y/d', 'now-3y/d', 1.08),
+    ('now-1y/d', None, 1.1),
+    ('now-3y/d', 'now-1y/d', 1.06),
+    ('now-10y/d', 'now-3y/d', 1.03),
 )
 
 

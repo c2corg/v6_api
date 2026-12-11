@@ -126,6 +126,7 @@ CORPUS = {
     # [search review 2026-12] "GR20" found every title with a "20" (2103
     # waypoints in production), "Albert1er" every "Albert" or "1"
     'gr20': _wp('GR20'),
+    'gr54': _route('GR54', "Tour de l'Oisans"),
     'pointe_2000': _wp('Pointe 2000'),
     'grenoble_2020': _wp('Grenoble 2020'),
     'refuge_albert': _wp('Refuge Albert 1er'),
@@ -247,6 +248,9 @@ CASES = [
     # [search review 2026-12] A: glued letters and digits
     Case('GR20', 'w', 'search review 2026-12', first='gr20', absent=('pointe_2000',)),
     Case('gr20', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble',)),
+    # on the way to "GR20" and "GR54"
+    Case('GR2', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble',)),
+    Case('GR5', 'r', 'search review 2026-12', first='gr54', absent=('grv',)),
     Case(
         'Albert1er',
         'w',
@@ -261,6 +265,14 @@ CASES = [
         'search review 2026-12',
         first='buet',
         absent=('oreb', 'pointe_percee'),
+    ),
+    # relaxed, a word that is a stop word in some language ("will") is not
+    # "any document" (the strict query still reads it as "mont...")
+    Case(
+        'will mont',
+        'w',
+        'search review 2026-12',
+        absent=('buet', 'cogne', 'olan', 'galibier'),
     ),
     # the unrelated strict hit stays first, the good one is added after it
     Case(

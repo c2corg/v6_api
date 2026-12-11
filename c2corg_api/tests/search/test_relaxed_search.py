@@ -18,19 +18,20 @@ POINT = 'SRID=3857;POINT(635956 5723604)'
 BBOX = '635000,5723000,637000,5724000'
 
 
-def _waypoint(title, lang='fr'):
+def _waypoint(title, lang='fr', waypoint_type='summit'):
     return Waypoint(
-        waypoint_type='summit',
+        waypoint_type=waypoint_type,
         elevation=2000,
         geometry=DocumentGeometry(geom=POINT),
         locales=[WaypointLocale(lang=lang, title=title)],
     )
 
 
-def _outing(title, day=None, geom=POINT):
+def _outing(title, day=None, geom=POINT, quality='draft'):
     day = day or datetime(2016, 1, 1, tzinfo=UTC).date()
     return Outing(
         activities=['hiking'],
+        quality=quality,
         date_start=day,
         date_end=day,
         locales=[OutingLocale(lang='fr', title=title)],
@@ -264,6 +265,19 @@ def test_list_without_relaxation_is_unchanged(client, buet_outings):
     assert 'Mont Oreb : tour du Buet' in _titles(client, 'q=Buet&pl=fr')
 
 
+def test_list_is_not_relaxed_because_of_a_filter(client, session):
+    # "Mont Blanc" exists: the filter excludes it, and "Lac Blanc" is not asked
+    session.add_all(
+        [_waypoint('Mont Blanc'), _waypoint('Lac Blanc', waypoint_type='lake')]
+    )
+    session.flush()
+    reset_search_index(session)
+
+    found = client.get('/waypoints?q=Mont+Blanc&wtyp=lake', status=200).json
+
+    assert found['total'] == 0
+
+
 # search_with_ids used to drop the text query of a waypoint search
 
 
@@ -313,3 +327,30 @@ def test_recent_outings_come_first_among_the_same_titles(client, session):
     result = _search(client, 'Dent de Crolles', 'o')['outings']
 
     assert _ids(result) == [outing.document_id for outing in outings]
+
+
+def test_exact_title_of_an_old_outing_beats_a_recent_longer_one(client, session):
+    today = datetime.now(UTC).date()
+    old = _outing('Lac Blanc', day=today - timedelta(days=15 * 365), quality='empty')
+    recent = _outing('Aiguille du Lac Blanc par le refuge', day=today, quality='great')
+    session.add_all([old, recent])
+    session.flush()
+    reset_search_index(session)
+
+    result = _search(client, 'Lac Blanc', 'o')['outings']
+
+    assert _ids(result) == [old.document_id, recent.document_id]
+
+
+def test_exact_title_of_an_empty_page_beats_a_great_longer_one(client, session):
+    lake = _waypoint('Lac Blanc', waypoint_type='lake')
+    lake.quality = 'empty'
+    summit = _waypoint('Aiguille du Lac Blanc')
+    summit.quality = 'great'
+    session.add_all([lake, summit])
+    session.flush()
+    reset_search_index(session)
+
+    result = _search(client, 'Lac Blanc', 'w')['waypoints']
+
+    assert _ids(result) == [lake.document_id, summit.document_id]

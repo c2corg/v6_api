@@ -42,20 +42,16 @@ def search_with_ids(url_params, meta_params, doc_type, id_chunk=None, level=None
     Builds a query from the URL parameters and a list of ids
     and return a tuple (document_ids, total) received from ElasticSearch.
     `level` is the relaxation of the text search, decided once for all the
-    chunks (see `get_all_filtered_docs`); None decides it from the chunk.
+    chunks (see `get_all_filtered_docs`); None decides it here.
     """
-    if id_chunk:
-        refine = _in_ids(id_chunk)
-    else:
-        refine = None
     if level is None:
-        level = text_search_level(url_params, doc_type, refine)
+        level = text_search_level(url_params, doc_type)
     query = build_query(url_params, meta_params, doc_type, level)
 
     if id_chunk:
         # `filter`, not a patch of the query dict: the query of a waypoint
         # search is a function score, it has no `bool` to add the ids to
-        query = refine(query).extra(from_=0, size=len(id_chunk))
+        query = _in_ids(query, id_chunk).extra(from_=0, size=len(id_chunk))
 
     response = query.execute()
     document_ids = [int(doc.meta.id) for doc in response]
@@ -64,10 +60,9 @@ def search_with_ids(url_params, meta_params, doc_type, id_chunk=None, level=None
     return document_ids, total
 
 
-def _in_ids(ids):
-    """Return a function restricting a search to documents of the ids."""
-    id_strings = [str(document_id) for document_id in ids]
-    return lambda search: search.filter('terms', _id=id_strings)
+def _in_ids(search, ids):
+    """Restrict a search to the documents of the ids."""
+    return search.filter('terms', _id=[str(document_id) for document_id in ids])
 
 
 def get_filtered_docs_page(params, meta_params, ids, doc_type):
@@ -77,7 +72,7 @@ def get_filtered_docs_page(params, meta_params, ids, doc_type):
     offset = meta_params.get('offset') or 0
     limit = meta_params.get('limit')
     # one query: ElasticSearch filters, sorts and pages the documents
-    query = build_relaxed_query(params, meta_params, doc_type, _in_ids(ids))
+    query = _in_ids(build_relaxed_query(params, meta_params, doc_type), ids)
     if offset + limit <= ES_MAX_RESULT_WINDOW:
         response = query.execute()
         return [int(doc.meta.id) for doc in response], response.hits.total.value
@@ -98,8 +93,8 @@ def get_all_filtered_docs(params, meta_params, ids, doc_type):
     """Get all docs ids, taking into account ES filter in params."""
     filtered_doc_ids = []
     total_hits = 0
-    # the same relaxation for every chunk, as for the pages of a list
-    level = text_search_level(params, doc_type, _in_ids(ids))
+    # asked once, not for every chunk
+    level = text_search_level(params, doc_type)
 
     # use elastic search to apply filters
     # to documents of type ids
