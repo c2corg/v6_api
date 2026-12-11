@@ -136,6 +136,7 @@ def test_the_summit_is_not_the_route():
     assert pick_route('Pic Test, Z', SKI, rows) is None
     assert pick_route('Pic Test, Z', SKI, rows, summits=['Pic Test']) is None
     assert pick_route('Itinerario', SKI, rows, summits=['Pic Test']) is None
+    assert pick_route('Combe Z', SKI, [locale(1, 'Combe Y', prefix='Pic Test')]) is None
     assert pick_route('Combe Z', SKI, [locale(1, 'Combe Q', prefix='Pic Test')]) is None
     # a title that is only the summit says nothing of the route
     assert pick_route('Pic Test', SKI, rows) is None
@@ -300,3 +301,9 @@ def test_a_kind_of_route_is_one_word_whatever_the_language():
     assert pick_route('Falinère: Westwand', SKI, rows) == (3, 1.0)
     # a slope is not a face
     assert pick_route('Falinère (Punta), versante Ovest', SKI, rows) is None
+
+
+def test_compass_words_merge_within_a_phrase_only():
+    assert words('Versant Nord Est') == words('Versant NE')
+    assert words('Pointe Sud, Est') == {'pointe', 'S', 'E'}
+    assert words('Couloir en Y') == {'COULOIR', 'y'}

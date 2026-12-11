@@ -49,7 +49,7 @@ _STOP = frozenset(
         'a al alla alle ai agli allo au aux avec by con d da dai dal dall dalla'
         ' dalle dallo dans de degli dei del dell della delle dello depuis des di du'
         ' ed en et for from il im in l la le les lo mit of on ou per par sul sulla'
-        ' sur the to und uber vers via vom von y zu zum zur e o'
+        ' sur the to und uber vers via vom von zu zum zur e o'
     ).split()
 )
 # `e` and `o` ("and", "or") are a compass only right after one of these
@@ -139,6 +139,7 @@ _HUT = re.compile(
 
 # a bare `e`/`o` is a direction only after a route word ("and"/"or" in Italian)
 _BARE = {'e': 'E', 'o': 'W'}
+_BREAK = '|'  # between two phrases of a title
 _BRACKET = re.compile(r'\(([^)0-9]*[^)]*)\)')
 
 
@@ -151,7 +152,11 @@ def _unbracket(title: str | None) -> str:
 
 
 def _tokens(title: str | None, bracketed: bool = False) -> list[str]:
-    tokens = places.full_key(_unbracket(title) if bracketed else title).split()
+    text = _unbracket(title) if bracketed else places.unreverse(title)
+    tokens: list[str] = []
+    for phrase in re.split(r'(?:, |: | – )', text):
+        tokens += [_BREAK, *places.full_key(phrase).split()]
+    tokens = tokens[1:]
     out: list[str] = []
     i = 0
     while i < len(tokens):
@@ -184,13 +189,14 @@ def _tokens(title: str | None, bracketed: bool = False) -> list[str]:
         elif token not in _STOP:
             result.append(token)
     # two directions in a row are one: "nord ouest" is `NW`
+    # (but not across two phrases: "Pointe Sud, Est" is `S E`)
     merged: list[str] = []
     for token in result:
         if merged and merged[-1] in ('N', 'S') and token in ('E', 'W'):
             merged[-1] += token
         else:
             merged.append(token)
-    return merged or tokens
+    return [t for t in merged if t != _BREAK] or [t for t in tokens if t != _BREAK]
 
 
 @lru_cache(maxsize=8192)
