@@ -6,7 +6,10 @@ with the titles of the c2c waypoints. Both sides are folded to two keys:
 - `full`: lower case, no accent (`ä` and `ae` both give `a`, `ß` gives `ss`), no
   punctuation, no text in brackets, no elevation at the end ("Pointe de
   Tcholeire 2440m"), and the German suffixes joined to the word before them
-  ("Riedberger Horn" and "Riedbergerhorn" give `riedbergerhorn`);
+  ("Riedberger Horn" and "Riedbergerhorn" give `riedbergerhorn`), `st` and `ste`
+  spelled out ("Pointe St-Jacques" and "Pointe Saint Jacques"), and the
+  Gulliver order put right ("Giradili (Punta)" gives `punta giradili`, see
+  `unreverse`);
 - `short`: the full key without its leading generic words and articles
   ("Pointe de la", "Piz", "Monte", "Gr.", "Hoher"...): `pointe de la galise`
   gives `galise`. It matches more, so the job only uses it with an altitude.
@@ -62,6 +65,7 @@ _TABLE = str.maketrans(_FROM, _TO)
 _BRACKETS = r'\([^)]*\)'
 _UMLAUT_E = '([aou])e'
 _NOT_ALNUM = '[^a-z0-9]+'
+_SAINT = r'\bst(e?)\b'
 _ELEVATION = '( |^)[0-9]+ ?m?$'
 _SUFFIXES = (
     'spitze',
@@ -93,6 +97,22 @@ _GENERIC = (
     # articles
     ' le la les l il lo der die das de du des d di da del della dei delle dello'
 )
+# the generic words that Gulliver puts after the name, in brackets: "Giradili
+# (Punta)", "Aigle (Pitre de l')". Not a hut, a crag or a lake: "Sella Vittorio
+# (Rifugio)" is no summit.
+_REVERSED_GENERIC = (
+    'punta monte mont cima cime testa rocca col colle colletto passo pointe pic pizzo'
+    ' piz tete tête tour torre uja bric becca bec dent aiguille costa corna gobba pitre'
+    ' poggio'
+)
+_ARTICLES = 'de di du del della dei delle dello des la le les il lo'
+_REVERSED = re.compile(
+    r'^\s*([^()]+?)\s*\(\s*((?:{})(?:\s+(?:{}))*(?:\s+[dl][\'’])?)\s*\)\s*(.*)$'.format(
+        '|'.join(_REVERSED_GENERIC.split()),
+        '|'.join(_ARTICLES.split()),
+    ),
+    re.IGNORECASE,
+)
 _PREFIX = '^(({}) )+'.format(
     '|'.join(
         sorted({re.sub(_UMLAUT_E, r'\1', w) for w in _GENERIC.split()}, key=len)[::-1]
@@ -100,11 +120,40 @@ _PREFIX = '^(({}) )+'.format(
 )
 
 
+def _reversed(name: str | None) -> tuple[str, str] | None:
+    """Return `(summit, rest)` of "Giradili (Punta) – Gullich", else None."""
+    match = _REVERSED.match(name or '')
+    if match is None:
+        return None
+    base, generic, rest = match.groups()
+    generic = re.sub(r"([dl])[’']$", r"\1'", generic)
+    return f'{generic} {base}'.replace("' ", "'"), rest.strip()
+
+
+def reversed_summit(name: str | None) -> str | None:
+    """Return the summit of a title in the Gulliver order: "Punta Giradili", or None."""
+    found = _reversed(name)
+    return found[0] if found else None
+
+
+def unreverse(name: str | None) -> str:
+    """Return a name in the Gulliver order put right, the rest of it kept.
+
+    "Entrelor (Testa di) da Bruil" gives "Testa di Entrelor da Bruil". The name
+    is left alone when it has no generic word in brackets ("Falesia", "Rifugio"
+    and elevations are not).
+    """
+    found = _reversed(name)
+    if found is None:
+        return name or ''
+    return ' '.join(part for part in found if part)
+
+
 def full_key(name: str | None) -> str:
     """Return the folded name: 'Pyramiden Spitze (Tirol)' -> 'pyramidenspitze'."""
     if not name:
         return ''
-    text = name.lower()
+    text = unreverse(name).lower()
     for char, spelled in _MULTI:
         text = text.replace(char, spelled)
     text = text.translate(_TABLE)
@@ -117,6 +166,7 @@ def full_key(name: str | None) -> str:
     text = re.sub(_BRACKETS, ' ', text)
     text = re.sub(_UMLAUT_E, r'\1', text)
     text = re.sub(_NOT_ALNUM, ' ', text).strip()
+    text = re.sub(_SAINT, lambda m: 'saint' + m.group(1), text)
     text = re.sub(_ELEVATION, '', text).strip()
     return re.sub(_SUFFIX, r'\1\2', text)
 
