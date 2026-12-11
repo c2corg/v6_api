@@ -275,9 +275,10 @@ def list_external_links(
         # not replaced, to change by hand)
         copies = _documents([row.LinkCheck.archive_url for row in rows])
         for row in rows:
-            documents[row.LinkCheck.url] = copies.get(
-                row.LinkCheck.archive_url, []
-            ) + documents.get(row.LinkCheck.url, [])
+            documents[row.LinkCheck.url] = _merged(
+                copies.get(row.LinkCheck.archive_url, [])
+                + documents.get(row.LinkCheck.url, [])
+            )
     added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
@@ -414,6 +415,30 @@ def _documents(urls):
             }
         )
     return documents
+
+
+def _merged(documents):
+    """Merge the entries of a same document (new dicts: not shared)."""
+    # a document linking both a copy and its address: once, its langs,
+    # fields and labels together, the last addition
+    merged = {}
+    for document in documents:
+        known = merged.get(document['document_id'])
+        if known is None:
+            merged[document['document_id']] = {
+                **document,
+                'langs': list(document['langs']),
+                'fields': list(document['fields']),
+                'labels': list(document['labels']),
+            }
+            continue
+        for key in ('langs', 'fields', 'labels'):
+            known[key] = sorted(set(known[key]) | set(document[key]))
+        known['bare'] = known['bare'] or document['bare']
+        if (document['added_at'] or '') > (known['added_at'] or ''):
+            known['added_at'] = document['added_at']
+            known['added_by'] = document['added_by']
+    return list(merged.values())
 
 
 def _iso(value):

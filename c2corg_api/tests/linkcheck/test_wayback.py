@@ -6,10 +6,13 @@ import pytest
 from c2corg_api.linkcheck import checker, wayback
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.linkcheck.replace import archive_in_text, unarchive_in_text
+from c2corg_api.models.document import UpdateType
+from c2corg_api.models.document_history import HistoryMetaData
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck, LinkHost
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_external_links_tab import _check, _write
+from c2corg_api.views.document import update_version
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 URL = 'http://www.isere-annuaire.com/curiosite/pierre-percee.htm'
@@ -108,7 +111,9 @@ def test_after_added_without_last_ok_and_for_a_takeover():
 
 
 def test_look_up_and_doubts(session):
-    check = _link(first_title='La Pierre Percée')
+    check = _link(first_title='La Pierre Percée', last_seen_at=NOW)
+    session.add(check)
+    session.flush()
     archive = _archive(
         [('20111117113400', 'text/html')],
         {
@@ -169,7 +174,7 @@ def test_doubts(mimetype, page, home, expected):
     assert found == expected
 
 
-def test_added_at(session, docs):  # noqa: F811
+def test_added_at(session, docs, user_ids):  # noqa: F811
     _write(session, docs.route1, f'voir {URL}')
     # not recorded, in no version: unknown
     for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
@@ -181,6 +186,56 @@ def test_added_at(session, docs):  # noqa: F811
         link.added_at = added
     session.flush()
     assert wayback.added_at(session, URL) == added
+    # another text links it later; the first one is not dated (its version
+    # of 2005 holds it): its history counts, not only the later date
+    update_version(
+        docs.route1,
+        user_ids['contributor'],
+        'link',
+        [UpdateType.LANG],
+        [docs.route1.locales[0].lang],
+    )
+    written = session.query(HistoryMetaData).order_by(HistoryMetaData.id.desc())
+    written.first().written_at = datetime(2005, 3, 1, tzinfo=UTC)
+    _write(session, docs.waypoint1, f'voir {URL}')
+    for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
+        if link.document_id == docs.route1.document_id:
+            link.added_at = None
+    session.flush()
+    assert wayback.added_at(session, URL) == datetime(2005, 3, 1, tzinfo=UTC)
+
+
+def test_after_re_added_later_than_last_seen_fine():
+    # no copy before the page was last seen fine: the first after it was
+    # added again, not one of the days between
+    archive = _archive(
+        [('20261103000000', 'text/html'), ('20261106000000', 'text/html')]
+    )
+    check = _link(last_ok_at=datetime(2026, 11, 1, tzinfo=UTC))
+    added = datetime(2026, 11, 5, tzinfo=UTC)
+    assert wayback.choose(archive, URL, check, added)[0] == '20261106000000'
+    assert wayback.choose(archive, URL, check, None)[0] == '20261103000000'
+
+
+def test_page_text_of_unclosed_scripts():
+    page = '<p>topo</p>' + '<script>x' * 20000
+    assert wayback._text(page) == 'topo'
+    assert wayback._text('<p>a</p><style>b</style><p>c</p>') == 'a c'
+
+
+def test_look_up_keeps_a_decision_taken_meanwhile(session):
+    chosen = 'https://web.archive.org/web/20150101000000/' + URL
+    check = _link(archive_url=chosen, archive_review='validated', last_seen_at=NOW)
+    session.add(check)
+    session.flush()
+    archive = _archive([('20111117113400', 'text/html')], {'id_/': _page('Topo')})
+    wayback.look_up(session, archive, check, NOW)
+    assert (check.archive_url, check.archive_looked_up_at) == (chosen, NOW)
+    # no copy found either: the decision stays
+    check.archive_review = 'refused'
+    session.flush()
+    wayback.look_up(session, _archive([]), check, NOW)
+    assert (check.archive_url, check.archive_review) == (chosen, 'refused')
 
 
 def _due(session, url, status, **kwargs):
@@ -307,6 +362,12 @@ COPY = 'https://web.archive.org/web/20110101000000/http://x.example/p'
         (f'[voir {OLD} ici](https://y.example/)', None, 0),
         (f'{OLD}/sub', None, 0),
         (f'[a]({COPY})', None, 0),
+        # another capture of the page, written already: left as it is
+        (
+            f'[a]({OLD}) [b](https://web.archive.org/web/2009id_/{OLD})',
+            f'[a]({COPY}) [b](https://web.archive.org/web/2009id_/{OLD})',
+            1,
+        ),
     ],
 )
 def test_archive_in_text(text, expected, count):

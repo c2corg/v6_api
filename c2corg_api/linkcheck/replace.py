@@ -137,6 +137,9 @@ _TARGET_BEFORE_RE = re.compile(r'(?:\]\(|href\s*=\s*["\']?|\[url=)$', re.IGNOREC
 # before and after an address: the label of a link [... address ...](
 _LABEL_BEFORE_RE = re.compile(r'\[[^\[\]\n]*$')
 _LABEL_AFTER_RE = re.compile(r'^[^\[\]\n]*\]\(')
+# before an address: a copy of the Wayback Machine (any capture) of which it
+# is the end
+_COPY_BEFORE_RE = re.compile(r'web\.archive\.org/web/\d+[a-z_]*/$', re.IGNORECASE)
 
 
 def archive_in_text(text, old, copy):
@@ -144,15 +147,15 @@ def archive_in_text(text, old, copy):
     # The label stays: the target of a link becomes the copy; an address
     # written alone, or as <address>, becomes [address](copy), so that the
     # reader still sees what it was. An address in the label of a link is
-    # text, left as it is; so is the end of a copy already written.
+    # text, left as it is; so is the end of a copy already written (this
+    # one or another capture).
     alone = f'[{old}]({copy})'
-    prefix = copy[: -len(old)]
     text, count = re.subn('<' + re.escape(old) + '>', lambda _: alone, text)
 
     def replace(match):
         nonlocal count
         before, after = text[: match.start()], text[match.end() :]
-        if before.endswith(prefix):
+        if _COPY_BEFORE_RE.search(before):
             return match.group(0)
         if _TARGET_BEFORE_RE.search(before):
             count += 1

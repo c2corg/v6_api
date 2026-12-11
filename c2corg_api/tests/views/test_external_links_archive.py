@@ -191,3 +191,27 @@ def test_copies_credited_when_rendered(client, session, dead):
     ).json['cooked']['description']
     assert f'href="{COPY}"' in cooked
     assert 'nofollow' not in cooked
+
+
+def test_archived_document_once(client, session, dead):
+    _archive(client, 'use')
+    # the address written again next to its copy, and a second link (other
+    # scheme) using the same copy: each document once, its langs together
+    session.expire_all()
+    _write(session, dead.route1, f'[topo]({COPY}) et {OLD}')
+    https = OLD.replace('http:', 'https:')
+    _check(session, https, 'dead', archive_url=COPY, archive_review='validated')
+    _write(session, dead.waypoint1, f'[a]({COPY}) [b]({https})')
+    links = {
+        link['url']: link for link in _list(client, '?archived=true').json['links']
+    }
+    for url in (OLD, https):
+        ids = [d['document_id'] for d in links[url]['documents']]
+        assert len(ids) == len(set(ids))
+    route = next(
+        d
+        for d in links[OLD]['documents']
+        if d['document_id'] == dead.route1.document_id
+    )
+    assert route['langs'] == [dead.route1.locales[0].lang]
+    assert links[OLD]['documents_count'] == 2

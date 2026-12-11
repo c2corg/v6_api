@@ -153,13 +153,17 @@ def added_at(session, url):
     """Return when a link was added to a collaborative text, as far as known."""
     # recorded since #2865; before, the first version of a text holding the
     # address (as written alone too: without its scheme), descriptions only
-    recorded = session.execute(
-        select(func.min(ExternalLink.added_at)).where(ExternalLink.url == url)
-    ).scalar()
-    if recorded is not None:
+    # (an occurrence not dated: an older text can hold it, its history too)
+    recorded, undated = session.execute(
+        select(
+            func.min(ExternalLink.added_at),
+            func.count().filter(ExternalLink.added_at.is_(None)),
+        ).where(ExternalLink.url == url)
+    ).one()
+    if recorded is not None and not undated:
         return recorded
     written = url.split('://', 1)[-1]
-    return session.execute(
+    written_at = session.execute(
         select(func.min(HistoryMetaData.written_at))
         .select_from(DocumentVersion)
         .join(
@@ -176,6 +180,8 @@ def added_at(session, url):
             func.strpos(ArchiveDocumentLocale.description, written) > 0,
         )
     ).scalar()
+    dates = [date for date in (recorded, written_at) if date is not None]
+    return min(dates) if dates else None
 
 
 class Archive:
@@ -242,7 +248,9 @@ def choose(archive, url, check, added):
         captures = archive.captures(url, {'limit': -1})
         return captures[-1] if captures else None
     before = {'to': _stamp(reference), 'limit': -1}
-    after = {'from': _stamp(reference), 'limit': 1}
+    # none before: the first one after, not before the link was (re)added
+    start = max(reference, added) if added is not None else reference
+    after = {'from': _stamp(start), 'limit': 1}
     for bounds in (after, before) if after_first else (before, after):
         captures = archive.captures(url, bounds)
         if captures:
@@ -251,7 +259,8 @@ def choose(archive, url, check, added):
 
 
 def _text(page):
-    page = re.sub(r'(?is)<(script|style)\b.*?</\1\s*>', ' ', page)
+    # an unclosed one: the rest of the page (one scan, not one per tag)
+    page = re.sub(r'(?is)<(script|style)\b.*?(?:</\1\s*>|\Z)', ' ', page)
     return ' '.join(re.sub(r'<[^>]+>', ' ', page).split())
 
 
@@ -310,15 +319,22 @@ def look_up(session, archive, check, now):
     parts = urlsplit(check.url)
     page = urlunsplit(parts._replace(fragment=''))
     capture = choose(archive, page, check, added_at(session, check.url))
+    found, title = [], None
+    if capture is not None:
+        found, title = doubts(archive, page, check, *capture)
+    # a moderator may have decided during the requests: the copy they chose
+    # (or refused) stays
+    session.refresh(check, with_for_update=True)
     check.archive_looked_up_at = now
+    if check.archive_review is not None:
+        return
     if capture is None:
         check.archive_url = None
         check.archive_captured_at = None
         check.archive_title = None
         check.archive_doubts = None
         return
-    timestamp, mimetype = capture
-    found, title = doubts(archive, page, check, timestamp, mimetype)
+    timestamp, _ = capture
     check.archive_url = copy_address(timestamp, check.url)
     check.archive_captured_at = copy_time(timestamp)
     check.archive_title = title[:300] if title else None
