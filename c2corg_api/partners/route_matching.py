@@ -152,7 +152,9 @@ def _unbracket(title: str | None) -> str:
 
 
 def _tokens(title: str | None, bracketed: bool = False) -> list[str]:
-    text = _unbracket(title) if bracketed else places.unreverse(title)
+    text = places.unreverse(title)
+    # the brackets go before the split: a comma in them is no phrase break
+    text = _unbracket(title) if bracketed else re.sub(places._BRACKETS, ' ', text)
     tokens: list[str] = []
     for phrase in re.split(r'(?:, |: | – )', text):
         tokens += [_BREAK, *places.full_key(phrase).split()]

@@ -307,3 +307,7 @@ def test_compass_words_merge_within_a_phrase_only():
     assert words('Versant Nord Est') == words('Versant NE')
     assert words('Pointe Sud, Est') == {'pointe', 'S', 'E'}
     assert words('Couloir en Y') == {'COULOIR', 'y'}
+
+
+def test_a_comma_in_brackets_is_no_phrase_break():
+    assert words('Voie Bibollet (Facette Nord, des arêtes)') == words('Voie Bibollet')
