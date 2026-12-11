@@ -287,3 +287,16 @@ def test_the_summit_is_not_a_route_word_in_gulliver_titles():
     assert title_summit('Pic, ') is None
     rows = [locale(1, 'Wolfgang Gullich', prefix='Punta Giradili')]
     assert pick_route('Giradili (Punta) – Wolfgang Gullich', SKI, rows) == (1, 1.0)
+
+
+def test_a_kind_of_route_is_one_word_whatever_the_language():
+    rows = [
+        locale(1, 'Arête W', prefix='Pointe Falinère'),
+        locale(2, 'Couloir W', prefix='Pointe Falinère'),
+        locale(3, 'Face W', prefix='Pointe Falinère'),
+    ]
+    assert pick_route('Falinère (Punta), cresta Ovest', SKI, rows) == (1, 1.0)
+    assert pick_route('Falinère (Punta), canale Ovest', SKI, rows) == (2, 1.0)
+    assert pick_route('Falinère: Westwand', SKI, rows) == (3, 1.0)
+    # a slope is not a face
+    assert pick_route('Falinère (Punta), versante Ovest', SKI, rows) is None

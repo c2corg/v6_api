@@ -9,7 +9,9 @@ none (see docs/partner-outings.md, "The match").
   punctuation or elevation; the Gulliver order put right), minus the stop words
   ("da", "par", "de la", "via"...). The compass is one word whatever the language
   and the spelling: "Nord-Ouest", "nord ovest", "NW" and "Nordwest" are `NW`;
-  "voie normale", "via normale" and "Normalweg" are one word too.
+  "voie normale", "via normale" and "Normalweg" are one word too, and so is each
+  kind of route: "arête", "cresta" and "Grat"; "couloir" and "canale"; "face",
+  "parete" and "Wand"; "versant", "versante" and "Flanke"...
 - The words of the summit are left out of both sides: the names of the summits of
   the partner route, the summit its title names ("Rocher Blanc, par la Combe
   Madame"; "Giradili (Punta) – ..."), and the `title_prefix` of the c2c route.
@@ -100,6 +102,22 @@ _NORMAL_PAIRS = {
     ('normale', 'voie'),
 }
 _NORMAL_WORDS = {'normalweg', 'vn', 'normale', 'normal'}
+# the kinds of route, one word whatever the language
+_KINDS = {
+    word: kind
+    for kind, names in {
+        'RIDGE': 'arete cresta crete grat ridge',
+        'COULOIR': 'couloir couloirs canale canali canalone rinne gully',
+        'FACE': 'face parete wand',
+        'SLOPE': 'versant versante flanc flanke flank',
+        'TRAVERSE': 'traversee traversata travesia traverse uberschreitung',
+        'LOOP': 'boucle anello rundtour',
+        'PILLAR': 'pilier pilastro pfeiler',
+        'SPUR': 'eperon sperone sporn',
+        'GLACIER': 'glacier ghiacciaio gletscher',
+    }.items()
+    for word in names.split()
+}
 # the words of a summit name that tell no summit from another
 _ANY_SUMMIT = frozenset(
     re.sub('([aou])e', r'\1', w)
@@ -109,8 +127,10 @@ _ANY_SUMMIT = frozenset(
         ' montagne dome'
     ).split()
 )
-# the words that are no name: the compass and the normal route
-_DIRECTIONS = frozenset((_NORMAL, *_COMPASS.values(), *_MERGED.values()))
+# the words that are no name: the compass, the normal route, the kinds of route
+_DIRECTIONS = frozenset(
+    (_NORMAL, *_COMPASS.values(), *_MERGED.values(), *_KINDS.values())
+)
 _SEPARATOR = re.compile(r'(?:, |: | – | da | dal | dalla | dalle | dai )')
 _HUT = re.compile(
     r'\b(?:refuge|rifugio|bivacco|bivouac|cabane|capanna|h[uü]tte)\b', re.I
@@ -158,7 +178,9 @@ def _tokens(title: str | None, bracketed: bool = False) -> list[str]:
         elif _JOINED.match(token):
             compass, route_word = _JOINED.match(token).groups()
             result.append(_MERGED.get(compass) or _COMPASS[compass])
-            result.append(route_word)
+            result.append(_KINDS.get(route_word, route_word))
+        elif token in _KINDS:
+            result.append(_KINDS[token])
         elif token not in _STOP:
             result.append(token)
     # two directions in a row are one: "nord ouest" is `NW`
