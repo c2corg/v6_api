@@ -277,7 +277,9 @@ def _strict_title_query(search_term, search_lang=None):
             must.append(_prefix_query(words[-1], search_lang))
         should.append(Bool(must=must, boost=_BOOST_PREFIX))
     else:
-        should.append(_prefix_query(search_term, search_lang, boost=_BOOST_PREFIX))
+        # the word, not the term: "(GR2)" ends with a parenthesis, not a digit
+        word = words[0] if words else search_term
+        should.append(_prefix_query(word, search_lang, boost=_BOOST_PREFIX))
         if len(words[0] if words else '') >= _FUZZY_MIN_LENGTH:
             should.append(
                 MultiMatch(

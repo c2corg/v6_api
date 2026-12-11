@@ -96,6 +96,7 @@ def test_ngram_clauses_need_all_the_tokens_of_a_word():
     ('term', 'query', 'field'),
     [
         ('GR2', 'GR', 'raw'),
+        ('(GR2)', 'GR', 'raw'),
         ('Tour GR2', 'GR', 'raw'),
         ('GR20', 'GR20', 'ngram'),
         ('K2', 'K2', 'ngram'),
