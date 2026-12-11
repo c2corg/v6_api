@@ -5,7 +5,7 @@ what a moderator should look at before using it, when it was looked up, and
 the decision of a moderator (the texts link the copy, or no copy is usable).
 
 Revision ID: e6b2d8f4a1c7
-Revises: d5a9e3b7f2c4
+Revises: e6b1a4c9d2f8
 Create Date: 2026-12-11 12:00:00.000000
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = 'e6b2d8f4a1c7'
-down_revision = 'd5a9e3b7f2c4'
+down_revision = 'e6b1a4c9d2f8'
 branch_labels = None
 depends_on = None
 
