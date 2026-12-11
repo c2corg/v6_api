@@ -14,7 +14,7 @@
 #   sélective" (2023)
 #
 # - [search review 2026-12] the relevance review of the search box (glued
-#   letters and digits, numbers, words that do not match the title):
+#   letters and digits, numbers, words that do not match the title, quality):
 #   see CASES
 #
 # Cases with the source 'own' are not reported problems but behaviours users
@@ -49,14 +49,15 @@ class Doc:
     type: str
     # {lang: title}, or {lang: (title_prefix, title)} for a route
     titles: dict
+    quality: str | None = None
 
 
-def _wp(title, **others):
-    return Doc('w', {'fr': title, **others})
+def _wp(title, quality=None, **others):
+    return Doc('w', {'fr': title, **others}, quality)
 
 
-def _route(prefix, title):
-    return Doc('r', {'fr': (prefix, title)})
+def _route(prefix, title, quality=None):
+    return Doc('r', {'fr': (prefix, title)}, quality)
 
 
 CORPUS = {
@@ -145,6 +146,10 @@ CORPUS = {
     'pierra_menta': _wp('Pierra Menta'),
     'pierre_menta_route': _route('Pierra Menta', 'Arête sud'),
     'tour_verte': _wp('Tour Verte'),
+    'montagne_verte': _wp('Montagne verte', quality='empty'),
+    'aiguille_verte_fine': _wp('Aiguille Verte', quality='fine'),
+    'everest': _route('Everest', 'Voie normale', quality='fine'),
+    'everest_empty': _route('Everest', 'Face nord-est', quality='empty'),
 }
 
 
@@ -319,15 +324,26 @@ CASES = [
         'w',
         'search review 2026-12',
         first='tour_verte',
-        absent=('aiguille_verte',),
+        absent=('aiguille_verte', 'montagne_verte'),
     ),
+    # D: the quality breaks the ties of the titles
+    Case(
+        'Verte',
+        'w',
+        'search review 2026-12',
+        first='aiguille_verte_fine',
+        found=('montagne_verte', 'tour_verte'),
+    ),
+    Case('Everest', 'r', 'search review 2026-12', first='everest'),
 ]
 
 
 def _make(doc):
+    quality = {'quality': doc.quality} if doc.quality else {}
     if doc.type == 'w':
         return Waypoint(
             waypoint_type='summit',
+            **quality,
             elevation=2000,
             geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
             locales=[
@@ -336,6 +352,7 @@ def _make(doc):
             ],
         )
     return Route(
+        **quality,
         activities=['mountain_climbing'],
         elevation_max=3000,
         elevation_min=2000,
