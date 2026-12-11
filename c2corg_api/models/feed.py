@@ -80,8 +80,10 @@ class FollowedUser(Base):
     )
     followed_user = relationship(User, primaryjoin=followed_user_id == User.id)
 
+    # the primary key starts with followed_user_id: the personal feed looks up
+    # the users someone follows
     follower_user_id = Column(
-        Integer, ForeignKey(users_schema + '.user.id'), nullable=False
+        Integer, ForeignKey(users_schema + '.user.id'), nullable=False, index=True
     )
     follower_user = relationship(User, primaryjoin=follower_user_id == User.id)
 
@@ -128,7 +130,10 @@ class DocumentChange(Base):
 
     # the object: what document did the user change?
     document_id = Column(
-        Integer, ForeignKey(schema + '.documents.document_id'), nullable=False
+        Integer,
+        ForeignKey(schema + '.documents.document_id'),
+        nullable=False,
+        index=True,
     )
     document = relationship(Document, primaryjoin=document_id == Document.document_id)
 
@@ -170,6 +175,12 @@ class DocumentChange(Base):
             time.desc(),
             change_id,
             postgresql_using='btree',
+        ),
+        # the profile feed: `user_ids && ARRAY[:user_id]`
+        Index(
+            'ix_guidebook_feed_document_changes_user_ids',
+            user_ids,
+            postgresql_using='gin',
         ),
         Base.__table_args__,
     )

@@ -68,9 +68,8 @@ class Favourite(Base):
 
     __tablename__ = 'favourites'
 
-    user_id = Column(
-        Integer, ForeignKey(users_schema + '.user.id'), nullable=False, index=True
-    )
+    # no index of its own: the primary key (user_id, document_id) serves it
+    user_id = Column(Integer, ForeignKey(users_schema + '.user.id'), nullable=False)
     user = relationship(User, primaryjoin=user_id == User.id)
 
     document_id = Column(
