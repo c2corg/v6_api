@@ -9,7 +9,6 @@ from c2corg_api.search import (
     create_search,
     get_text_query,
     level_of_response,
-    relaxation_possible,
 )
 from c2corg_api.views.document_listings import get_documents
 
@@ -88,31 +87,28 @@ def do_multi_search_for_types(search_types, search_term, limit, lang, excluded_i
 
     Executes a multi-search for all document types in a single request
     and returns a list of tuples (document_ids, total) containing the results
-    for each type. A type whose strict search finds nothing good is searched
-    again, relaxed, in a second multi-search (see `relax_level`).
+    for each type. A type whose strict search finds few documents or nothing good
+    is searched again, relaxed, in a second multi-search (see `relax_level`).
     """
     document_types = [config.document_type for _, config in search_types]
-    check_relaxation = relaxation_possible(search_term)
 
     multi_search = MultiSearch()
     for document_type in document_types:
         search = _text_search(
             document_type, search_term, limit, lang, LEVEL_STRICT, excluded_id
         )
-        if check_relaxation:
-            add_close_aggregation(search, search_term)
+        add_close_aggregation(search, search_term)
         log.debug(f'Search filter for type {document_type}: {search.to_dict()}')
         multi_search = multi_search.add(search)
 
     responses = multi_search.execute()
     results_for_type = _read_responses(responses)
-    if not check_relaxation:
-        return results_for_type
 
     levels = {
         index: level
         for index, response in enumerate(responses)
-        if (level := level_of_response(search_term, response)) > LEVEL_STRICT
+        if (level := level_of_response(search_term, document_types[index], response))
+        > LEVEL_STRICT
     }
     if not levels:
         return results_for_type

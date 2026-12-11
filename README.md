@@ -220,6 +220,24 @@ app container: commit from the dev container (VS Code does), or install `pre-com
   then the names of the document types (`c2corg_w`...) are switched to them as aliases, atomically.
   The first time, if they are still real indices, run once with `--replace-index` (short search gap).
   `--keep-old` keeps the previous indices instead of deleting them.
+- What the indices hold for the text search (mapping version 2):
+  - the titles of every language, in three fields (`raw` whole words, `ngram` prefixes, `contentheavy` stemmed). The
+    analyzers of the queries expand the synonyms of `c2corg_api/search/synonyms.py` (`st`/`saint`, `mt`/`mont`,
+    `aig`/`aiguille`...; the orientations `n`/`nord`/`north`... in the `raw` fields only), the index keeps the
+    titles as written;
+  - `context` and `context_kind` of the waypoints, routes, outings, books and maps (`c2corg_api/search/context.py`):
+    the titles of their areas, the words of their type and activities (`KIND_WORDS`, in fr, en, it, de, es), the
+    author, editor and ISBN of the books, the code and editor of the maps. They are searched only when the strict
+    search of several words finds fewer than 5 documents of a type (not one word: every keystroke would search
+    twice), never in the strict query;
+  - `content_<lang>` of the articles: their summary and description without bbcodes, Markdown links and URLs,
+    searched after their title;
+  - `popularity` of the waypoints and routes, `1 + 0.02 * log10(1 + number of outings)` (at most 1.05; the outings of
+    a waypoint are those of its routes), a factor of the score. The one of a route is refreshed when an outing is
+    (un)associated; the one of a waypoint when it is indexed for another reason and by `reindex_es`.
+  - Known staleness, until a full reindex: the `context` of a document keeps the old title of an area that was
+    renamed; the popularity is refreshed when a route or a waypoint is indexed and by a full reindex, not when an
+    outing is deleted.
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
 

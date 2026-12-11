@@ -1,19 +1,22 @@
 import datetime
 import logging
+import math
+from itertools import batched
 
-from sqlalchemy.orm import joinedload
+from sqlalchemy import func
+from sqlalchemy.orm import aliased, joinedload
 from sqlalchemy.sql.elements import literal
 from sqlalchemy.sql.expression import and_, or_, union
 
 from c2corg_api.models import document_locale_types, document_types, es_sync
 from c2corg_api.models.area import Area
-from c2corg_api.models.article import ARTICLE_TYPE
+from c2corg_api.models.article import ARTICLE_TYPE, Article
 from c2corg_api.models.association import Association, AssociationLog
 from c2corg_api.models.association_views import (
     WaypointsForOutingsView,
     WaypointsForRoutesView,
 )
-from c2corg_api.models.document import Document, DocumentGeometry
+from c2corg_api.models.document import Document, DocumentGeometry, DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.es_sync import ESDeletedDocument, ESDeletedLocale
 from c2corg_api.models.favourite import FavouriteLog
@@ -156,6 +159,7 @@ def get_changed_routes_from_associations(session, last_update):
         + get_changed_routes_and_outings_ww(session, last_update)
         + get_changed_outings_ro_uo(session, last_update)
         + get_changed_outings_oc(session, last_update)
+        + get_changed_routes_ro(session, last_update)
     )
 
 
@@ -344,6 +348,29 @@ def get_changed_outings_ro_uo(session, last_update):
     )
 
 
+def get_changed_routes_ro(session, last_update):
+    """Return the routes whose outing associations changed.
+
+    The route is indexed with its popularity, which counts its outings
+    (see `popularity`).
+    """
+    return (
+        session.query(
+            AssociationLog.parent_document_id.label('route_id'),
+            literal(ROUTE_TYPE).label('type'),
+        )
+        .filter(
+            and_(
+                AssociationLog.parent_document_type == ROUTE_TYPE,
+                AssociationLog.child_document_type == OUTING_TYPE,
+            )
+        )
+        .filter(AssociationLog.written_at >= last_update)
+        .group_by('route_id', 'type')
+        .all()
+    )
+
+
 def get_changed_outings_oc(session, last_update):
     """Return the outings whose article associations changed.
 
@@ -407,7 +434,7 @@ def sync_documents(session, changed_documents, batch_size):
         for doc_type, document_ids in docs_per_type.items():
             if document_ids:
                 docs = get_documents(session, doc_type, batch_size, document_ids)
-                create_search_documents(doc_type, docs, batch)
+                create_search_documents(session, doc_type, docs, batch, batch_size)
 
 
 def sync_deleted_documents(session, deleted_documents, batch_size):
@@ -470,6 +497,9 @@ def get_documents(
     locale_fields = [locales_clazz.title]
     if clazz == Route:
         locale_fields.append(locales_clazz.title_prefix)
+    if clazz == Article:
+        # their text is searched
+        locale_fields += [locales_clazz.summary, locales_clazz.description]
 
     base_query = base_query.options(
         joinedload(clazz.locales.of_type(locales_clazz)).load_only(*locale_fields)
@@ -480,8 +510,13 @@ def get_documents(
     )
 
     if clazz != Area:
+        # the titles of the areas are searched (search/context.py): one more query
+        # for the whole batch, not one per document
         base_query = base_query.options(
-            joinedload(clazz._areas).load_only(Area.document_id)
+            joinedload(clazz._areas)
+            .load_only(Area.document_id)
+            .selectinload(Area.locales)
+            .load_only(DocumentLocale.title)
         )
 
     if clazz == Route:
@@ -507,12 +542,84 @@ def get_documents(
     return windowed_query(base_query, Document.document_id, batch_size)
 
 
-def create_search_documents(doc_type, documents, batch):
+# The popularity of a waypoint and a route, a factor of the score of a text search
+# (search/__init__.py): 1 + POPULARITY_STEP per power of ten of outings, at most
+# POPULARITY_MAX (reached with 315 outings). Small: with the weights of the quality
+# and of the type (1.23 together) it must not let a longer title beat an exact
+# one, so the ratio stays under 1.3. It is computed
+# when the document is indexed: the one of a route is refreshed when an outing is
+# (un)associated (`get_changed_routes_ro`), the one of a waypoint when it is indexed
+# for another reason (it changes with the outings of all its routes) and by a full
+# reindex.
+POPULARITY_STEP = 0.02
+POPULARITY_MAX = 1.05
+
+
+def popularity(outing_count):
+    return min(POPULARITY_MAX, 1 + POPULARITY_STEP * math.log10(1 + outing_count))
+
+
+def get_outing_counts(session, doc_type, document_ids):
+    """Return `{document id: number of outings}` of waypoints or routes.
+
+    One query for all the documents. The outings of a waypoint are those of the
+    routes associated to it, counted once. The documents without outing are left out.
+    """
+    if doc_type not in (WAYPOINT_TYPE, ROUTE_TYPE) or not document_ids:
+        return {}
+    outings = aliased(Association)
+    count = func.count(func.distinct(outings.child_document_id))
+    if doc_type == ROUTE_TYPE:
+        key = outings.parent_document_id
+        query = session.query(key, count).filter(
+            outings.parent_document_type == ROUTE_TYPE,
+            outings.child_document_type == OUTING_TYPE,
+            key.in_(document_ids),
+        )
+    else:
+        routes = aliased(Association)
+        key = routes.parent_document_id
+        query = (
+            session.query(key, count)
+            .select_from(routes)
+            .join(outings, outings.parent_document_id == routes.child_document_id)
+            .filter(
+                routes.parent_document_type == WAYPOINT_TYPE,
+                routes.child_document_type == ROUTE_TYPE,
+                outings.parent_document_type == ROUTE_TYPE,
+                outings.child_document_type == OUTING_TYPE,
+                key.in_(document_ids),
+            )
+        )
+    return dict(query.group_by(key).all())
+
+
+def to_search_documents(session, doc_type, documents, index, batch_size=1000):
+    """Yield the search documents of the documents, with their popularity.
+
+    The outings are counted by batch of documents, not one query per document.
+    """
     to_search_document = search_documents[doc_type].to_search_document
+    for chunk in batched(documents, batch_size, strict=False):
+        counts = get_outing_counts(
+            session, doc_type, [doc.document_id for doc in chunk]
+        )
+        for doc in chunk:
+            search_document = to_search_document(doc, index)
+            if doc_type in (WAYPOINT_TYPE, ROUTE_TYPE) and not doc.redirects_to:
+                search_document['popularity'] = popularity(
+                    counts.get(doc.document_id, 0)
+                )
+            yield search_document
+
+
+def create_search_documents(session, doc_type, documents, batch, batch_size=1000):
     index = index_name(doc_type)
     n = 0
-    for doc in documents:
-        batch.add(to_search_document(doc, index))
+    for search_document in to_search_documents(
+        session, doc_type, documents, index, batch_size
+    ):
+        batch.add(search_document)
         n += 1
     log.info(f'Sent {n} document(s) of type {doc_type}')
 

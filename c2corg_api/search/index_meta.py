@@ -17,7 +17,10 @@ from c2corg_api.search import elasticsearch_config, index_pattern
 # (`reindex_es`): a field that is added, removed, or whose type or analyzer changes
 # does. A deployment is refused while the version of the live indices differs
 # (`c2corg_api_preflight --check-es-mapping`).
-ES_MAPPING_VERSION = 1
+#
+# 2: the synonyms of the search analyzers, the `context`, `context_kind`,
+# `content_<lang>` and `popularity` fields.
+ES_MAPPING_VERSION = 2
 
 MAPPING_VERSION_KEY = 'c2corg_mapping_version'
 
