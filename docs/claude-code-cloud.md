@@ -70,6 +70,24 @@ $DC stop                 # stop, keeping the data
 
 The stack is lost when the cloud container is reclaimed: run `scripts/sandbox-up.sh` again.
 
+## Python 3.15 beta: bcrypt does not import
+
+The project pins Python 3.15 (`requires-python = "==3.15.*"`), and the sandbox's `uv` installs the
+beta 3.15.0b4. The `bcrypt` 5.1.0 wheel for it is free-threaded (`cp315-abi3.abi3t`), and its
+extension is named `_bcrypt.abi3t-x86_64-linux-gnu.so`. The interpreter loads `_bcrypt.abi3t.so`
+only, so importing `bcrypt` fails with `ModuleNotFoundError: No module named 'bcrypt._bcrypt'`,
+and the tests fail at their fixtures. Rename the file once per install (again after any `uv`
+step that reinstalls `bcrypt`):
+
+```bash
+mv .venv/lib/python3.15/site-packages/bcrypt/_bcrypt.abi3t-*.so \
+   .venv/lib/python3.15/site-packages/bcrypt/_bcrypt.abi3t.so
+.venv/bin/python -c "import bcrypt; print(bcrypt.gensalt(4))"
+```
+
+Reinstalling does not help: `uv pip install --reinstall --no-cache bcrypt==5.1.0` gives the same
+file name. Once the project moves to a released 3.15, check whether this still happens.
+
 ## Before committing: the checks CI and Codacy run
 
 CI (`.github/workflows/ci.yml`) and Codacy gate the PR, and a merge to `master` deploys. Run these
