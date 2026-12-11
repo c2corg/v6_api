@@ -118,12 +118,13 @@ def summit_key(summit, altitude):
 def route_key(summit, altitude, route_name):
     """Return the external id of a route: 'name:chemispitz|1814|von der talstation'.
 
-    Folded names (`places.full_key`); a key longer than the column ends with a
+    Folded names (`places.full_key`, plain: the ids stay those already stored);
+    a key longer than the column ends with a
     hash of the whole key.
     """
-    key = (
-        f'name:{places.full_key(summit)}|{altitude or ""}|{places.full_key(route_name)}'
-    )
+    summit_key = places.full_key(summit, plain=True)
+    route_name_key = places.full_key(route_name, plain=True)
+    key = f'name:{summit_key}|{altitude or ""}|{route_name_key}'
     if len(key) > normalise.ROUTE_ID_MAX_LENGTH:
         digest = hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:12]
         key = f'{key[: normalise.ROUTE_ID_MAX_LENGTH - 13]}~{digest}'

@@ -14,8 +14,13 @@ fills: the summit (`summit_name`, `elevation_max`, the point when its quality is
   (`partner_locations.matches`). With a point: the one within `SUMMIT_DISTANCE`
   (`name_geom`, the score is the distance in metres), when several the nearest
   within `GEOM_DISTANCE` (`geom`). Without a point: the name alone, when exactly
-  one waypoint has it (`name`).
+  one waypoint has it (`name`); when several do, the only one within
+  `NEAR_DISTANCE` of the start of the outing (`name_geom`, the score is the
+  distance to the start).
 - `start`: the nearest `access` waypoint within `ACCESS_DISTANCE` (`geom`).
+- a climbing outing (`CRAG_TYPES`) with a start and no summit found: the point of
+  the partner is the crag (gulliver.it), so the nearest summit, climbing site or
+  icefall within `CRAG_DISTANCE` of it is its summit (`geom`).
 
 A redirected waypoint is never linked, a place that matches nothing leaves no
 link. The links of an outing are REPLACED every time the run read its places
@@ -42,11 +47,18 @@ log = logging.getLogger(__name__)
 SUMMIT_DISTANCE = 500  # metres
 GEOM_DISTANCE = 300  # metres
 ACCESS_DISTANCE = 300  # metres
+NEAR_DISTANCE = 20000  # metres, from the start to the summit of an outing
+CRAG_DISTANCE = 300  # metres
+# the waypoints a climbing outing starting at a crag is at, by activity
+CRAG_TYPES = {
+    'rock_climbing': ('climbing_outdoor', 'summit'),
+    'ice_climbing': ('waterfall',),
+}
 
 # the c2c waypoints of type access near a point, with their distance in metres:
 # the box (EPSG:3857 units, a metre is up to 2 of them below 60 N) uses the
 # GiST index, the geography gives the distance
-ACCESS_SQL = f"""
+NEAREST_SQL = f"""
     SELECT w.document_id, d.dist
     FROM {schema}.waypoints w
     JOIN {schema}.documents doc
@@ -55,7 +67,7 @@ ACCESS_SQL = f"""
     CROSS JOIN LATERAL (SELECT ST_Distance(
         ST_Transform(g.geom, 4326)::geography,
         ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography) AS dist) d
-    WHERE w.waypoint_type = 'access'
+    WHERE w.waypoint_type::text = ANY(CAST(:types AS text[]))
       AND g.geom && ST_Expand(
           ST_Transform(ST_SetSRID(ST_MakePoint(:lon, :lat), 4326), 3857), :box)
       AND d.dist <= :distance
@@ -113,8 +125,12 @@ def _hint(outing, place):
     )
 
 
-def _pick_summit(place, found):
-    """Return `(document_id, method, score)` of the waypoint of a summit, or None."""
+def _pick_summit(place, found, start=None):
+    """Return `(document_id, method, score)` of the waypoint of a summit, or None.
+
+    `start`: the start place of the outing, which tells apart the waypoints of
+    one name when the summit has no point.
+    """
     if place.lon is not None:
         near = sorted(
             (_distance(place.lon, place.lat, r['lon'], r['lat']), r['waypoint_id'])
@@ -128,6 +144,16 @@ def _pick_summit(place, found):
         return None
     if len(found) == 1:
         return found[0]['waypoint_id'], 'name', None
+    if start is not None:
+        near = [
+            (distance, r['waypoint_id'])
+            for r in found
+            if r['lon'] is not None
+            and (distance := _distance(start.lon, start.lat, r['lon'], r['lat']))
+            <= NEAR_DISTANCE
+        ]
+        if len(near) == 1:
+            return near[0][1], 'name_geom', round(near[0][0], 1)
     return None
 
 
@@ -164,23 +190,41 @@ def _pick_start(session, lookups, place):
     Cached by the point (`link:start:...`, none too).
     """
     key = f'link:start:{place.lon!r},{place.lat!r}'
+    return _pick_nearest(session, lookups, key, place, ('access',), ACCESS_DISTANCE)
+
+
+def _pick_crag(session, lookups, outing, start):
+    """Return `(document_id, 'geom', distance)` of the crag of a climbing start."""
+    types = sorted({t for a in outing.activities or () for t in CRAG_TYPES.get(a, ())})
+    if not types or start is None:
+        return None
+    key = f'link:crag:{",".join(types)}:{start.lon!r},{start.lat!r}'
+    return _pick_nearest(session, lookups, key, start, types, CRAG_DISTANCE)
+
+
+def _pick_nearest(session, lookups, key, place, types, distance):
+    """Return `(document_id, 'geom', distance)`: the nearest of `types`, or None.
+
+    Cached under `key` (none too).
+    """
     cached = lookups.get(key)
     if cached is None:
-        cached = _nearest_access(session, place)
+        cached = _nearest(session, place, types, distance)
         lookups.put(key, cached)
     if cached['document_id'] is None:
         return None
     return cached['document_id'], 'geom', round(cached['dist'], 1)
 
 
-def _nearest_access(session, place):
+def _nearest(session, place, types, distance):
     row = session.execute(
-        text(ACCESS_SQL),
+        text(NEAREST_SQL),
         {
             'lon': place.lon,
             'lat': place.lat,
-            'box': 2 * ACCESS_DISTANCE,
-            'distance': ACCESS_DISTANCE,
+            'types': list(types),
+            'box': 2 * distance,
+            'distance': distance,
         },
     ).first()
     return (
@@ -220,17 +264,25 @@ def link_waypoints(session, lookups, outings):
         # order of the source, the ones that matched no waypoint counted too:
         # gaps are fine, the order is what is kept (never "n-th link")
         positions = Counter()
+        start = next(
+            (p for p in outing_places if p.role == 'start' and p.lon is not None),
+            None,
+        )
         for place in outing_places:
             found = None
             if place.role == 'summit':
                 hint = _hint(outing, place)
                 if hint is not None:
-                    found = _pick_summit(place, summits[hint])
+                    found = _pick_summit(place, summits[hint], start)
             elif place.role == 'start' and place.lon is not None:
                 found = _pick_start(session, lookups, place)
             if found:
                 links.append((found[0], place.role, positions[place.role], *found[1:]))
             positions[place.role] += 1
+        if not any(link[1] == 'summit' for link in links):
+            found = _pick_crag(session, lookups, outing, start)
+            if found:
+                links.append((found[0], 'summit', positions['summit'], *found[1:]))
 
     session.execute(
         delete(PartnerOutingWaypoint).where(
