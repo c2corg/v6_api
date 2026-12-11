@@ -205,6 +205,30 @@ def test_added_at(session, docs, user_ids):  # noqa: F811
     assert wayback.added_at(session, URL) == datetime(2005, 3, 1, tzinfo=UTC)
 
 
+def _version(session, document, text, user_id, when):
+    """A version of the document whose description is text, written then."""
+    _write(session, document, text)
+    lang = document.locales[0].lang
+    update_version(document, user_id, 'text', [UpdateType.LANG], [lang])
+    written = session.query(HistoryMetaData).order_by(HistoryMetaData.id.desc())
+    written.first().written_at = when
+    session.flush()
+
+
+def test_added_at_whole_address_only(session, docs, user_ids):  # noqa: F811
+    # a longer address first (/pierre-percee.htm2), the address in 2015
+    user_id = user_ids['contributor']
+    _version(
+        session, docs.route1, f'voir {URL}2', user_id, datetime(2005, 1, 1, tzinfo=UTC)
+    )
+    when = datetime(2015, 1, 1, tzinfo=UTC)
+    _version(session, docs.route1, f'voir {URL}.', user_id, when)
+    for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
+        link.added_at = None
+    session.flush()
+    assert wayback.added_at(session, URL) == when
+
+
 def test_after_re_added_later_than_last_seen_fine():
     # no copy before the page was last seen fine: the first after it was
     # added again, not one of the days between

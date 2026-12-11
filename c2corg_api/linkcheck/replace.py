@@ -121,7 +121,8 @@ def _with_fragment(url, old):
     return urlunsplit(parts._replace(fragment=fragment))
 
 
-def _whole(old):
+def whole(old):
+    """Return the pattern of an address written whole (regular expression)."""
     # not http://a.example/x in http://a.example/x/y nor http://a.example/x.html:
     # after the address, punctuation then the end of the address only
     return re.escape(old) + f'(?=[{_PUNCTUATION}]*(?:[{_END}]|$))'
@@ -129,7 +130,7 @@ def _whole(old):
 
 def replace_in_text(text, old, new):
     """Replace an address in a text where it is written whole; (text, count)."""
-    return re.subn(_whole(old), lambda _: new, text)
+    return re.subn(whole(old), lambda _: new, text)
 
 
 # before an address: the target of a link [label](, of raw HTML or BBCode
@@ -165,7 +166,7 @@ def archive_in_text(text, old, copy):
         count += 1
         return alone
 
-    return re.sub(_whole(old), replace, text), count
+    return re.sub(whole(old), replace, text), count
 
 
 def unarchive_in_text(text, copy, old):

@@ -29,6 +29,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from sqlalchemy import and_, func, or_, select
 
 from c2corg_api.linkcheck import classify as c
+from c2corg_api.linkcheck import replace
 from c2corg_api.linkcheck.fetch import fetch
 from c2corg_api.models.document import ArchiveDocumentLocale
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
@@ -162,9 +163,12 @@ def added_at(session, url):
     ).one()
     if recorded is not None and not undated:
         return recorded
+    # the versions whose description holds the address whole (not a longer
+    # one: /voie in /voie2), the first one
     written = url.split('://', 1)[-1]
-    written_at = session.execute(
-        select(func.min(HistoryMetaData.written_at))
+    whole = re.compile(r'(?<![\w.-])' + replace.whole(written))
+    versions = session.execute(
+        select(HistoryMetaData.written_at, ArchiveDocumentLocale.description)
         .select_from(DocumentVersion)
         .join(
             HistoryMetaData, HistoryMetaData.id == DocumentVersion.history_metadata_id
@@ -179,7 +183,12 @@ def added_at(session, url):
             ),
             func.strpos(ArchiveDocumentLocale.description, written) > 0,
         )
-    ).scalar()
+        .order_by(HistoryMetaData.written_at)
+    )
+    written_at = next(
+        (date for date, text in versions if whole.search(text)),
+        None,
+    )
     dates = [date for date in (recorded, written_at) if date is not None]
     return min(dates) if dates else None
 
