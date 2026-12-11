@@ -226,6 +226,7 @@ def test_the_secrets_are_masked(db, monkeypatch):
 
 
 def test_backfill_partner_outings_runs_steps(db_connection):
+    lines = []
     summaries = backfill.backfill_partner_outings(
         SETTINGS,
         ['skitourenportal', 'onice'],
@@ -234,7 +235,12 @@ def test_backfill_partner_outings_runs_steps(db_connection):
         pages=4,
         details=0,
         now=NOW,
+        progress=lines.append,
     )
+    assert lines[:2] == [
+        'skitourenportal: step starts',
+        backfill.describe(summaries[0]),
+    ]
     by_source = {}
     for summary in summaries:
         by_source.setdefault(summary['source'], []).append(summary['status'])

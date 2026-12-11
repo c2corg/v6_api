@@ -176,6 +176,7 @@ def backfill_source(
     details = backfiller.details_per_run if details is None else details
     summary = {'source': name, 'fetched': 0, 'upserted': 0, 'requests': 0}
 
+    log.info('Backfill of %s: step starts', name)
     state = _locked_state(session, name)
     if state is None:
         session.rollback()
@@ -341,6 +342,7 @@ def backfill_tracks(settings, name, now=None, per_run=None):
             )
         if transport is None:
             return None
+        log.info('Backfill of the tracks of %s: up to %d files', name, per_run)
         with Session(
             DBSession.get_bind(), join_transaction_mode='create_savepoint'
         ) as session:
@@ -349,6 +351,7 @@ def backfill_tracks(settings, name, now=None, per_run=None):
             if state is not None and counts['ok']:
                 state.tracks = (state.tracks or 0) + counts['ok']
                 session.commit()
+        log.info('Backfill of the tracks of %s: %s', name, counts)
         return counts
     except Exception:
         log.exception('Backfill of the tracks of %s failed', name)
@@ -428,6 +431,15 @@ def report(session):
     return report
 
 
+def describe(summary):
+    """Return a line telling what a step did (the summary of `backfill_source`)."""
+    return (
+        f'{summary["source"]}: {summary["status"]}, '
+        f'{summary["upserted"]} upserted, {summary["requests"]} requests, '
+        f'cursor {summary.get("cursor")} {summary.get("detail") or ""}'
+    ).rstrip()
+
+
 def backfill_partner_outings(
     settings,
     sources,
@@ -437,18 +449,22 @@ def backfill_partner_outings(
     details=None,
     now=None,
     tracks=None,
+    progress=None,
 ):
     """Run up to `steps` steps of each source; return the summaries.
 
     A source stops early when it is done, busy, or a step failed. Then the GPX
     files of its outings are read (`backfill_tracks`, `tracks` files at most,
     the default when None, 0: none), also once its walk is done: the summary
-    of the last step gets them as `tracks`.
+    of the last step gets them as `tracks`. `progress`, when given, is called
+    with a line of text as each step and track phase ends.
     """
+    progress = progress or (lambda line: None)
     summaries = []
     for name in sources:
         for _ in range(steps):
             moment = now or datetime.datetime.now(datetime.UTC)
+            progress(f'{name}: step starts')
             with Session(
                 DBSession.get_bind(), join_transaction_mode='create_savepoint'
             ) as session:
@@ -462,6 +478,7 @@ def backfill_partner_outings(
                     details=details,
                 )
             summaries.append(summary)
+            progress(describe(summary))
             if summary['status'] not in ('ok', 'degraded') or (
                 summary.get('cursor') or {}
             ).get('done'):
@@ -471,6 +488,7 @@ def backfill_partner_outings(
                 counts = backfill_tracks(settings, name, now, tracks)
                 if counts is not None:
                     summaries[-1]['tracks'] = counts
+                    progress(f'{name}: tracks {counts}')
     return summaries
 
 
