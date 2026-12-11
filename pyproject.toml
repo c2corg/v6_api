@@ -57,7 +57,7 @@ dev = [
     "ruff==0.17.6",
     "pre-commit==4.7.0",
     # the client of FastAPI's TestClient, for the tests
-    "httpx2==2.17.2",
+    "httpx2==2.18.0",
     "ipdb==0.13.13",
     "httmock==1.4.0",
     # checks that /openapi.json is a valid OpenAPI 3.1 document (test_openapi)
