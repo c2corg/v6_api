@@ -70,6 +70,31 @@ $DC stop                 # stop, keeping the data
 
 The stack is lost when the cloud container is reclaimed: run `scripts/sandbox-up.sh` again.
 
+## Running the tests
+
+Once the stack is up (`scripts/sandbox-up.sh`), the tests run in the app container, as `make test`
+does in CI: `$DC exec app pytest -n 4` (about 8 minutes, 5080 tests). The container's config comes
+from `config/env.devcontainer` (`make CONFIG=config/env.devcontainer load-env`, done by `setup.sh`),
+which keeps the partner harvesters on. CI generates its config with `config/env.test` instead, which
+switches them off, but it points at `localhost` hosts the container does not have. In the sandbox,
+`config/env.local` (git-ignored, loaded before `CONFIG`) sets `harvest_partners_enabled="false"`;
+then run the `load-env` above again. Without it, `test_scheduled_when_on` fails.
+
+## Python 3.15 and bcrypt
+
+The dev container runs the released Python 3.15 (`python:3.15-slim-trixie`, 3.15.3 at the time of
+writing), where `bcrypt` imports as is. The sandbox's host `uv` cannot fetch 3.15.3 (`uv python
+install 3.15.3`: "No download found", the proxy refuses `releases.astral.sh`), so a host `.venv`
+(not needed for the tests) runs the beta 3.15.0b4 instead. There, the `bcrypt` 5.1.0 wheel
+(`cp315-abi3.abi3t`) installs `_bcrypt.abi3t-x86_64-linux-gnu.so`, which that beta does not load:
+`ModuleNotFoundError: No module named 'bcrypt._bcrypt'`. Renaming the file fixes the import, once
+per install (again after a `uv` step that reinstalls `bcrypt`):
+
+```bash
+mv .venv/lib/python3.15/site-packages/bcrypt/_bcrypt.abi3t-*.so \
+   .venv/lib/python3.15/site-packages/bcrypt/_bcrypt.abi3t.so
+```
+
 ## Before committing: the checks CI and Codacy run
 
 CI (`.github/workflows/ci.yml`) and Codacy gate the PR, and a merge to `master` deploys. Run these
