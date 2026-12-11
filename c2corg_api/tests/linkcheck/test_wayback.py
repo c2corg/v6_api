@@ -1,0 +1,320 @@
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from c2corg_api.linkcheck import checker, wayback
+from c2corg_api.linkcheck import fetch as f
+from c2corg_api.linkcheck.replace import archive_in_text, unarchive_in_text
+from c2corg_api.models.external_link import ExternalLink
+from c2corg_api.models.link_check import LinkCheck, LinkHost
+from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
+from c2corg_api.tests.views.test_external_links_tab import _check, _write
+
+NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
+URL = 'http://www.isere-annuaire.com/curiosite/pierre-percee.htm'
+
+
+def _page(title, text='', status=200, content_type='text/html'):
+    return f.Answer(
+        url='',
+        http_status=status,
+        content_type=content_type,
+        title=title,
+        text=text or f'<title>{title}</title><p>{title}</p>',
+    )
+
+
+def _cdx(*lines, status=200):
+    return f.Answer(
+        url='', http_status=status, content_type='text/plain', text='\n'.join(lines)
+    )
+
+
+class FakeArchive(wayback.Archive):
+    """The archive, as answered by `answer(url, query)`; the requests made."""
+
+    def __init__(self, answer):
+        super().__init__(pause=0)
+        self.answer = answer
+        self.asked = []
+
+    def get(self, url):
+        self.asked.append(url)
+        self.requests += 1
+        parts = urlsplit(url)
+        answer = self.answer(url, {k: v[0] for k, v in parse_qs(parts.query).items()})
+        if answer.http_status == 429 or answer.http_status >= 500:
+            raise wayback.Refused(str(answer.http_status))
+        return answer
+
+
+def _archive(captures, pages=None):
+    """Captures: [(timestamp, mimetype)] of the page; pages: {path part: Answer}."""
+
+    def answer(url, query):
+        if '/cdx/' in url:
+            found = sorted(captures)
+            if 'from' in query:
+                found = [c for c in found if c[0] >= query['from']]
+            if 'to' in query:
+                found = [c for c in found if c[0] <= query['to']]
+            if query.get('limit') == '1':
+                found = found[:1]
+            if query.get('limit') == '-1':
+                found = found[-1:]
+            return _cdx(*(f'{t} {m}' for t, m in found))
+        for part, page in (pages or {}).items():
+            if part in url:
+                return page
+        return _page('Home', status=404)
+
+    return FakeArchive(answer)
+
+
+def _link(**kwargs):
+    kwargs.setdefault('status', 'dead')
+    return LinkCheck(url=kwargs.pop('url', URL), host='h', **kwargs)
+
+
+def test_before_last_seen_fine():
+    archive = _archive(
+        [('20080506000000', 'text/html'), ('20181001000000', 'text/html')]
+    )
+    check = _link(last_ok_at=datetime(2015, 1, 1, tzinfo=UTC))
+    assert wayback.choose(archive, URL, check, None) == ('20080506000000', 'text/html')
+
+
+def test_after_added_without_last_ok_and_for_a_takeover():
+    captures = [
+        ('20080506000000', 'text/html'),
+        ('20111117000000', 'text/html'),
+        ('20181001000000', 'text/html'),
+    ]
+    added = datetime(2009, 7, 17, tzinfo=UTC)
+    archive = _archive(captures)
+    assert wayback.choose(archive, URL, _link(), added)[0] == '20111117000000'
+    # a domain bought since: its last copies show the new owner
+    parked = _link(status='parked', last_ok_at=datetime(2020, 1, 1, tzinfo=UTC))
+    assert wayback.choose(archive, URL, parked, added)[0] == '20111117000000'
+    # nothing after: the last one before
+    assert (
+        wayback.choose(archive, URL, _link(), datetime(2019, 1, 1, tzinfo=UTC))[0]
+        == '20181001000000'
+    )
+    # no date: the last one; no copy at all: None
+    assert wayback.choose(archive, URL, _link(), None)[0] == '20181001000000'
+    assert wayback.choose(_archive([]), URL, _link(), None) is None
+
+
+def test_look_up_and_doubts(session):
+    check = _link(first_title='La Pierre Percée')
+    archive = _archive(
+        [('20111117113400', 'text/html')],
+        {
+            '20111117113400id_/http://www.isere-annuaire.com/curiosite': _page(
+                'La Pierre Percée 7eme merveille du Dauphiné'
+            ),
+            '20111117113400id_/http://www.isere-annuaire.com/': _page('Annuaire Isère'),
+        },
+    )
+    wayback.look_up(session, archive, check, NOW)
+    assert check.archive_url == ('https://web.archive.org/web/20111117113400/' + URL)
+    assert check.archive_captured_at == datetime(2011, 11, 17, 11, 34, tzinfo=UTC)
+    assert check.archive_title == 'La Pierre Percée 7eme merveille du Dauphiné'
+    assert check.archive_doubts is None
+    assert check.archive_looked_up_at == NOW
+    # the search, the copy, the home page of the site
+    assert archive.requests == 3
+
+
+@pytest.mark.parametrize(
+    ('mimetype', 'page', 'home', 'expected'),
+    [
+        ('application/pdf', None, None, ['file']),
+        ('text/html', _page('Page introuvable'), None, ['soft_404']),
+        ('text/html', _page('x', 'This domain is for sale'), None, ['parked']),
+        ('text/html', _page('Casino en ligne'), None, ['title_changed']),
+        # the home page of the site: its title with a language, or its text
+        (
+            'text/html',
+            _page('Home it, Rhätische Bahn'),
+            _page('Home, Rhätische Bahn'),
+            ['home'],
+        ),
+        (
+            'text/html',
+            _page('Topo', '<p>' + 'Bienvenue au refuge. ' * 50 + '</p>'),
+            _page('Refuge', '<p>' + 'Bienvenue au refuge. ' * 50 + '</p>'),
+            ['home'],
+        ),
+        # the same title on every page, another text: no doubt
+        (
+            'text/html',
+            _page('SAC Sektion Bodan', '<p>Läntahütte, 2090 m</p>'),
+            _page('SAC Sektion Bodan', '<p>Willkommen</p>'),
+            [],
+        ),
+    ],
+)
+def test_doubts(mimetype, page, home, expected):
+    check = _link(first_title='Topo de la page Rhätische Bahn SAC Sektion Bodan')
+    pages = {}
+    if page:
+        pages['id_/' + URL] = page
+    if home:
+        pages['id_/http://www.isere-annuaire.com/'] = home
+    archive = _archive([], pages)
+    found, _ = wayback.doubts(archive, URL, check, '20111117113400', mimetype)
+    assert found == expected
+
+
+def test_added_at(session, docs):  # noqa: F811
+    _write(session, docs.route1, f'voir {URL}')
+    # not recorded, in no version: unknown
+    for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
+        link.added_at = None
+    session.flush()
+    assert wayback.added_at(session, URL) is None
+    added = datetime(2009, 7, 17, tzinfo=UTC)
+    for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
+        link.added_at = added
+    session.flush()
+    assert wayback.added_at(session, URL) == added
+
+
+def _due(session, url, status, **kwargs):
+    _check(session, url, status, **kwargs)
+    check = session.get(LinkCheck, url)
+    check.last_seen_at = NOW
+    session.flush()
+
+
+def test_due_lookups(session):
+    _due(session, 'http://a.example/dead', 'dead')
+    _due(session, 'http://a.example/parked', 'parked')
+    _due(
+        session,
+        'http://a.example/failing-long',
+        'failing',
+        first_failure_at=NOW - timedelta(days=40),
+    )
+    _due(
+        session,
+        'http://a.example/failing-lately',
+        'failing',
+        first_failure_at=NOW - timedelta(days=3),
+    )
+    _due(session, 'http://a.example/ok', 'ok')
+    _due(session, 'http://a.example/genuine', 'suspect', review='genuine')
+    _due(session, 'http://a.example/decided', 'dead', archive_review='refused')
+    _due(
+        session,
+        'http://a.example/no-copy-lately',
+        'dead',
+        archive_looked_up_at=NOW - timedelta(days=10),
+    )
+    _due(
+        session,
+        'http://a.example/no-copy-long-ago',
+        'dead',
+        archive_looked_up_at=NOW - timedelta(days=200),
+    )
+    _due(
+        session,
+        'http://a.example/copy',
+        'dead',
+        archive_looked_up_at=NOW - timedelta(days=200),
+        archive_url='https://web.archive.org/web/20100101000000/http://a.example/copy',
+    )
+    urls = [check.url for check in wayback.due_lookups(session, NOW, 10)]
+    assert urls == [
+        'http://a.example/dead',
+        'http://a.example/failing-long',
+        'http://a.example/parked',
+        'http://a.example/no-copy-long-ago',
+    ]
+
+
+def test_run_stops_when_refused(session, monkeypatch):
+    _due(session, 'http://a.example/1', 'dead')
+    _due(session, 'http://a.example/2', 'dead')
+    archive = FakeArchive(lambda url, query: _cdx(status=429))
+    assert wayback.run(session, NOW, 3, archive) == 1
+    host = session.get(LinkHost, wayback.ARCHIVE_HOST)
+    assert host.next_request_at == NOW + wayback.REFUSED_WAIT
+    assert session.get(LinkCheck, 'http://a.example/1').archive_looked_up_at is None
+    # nothing asked while waiting; then twice as long after a new refusal
+    assert wayback.run(session, NOW, 3, archive) == 0
+    later = NOW + timedelta(hours=2)
+    wayback.run(session, later, 3, archive)
+    assert host.next_request_at == later + 2 * wayback.REFUSED_WAIT
+
+
+def test_run_records_no_copy(session):
+    _due(session, 'http://a.example/1', 'dead')
+    assert wayback.run(session, NOW, 3, _archive([])) == 1
+    check = session.get(LinkCheck, 'http://a.example/1')
+    assert (check.archive_url, check.archive_looked_up_at) == (None, NOW)
+
+
+def test_checker_runs_the_lookups(session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    calls = []
+    monkeypatch.setattr(
+        wayback, 'run', lambda session, now, lookups: calls.append(lookups) or 0
+    )
+    checker.run_in(session, 0, NOW)
+    checker.run_in(session, 0, NOW, archive_lookups=3)
+    assert calls == [3]
+
+
+def test_copies_not_checked(session, docs):  # noqa: F811
+    copy = 'https://web.archive.org/web/20100101000000/http://a.example/x'
+    _write(session, docs.route1, f'[x]({copy}) [y](http://b.example/)')
+    checker.sync_link_checks(session, NOW)
+    assert session.get(LinkCheck, copy) is None
+    assert session.get(LinkCheck, 'http://b.example/') is not None
+
+
+def test_decided_links_not_forgotten(session):
+    _check(session, 'http://a.example/kept', 'dead', archive_review='validated')
+    _check(session, 'http://a.example/gone', 'dead')
+    for url in ('http://a.example/kept', 'http://a.example/gone'):
+        session.get(LinkCheck, url).last_seen_at = NOW - timedelta(days=200)
+    session.flush()
+    checker.sync_link_checks(session, NOW)
+    session.expire_all()
+    assert session.get(LinkCheck, 'http://a.example/kept') is not None
+    assert session.get(LinkCheck, 'http://a.example/gone') is None
+
+
+OLD = 'http://x.example/p'
+COPY = 'https://web.archive.org/web/20110101000000/http://x.example/p'
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected', 'count'),
+    [
+        # the target of a link; the label stays
+        (f'[topo]({OLD})', f'[topo]({COPY})', 1),
+        (f'<a href="{OLD}">a</a>', f'<a href="{COPY}">a</a>', 1),
+        # written alone: the reader still sees the address
+        (f'voir {OLD}.', f'voir [{OLD}]({COPY}).', 1),
+        (f'<{OLD}>', f'[{OLD}]({COPY})', 1),
+        (f'[{OLD}]({OLD})', f'[{OLD}]({COPY})', 1),
+        # in the label of another link, another address, a copy already
+        (f'[voir {OLD} ici](https://y.example/)', None, 0),
+        (f'{OLD}/sub', None, 0),
+        (f'[a]({COPY})', None, 0),
+    ],
+)
+def test_archive_in_text(text, expected, count):
+    assert archive_in_text(text, OLD, COPY) == (expected or text, count)
+
+
+def test_unarchive_in_text():
+    assert unarchive_in_text(f'voir [{OLD}]({COPY}) et [t]({COPY})', COPY, OLD) == (
+        f'voir {OLD} et [t]({OLD})',
+        2,
+    )

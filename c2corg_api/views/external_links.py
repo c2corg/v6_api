@@ -16,7 +16,7 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
 from c2corg_api.httpexceptions import HTTPBadRequest
-from c2corg_api.linkcheck import checker, rel, replace
+from c2corg_api.linkcheck import checker, rel, replace, wayback
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.linkcheck.fetch import Answer
@@ -26,6 +26,8 @@ from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
+    ARCHIVE_REFUSED,
+    ARCHIVE_VALIDATED,
     BLOCKED,
     DEAD,
     FAILING,
@@ -187,14 +189,36 @@ def _conditions(host=None, reviewed=False, q=None):
     return conditions
 
 
+def _archived(host=None, q=None):
+    """Return the conditions (SQL) of the links whose texts link their copy now."""
+    # whether texts still link them or not (replaced everywhere: none)
+    conditions = [LinkCheck.archive_review == ARCHIVE_VALIDATED]
+    if host:
+        conditions.append(LinkCheck.host == host.lower())
+    if q:
+        conditions.append(_search(q))
+    return conditions
+
+
 def list_external_links(
-    statuses, host, reviewed, offset, limit, q=None, hand=False, new=False, now=None
+    statuses,
+    host,
+    reviewed,
+    offset,
+    limit,
+    q=None,
+    hand=False,
+    new=False,
+    now=None,
+    archived=False,
 ):
     """Return the checked links to other sites of collaborative documents, by host."""
     # hand: the links to check by hand (again), whatever their status and
     # review, the never checked by hand first. new: the links added lately
     # (NEW_LINKS_DAYS) and not reviewed, whatever their status, the last
-    # added first.
+    # added first. archived: the links replaced by their archived copy
+    # (Wayback Machine), the last decided first, with the documents linking
+    # the copy.
     now = now or datetime.now(UTC)
     base = select(LinkCheck).join(
         LinkHost, LinkHost.host == LinkCheck.host, isouter=True
@@ -216,7 +240,13 @@ def list_external_links(
     new_links = DBSession.execute(
         with_new.with_only_columns(func.count()).where(*searched, _not_reviewed())
     ).scalar()
-    if new:
+    archived_links = DBSession.execute(
+        base.with_only_columns(func.count()).where(*_archived(host, q))
+    ).scalar()
+    if archived:
+        selected = _archived(host, q)
+        order = (LinkCheck.archive_reviewed_at.desc(), LinkCheck.url)
+    elif new:
         base = with_new
         selected = [*searched, _not_reviewed()]
         order = (new_urls.c.added_at.desc(), LinkCheck.url)
@@ -240,6 +270,14 @@ def list_external_links(
         .limit(limit)
     ).all()
     documents = _documents([row.LinkCheck.url for row in rows])
+    if archived:
+        # the documents linking the copy (the address itself: where it was
+        # not replaced, to change by hand)
+        copies = _documents([row.LinkCheck.archive_url for row in rows])
+        for row in rows:
+            documents[row.LinkCheck.url] = copies.get(
+                row.LinkCheck.archive_url, []
+            ) + documents.get(row.LinkCheck.url, [])
     added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
@@ -249,6 +287,7 @@ def list_external_links(
 
     users = _users(
         [row.LinkCheck.reviewed_by for row in rows]
+        + [row.LinkCheck.archive_reviewed_by for row in rows]
         + [
             document['added_by']
             for docs in documents.values()
@@ -265,6 +304,8 @@ def list_external_links(
         'hand_checks': hand_checks,
         # the links added lately, not reviewed (see `new`)
         'new_links': new_links,
+        # the links replaced by their archived copy (see `archived`)
+        'archived_links': archived_links,
         'links': [
             {
                 **_link(
@@ -274,6 +315,7 @@ def list_external_links(
                     titles,
                 ),
                 'reviewed_by': _user(users, row.LinkCheck.reviewed_by),
+                'archive': _archive(row.LinkCheck, users),
                 'host_uncheckable': row.uncheckable,
                 'hand_check_due': row.uncheckable
                 and _is_hand_check_due(row.LinkCheck, now),
@@ -378,6 +420,26 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
+def _archive(check, users):
+    """Return the archived copy proposed for a link and its decision, or None."""
+    # None: never looked up; url None: no copy found (looked_up_at)
+    if check.archive_looked_up_at is None and check.archive_review is None:
+        return None
+    # import here: document_trash imports the views of the documents
+    from c2corg_api.views.document_trash import _user
+
+    return {
+        'url': check.archive_url,
+        'captured_at': _iso(check.archive_captured_at),
+        'title': check.archive_title,
+        'doubts': check.archive_doubts.split(',') if check.archive_doubts else [],
+        'looked_up_at': _iso(check.archive_looked_up_at),
+        'review': check.archive_review,
+        'reviewed_at': _iso(check.archive_reviewed_at),
+        'reviewed_by': _user(users, check.archive_reviewed_by),
+    }
+
+
 def _link(check, host_review, documents, titles):
     return {
         'url': check.url,
@@ -423,7 +485,7 @@ def _statuses(value):
 def read_external_links(request):
     """List the checked links to other sites of collaborative documents."""
     # GET /documents/external-links?status=dead,failing&host=&reviewed=&q=&hand=
-    # &new=&offset=&limit=
+    # &new=&archived=&offset=&limit=
     validated = request.validated
     return list_external_links(
         _statuses(validated.get('status')),
@@ -434,6 +496,7 @@ def read_external_links(request):
         q=(validated.get('q') or '').strip() or None,
         hand=bool(validated.get('hand')),
         new=bool(validated.get('new')),
+        archived=bool(validated.get('archived')),
     )
 
 
@@ -654,7 +717,7 @@ def _comment(old, new):
     return comment[: COMMENT_MAX - 1] + '…'
 
 
-def _replace_in_locale(locale, old, new):
+def _replace_in_locale(locale, old, new, in_text=replace.replace_in_text):
     """Replace an address in the texts of a locale; whether it was replaced."""
     # only where the texts then link the new address instead of the old one,
     # the other links unchanged: else (an address written otherwise, escaped
@@ -664,7 +727,7 @@ def _replace_in_locale(locale, old, new):
     for key in markdown_keys(locale):
         value = getattr(locale, key)
         if isinstance(value, str) and old in value:
-            replaced, count = replace.replace_in_text(value, old, new)
+            replaced, count = in_text(value, old, new)
             if count:
                 originals[key] = value
                 setattr(locale, key, replaced)
@@ -691,7 +754,9 @@ def _replace_in_field(document, field, old, new):
     return True
 
 
-def _replace_in_documents(old, new, user_id):
+def _replace_in_documents(
+    old, new, user_id, in_text=replace.replace_in_text, comment=None
+):
     """Replace an address in the collaborative documents; (changed, skipped)."""
     # the texts (by lang) and the address fields (the site of a hut...)
     rows = DBSession.execute(
@@ -711,13 +776,13 @@ def _replace_in_documents(old, new, user_id):
         else:
             langs[document_id].add(lang)
     changed, skipped = [], []
-    comment = _comment(old, new)
+    comment = comment or _comment(old, new)
     for document_id in sorted(set(langs) | set(fields)):
         document = DBSession.get(Document, document_id)
         old_versions = document.get_versions()
         for locale in document.locales:
             if locale.lang in langs[document_id] and not _replace_in_locale(
-                locale, old, new
+                locale, old, new, in_text
             ):
                 skipped.append({'document_id': document_id, 'lang': locale.lang})
         for field in sorted(fields[document_id]):
@@ -810,3 +875,139 @@ def replace_external_link(request):
         'documents': changed,
         'skipped': skipped,
     }
+
+
+# what a moderator does with the archived copy of a link
+ARCHIVE_USE = 'use'
+ARCHIVE_REFUSE = 'refuse'
+ARCHIVE_CANCEL = 'cancel'
+
+ARCHIVE_COMMENT = 'Link archived: {old} -> {new}'
+UNARCHIVE_COMMENT = 'Link no longer archived: {old} -> {new}'
+
+
+class ArchiveSchema(Schema):
+    url: Str(max_length=2000, min_length=1)
+    # use: the texts link the copy (archive_url: the one proposed, or another
+    # copy of the page chosen by the moderator); refuse: no copy usable;
+    # cancel: no decision any more (the texts link the address again)
+    action: OneOf([ARCHIVE_USE, ARCHIVE_REFUSE, ARCHIVE_CANCEL])
+    archive_url: Str(max_length=2100, min_length=1) = None
+
+
+def _copy_of(check, copy):
+    """Check that an address is a copy of the archive of the link; its capture time."""
+    match = wayback.COPY_RE.match(copy or '')
+    if not match or not replace.same_page(match.group(2), check.url):
+        raise HTTPBadRequest('not a copy of this link in the Wayback Machine')
+    try:
+        return wayback.copy_time(match.group(1))
+    except ValueError as e:
+        raise HTTPBadRequest('not a copy of this link in the Wayback Machine') from e
+
+
+def _comment_as(template, old, new):
+    comment = template.format(old=old, new=new)
+    return comment if len(comment) <= COMMENT_MAX else comment[: COMMENT_MAX - 1] + '…'
+
+
+def _archive_decision(check, review, user_id, now):
+    check.archive_review = review
+    check.archive_reviewed_by = user_id if review else None
+    check.archive_reviewed_at = now if review else None
+
+
+def _use_copy(check, copy, user_id, now):
+    """Make the texts link a copy; (changed, skipped)."""
+    # the proposed copy, or another one the moderator chose: its title and
+    # doubts are not known then. A copy already used: the texts link the new
+    # one instead.
+    captured_at = _copy_of(check, copy)
+    used = check.archive_url if check.archive_review == ARCHIVE_VALIDATED else None
+    changed, skipped = [], []
+    if used and used != copy:
+        changed, skipped = _replace_in_documents(
+            used, copy, user_id, comment=_comment_as(ARCHIVE_COMMENT, used, copy)
+        )
+    # the address itself, where texts still link it
+    more, more_skipped = _replace_in_documents(
+        check.url,
+        copy,
+        user_id,
+        in_text=replace.archive_in_text,
+        comment=_comment_as(ARCHIVE_COMMENT, check.url, copy),
+    )
+    if copy != check.archive_url:
+        check.archive_url = copy
+        check.archive_captured_at = captured_at
+        check.archive_title = None
+        check.archive_doubts = None
+    _archive_decision(check, ARCHIVE_VALIDATED, user_id, now)
+    return sorted(set(changed) | set(more)), skipped + more_skipped
+
+
+def _cancel_copy(check, user_id):
+    """Make the texts link the address again instead of its copy; (changed, skipped)."""
+    if check.archive_review != ARCHIVE_VALIDATED or not check.archive_url:
+        return [], []
+    return _replace_in_documents(
+        check.archive_url,
+        check.url,
+        user_id,
+        in_text=replace.unarchive_in_text,
+        comment=_comment_as(UNARCHIVE_COMMENT, check.archive_url, check.url),
+    )
+
+
+@write(
+    validators=[body_validator(ArchiveSchema), _validate_url],
+    permission='moderator',
+    json=True,
+)
+def archive_external_link(request):
+    """Decide on the archived copy of a link: use it in the texts, refuse it, undo."""
+    # `POST` `/documents/external-links/archive`
+    # {'url': ..., 'action': 'use' | 'refuse' | 'cancel', 'archive_url': ...}
+    # use: the texts of the collaborative documents link the copy (the label
+    # stays; an address written alone becomes [address](copy)), each document
+    # changed gets a new version by the moderator; another copy than the one
+    # used: the texts link it instead. refuse: no copy is usable (the link
+    # stays to fix by hand). cancel: the texts link the address again.
+    check = DBSession.get(LinkCheck, request.validated['url'])
+    action = request.validated['action']
+    user_id = request.authenticated_userid
+    now = datetime.now(UTC)
+    changed, skipped = [], []
+    if action == ARCHIVE_USE:
+        copy = request.validated.get('archive_url') or check.archive_url
+        if not copy:
+            raise HTTPBadRequest('no copy of this link')
+        changed, skipped = _use_copy(check, copy, user_id, now)
+    elif action == ARCHIVE_REFUSE:
+        if check.archive_review == ARCHIVE_VALIDATED:
+            raise HTTPBadRequest('the texts link the copy: cancel first')
+        _archive_decision(check, ARCHIVE_REFUSED, user_id, now)
+    else:
+        changed, skipped = _cancel_copy(check, user_id)
+        _archive_decision(check, None, user_id, now)
+    DBSession.flush()
+    if changed:
+        # the copies are credited (linkcheck.rel): the documents are rendered
+        # again by their new versions
+        notify_es_syncer(request.registry.queue_config)
+    return {
+        'url': check.url,
+        'archive': _archive(check, _users_of([check.archive_reviewed_by])),
+        'documents': changed,
+        'skipped': skipped,
+    }
+
+
+archive_external_link.response_schema = 'ArchiveDecision'
+
+
+def _users_of(ids):
+    # import here: document_trash imports the views of the documents
+    from c2corg_api.views.document_trash import _users
+
+    return _users([i for i in ids if i is not None])

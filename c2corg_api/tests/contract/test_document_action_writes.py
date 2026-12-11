@@ -100,6 +100,7 @@ DELETED_DOCUMENT_ROUTES = [
     ('POST', '/documents/external-links/review-host'),
     ('POST', '/documents/external-links/recheck'),
     ('POST', '/documents/external-links/replace'),
+    ('POST', '/documents/external-links/archive'),
 ]
 
 

@@ -6,7 +6,8 @@ nothing from camptocamp. A link known to be genuine is credited: checked
 fine lately, reviewed genuine by a moderator, or of a site they trust.
 Never a link taken over, gone (said so by a moderator too) or doubtful
 (dead, failing, parked, suspect), but a suspect one reviewed genuine since
-(the checker clears that review when the page changes again).
+(the checker clears that review when the page changes again). The copies
+of the Wayback Machine are credited: a moderator chose them (linkcheck.wayback).
 The rendering (views.markdown.cook) and the invalidation of the cache of
 the documents showing a link (when the checker or a review changes it) use
 this same rule.
@@ -18,6 +19,7 @@ from datetime import timedelta
 
 from sqlalchemy import and_, func, or_, select, text
 
+from c2corg_api.linkcheck.wayback import is_copy
 from c2corg_api.markdown.bare_urls import URL_PATTERN, bare_url_href
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
@@ -102,9 +104,11 @@ def text_urls(texts):
 def credited_urls(session, urls, now):
     """Return the URLs among these that may be credited (a set)."""
     urls = {url for url in urls if len(url.encode()) <= 2000}
+    copies = {url for url in urls if is_copy(url)}
+    urls -= copies
     if not urls:
-        return set()
-    return set(
+        return copies
+    return copies | set(
         session.execute(
             select(LinkCheck.url)
             .outerjoin(LinkHost, LinkHost.host == LinkCheck.host)

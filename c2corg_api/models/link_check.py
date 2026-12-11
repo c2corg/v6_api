@@ -37,6 +37,12 @@ GONE = 'gone'
 TAKEN_OVER = 'taken_over'
 TRUSTED = 'trusted'
 
+# the decisions of the moderators on the archived copy of a link (Wayback
+# Machine, see linkcheck.wayback): the texts link the copy now, or no copy is
+# usable (the link stays to fix by hand)
+ARCHIVE_VALIDATED = 'validated'
+ARCHIVE_REFUSED = 'refused'
+
 
 class LinkHost(Base):
     """A site linked in texts: when it may be requested again, its robots.txt."""
@@ -118,6 +124,26 @@ class LinkCheck(Base):
     review = Column(String(20))
     reviewed_by = Column(Integer, ForeignKey(users_schema + '.user.id'))
     reviewed_at = Column(DateTime(timezone=True))
+
+    # the archived copy of the page proposed in its place (Wayback Machine,
+    # see linkcheck.wayback): its address (https://web.archive.org/web/<14
+    # digits>/<url>), when it was captured, its title, what a moderator should
+    # look at before using it (comma separated: home, soft_404, parked,
+    # title_changed, file), and when it was looked up (a NULL archive_url
+    # then: no copy)
+    archive_url = Column(Text)
+    archive_captured_at = Column(DateTime(timezone=True))
+    archive_title = Column(String(300))
+    archive_doubts = Column(String(100))
+    archive_looked_up_at = Column(DateTime(timezone=True))
+
+    # by a moderator: ARCHIVE_VALIDATED (the texts link the copy now) or
+    # ARCHIVE_REFUSED (no copy usable); when and by whom. A link with a
+    # decision is kept when no text links it any more (the decision holds if
+    # the address comes back)
+    archive_review = Column(String(20))
+    archive_reviewed_by = Column(Integer, ForeignKey(users_schema + '.user.id'))
+    archive_reviewed_at = Column(DateTime(timezone=True))
 
     __table_args__ = (
         Index('ix_guidebook_link_checks_host', 'host'),
