@@ -183,6 +183,18 @@ _PARTNER_ROUTE_REF = {
         'title': {'type': 'string'},
     },
 }
+# the c2c route a partner route is (`match` of a partner route and of an outing)
+_MATCH_PROPERTIES = {
+    'document_id': {'type': 'integer'},
+    'title': {
+        'type': ['string', 'null'],
+        'description': 'The title of the c2c route, in `pl`.',
+    },
+    'score': {
+        'type': 'number',
+        'description': 'The similarity of the titles, 0.5 to 1.',
+    },
+}
 _PARTNER_OUTING = {
     'title': 'PartnerOuting',
     'type': 'object',
@@ -309,6 +321,26 @@ _PARTNER_OUTING = {
             'description': 'The conditions (markdown) of a c2c outing, in the locale '
             'of its title, truncated to 500 characters on a word boundary then '
             '`…`; `null` when empty, and for a partner outing.',
+        },
+        'relation': {
+            'type': 'string',
+            'enum': ['route', 'summit', 'nearby'],
+            'description': 'Only with `for_route` or `for_waypoint` (and a known '
+            'document): how the outing relates to it, the first that applies. '
+            '`route`: a partner route of the outing is the route (`match`), or '
+            'the c2c outing is associated to it; `summit`: the outing goes through '
+            'a waypoint of the reference (a partner outing is linked to it, in any '
+            'role for `for_waypoint`, as a summit for `for_route`; a c2c outing is '
+            'associated to a route of it); `nearby`: the others, selected by '
+            '`bbox`, `a`, `w`.',
+        },
+        'match': {
+            'type': 'object',
+            'description': 'Only for a partner outing of relation `route`: the c2c '
+            'route it is (always the route of `for_route`), the best `score` if '
+            'it names several partner routes that are.',
+            'required': ['document_id', 'score'],
+            'properties': _MATCH_PROPERTIES,
         },
     },
 }
@@ -471,15 +503,7 @@ _PARTNER_ROUTE = {
             'several as like).',
             'required': ['document_id', 'score', 'method'],
             'properties': {
-                'document_id': {'type': 'integer'},
-                'title': {
-                    'type': ['string', 'null'],
-                    'description': 'The title of the c2c route, in `pl`.',
-                },
-                'score': {
-                    'type': 'number',
-                    'description': 'The similarity of the titles, 0.5 to 1.',
-                },
+                **_MATCH_PROPERTIES,
                 'method': {'type': 'string', 'enum': ['name']},
             },
         },

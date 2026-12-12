@@ -59,8 +59,9 @@ def partner_outings(
         Text,
         Query(
             description='`YYYY-MM-DD` or `start,end` (at most '
-            f'{MAX_SPAN_DAYS} days apart, {MAX_SPAN_DAYS_WAYPOINT} with `w`): '
-            f'the last {DEFAULT_DAYS} days by default, with `w` too.'
+            f'{MAX_SPAN_DAYS} days apart, {MAX_SPAN_DAYS_WAYPOINT} with `w`, '
+            f'`for_route` or `for_waypoint` of an existing document): the last '
+            f'{DEFAULT_DAYS} days by default, with those too.'
         ),
     ] = None,
     act: Annotated[Text, Query(description='Activities, comma separated.')] = None,
@@ -84,9 +85,28 @@ def partner_outings(
             f'default window stays {DEFAULT_DAYS} days).'
         ),
     ] = None,
+    for_route: Annotated[
+        Text,
+        Query(
+            description='A c2c route id: labels every item with its `relation` to '
+            'the route and adds its partner outings wherever they are, first. Not '
+            'with `for_waypoint`; an unknown route answers as without. Lifts the '
+            f'span of `date` to {MAX_SPAN_DAYS_WAYPOINT} days.'
+        ),
+    ] = None,
+    for_waypoint: Annotated[
+        Text,
+        Query(
+            description='A c2c waypoint id: as `for_route`, for a waypoint (the '
+            'relations are `summit` and `nearby`).'
+        ),
+    ] = None,
     pl: Annotated[
         Text,
-        Query(description='The language of the titles of c2c and of the areas.'),
+        Query(
+            description='The language of the titles of c2c and of the areas, and of '
+            'the title of `match`.'
+        ),
     ] = None,
     limit: Annotated[
         Text, Query(description=f'1 to {MAX_LIMIT}: {DEFAULT_LIMIT} by default.')
@@ -94,6 +114,8 @@ def partner_outings(
     offset: Annotated[Text, Query(description='The first result, from 0.')] = None,
 ):
     """Return the outings of the partner sites and of c2c, newest first.
+
+    With `for_route` or `for_waypoint`: see `relation` and `match` of the items.
 
     The answer is cached twice, in Redis (120 s) and by the clients
     (`Cache-Control: max-age=120`): a new harvest can take up to about 4
@@ -108,6 +130,8 @@ def partner_outings(
         'steep': steep,
         'sources': sources,
         'w': w,
+        'for_route': for_route,
+        'for_waypoint': for_waypoint,
         'pl': pl,
         'limit': limit,
         'offset': offset,
@@ -115,9 +139,13 @@ def partner_outings(
     try:
         params = parse_params(raw)
     except InvalidParam as e:
-        return _invalid(e.name)
-    with request_session() as session:
-        answer = list_partner_outings(session, params)
+        return _invalid(e.name, e.description)
+    try:
+        with request_session() as session:
+            answer = list_partner_outings(session, params)
+    except InvalidParam as e:
+        # the span of `date` of a reference that is unknown (see `_list`)
+        return _invalid(e.name, e.description)
     response.headers['Cache-Control'] = CACHE_CONTROL
     return answer
 
