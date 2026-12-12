@@ -640,13 +640,14 @@ def test_new_password_body(_send_email, client, session, user_ids):
     url = f'/users/validate_new_password/{nonce}'
 
     # no password string: 422, the nonce is not even checked
-    for body in ({}, {'password': 42}):
+    for body in ({}, {'password': 42}):  # nosec B105 (not a password)
         send_json(client, 'post', url, body, status=422)
     send_json(client, 'post', '/users/validate_new_password/unknown', {}, status=422)
 
     # too short: 400, the password is not answered back
-    response = send_json(client, 'post', url, {'password': 'Sh0rt$'}, status=400)
-    assert 'Sh0rt$' not in response.text
+    short = 'Sh0rt$'  # nosec B105 (a test password)
+    response = send_json(client, 'post', url, {'password': short}, status=400)
+    assert short not in response.text
 
     # the nonce was not used: it still sets the password
     send_json(client, 'post', url, {'password': 'New$Password1'})  # nosec - test
