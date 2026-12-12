@@ -28,6 +28,7 @@ UTC = datetime.UTC
 # the day of the recording of the backfill fixtures: no date shift
 NOW = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 FLOOR = datetime.date(2026, 10, 1)
+HOUR = datetime.timedelta(hours=1)
 SETTINGS = {
     'harvest.partners.enabled': 'true',
     'partners.transport': 'fixtures',
@@ -246,6 +247,33 @@ def test_backfill_partner_outings_runs_steps(db_connection):
         by_source.setdefault(summary['source'], []).append(summary['status'])
     # skitourenportal: 8 pages, done in the second step; onice: 5 pages
     assert by_source == {'skitourenportal': ['ok', 'ok'], 'onice': ['ok', 'ok']}
+
+
+def test_no_source_is_started_once_the_run_is_out_of_time(db_connection):
+    lines = []
+    summaries = backfill.backfill_partner_outings(
+        SETTINGS,
+        ['skitourenportal', 'onice'],
+        floor=FLOOR,
+        now=NOW,
+        budget_s=-1,
+        progress=lines.append,
+    )
+    assert summaries == []
+    assert lines == ['skitourenportal: not started, out of time']
+
+
+def test_the_source_waiting_the_longest_goes_first(db):
+    db.add(BackfillPartnerState(source='skitourenportal', last_run_at=NOW))
+    db.add(BackfillPartnerState(source='onice', last_run_at=NOW - 2 * HOUR))
+    db.commit()
+    sources = ['skitour', 'skitourenportal', 'onice']
+    # never run first (ties keep their order), then the oldest step
+    assert backfill._longest_waiting_first(sources) == [
+        'skitour',
+        'onice',
+        'skitourenportal',
+    ]
 
 
 def test_the_sources_to_backfill(monkeypatch):
