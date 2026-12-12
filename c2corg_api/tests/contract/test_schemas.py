@@ -21,7 +21,7 @@ def test_an_answer_that_drifted():
     # a missing key, a wrong type
     errors = schema_errors('GET', '/documents/changes', 200, {})
     assert errors == ["<body>: 'feed' is a required property"]
-    body = {'feed': [], 'pagination_token': 12}
+    body = {'feed': [], 'pagination_token': 12}  # nosec B105 (not a secret)
     errors = schema_errors('GET', '/documents/changes', 200, body)
     assert errors == ["pagination_token: 12 is not of type 'string'"]
 
