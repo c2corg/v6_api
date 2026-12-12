@@ -57,5 +57,6 @@ def test_limited_per_client(client, no_counter):
     with patch(HIBP, return_value=Mock(text=RANGE, status_code=200)) as get:
         for _ in range(2):
             client.get(URL.format('21BD1'), status=200)
-        client.get(URL.format('21BD1'), status=429)
+        response = client.get(URL.format('21BD1'), status=429)
     assert get.call_count == 2
+    assert 0 < int(response.headers['Retry-After']) <= 600

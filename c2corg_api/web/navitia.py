@@ -10,8 +10,11 @@ from typing import Annotated
 
 from fastapi import Depends, Path, Query, Request
 
-from c2corg_api.httpexceptions import HTTPTooManyRequests
-from c2corg_api.security.rate_limiting import navitia_rate_limited, rate_limited
+from c2corg_api.security.rate_limiting import (
+    navitia_rate_limited,
+    rate_limited,
+    too_many_requests,
+)
 from c2corg_api.views.navitia import (
     read_isochrone_reachable_routes,
     read_isochrone_reachable_waypoints,
@@ -144,8 +147,11 @@ def _limited(function, bucket):
     @rate_limited(bucket)
     @wraps(function)
     def view(request):
-        if navitia_rate_limited(request, request.registry.settings, bucket):
-            raise HTTPTooManyRequests('Too many public transport searches: retry later')
+        retry_after = navitia_rate_limited(request, request.registry.settings, bucket)
+        if retry_after:
+            raise too_many_requests(
+                retry_after, 'Too many public transport searches: retry later'
+            )
         return function(request)
 
     return view

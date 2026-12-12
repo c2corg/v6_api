@@ -322,7 +322,11 @@ def test_favourites_out_of_the_write_quota(
     assert user.ratelimit_times == 0
 
     # over the limit of the favourites: refused, without counting towards a block
-    send_json(client, 'post', '/favourites/remove', body, headers=headers, status=429)
+    response = send_json(
+        client, 'post', '/favourites/remove', body, headers=headers, status=429
+    )
+    # the end of the window of the favourites
+    assert 0 < int(response.headers['Retry-After']) <= 900
     session.refresh(user)
     assert user.ratelimit_times == 0
     assert not user.blocked
