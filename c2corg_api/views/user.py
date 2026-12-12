@@ -4,6 +4,7 @@ from functools import partial
 from types import SimpleNamespace
 
 import requests
+from pydantic import BaseModel, Field
 from sqlalchemy.sql.expression import and_, func
 
 from c2corg_api.config import asbool
@@ -295,6 +296,31 @@ def validate_user_from_nonce(purpose, request, **kwargs):
             request.validated['user'] = user
 
 
+class NewPassword(BaseModel):
+    """The new password of an account, set with the link of the reset email."""
+
+    # The body of POST /users/validate_new_password/{nonce}: no password
+    # string, 422; validate_json_password then checks its strength (400).
+    # Other keys are ignored. The length is not a constraint of the schema:
+    # its 422 would answer the password back.
+    password: str = Field(
+        description=f'The new password. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+
+
+class PasswordChangeRequest(BaseModel):
+    """The account whose password was forgotten: a reset link is emailed."""
+
+    # The body of POST /users/request_password_change: no email string, 422.
+    # Other keys are ignored.
+    email: str = Field(
+        description='The email address of the account (spaces around it are '
+        'removed). The answer is `{}` whatever the address: an email with a '
+        'link is sent only to an account that can use it.',
+    )
+
+
 # Set a new password for a user who forgot theirs.
 #
 # This service allows to set a new password in case a user has forgotten
@@ -308,6 +334,7 @@ def validate_user_from_nonce(purpose, request, **kwargs):
         validate_json_password,
     ],
     json=True,
+    body=NewPassword,
 )
 def validate_new_password(request):
     user = request.validated['user']
@@ -358,7 +385,11 @@ def validate_new_password(request):
 
 
 @rate_limited('account_recovery_email')
-@write(validators=[partial(validate_required_json_string, 'email')], json=True)
+@write(
+    validators=[partial(validate_required_json_string, 'email')],
+    json=True,
+    body=PasswordChangeRequest,
+)
 def request_password_change(request):
     # a pasted address often comes with a leading or trailing space
     email = request.validated['email'].strip()
