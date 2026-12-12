@@ -4,7 +4,7 @@ import datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from c2corg_api.jobs import harvest_partner_outings as job
@@ -281,6 +281,30 @@ def test_a_block_stops_the_phase(db):
     transport = Answers({GPX + 'a.gpx': SourceBlocked('HTTP 403')})
     assert run(db, transport) == {'ok': 0, 'failed': 1, 'invalid': 0}
     assert transport.calls == [GPX + 'a.gpx']
+
+
+def test_a_file_stored_by_another_run_meanwhile_is_skipped(db):
+    job.upsert_outings(
+        db, [outing('1', GPX + 'a.gpx', 1), outing('2', GPX + 'b.gpx', 2)], NOW
+    )
+
+    class Racing(Answers):
+        def get(self, url, *, params=None, headers=None):
+            if url == GPX + 'a.gpx':
+                # a row of the same file appears while it is downloaded
+                db.execute(
+                    text(
+                        'INSERT INTO guidebook.partner_tracks '
+                        '(source, external_id, gpx_url, status, attempts) '
+                        "VALUES ('gulliver', '1', :url, 'ok', 1)"
+                    ),
+                    {'url': url},
+                )
+            return super().get(url, params=params, headers=headers)
+
+    assert run(db, Racing({})) == {'ok': 1, 'failed': 0, 'invalid': 0}
+    # the phase went on with the next file
+    assert set(stored(db)) == {'2'}
 
 
 def test_tracks_are_deleted_with_their_outing(db):

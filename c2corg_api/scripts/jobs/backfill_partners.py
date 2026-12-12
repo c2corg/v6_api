@@ -103,14 +103,8 @@ def main(argv=sys.argv):
         pages=args.pages,
         details=args.details,
         tracks=args.tracks,
+        progress=lambda line: print(line, flush=True),
     )
-    for summary in summaries:
-        print(
-            f'{summary["source"]}: {summary["status"]} '
-            f'{summary["upserted"]} upserted, {summary["requests"]} requests, '
-            f'cursor {summary.get("cursor")} {summary.get("detail") or ""}'
-            f'{" tracks " + str(summary["tracks"]) if "tracks" in summary else ""}'
-        )
     failed = [s for s in summaries if s['status'] in ('blocked', 'down', 'failing')]
     return 1 if failed else 0
 

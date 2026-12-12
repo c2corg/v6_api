@@ -23,6 +23,7 @@ backfilled (unless `--force` by hand).
 import datetime
 import logging
 import os
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -74,6 +75,10 @@ log = logging.getLogger(__name__)
 # November 2026)
 DEFAULT_SEASONS = 5
 DEFAULT_EVERY_MINUTES = 30
+# no new source is started in a run lasting more than this: a run over the
+# interval makes the scheduler skip the next one, and the sources behind the slow
+# one would wait for ever; the next run starts with the one waiting the longest
+RUN_BUDGET_S = 25 * 60
 # the GPX files read after the steps of a source (skitour.fr, gulliver.it):
 # per run, and the seconds between two of them. They are public static files
 # (no API key, no quota): 2 s apart as the other requests of the backfill.
@@ -176,6 +181,7 @@ def backfill_source(
     details = backfiller.details_per_run if details is None else details
     summary = {'source': name, 'fetched': 0, 'upserted': 0, 'requests': 0}
 
+    log.info('Backfill of %s: step starts', name)
     state = _locked_state(session, name)
     if state is None:
         session.rollback()
@@ -341,6 +347,7 @@ def backfill_tracks(settings, name, now=None, per_run=None):
             )
         if transport is None:
             return None
+        log.info('Backfill of the tracks of %s: up to %d files', name, per_run)
         with Session(
             DBSession.get_bind(), join_transaction_mode='create_savepoint'
         ) as session:
@@ -349,6 +356,7 @@ def backfill_tracks(settings, name, now=None, per_run=None):
             if state is not None and counts['ok']:
                 state.tracks = (state.tracks or 0) + counts['ok']
                 session.commit()
+        log.info('Backfill of the tracks of %s: %s', name, counts)
         return counts
     except Exception:
         log.exception('Backfill of the tracks of %s failed', name)
@@ -428,6 +436,15 @@ def report(session):
     return report
 
 
+def describe(summary):
+    """Return a line telling what a step did (the summary of `backfill_source`)."""
+    return (
+        f'{summary["source"]}: {summary["status"]}, '
+        f'{summary["upserted"]} upserted, {summary["requests"]} requests, '
+        f'cursor {summary.get("cursor")} {summary.get("detail") or ""}'
+    ).rstrip()
+
+
 def backfill_partner_outings(
     settings,
     sources,
@@ -437,18 +454,29 @@ def backfill_partner_outings(
     details=None,
     now=None,
     tracks=None,
+    progress=None,
+    budget_s=None,
 ):
     """Run up to `steps` steps of each source; return the summaries.
 
     A source stops early when it is done, busy, or a step failed. Then the GPX
     files of its outings are read (`backfill_tracks`, `tracks` files at most,
     the default when None, 0: none), also once its walk is done: the summary
-    of the last step gets them as `tracks`.
+    of the last step gets them as `tracks`. `progress`, when given, is called
+    with a line of text as each step and track phase ends. No source is started
+    once `budget_s` seconds (None: no limit) have passed since the call.
     """
+    progress = progress or (lambda line: None)
+    started = time.monotonic()
     summaries = []
     for name in sources:
+        if budget_s is not None and time.monotonic() - started > budget_s:
+            progress(f'{name}: not started, out of time')
+            log.info('Backfill: out of time, %s and the next ones wait', name)
+            break
         for _ in range(steps):
             moment = now or datetime.datetime.now(datetime.UTC)
+            progress(f'{name}: step starts')
             with Session(
                 DBSession.get_bind(), join_transaction_mode='create_savepoint'
             ) as session:
@@ -462,6 +490,7 @@ def backfill_partner_outings(
                     details=details,
                 )
             summaries.append(summary)
+            progress(describe(summary))
             if summary['status'] not in ('ok', 'degraded') or (
                 summary.get('cursor') or {}
             ).get('done'):
@@ -471,13 +500,30 @@ def backfill_partner_outings(
                 counts = backfill_tracks(settings, name, now, tracks)
                 if counts is not None:
                     summaries[-1]['tracks'] = counts
+                    progress(f'{name}: tracks {counts}')
     return summaries
 
 
+def _longest_waiting_first(sources):
+    """Return the sources, the one whose last step is the oldest first."""
+    never = datetime.datetime.min.replace(tzinfo=datetime.UTC)
+    with Session(DBSession.get_bind()) as session:
+        rows = states(session)
+    return sorted(
+        sources,
+        key=lambda name: (rows[name].last_run_at if name in rows else None) or never,
+    )
+
+
 def backfill_partner_outings_job(settings):
-    """Scheduler entry point: one step of each configured source. Never raises."""
+    """Scheduler entry point: one step of each configured source. Never raises.
+
+    The run stops starting sources after `RUN_BUDGET_S`; as the next run begins
+    with the sources waiting the longest, none is left behind by a slow one.
+    """
     try:
-        backfill_partner_outings(settings, backfill_sources(settings))
+        sources = _longest_waiting_first(backfill_sources(settings))
+        backfill_partner_outings(settings, sources, budget_s=RUN_BUDGET_S)
     except Exception:
         log.exception('Backfill of the partner outings failed')
 

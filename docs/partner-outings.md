@@ -326,7 +326,7 @@ not catch up. bivouak reads a detail page per card (its topo is only there): 2 p
 
 **Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
 environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
-unset it when every source is `done`. `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (5 seasons back),
+unset it when every source is `done`. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (5 seasons back),
 `PARTNERS_BACKFILL_TRACKS` and `PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS` tune it.
 
 **State.** `GET /partner-outings/backfill` (public, read only): per source the walk (`status`, `cursor`, `done`,
