@@ -76,6 +76,14 @@ def test_polygon_invalid_geom_detail(client):
     for body in ({}, {'geom_detail': 42}, []):
         response = client.post_json('/getpolygoncoverage', body, status=422)
         assert response.json['detail'][0]['loc'][0] == 'body'
+    # a number out of the range of JSON: a client error too, not a 500
+    response = client.post(
+        '/getpolygoncoverage',
+        '{"geom_detail": 1e1000}',
+        headers={'Content-Type': 'application/json'},
+        status=422,
+    )
+    assert response.json['detail'][0]['loc'] == ['body', 'geom_detail']
     for body in ({'geom_detail': 'not geojson'}, {'geom_detail': '[1, 2]'}):
         response = client.post_json('/getpolygoncoverage', body, status=400)
         assert response.json['errors'] == [

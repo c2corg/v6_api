@@ -639,9 +639,13 @@ def test_new_password_body(_send_email, client, session, user_ids):
     nonce = extract_nonce(_send_email, 'change_password')
     url = f'/users/validate_new_password/{nonce}'
 
-    # no password string: 422, the nonce is not even checked
-    for body in ({}, {'password': 42}):  # nosec B105 (not a password)
-        send_json(client, 'post', url, body, status=422)
+    # no password string: 422, the nonce is not even checked, and what was
+    # sent is not answered back
+    secret = 'Secret$Password1'  # nosec B105 (a test password)
+    for body in ({}, {'password': 42}, {'password': [secret]}, [secret]):
+        response = send_json(client, 'post', url, body, status=422)
+        assert secret not in response.text
+        assert all('input' not in error for error in response.json['detail'])
     send_json(client, 'post', '/users/validate_new_password/unknown', {}, status=422)
 
     # too short: 400, the password is not answered back

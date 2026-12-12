@@ -2,7 +2,6 @@
   "body": {
     "detail": [
       {
-        "input": "bool",
         "loc": [
           "str"
         ],
