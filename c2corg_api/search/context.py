@@ -47,7 +47,7 @@ KIND_WORDS = {
     'slacklining': 'slackline highline slacklining',
     # the types of the waypoints
     'summit': 'sommet sommets summit peak cima vetta gipfel cumbre',
-    'pass': 'col cols pass passo joch paso',
+    'pass': 'col cols pass passo joch paso',  # nosec B105 (a waypoint type)
     'lake': 'lac lacs lake lago see',
     'waterfall': 'cascade cascades waterfall cascata wasserfall catarata',
     'locality': 'lieu-dit lieu dit locality località localita ort',
