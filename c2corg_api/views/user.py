@@ -37,6 +37,7 @@ from c2corg_api.search.notify_sync import (
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.security.rate_limiting import (
     account_recovery_limited,
+    rate_limited,
     release_login_attempt,
     reserve_login_attempt,
 )
@@ -355,6 +356,7 @@ def validate_new_password(request):
 # again). The email goes once the answer is sent: its time tells nothing either.
 
 
+@rate_limited('account_recovery_email')
 @write(validators=[partial(validate_required_json_string, 'email')], json=True)
 def request_password_change(request):
     # a pasted address often comes with a leading or trailing space
@@ -541,6 +543,7 @@ def _matching_password(user, password):
     return password
 
 
+@rate_limited('login_failures')
 @write(
     validators=[
         body_validator(LoginSchema),

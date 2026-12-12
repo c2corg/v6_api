@@ -91,6 +91,12 @@ counted.
   breached-password ranges above are the exceptions.
 - The addresses are those the proxy sees: it replaces any `X-Forwarded-For` the client sends.
 - The other settings of a deployment may differ (`rate_limiting.*` in `common.ini.in`).
+- In the routes below, each operation the API limits declares its `429` and lists its limits in `x-rate-limit`: the
+  `bucket`, what it counts by (`key`: `user`, the account of the token; `ip`, the client address; `account`, the
+  account a login tries; `email`, the address a reset is asked for), the `limit` and the `window` (seconds) of the
+  server that serves the document, and the names of their `settings`. The limits of the proxy are not repeated on
+  each operation: its `429` can come on any route (`TooManyRequests` in `components.responses`). The public transport
+  searches also declare the `503` of their daily budget.
 
 ### What to do
 
