@@ -226,11 +226,12 @@ def include_handler_write(
     response_schema = getattr(handler, 'response_schema', None)
     if response_schema is not None:
         endpoint.response_schema = response_schema
-    schema = _body_schema(validators)
-    if schema is not None:
-        # described in the OpenAPI document with its body (see web.openapi)
-        endpoint.described = True
-        endpoint.body_schema = schema
+    # described in the OpenAPI document (see web.openapi), with its body when
+    # it has one: the schema of its body validator; `write`: its path
+    # parameters and its errors are added there, as the view reads them
+    endpoint.described = True
+    endpoint.write = True
+    endpoint.body_schema = _body_schema(validators)
     app.add_api_route(
         path,
         endpoint,
@@ -242,7 +243,8 @@ def include_handler_write(
 
 def _body_schema(validators):
     """Return the schema of the body a route validates, or None."""
-    # set by schemas.base.body_validator
+    # set by schemas.base.body_validator, or by `@write(body=...)`
+    # (views.resource)
     return next((v.schema for v in validators if hasattr(v, 'schema')), None)
 
 

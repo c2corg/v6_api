@@ -225,15 +225,15 @@ class TestOpenApi:
         document = _client({'api.openapi': 'true'}).get('/openapi.json').json
         assert document['info']['title'] == 'camptocamp.org API'
         # the document routes of each type, once: not the copies for the
-        # other ids, nor the writes (not described yet)
+        # other ids
         for path in ('/routes/{id}', '/routes/{id}/{lang}/info'):
             assert path in document['paths']
         assert '/routes/{id}/{lang}/{version_id}' in document['paths']
         # maps have no version route
         assert '/maps/{id}/{lang}/{version_id}' not in document['paths']
         assert '/routes' in document['paths']
-        # the writes without a body schema are not described yet
-        assert '/users/logout' not in document['paths']
+        # the writes without a body are described too, without a body
+        assert 'requestBody' not in document['paths']['/users/logout']['post']
         assert all(':' not in path for path in document['paths'])
 
     def test_parameters(self):
