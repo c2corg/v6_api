@@ -26,6 +26,12 @@ from c2corg_api.views.partner_routes import parse_params as parse_route_params
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
+from c2corg_api.web.responses.partner_outings import (
+    PartnerOutings,
+    PartnerRoutes,
+    PartnerSources,
+    PartnerTrack,
+)
 
 CACHE_CONTROL = 'public, max-age=120'
 
@@ -239,10 +245,10 @@ def _invalid(name, description=None):
 
 
 partner_outings.described = True
-partner_outings.response_schema = 'PartnerOutings'
+partner_outings.response_schema = PartnerOutings
 partner_routes.described = True
-partner_routes.response_schema = 'PartnerRoutes'
+partner_routes.response_schema = PartnerRoutes
 partner_outings_sources.described = True
-partner_outings_sources.response_schema = 'PartnerSources'
+partner_outings_sources.response_schema = PartnerSources
 partner_outing_track.described = True
-partner_outing_track.response_schema = 'PartnerTrack'
+partner_outing_track.response_schema = PartnerTrack

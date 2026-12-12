@@ -19,6 +19,7 @@ from c2corg_api.web.params import (
     PathLang,
     VersionId,
 )
+from c2corg_api.web.responses.documents import Document, Documents, Version
 from c2corg_api.web.search_parameters import search_filter_parameters
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
@@ -86,7 +87,7 @@ def include_document_type(
         return serve_read(request, user, [typed_values(validated)], list_documents)
 
     listing.described = True
-    listing.response_schema = 'Documents'
+    listing.response_schema = Documents
 
     def document(
         request: Request,
@@ -117,7 +118,7 @@ def include_document_type(
 
     # described in the OpenAPI document (see web.openapi)
     document.described = True
-    document.response_schema = 'Document'
+    document.response_schema = Document
 
     # read by the route inventory of the contract tests (routes.txt)
     listing.permission = listing_permission
@@ -180,7 +181,7 @@ def include_document_type(
             return serve_read(request, user, [typed_values(validated)], get_version)
 
         version.described = True
-        version.response_schema = 'Version'
+        version.response_schema = Version
         path = f'/{prefix}/{{id:int}}/{{lang}}/{{version_id:int}}'
         app.add_api_route(
             path,

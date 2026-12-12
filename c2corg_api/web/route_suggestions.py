@@ -20,6 +20,7 @@ from c2corg_api.views.route_suggestion import (
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import Lang, Limit
+from c2corg_api.web.responses.documents import Documents
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
@@ -111,4 +112,4 @@ def suggested_routes(
 
 # described in the OpenAPI document (see web.openapi), as a listing
 suggested_routes.described = True
-suggested_routes.response_schema = 'Documents'
+suggested_routes.response_schema = Documents

@@ -25,6 +25,11 @@ from c2corg_api.web.params import (
     PathLang,
     integer,
 )
+from c2corg_api.web.responses.history import (
+    AssociationsHistory,
+    DocumentChanges,
+    DocumentHistory,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 UserFilter = Annotated[
@@ -115,3 +120,7 @@ def associations_history(
 for endpoint in (document_history, document_changes, associations_history):
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
+# their answers (web.responses)
+document_history.response_schema = DocumentHistory
+document_changes.response_schema = DocumentChanges
+associations_history.response_schema = AssociationsHistory

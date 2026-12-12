@@ -12,7 +12,7 @@ serves two UIs to browse it:
 The document opens with the [guide to the API](api.md) (`info.description`: `c2corg_api/web/api_guide.md`, package
 data, which Swagger UI and ReDoc render as Markdown).
 
-Only part of the routes are described yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the
+Only part of the answers are described yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the
 rest (response schemas).
 
 ## Enabling it
@@ -63,6 +63,31 @@ To call them with "Try it out":
 3. "Logout" in the same dialog forgets it; reloading the page too.
 
 Without a token, or without the role, the API answers 403; with an unknown or expired token, 401 (on any route).
+
+## Response schemas
+
+The answer of a route is described by a Pydantic model of `c2corg_api/web/responses/`, named by the endpoint:
+`endpoint.response_schema = DocumentChanges`. `document_responses()` (`web/openapi.py`) adds the schemas of these models,
+and of the models they use, to `components.schemas`, under the name of their class.
+
+The models only describe the answers: they are not FastAPI `response_model`s, nothing filters or validates the dicts
+the views return. They are written from the view that builds the answer, as it builds it:
+
+- a field with a default (`= None`) is optional: the view may leave the key out. The default is not shown;
+- `X | None` is a value that may be `null`;
+- the description of a model is its docstring (or `description` in `json_schema_extra`, for one longer than a line),
+  that of a field its `Field(description=...)`;
+- a model deriving from `Inline` (a small object of an answer: an author, a locale...) has no schema of its own: its
+  schema is written where it is used;
+- an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`.
+
+The contract tests (`c2corg_api/tests/contract/schemas.py`) check every JSON answer they get against the response
+schema of its route in `/openapi.json`: a model that no longer matches its view fails the tests. The check is stricter
+than the document: an object may not hold keys its schema does not list, unless the schema allows them
+(`additionalProperties`). A key added to an answer is added to its model too.
+
+`MAX_UNTYPED_RESPONSES` (`c2corg_api/tests/test_openapi.py`) counts the operations still without a response schema: it
+may only go down.
 
 ## Notes
 

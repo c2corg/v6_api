@@ -59,6 +59,7 @@ from c2corg_api.views.image_embeds import (
 )
 from c2corg_api.views.markdown import field_url, get_locale_references, markdown_keys
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.external_links import ArchiveDecision
 
 # a status of the list (not of the checks): a link a moderator said gone
 # (not the right page any more), whatever the checker says
@@ -1027,7 +1028,7 @@ def archive_external_link(request):
     }
 
 
-archive_external_link.response_schema = 'ArchiveDecision'
+archive_external_link.response_schema = ArchiveDecision
 
 
 def _users_of(ids):

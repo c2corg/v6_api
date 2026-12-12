@@ -6,6 +6,7 @@ import os
 import pytest
 
 from c2corg_api.tests import auth_headers
+from c2corg_api.tests.contract.schemas import check_schema
 
 SNAPSHOT_DIR = os.path.join(os.path.dirname(__file__), 'snapshots')
 
@@ -111,6 +112,8 @@ def response_contract(response, extra_headers=()):
 def check_snapshot(name, response, extra_headers=()):
     """Compare the contract of a response with its snapshot."""
     path = os.path.join(SNAPSHOT_DIR, name + '.json')
+    # and the body, against the response schema of the route
+    check_schema(response)
     actual = response_contract(response, extra_headers)
     if UPDATE:
         os.makedirs(SNAPSHOT_DIR, exist_ok=True)
@@ -143,9 +146,13 @@ class Browser:
             auth_headers(username=user, headers=headers)
         if body is None:
             call = getattr(self.client, method.lower())
-            return call(url, headers=headers, status=status, **kwargs)
-        call = getattr(self.client, method.lower() + '_json')
-        return call(url, body, headers=headers, status=status, **kwargs)
+            response = call(url, headers=headers, status=status, **kwargs)
+        else:
+            call = getattr(self.client, method.lower() + '_json')
+            response = call(url, body, headers=headers, status=status, **kwargs)
+        # a JSON answer matches the response schema of its route
+        check_schema(response)
+        return response
 
     def get(self, url, user=None, status=200, **kwargs):
         return self.request('GET', url, user=user, status=status, **kwargs)

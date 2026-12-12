@@ -29,6 +29,7 @@ from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.db import request_session
 from c2corg_api.web.handlers import validate_query
 from c2corg_api.web.params import Lang, Limit
+from c2corg_api.web.responses.search import SearchResults
 
 # the result keys and the document types, in the order of the answer
 SEARCH_TYPES = [
@@ -105,5 +106,6 @@ def search_documents(
         return search.search_for_types(search_types, q, limit, lang)
 
 
-# described in the OpenAPI document (see web.openapi)
+# described in the OpenAPI document (see web.openapi), with its answer
 search_documents.described = True
+search_documents.response_schema = SearchResults

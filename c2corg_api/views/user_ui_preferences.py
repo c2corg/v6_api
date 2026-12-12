@@ -18,6 +18,7 @@ from c2corg_api import DBSession
 from c2corg_api.models.user import User
 from c2corg_api.views import etag_cache
 from c2corg_api.views.resource import extract_body, write
+from c2corg_api.web.responses.users import UiPreferences
 
 KEY_PATTERN = re.compile(r'^[a-z0-9_.-]{1,64}$')
 MAX_KEYS = 100
@@ -141,5 +142,5 @@ def update_ui_preferences(request):
     return stored
 
 
-# the answer, for the OpenAPI document (web.openapi.RESPONSES)
-update_ui_preferences.response_schema = 'UiPreferences'
+# the answer, for the OpenAPI document (web.responses)
+update_ui_preferences.response_schema = UiPreferences

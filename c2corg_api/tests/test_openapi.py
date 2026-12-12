@@ -1,11 +1,15 @@
 """Guard rails of /openapi.json while it is completed (#2878)."""
 
+import re
+
 from fastapi.routing import APIRoute
 from openapi_spec_validator import OpenAPIV31SpecValidator
+from pydantic import BaseModel
 from starlette.convertors import IntegerConvertor
 
 from c2corg_api.app import create_fastapi_app
 from c2corg_api.tests.client import Client
+from c2corg_api.web import responses
 from c2corg_api.web.checks import REQUIRED
 
 # The routes not in the document yet: writes without a body schema, which
@@ -34,7 +38,9 @@ KNOWN_UNDESCRIBED = {
 # The operations whose 2xx answer has no schema (`application/json: {}`).
 # Each phase 4 PR of #2878 lowers it, down to 0. 136: master's count when
 # this guard landed (GET /documents/external-links/{id} came just before it).
-MAX_UNTYPED_RESPONSES = 136
+# 132: - 4, batch 4a (GET /search, /documents/changes,
+# /document/{id}/history/{lang}, /associations-history).
+MAX_UNTYPED_RESPONSES = 132
 
 _METHODS = {'get', 'put', 'post', 'delete', 'patch', 'options', 'head', 'trace'}
 
@@ -275,3 +281,68 @@ class TestOpenApiPermissionGuard:
         assert answers
         for method, path, _, response in answers:
             assert response.status_code != 403, (method, path, response.text)
+
+
+def _schema_of_200(operation):
+    return operation['responses']['200']['content']['application/json']['schema']
+
+
+class TestOpenApiResponses:
+    # the response schemas come from the models of web.responses
+
+    def test_response_schemas_are_models(self):
+        # `response_schema` names a model, not a component by its name
+        app = _app()
+        for route in app.router.routes:
+            schema = getattr(getattr(route, 'endpoint', None), 'response_schema', None)
+            if schema is not None:
+                assert isinstance(schema, type), route.path_format
+                assert issubclass(schema, BaseModel), route.path_format
+
+    def test_component_names(self):
+        # a schema is named after its class: two models of the same name
+        # would get a module-qualified name from pydantic
+        models = [
+            route.endpoint.response_schema
+            for route in _app().router.routes
+            if getattr(getattr(route, 'endpoint', None), 'response_schema', None)
+        ]
+        _, schemas = responses.components(models)
+        assert all(re.fullmatch(r'[A-Za-z][A-Za-z0-9]*', name) for name in schemas)
+        # the inline models are written where they are used
+        assert not {'PartnerCredit', 'UiPreference', 'ChangeAuthor'} & set(schemas)
+        # and they are all in the document
+        document_schemas = _document(_app())['components']['schemas']
+        assert set(schemas) <= set(document_schemas)
+
+    def test_conventions(self):
+        schemas = _document(_app())['components']['schemas']
+        # optional fields: not required, without a default
+        changes = schemas['DocumentChanges']
+        assert changes['required'] == ['feed']
+        assert 'default' not in changes['properties']['pagination_token']
+        # `X | None`: a type and null
+        version = schemas['VersionInfo']['properties']
+        assert version['comment']['type'] == ['string', 'null']
+        assert version['written_at'] == {'type': 'string', 'format': 'date-time'}
+        archive = schemas['LinkArchive']['properties']['review']
+        assert archive['enum'] == ['validated', 'refused', None]
+        # an inline model, and the description of the field
+        user = schemas['AssociationChange']['properties']['user']
+        assert user['type'] == 'object'
+        assert user['description'] == 'Who changed it.'
+        assert 'title' not in user
+        assert 'title' not in user['properties']['user_id']
+
+    def test_batch_4a(self):
+        # #2878, phase 4: search and the histories
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/search'): 'SearchResults',
+            ('GET', '/documents/changes'): 'DocumentChanges',
+            ('GET', '/document/{id}/history/{lang}'): 'DocumentHistory',
+            ('GET', '/associations-history'): 'AssociationsHistory',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
