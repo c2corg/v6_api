@@ -25,9 +25,14 @@ from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.search import (
+    LEVEL_STRICT,
     SCORE_SORT,
+    add_close_aggregation,
     create_search,
     get_text_query,
+    get_text_query_on_title,
+    level_of_response,
+    relaxation_possible,
     search_documents,
     search_preference,
 )
@@ -73,8 +78,12 @@ def get_sort_keys(sort, doc_type):
     return keys
 
 
-def build_query(url_params, meta_params, doc_type):
-    """Create an ElasticSearch query from query parameters."""
+def build_query(url_params, meta_params, doc_type, level=LEVEL_STRICT):
+    """Create an ElasticSearch query from query parameters.
+
+    `level` is how far the text search is relaxed, decided by the caller from
+    the strict search (see `text_search_level`): this function asks nothing.
+    """
     search_term = url_params.get('q', '').strip()
     limit = meta_params.get('limit')
     offset = meta_params.get('offset')
@@ -82,7 +91,7 @@ def build_query(url_params, meta_params, doc_type):
     search = create_search(doc_type)
     if search_term:
         search = search.query(
-            get_text_query(search_term, doc_type, meta_params.get('lang'))
+            get_text_query(search_term, doc_type, meta_params.get('lang'), level)
         ).params(preference=search_preference(search_term))
 
     search_model = search_documents[doc_type]
@@ -128,6 +137,32 @@ def build_query(url_params, meta_params, doc_type):
     log.debug(f'Search filter: {search.to_dict()}')
 
     return search
+
+
+def text_search_level(url_params, doc_type):
+    """Return how far the text search of the request is relaxed.
+
+    It only depends on the text, not on the filters, the page or the map
+    viewport: the listing, its pages and its map get the same answer, and a
+    title that exists but is excluded by a filter is not searched more loosely.
+    """
+    search_term = url_params.get('q', '').strip()
+    if not search_term or not relaxation_possible(search_term):
+        return LEVEL_STRICT
+    search = (
+        create_search(doc_type)
+        .query(get_text_query_on_title(search_term))
+        .params(preference=search_preference(search_term))
+        .extra(size=0, track_total_hits=True)
+    )
+    response = add_close_aggregation(search, search_term).execute()
+    return level_of_response(search_term, response)
+
+
+def build_relaxed_query(url_params, meta_params, doc_type):
+    """Create the query of a search, relaxed if the strict one finds nothing good."""
+    level = text_search_level(url_params, doc_type)
+    return build_query(url_params, meta_params, doc_type, level)
 
 
 def get_served_access_waypoint_ids():

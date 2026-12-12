@@ -13,6 +13,10 @@
 #   "Topoguide - recherche par chaîne de caractères dans le titre plus assez
 #   sélective" (2023)
 #
+# - [search review 2026-12] the relevance review of the search box (glued
+#   letters and digits, numbers, words that do not match the title, quality):
+#   see CASES
+#
 # Cases with the source 'own' are not reported problems but behaviours users
 # rely on (accents, elisions, stemming, titles in another language...).
 #
@@ -45,14 +49,15 @@ class Doc:
     type: str
     # {lang: title}, or {lang: (title_prefix, title)} for a route
     titles: dict
+    quality: str | None = None
 
 
-def _wp(title, **others):
-    return Doc('w', {'fr': title, **others})
+def _wp(title, quality=None, **others):
+    return Doc('w', {'fr': title, **others}, quality)
 
 
-def _route(prefix, title):
-    return Doc('r', {'fr': (prefix, title)})
+def _route(prefix, title, quality=None):
+    return Doc('r', {'fr': (prefix, title)}, quality)
 
 
 CORPUS = {
@@ -118,6 +123,35 @@ CORPUS = {
     'st_jean': _wp('Saint-Jean-de-Maurienne'),
     'jorasses': _wp('Grandes Jorasses'),
     'grande_casse': _wp('Grande Casse'),
+    # [search review 2026-12] "GR20" found every title with a "20" (2103
+    # waypoints in production), "Albert1er" every "Albert" or "1"
+    'gr20': _wp('GR20'),
+    'gr54': _route('GR54', "Tour de l'Oisans"),
+    'pointe_2000': _wp('Pointe 2000'),
+    'grenoble_2020': _wp('Grenoble 2020'),
+    'd1091': _route('Col du Lautaret', 'par la D1091'),
+    'refuge_albert': _wp('Refuge Albert 1er'),
+    'pointe_albert': _wp('Pointe Albert'),
+    'lac_1er_mai': _wp('Lac du 1er Mai'),
+    # [search review 2026-12] "Mont Buet" found one unrelated route and not
+    # the summit, "Le Buet"; the other ones are the same kind of case
+    'buet': _wp('Le Buet'),
+    'buet_route': _route('Le Buet', 'Voie normale'),
+    'buet_tours': _route('Col des Tours du Buet', 'Le Tour du Mont Oreb'),
+    'oreb': _wp('Mont Oreb'),
+    'grepon': _wp('Aiguille du Grépon'),
+    'pointe_percee': _wp('Pointe Percée'),
+    'cascade_percee': _wp('Cascade de la Percée'),
+    'veymont': _wp('Grand Veymont'),
+    'petit_veymont': _wp('Petit Veymont'),
+    'combin': _wp('Grand Combin de Grafeneire'),
+    'pierra_menta': _wp('Pierra Menta'),
+    'pierre_menta_route': _route('Pierra Menta', 'Arête sud'),
+    'tour_verte': _wp('Tour Verte'),
+    'montagne_verte': _wp('Montagne verte', quality='empty'),
+    'aiguille_verte_fine': _wp('Aiguille Verte', quality='fine'),
+    'everest': _route('Everest', 'Voie normale', quality='fine'),
+    'everest_empty': _route('Everest', 'Face nord-est', quality='empty'),
 }
 
 
@@ -212,13 +246,122 @@ CASES = [
     ),
     Case('jorases', 'w', 'own', first='jorasses', absent=('grande_casse',)),
     Case('grandes jorasses', 'w', 'own', first='jorasses', absent=('grande_casse',)),
+    # [search review 2026-12] A: glued letters and digits
+    Case('GR20', 'w', 'search review 2026-12', first='gr20', absent=('pointe_2000',)),
+    Case('gr20', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble',)),
+    # on the way to "GR20" and "GR54"
+    Case('GR2', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble',)),
+    Case(
+        'GR20', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble_2020',)
+    ),
+    # the letters are a whole word, the number may be incomplete
+    Case('D10', 'r', 'search review 2026-12', found=('d1091',)),
+    Case('GR5', 'r', 'search review 2026-12', first='gr54', absent=('grv',)),
+    Case(
+        'Albert1er',
+        'w',
+        'search review 2026-12',
+        first='refuge_albert',
+        absent=('pointe_albert', 'lac_1er_mai'),
+    ),
+    # C: the generic words are optional when the strict search finds nothing good
+    Case(
+        'Mont Buet',
+        'w',
+        'search review 2026-12',
+        first='buet',
+        absent=('oreb', 'pointe_percee'),
+    ),
+    # relaxed, a word that is a stop word in some language ("will") is not
+    # "any document" (the strict query still reads it as "mont...")
+    Case(
+        'will mont',
+        'w',
+        'search review 2026-12',
+        absent=('buet', 'cogne', 'olan', 'galibier'),
+    ),
+    # the unrelated strict hit stays first, the good one is added after it
+    Case(
+        'Mont Buet',
+        'r',
+        'search review 2026-12',
+        first='buet_tours',
+        found=('buet_route', 'buet_tours'),
+    ),
+    Case('Buet', 'w', 'search review 2026-12', first='buet', absent=('oreb',)),
+    Case('Mont Cervin', 'w', 'search review 2026-12', first='cervin'),
+    Case('Pic Olan', 'w', 'search review 2026-12', first='olan', absent=('pic_lan',)),
+    Case(
+        'Pointe du Grépon',
+        'w',
+        'search review 2026-12',
+        first='grepon',
+        absent=('pointe_percee',),
+    ),
+    Case(
+        'cabane Albert 1er',
+        'w',
+        'search review 2026-12',
+        first='refuge_albert',
+        absent=('pointe_albert', 'lac_1er_mai'),
+    ),
+    # C: typos in several words, and the adjectives still tell the documents apart
+    Case(
+        'grand veimont',
+        'w',
+        'search review 2026-12',
+        first='veymont',
+        absent=('petit_veymont', 'grand_combin'),
+    ),
+    Case(
+        'grand conbin',
+        'w',
+        'search review 2026-12',
+        found=('combin',),
+        absent=('veymont',),
+    ),
+    Case('pierra mentha', 'w', 'search review 2026-12', first='pierra_menta'),
+    Case('pierra mentha', 'r', 'search review 2026-12', found=('pierre_menta_route',)),
+    # C: NOT relaxed, the strict search finds what is asked
+    Case(
+        'Refuge Albert 1er',
+        'w',
+        'search review 2026-12',
+        first='refuge_albert',
+        absent=('pointe_albert', 'lac_1er_mai'),
+    ),
+    Case(
+        'Pointe Percée',
+        'w',
+        'search review 2026-12',
+        first='pointe_percee',
+        absent=('cascade_percee',),
+    ),
+    Case(
+        'Tour Verte',
+        'w',
+        'search review 2026-12',
+        first='tour_verte',
+        absent=('aiguille_verte', 'montagne_verte'),
+    ),
+    # D: the quality breaks the ties of the titles
+    Case(
+        'Verte',
+        'w',
+        'search review 2026-12',
+        first='aiguille_verte_fine',
+        found=('montagne_verte', 'tour_verte'),
+    ),
+    Case('Everest', 'r', 'search review 2026-12', first='everest'),
 ]
 
 
 def _make(doc):
+    quality = {'quality': doc.quality} if doc.quality else {}
     if doc.type == 'w':
         return Waypoint(
             waypoint_type='summit',
+            **quality,
             elevation=2000,
             geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
             locales=[
@@ -227,6 +370,7 @@ def _make(doc):
             ],
         )
     return Route(
+        **quality,
         activities=['mountain_climbing'],
         elevation_max=3000,
         elevation_min=2000,

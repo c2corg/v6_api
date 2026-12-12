@@ -4,7 +4,7 @@ import re
 from elasticsearch import Elasticsearch
 from elasticsearch_dsl import Search
 from elasticsearch_dsl.connections import connections
-from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Term
+from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Range, Term
 from kombu import Exchange, Queue, pools
 from kombu.connection import Connection
 
@@ -12,6 +12,7 @@ from c2corg_api.models.area import AREA_TYPE
 from c2corg_api.models.article import ARTICLE_TYPE
 from c2corg_api.models.book import BOOK_TYPE
 from c2corg_api.models.common.attributes import default_langs
+from c2corg_api.models.common.sortable_search_attributes import sortable_quality_types
 from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
@@ -19,6 +20,7 @@ from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.models.xreport import XREPORT_TYPE
+from c2corg_api.search.generic_words import is_generic
 from c2corg_api.search.mappings.area_mapping import SearchArea
 from c2corg_api.search.mappings.article_mapping import SearchArticle
 from c2corg_api.search.mappings.book_mapping import SearchBook
@@ -143,6 +145,9 @@ _FUZZY_MIN_LENGTH = 5
 # `autocomplete_filter`, see the analysis settings in search/mapping.py)
 _NGRAM_MIN_LENGTH = 2
 
+# "GR20", "D10", "K2": letters and the digits glued to them
+_LETTERS_DIGITS_RE = re.compile(r'([^\W\d]+)(\d+)')
+
 
 def _title_fields(suffix, search_lang):
     """Return the `title_<lang>.<suffix>` field of every language.
@@ -158,6 +163,51 @@ def _title_fields(suffix, search_lang):
         f'title_{lang}.{suffix}' + ('^3' if search_lang and lang == search_lang else '')
         for lang in default_langs
     ]
+
+
+def _prefix_query(word, search_lang, **options):
+    """Return the query of a word that may be incomplete."""
+    glued = _LETTERS_DIGITS_RE.fullmatch(word)
+    if not glued:
+        return MultiMatch(
+            query=word,
+            fields=_title_fields('ngram', search_lang),
+            type='best_fields',
+            # "Albert1er" is one word, but the analyzer splits it: all its
+            # parts must match
+            operator='and',
+            zero_terms_query='none',
+            **options,
+        )
+    # the analyzers split "GR20" in "gr" and "20". In the ngram fields "gr" is
+    # also the beginning of "Grenoble", and the "d" of "D10" is not there at all
+    # (no single character): the letters must be a whole word, only the number
+    # may be incomplete. A single digit is not in the ngram fields either: "GR2"
+    # is "GR" until the next digit is typed, but "K2" is the whole word "K2".
+    letters, digits = glued.groups()
+    must = [_whole_word_query(letters, search_lang)]
+    if len(digits) >= _NGRAM_MIN_LENGTH:
+        must.append(
+            MultiMatch(
+                query=digits,
+                fields=_title_fields('ngram', search_lang),
+                type='best_fields',
+                operator='and',
+                zero_terms_query='none',
+            )
+        )
+    elif len(letters) < _NGRAM_MIN_LENGTH:
+        must.append(_whole_word_query(digits, search_lang))
+    return Bool(must=must, **options)
+
+
+def _whole_word_query(text, search_lang):
+    return MultiMatch(
+        query=text,
+        fields=_title_fields('raw', search_lang),
+        type='best_fields',
+        zero_terms_query='none',
+    )
 
 
 # sort of a full-text search: relevance first, then the id to break the ties
@@ -177,8 +227,8 @@ def search_preference(search_term):
     return hashlib.sha1(search_term.encode(), usedforsecurity=False).hexdigest()
 
 
-def get_text_query_on_title(search_term, search_lang=None):
-    """Build the text query used on the titles of the documents.
+def _strict_title_query(search_term, search_lang=None):
+    """Build the strict text query used on the titles of the documents.
 
     The same query is used whatever the number of words (it used to be a
     typo-tolerant prefix query for one word and a stemmed exact query for
@@ -251,31 +301,19 @@ def get_text_query_on_title(search_term, search_lang=None):
             )
         ]
         if has_prefix:
-            must.append(
-                MultiMatch(
-                    query=words[-1],
-                    fields=ngram_fields,
-                    type='best_fields',
-                    zero_terms_query='none',
-                )
-            )
+            must.append(_prefix_query(words[-1], search_lang))
         should.append(Bool(must=must, boost=_BOOST_PREFIX))
     else:
-        should.append(
-            MultiMatch(
-                query=search_term,
-                fields=ngram_fields,
-                type='best_fields',
-                zero_terms_query='none',
-                boost=_BOOST_PREFIX,
-            )
-        )
+        # the word, not the term: "(GR2)" ends with a parenthesis, not a digit
+        word = words[0] if words else search_term
+        should.append(_prefix_query(word, search_lang, boost=_BOOST_PREFIX))
         if len(words[0] if words else '') >= _FUZZY_MIN_LENGTH:
             should.append(
                 MultiMatch(
                     query=search_term,
                     fields=ngram_fields,
                     type='best_fields',
+                    operator='and',
                     fuzziness=1,
                     # the first letter is assumed to be right: far fewer
                     # candidate terms, and typos rarely hit the first letter
@@ -292,6 +330,171 @@ def get_text_query_on_title(search_term, search_lang=None):
             )
 
     return Bool(should=should, minimum_should_match=1)
+
+
+# Levels of the text search. The strict one is the rule (users complained of
+# too many loose results); the relaxed ones are only tried when the strict one
+# finds nothing good, see `relax_level`.
+LEVEL_STRICT = 0
+# the generic words ("Mont", "Pic", "Refuge"...) are optional
+LEVEL_RELAXED = 1
+# and the other words of 5+ letters tolerate a typo
+LEVEL_TYPO = 2
+
+# the strict hits stay first in a relaxed result: their clauses are kept in the
+# relaxed query with a boost no relaxed score can reach
+_BOOST_STRICT_KEPT = 1000
+# the generic words matched next to the core ones: a small bonus
+_BOOST_GENERIC = 0.5
+
+# the strict search finds "nothing good" below this number of results...
+_RELAX_BELOW_TOTAL = 5
+# ... when none of them has the words close to each other (slop of the phrase)
+_CLOSE_SLOP = 2
+
+CLOSE_AGGREGATION = 'close'
+
+
+def _split_words(search_term):
+    """Return the words of a term, split into (core words, generic words)."""
+    words = _WORD_RE.findall(search_term)
+    return (
+        [word for word in words if not is_generic(word)],
+        [word for word in words if is_generic(word)],
+    )
+
+
+def relax_level(search_term, total, close):
+    """Decide how far a text search of several words is relaxed.
+
+    The one place of the decision, for the search box, the listings and the
+    maps. `total` is the number of documents of the strict search (of one
+    document type) and `close` how many of them have the words close to each
+    other (the `close` aggregation, which counts all the hits, not the page
+    returned: the decision is the same on every page).
+
+    Returns LEVEL_STRICT when the strict search is kept, which is also the case
+    when the relaxed one would find the same documents.
+    """
+    if len(_WORD_RE.findall(search_term)) < 2:
+        return LEVEL_STRICT
+    core, generic = _split_words(search_term)
+    # nothing tells the documents apart: all of them would match
+    if not core:
+        return LEVEL_STRICT
+    can_relax = bool(generic)
+    can_tolerate_typos = any(len(word) >= _FUZZY_MIN_LENGTH for word in core)
+    if total == 0:
+        if can_tolerate_typos:
+            return LEVEL_TYPO
+        return LEVEL_RELAXED if can_relax else LEVEL_STRICT
+    if total < _RELAX_BELOW_TOTAL and close == 0 and can_relax:
+        return LEVEL_RELAXED
+    return LEVEL_STRICT
+
+
+def relaxation_possible(search_term):
+    """Tell whether a text search could be relaxed (else no need to measure)."""
+    return relax_level(search_term, 0, 0) != LEVEL_STRICT
+
+
+def close_filter(search_term):
+    """Return the filter counting the documents having the words close together."""
+    return MultiMatch(
+        query=search_term,
+        fields=_title_fields('contentheavy', None),
+        # the last word may be incomplete, like in the strict query: "Mont Bla"
+        # is on its way to "Mont Blanc", whose words are close
+        type='phrase_prefix',
+        slop=_CLOSE_SLOP,
+        zero_terms_query='none',
+    )
+
+
+def add_close_aggregation(search, search_term):
+    """Add the count of the close hits to a strict search (not to the others)."""
+    if relaxation_possible(search_term):
+        search.aggs.bucket(
+            CLOSE_AGGREGATION, 'filter', filter=close_filter(search_term)
+        )
+    return search
+
+
+def level_of_response(search_term, response):
+    """Return the level to search with, from the response of a strict search."""
+    if not relaxation_possible(search_term):
+        return LEVEL_STRICT
+    return relax_level(
+        search_term,
+        response.hits.total.value,
+        response.aggregations[CLOSE_AGGREGATION].doc_count,
+    )
+
+
+def _core_word_query(word, search_lang, prefix, level):
+    """Return the query of a core word, which every document must match."""
+    # `raw` next to the stemmed fields: a word that is a stop word in some
+    # language ("will") is not in them, and must not match every document
+    raw_fields = _title_fields('raw', search_lang)
+    should = [
+        MultiMatch(
+            query=word,
+            fields=fields,
+            type='best_fields',
+            operator='and',
+            zero_terms_query='none',
+        )
+        for fields in (_title_fields('contentheavy', search_lang), raw_fields)
+    ]
+    if prefix and len(word) >= _NGRAM_MIN_LENGTH:
+        should.append(_prefix_query(word, search_lang))
+    if level >= LEVEL_TYPO and len(word) >= _FUZZY_MIN_LENGTH:
+        # whole words (`raw`), not the ngrams: far fewer false positives
+        should.append(
+            MultiMatch(
+                query=word,
+                fields=raw_fields,
+                type='best_fields',
+                operator='and',
+                fuzziness=1,
+                prefix_length=1,
+                max_expansions=50,
+                zero_terms_query='none',
+                boost=_BOOST_FUZZY,
+            )
+        )
+    return Bool(should=should, minimum_should_match=1)
+
+
+def _relaxed_title_query(search_term, search_lang, level):
+    """Return the query of a relaxed level, or None if it is the strict one.
+
+    The core words (the ones that are not generic) must all match, the last
+    word of the term may be incomplete if it is a core word, and the generic
+    words only add a small bonus.
+    """
+    words = _WORD_RE.findall(search_term)
+    core, generic = _split_words(search_term)
+    if len(words) < 2 or not core:
+        return None
+
+    must = [
+        _core_word_query(word, search_lang, prefix=index == len(words) - 1, level=level)
+        for index, word in enumerate(words)
+        if not is_generic(word)
+    ]
+    should = []
+    if generic:
+        should.append(
+            MultiMatch(
+                query=' '.join(generic),
+                fields=_title_fields('raw', search_lang),
+                type='best_fields',
+                zero_terms_query='none',
+                boost=_BOOST_GENERIC,
+            )
+        )
+    return Bool(must=must, should=should)
 
 
 # Weight of a waypoint in a text search, by waypoint type (1 when not listed).
@@ -320,23 +523,91 @@ WAYPOINT_TYPE_WEIGHTS = {
 }
 
 
-def get_text_query(search_term, doc_type, search_lang=None):
+def get_text_query_on_title(search_term, search_lang=None, level=LEVEL_STRICT):
+    """Build the text query used on the titles of the documents.
+
+    The strict query (see `_strict_title_query`), or, for a `level` above
+    LEVEL_STRICT, the strict one OR the relaxed one (see `relax_level`, which
+    decides the level from the response of the strict query).
+    """
+    strict = _strict_title_query(search_term, search_lang)
+    relaxed = (
+        _relaxed_title_query(search_term, search_lang, level)
+        if level > LEVEL_STRICT
+        else None
+    )
+    if relaxed is None:
+        return strict
+    return Bool(
+        should=[
+            Bool(
+                should=strict.should,
+                minimum_should_match=1,
+                boost=_BOOST_STRICT_KEPT,
+            ),
+            relaxed,
+        ],
+        minimum_should_match=1,
+    )
+
+
+# Weight of a document in a text search by its quality (1 when the document
+# has none): among titles that tie, the pages that are filled in come first
+# ("Verte" ranked "Montagne verte", an empty page, before "Aiguille Verte").
+# The weights of a document multiply each other: they are kept close to 1, so
+# that all together they stay under the ratio at which a better title loses
+# (1.3, see WAYPOINT_TYPE_WEIGHTS).
+QUALITY_WEIGHTS = {
+    'empty': 0.96,
+    'draft': 0.98,
+    'medium': 1,
+    'fine': 1.02,
+    'great': 1.03,
+}
+
+# Weight of an outing in a text search by its age: "Dent de Crolles" listed
+# the outings of 2015 and 2008 first. (the oldest bound of the period, in
+# ElasticSearch date math rounded to the day so that the filters are cached,
+# the newest one or None, weight): the periods do not overlap
+OUTING_AGE_WEIGHTS = (
+    ('now-1y/d', None, 1.1),
+    ('now-3y/d', 'now-1y/d', 1.06),
+    ('now-10y/d', 'now-3y/d', 1.03),
+)
+
+
+def _outing_age_function(oldest, newest, weight):
+    bounds = {'gte': oldest}
+    if newest:
+        bounds['lt'] = newest
+    return {'filter': Range(date_end=bounds), 'weight': weight}
+
+
+def get_text_query(search_term, doc_type, search_lang=None, level=LEVEL_STRICT):
     """Build the text query of a document type: the title query, weighted.
 
-    Only waypoints are weighted, by type (see WAYPOINT_TYPE_WEIGHTS).
+    The weights are those of independent families, which multiply each
+    other; inside a family a document matches at most one function: the
+    quality (all the types), the waypoint type (see WAYPOINT_TYPE_WEIGHTS) and
+    the age of the outings (see OUTING_AGE_WEIGHTS).
     """
-    query = get_text_query_on_title(search_term, search_lang)
-    if doc_type != WAYPOINT_TYPE:
-        return query
-    return FunctionScore(
-        query=query,
-        functions=[
+    query = get_text_query_on_title(search_term, search_lang, level)
+    functions = [
+        {'filter': Term(quality=sortable_quality_types[quality]), 'weight': weight}
+        for quality, weight in QUALITY_WEIGHTS.items()
+    ]
+    if doc_type == WAYPOINT_TYPE:
+        functions += [
             {'filter': Term(waypoint_type=waypoint_type), 'weight': weight}
             for waypoint_type, weight in WAYPOINT_TYPE_WEIGHTS.items()
-        ],
-        # a waypoint has one type, so at most one function applies; none
-        # (a type not listed) leaves the score as it is
-        score_mode='first',
+        ]
+    elif doc_type == OUTING_TYPE:
+        functions += [_outing_age_function(*period) for period in OUTING_AGE_WEIGHTS]
+    return FunctionScore(
+        query=query,
+        functions=functions,
+        # a function that does not match leaves the score as it is
+        score_mode='multiply',
         boost_mode='multiply',
     )
 
