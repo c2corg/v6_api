@@ -343,19 +343,9 @@ analysis_settings = {
             ],
             'tokenizer': 'icu_tokenizer',
         },
-        # The search analyzers expand the synonyms. ElasticSearch refuses
-        # `word_delimiter` and `unique` before a synonym filter (they cannot parse
-        # the rules), so the splitting is done after it, by the graph version
-        # of `word_delimiter` (the same splits), and `camel_case` does the one that
-        # needs the case before `lowercase`.
         'search_ngram': {
-            'char_filter': ['punctuationgreedy', 'camel_case'],
-            'filter': [
-                'lowercase',
-                'asciifolding',
-                'word_delimiter_graph',
-                'unique',
-            ],
+            'char_filter': ['punctuationgreedy'],
+            'filter': ['word_delimiter', 'lowercase', 'icu_folding', 'unique'],
             'tokenizer': 'standard',
         },
         'index_raw': {
@@ -363,6 +353,11 @@ analysis_settings = {
             'filter': ['word_delimiter', 'lowercase', 'asciifolding', 'unique'],
             'tokenizer': 'standard',
         },
+        # The search analyzer expands the synonyms. ElasticSearch refuses
+        # `word_delimiter` and `unique` before a synonym filter (they cannot parse
+        # the rules), so the splitting is done after it, by the graph version
+        # of `word_delimiter` (the same splits), and `camel_case` does the one that
+        # needs the case before `lowercase`.
         'search_raw': {
             'char_filter': ['punctuationgreedy', 'camel_case'],
             'filter': [

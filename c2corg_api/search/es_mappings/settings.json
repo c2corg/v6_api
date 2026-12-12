@@ -151,13 +151,12 @@
             },
             "search_ngram": {
                 "char_filter": [
-                    "punctuationgreedy",
-                    "camel_case"
+                    "punctuationgreedy"
                 ],
                 "filter": [
+                    "word_delimiter",
                     "lowercase",
-                    "asciifolding",
-                    "word_delimiter_graph",
+                    "icu_folding",
                     "unique"
                 ],
                 "tokenizer": "standard"
