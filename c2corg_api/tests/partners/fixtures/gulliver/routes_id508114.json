@@ -1,0 +1,53 @@
+{
+ "508114": {
+  "title": "Madonna della Bassa (Santuario) da Villardora, giro per le borgate Sala, Bert, Giorda, discesa Sentiero degli Alpini",
+  "region": {
+   "name": "Piemonte"
+  },
+  "district": "TO",
+  "meta": {
+   "data": {
+    "drop": {
+     "value": "1287"
+    },
+    "alt_start": {
+     "value": "350"
+    },
+    "alt_top": {
+     "value": "1176"
+    },
+    "drop_carry": {
+     "value": "0"
+    },
+    "len_km": {
+     "value": "34"
+    },
+    "exposure": {
+     "value": "Sud"
+    },
+    "grade_mtb_up": {
+     "value": "MC+"
+    },
+    "grade_mtb_down": {
+     "value": "BC"
+    },
+    "grade_mtb_single": {
+     "value": "S0"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 45.117495576021696,
+      "lng": 7.3889756862609834
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Villardora"
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "71256": {
+  "title": "Bianca (Rocca) da Indiritti",
+  "region": {
+   "name": "Piemonte"
+  },
+  "district": "TO",
+  "meta": {
+   "data": {
+    "drop": {
+     "value": "800"
+    },
+    "alt_start": {
+     "value": "1600"
+    },
+    "alt_top": {
+     "value": "2379"
+    },
+    "exposure": {
+     "value": "Ovest"
+    },
+    "grade_snowshoe": {
+     "value": "MR"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 44.89537338335435,
+      "lng": 7.0555400846884675
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Indiritti"
+    }
+   }
+  }
+ }
+}

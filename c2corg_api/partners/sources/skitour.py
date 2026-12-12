@@ -15,6 +15,10 @@ NE... or `T` (all) or empty, `dif_ski` a c2c ski rating ("2.1") or empty. `skiab
 (1 to 5) is a skier level, not a route rating: not read. `topos` is the list
 (or null) of the topos (routes of the topo-guide, CC BY-SA) the outing is linked
 to, `{id, nom}`: they give the outing its routes (`HarvestedOuting.routes`).
+The topos themselves are read a page of `/api/topos` (100 of them, topo-guide data,
+CC BY-SA) a run, from the first page on, cycling: each is kept in the lookup
+cache (`topo:<id>`) and gives the route of an outing its facts (`topo_facts`:
+orientation, height difference, ski rating, exposure, start).
 `gpx` is the link (`/sorties/gpx/<id>.gpx`, only when the author attached a
 file) of the GPX file of the outing: `gpx_url`, read by the tracks phase
 (`TRACK_LICENCE`). Do not ask for `g=1`: it filters the listing to the outings
@@ -28,8 +32,14 @@ from typing import Any, ClassVar
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
+from c2corg_api.models.common import attributes
 from c2corg_api.partners import normalise
-from c2corg_api.partners.adapter import ParseError, SourceBlocked, require_secrets
+from c2corg_api.partners.adapter import (
+    ParseError,
+    SourceBlocked,
+    SourceDown,
+    require_secrets,
+)
 from c2corg_api.partners.model import (
     FetchContext,
     FetchResult,
@@ -44,6 +54,8 @@ SITE_URL = 'https://skitour.fr'
 API_URL = 'https://skitour.fr/api/sorties'
 OUTING_URL = 'https://skitour.fr/sorties/{}'
 TOPO_URL = 'https://skitour.fr/topos/{}'
+TOPOS_URL = 'https://skitour.fr/api/topos'
+TOPOS_PAGE_SIZE = 100  # the listing gives 100 topos a page, newest first
 TIMEZONE = 'Europe/Paris'
 GPX_HOSTS = ('skitour.fr', 'www.skitour.fr')
 GPX_URL_MAX_LENGTH = 500  # partner_outings.gpx_url
@@ -120,6 +132,22 @@ class SkitourAdapter:
         ]
     }
 
+    # the listing of the topos: read when the key allows it, a failure of this
+    # request never fails a run
+    OPTIONAL_PATHS: ClassVar[dict[str, list[str]]] = {
+        'topos': [
+            '[].id',
+            '[].orientation',
+            '[].denivele',
+            '[].dif_ski',
+            '[].expo',
+            '[].difficulte',
+            '[].depart.nom',
+            '[].depart.altitude',
+            '[].depart.latlon',
+        ]
+    }
+
     # JSON paths holding a partner user's identity: a recording replaces them by
     # "user1", "user2"... (public repository: no real identity in a fixture).
     PSEUDONYMISE_PATHS: ClassVar[dict[str, list[str]]] = {
@@ -127,6 +155,7 @@ class SkitourAdapter:
     }
 
     PAGE_SIZE: ClassVar[int] = 200
+    CRAWL_TOPOS: ClassVar[bool] = True  # one request a run: see `_crawl_topos`
     MAX_DAYS: ClassVar[int] = 31
 
     @staticmethod
@@ -155,12 +184,38 @@ class SkitourAdapter:
                     last_id = seen
             if len(items) < self.PAGE_SIZE:
                 break
+        if self.CRAWL_TOPOS:
+            self._crawl_topos(ctx, headers)
         # without any id seen, the previous cursor is kept
         if last_id is not None:
             result.cursor = {'last_id': last_id}
         else:
             result.cursor = dict(ctx.cursor) if ctx.cursor else None
         return result
+
+    def _crawl_topos(self, ctx: FetchContext, headers) -> None:
+        """Read the next page of the listing of the topos into the lookup cache.
+
+        One request a run (the API allows 1000 a day), cycling through the pages
+        so that every topo is read again every few hundred runs. It never fails
+        the run: the outings are read, a topo that is not cached yet only has no
+        facts.
+        """
+        state = ctx.lookups.get('topos:next') or {}
+        page = normalise.to_int(state.get('page')) or 1
+        try:
+            response = ctx.transport.get(TOPOS_URL, params={'p': page}, headers=headers)
+            items = self._items(response)
+        except (SourceDown, SourceBlocked, ParseError) as e:
+            log.info('skitour: topos page %s not read: %s', page, e)
+            return
+        for item in items:
+            slim = slim_topo(item)
+            if slim is not None:
+                ctx.lookups.put(f'topo:{slim["id"]}', slim)
+        ctx.lookups.put(
+            'topos:next', {'page': page + 1 if len(items) >= TOPOS_PAGE_SIZE else 1}
+        )
 
     @staticmethod
     def _items(response) -> list:
@@ -185,7 +240,7 @@ class SkitourAdapter:
         """Add the item to the result; return its id when it has one."""
         item_id = normalise.to_int(item.get('id')) if isinstance(item, dict) else None
         try:
-            outing = self._outing(item, item_id)
+            outing = self._outing(item, item_id, ctx.lookups)
         except (KeyError, TypeError, ValueError) as e:
             log.warning('skitour: skipping outing %r: %s', item_id, e)
             result.item_errors += 1
@@ -196,7 +251,7 @@ class SkitourAdapter:
             result.outings.append(outing)
         return item_id
 
-    def _outing(self, item: Any, item_id: int | None) -> HarvestedOuting:
+    def _outing(self, item: Any, item_id: int | None, lookups=None) -> HarvestedOuting:
         if not isinstance(item, dict):
             raise TypeError('outing is not an object')
         if item_id is None:
@@ -253,7 +308,7 @@ class SkitourAdapter:
             lon=lon,
             lat=lat,
             geom_quality=quality,
-            routes=_routes(item.get('topos')),
+            routes=_routes(item.get('topos'), lookups),
             places=_places(summits, item.get('depart')),
         )
 
@@ -358,11 +413,73 @@ def _places(summits, start) -> tuple[HarvestedPlace, ...]:
     return tuple(result)
 
 
-def _routes(topos):
+def slim_topo(item) -> dict | None:
+    """Return what is kept of a topo of `/api/topos` (its cache entry), or None."""
+    if not isinstance(item, dict):
+        return None
+    topo_id = normalise.to_int(item.get('id'))
+    if topo_id is None or topo_id <= 0:
+        return None
+    start = item.get('depart') if isinstance(item.get('depart'), dict) else {}
+    latlon = start.get('latlon') if isinstance(start.get('latlon'), list) else []
+    lat = _coordinate(latlon[0]) if len(latlon) == 2 else None
+    lon = _coordinate(latlon[1]) if len(latlon) == 2 else None
+    located = normalise.valid_lonlat(lon, lat)
+    return {
+        'id': topo_id,
+        'orientation': item.get('orientation') or None,
+        'denivele': normalise.to_int(item.get('denivele')),
+        'dif_ski': item.get('dif_ski') or None,
+        'expo': normalise.to_int(item.get('expo')),
+        'difficulte': item.get('difficulte') or None,
+        'start': {
+            'name': normalise.clean_text(start.get('nom'), 120) or None,
+            'elevation': normalise.to_int(start.get('altitude')) or None,
+            'lon': lon if located else None,
+            'lat': lat if located else None,
+        },
+    }
+
+
+def topo_facts(slim) -> dict | None:
+    """Return the facts of a cached topo, in c2c's vocabulary (see `normalise`).
+
+    The ski rating, the exposure (`expo` 1 to 4: `E1` to `E4`), the alpine grade
+    when it is one of c2c's (`PD-`...; the others, `R`, as written), the
+    orientation, the height difference and the start.
+    """
+    if not isinstance(slim, dict):
+        return None
+    rating = normalise.ski_rating(slim.get('dif_ski'))
+    expo = normalise.to_int(slim.get('expo'))
+    grade = slim.get('difficulte')
+    grade = grade.strip() if isinstance(grade, str) else None
+    ratings = {}
+    if expo in (1, 2, 3, 4):
+        ratings['ski_exposition'] = f'E{expo}'
+    if grade in attributes.global_ratings:
+        ratings['global_rating'] = grade
+    return normalise.route_facts(
+        {
+            'height_diff_up': slim.get('denivele'),
+            'orientations': slim.get('orientation'),
+            'ski_rating_min': rating,
+            'ski_rating_max': rating,
+            'ratings': ratings,
+            'grades_raw': {'difficulte': grade}
+            if grade and not ratings.get('global_rating')
+            else {},
+            'start': slim.get('start'),
+        }
+    )
+
+
+def _routes(topos, lookups=None):
     """Return the routes of the topos of an outing, in their order, once each.
 
     The listing is read every run: no topo means the outing has none (an author
-    can remove them), so the result is `()`, never None.
+    can remove them), so the result is `()`, never None. A topo already read
+    (`topo:<id>` of the lookup cache) gives its route the facts.
     """
     routes = {}
     for topo in topos if isinstance(topos, list) else []:
@@ -371,7 +488,8 @@ def _routes(topos):
         topo_id = normalise.to_int(topo.get('id'))
         if topo_id is None or topo_id <= 0 or topo_id in routes:
             continue
-        route = normalise.route(topo_id, topo.get('nom'))
+        facts = topo_facts(lookups.get(f'topo:{topo_id}')) if lookups else None
+        route = normalise.route(topo_id, topo.get('nom'), facts=facts)
         if route is not None:
             routes[topo_id] = route
     return tuple(routes.values())

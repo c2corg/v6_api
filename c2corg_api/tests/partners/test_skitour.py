@@ -7,6 +7,7 @@ HTML entities, invalid coordinates...). The synthetic one is flagged
 `synthetic: true`.
 """
 
+import dataclasses
 import datetime
 import json
 import re
@@ -72,6 +73,14 @@ class StubTransport:
         self.request_count += 1
         body, status = self.bodies.pop(0)
         return HttpResponse(status, {}, body, url)
+
+
+@pytest.fixture(scope='module', autouse=True)
+def no_topo_crawl():
+    """The tests of the listing count its requests: the crawl has its own tests."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(SkitourAdapter, 'CRAWL_TOPOS', False)
+        yield
 
 
 def spy(source='skitour_synthetic', rate=SkitourAdapter.rate):
@@ -893,3 +902,113 @@ def test_odd_places():
     # nothing: `()`, read and none, never None
     assert skitour._places([], None) == ()
     assert skitour._places([], {'lat': '0', 'lng': '0'}) == ()
+
+
+# -- the topos: facts of the routes ---------------------------------------------
+
+# two topos as `/api/topos` answers them (the documented example of skitour.fr/api)
+TOPOS_PAGE = [
+    {
+        'id': '1',
+        'nom': 'Le Queyrelet, depuis Ceillac',
+        'orientation': 'SW',
+        'denivele': '1074',
+        'dif_ski': '3.1',
+        'expo': '1',
+        'difficulte': 'R',
+        'gpx': 'https://skitour.fr/topos/gpx/1.gpx',
+        'massif': {'id': '7', 'nom': 'Queyras'},
+        'depart': {
+            'id': '1',
+            'nom': 'Ceillac, pied des pistes',
+            'altitude': '1680',
+            'latlon': ['44.6502', '6.79169'],
+        },
+    },
+    {
+        'id': '2',
+        'nom': "Voie de l'indécision",
+        'orientation': 'NW',
+        'denivele': '1300',
+        'dif_ski': '4.2',
+        'expo': '2',
+        'difficulte': 'PD-',
+        'depart': {'id': '3', 'nom': 'Comburce', 'altitude': '1190'},
+    },
+]
+
+
+def test_topo_facts_are_in_the_vocabulary_of_c2c():
+    assert skitour.topo_facts(skitour.slim_topo(TOPOS_PAGE[0])) == {
+        'height_diff_up': 1074,
+        'orientations': ['SW'],
+        'ski_rating_min': '3.1',
+        'ski_rating_max': '3.1',
+        'ratings': {'ski_exposition': 'E1'},
+        # `R` is not a grade of c2c: kept as written
+        'grades_raw': {'difficulte': 'R'},
+        'start': {
+            'name': 'Ceillac, pied des pistes',
+            'elevation': 1680,
+            'lon': 6.79169,
+            'lat': 44.6502,
+        },
+    }
+    assert skitour.topo_facts(skitour.slim_topo(TOPOS_PAGE[1])) == {
+        'height_diff_up': 1300,
+        'orientations': ['NW'],
+        'ski_rating_min': '4.2',
+        'ski_rating_max': '4.2',
+        'ratings': {'ski_exposition': 'E2', 'global_rating': 'PD-'},
+        'start': {'name': 'Comburce', 'elevation': 1190},
+    }
+    assert skitour.slim_topo({'id': 'x'}) is None
+    assert skitour.topo_facts(None) is None
+
+
+def test_a_cached_topo_gives_its_route_the_facts():
+    lookups = MemoryLookupCache()
+    lookups.put('topo:1', skitour.slim_topo(TOPOS_PAGE[0]))
+    routes = skitour._routes(
+        [{'id': '1', 'nom': 'A'}, {'id': '2', 'nom': 'B'}], lookups
+    )
+    assert routes[0].facts['height_diff_up'] == 1074
+    assert routes[1].facts is None  # not read yet: the job keeps the stored ones
+
+
+def test_one_page_of_topos_is_read_a_run_and_cycles(monkeypatch):
+    monkeypatch.setattr(SkitourAdapter, 'CRAWL_TOPOS', True)
+    full = [dict(TOPOS_PAGE[0], id=str(i)) for i in range(1, 101)]
+    pages = [
+        json.dumps([]).encode(),
+        json.dumps(full).encode(),
+        json.dumps(TOPOS_PAGE).encode(),
+    ]
+    context = ctx(StubTransport((pages[0], 200), (pages[1], 200)))
+    SkitourAdapter().fetch(context)
+    assert context.transport.calls == [
+        {'c': 1, 'l': 200, 'j': 2, 'p': 1},
+        {'p': 1},
+    ]
+    # a full page: the next one is next
+    assert context.lookups.get('topos:next') == {'page': 2}
+    assert context.lookups.get('topo:100')['denivele'] == 1074
+    # a short page is the last: back to the first
+    again = dataclasses.replace(
+        context, transport=StubTransport((pages[0], 200), (pages[2], 200))
+    )
+    SkitourAdapter().fetch(again)
+    assert again.transport.calls[1] == {'p': 2}
+    assert context.lookups.get('topos:next') == {'page': 1}
+
+
+@pytest.mark.parametrize(
+    'answer',
+    [(b'[]', 500), (b'not json', 200), (b'{"ERROR": "INVALID API KEY"}', 200)],
+)
+def test_a_topos_page_that_fails_never_fails_the_run(monkeypatch, answer):
+    monkeypatch.setattr(SkitourAdapter, 'CRAWL_TOPOS', True)
+    context = ctx(StubTransport((b'[]', 200), answer))
+    res = SkitourAdapter().fetch(context)
+    assert res.item_errors == 0
+    assert context.lookups.get('topos:next') is None

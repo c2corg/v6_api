@@ -398,6 +398,87 @@
       "params": {
         "id": "222984"
       }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id508114.json",
+      "params": {
+        "id": "508114"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id168693.json",
+      "params": {
+        "id": "168693"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id207814.json",
+      "params": {
+        "id": "207814"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id467578.json",
+      "params": {
+        "id": "467578"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id468311.json",
+      "params": {
+        "id": "468311"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id71256.json",
+      "params": {
+        "id": "71256"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id795484.json",
+      "params": {
+        "id": "795484"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id829944.json",
+      "params": {
+        "id": "829944"
+      }
+    },
+    {
+      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "status": 200,
+      "content_type": "application/json; charset=UTF-8",
+      "file": "routes_id938659.json",
+      "params": {
+        "id": "938659"
+      }
     }
   ]
 }

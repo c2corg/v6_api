@@ -203,6 +203,32 @@ def test_transport_for(tmp_path):
 # ------------------------------------------------------------------ upsert
 
 
+def test_route_facts_are_stored_and_survive_a_read_without_them(db):
+    facts = {'elevation_max': 1176, 'ratings': {'global_rating': 'AD'}}
+    route = HarvestedRoute('508', 'Madonna', url='https://x.example/r/', facts=facts)
+    now = datetime.datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
+    job.upsert_outings(db, [outing(routes=(route,))], now)
+    db.commit()
+    assert outings_of(db)[0].routes[0]['facts'] == facts
+
+    # a read whose route page was not read (budget spent): the facts stay
+    bare = HarvestedRoute('508', 'Madonna (renamed)')
+    job.upsert_outings(db, [outing(routes=(bare,))], now)
+    db.commit()
+    entry = outings_of(db)[0].routes[0]
+    assert entry['title'] == 'Madonna (renamed)'
+    assert entry['facts'] == facts
+
+    # another route of the outing has none to keep; a new read replaces them
+    other = HarvestedRoute('509', 'Other')
+    newer = HarvestedRoute('508', 'Madonna', facts={'elevation_max': 1200})
+    job.upsert_outings(db, [outing(routes=(newer, other))], now)
+    db.commit()
+    first, second = outings_of(db)[0].routes
+    assert first['facts'] == {'elevation_max': 1200}
+    assert 'facts' not in second
+
+
 def test_upsert_is_idempotent_and_keeps_first_seen_at(db):
     first = datetime.datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
     ids = job.upsert_outings(db, [outing(title='Old title')], first)

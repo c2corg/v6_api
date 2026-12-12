@@ -411,19 +411,68 @@ _PARTNER_ROUTE = {
         },
         'height_diff_up': {
             'type': ['integer', 'null'],
-            'description': 'That of the most recent outing that has one.',
+            'description': 'That of the route on its site when it gave one, else '
+            'that of the most recent outing that has one (outings that followed '
+            'a single route only).',
         },
         'elevation_max': {
             'type': ['integer', 'null'],
-            'description': 'The highest of its outings.',
+            'description': 'That of the route on its site when it gave one, else '
+            'the highest of its outings (those that followed a single route).',
         },
         'ski_rating_min': {
             'type': ['string', 'null'],
-            'description': 'The lowest ski rating of its outings.',
+            'description': 'That of the route on its site, else the lowest ski '
+            'rating of its outings (those that followed a single route).',
         },
         'ski_rating_max': {
             'type': ['string', 'null'],
-            'description': 'The highest ski rating of its outings.',
+            'description': 'That of the route on its site, else the highest ski '
+            'rating of its outings (those that followed a single route).',
+        },
+        'elevation_min': {
+            'type': ['integer', 'null'],
+            'description': 'The start altitude of the route on its site, when it '
+            'also gave a top.',
+        },
+        'height_diff_access': {
+            'type': ['integer', 'null'],
+            'description': 'The height difference of the approach, on its site.',
+        },
+        'mtb_height_diff_portages': {
+            'type': ['integer', 'null'],
+            'description': 'The height difference carried or pushed (MTB), on its '
+            'site.',
+        },
+        'route_length': {
+            'type': ['integer', 'null'],
+            'description': 'The length in metres, on its site.',
+        },
+        'ratings': {
+            'type': 'object',
+            'description': 'The ratings of the route on its site that are on the '
+            'scale of a c2c route, by the name of the c2c field '
+            '(`global_rating`, `rock_free_rating`, `rock_required_rating`, '
+            '`ice_rating`, `mixed_rating`, `engagement_rating`...).',
+            'additionalProperties': {'type': 'string'},
+        },
+        'grades_raw': {
+            'type': 'object',
+            'description': 'The grades of the route as its site writes them, '
+            'keyed by the name the site gives them (`grade_hike`: `EE`, '
+            '`grade_mtb_up`: `MC+`): the scales c2c does not have.',
+            'additionalProperties': {'type': 'string'},
+        },
+        'start': {
+            'type': ['object', 'null'],
+            'description': 'The start of the route on its site: `name`, '
+            '`elevation` and the point (`lon`, `lat`, WGS 84), each when given.',
+            'properties': {
+                'name': {'type': 'string'},
+                'elevation': {'type': 'integer'},
+                'lon': {'type': 'number'},
+                'lat': {'type': 'number'},
+            },
         },
         'waypoints': {
             'type': 'array',
