@@ -47,6 +47,7 @@ SOURCES = (
     'search/context.py',
     'search/synonyms.py',
     'search/utils.py',
+    'markdown/wikilinks.py',
     'models/association_views.py',
     'models/common/*.py',
     'scripts/initializees.py',
