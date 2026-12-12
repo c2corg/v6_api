@@ -1,3 +1,5 @@
+from elasticsearch_dsl import Float
+
 from c2corg_api.models.common.sortable_search_attributes import (
     sortable_aid_ratings,
     sortable_climbing_ratings,
@@ -19,7 +21,7 @@ from c2corg_api.models.common.sortable_search_attributes import (
     sortable_via_ferrata_ratings,
 )
 from c2corg_api.models.route import ROUTE_TYPE, Route
-from c2corg_api.search.mapping import BaseMeta, SearchDocument
+from c2corg_api.search.mapping import BaseMeta, SearchDocument, context_field
 from c2corg_api.search.mapping_types import (
     QBoolean,
     QEnum,
@@ -36,6 +38,12 @@ from c2corg_api.search.utils import get_title
 class SearchRoute(SearchDocument):
     class Meta(BaseMeta):
         doc_type = ROUTE_TYPE
+
+    # what the document is about besides its title, see search/context.py
+    context = context_field()
+    context_kind = context_field()
+    # 1 to 1.05, growing with the number of outings, see sync.popularity
+    popularity = Float()
 
     # array of waypoint ids
     waypoints = QLong('w', is_id=True)

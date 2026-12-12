@@ -4,7 +4,14 @@ import re
 from elasticsearch import Elasticsearch
 from elasticsearch_dsl import Search
 from elasticsearch_dsl.connections import connections
-from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Range, Term
+from elasticsearch_dsl.query import (
+    Bool,
+    ConstantScore,
+    FunctionScore,
+    MultiMatch,
+    Range,
+    Term,
+)
 from kombu import Exchange, Queue, pools
 from kombu.connection import Connection
 
@@ -341,11 +348,23 @@ LEVEL_RELAXED = 1
 # and the other words of 5+ letters tolerate a typo
 LEVEL_TYPO = 2
 
+# What the document is about, beyond its title (see search/context.py), is searched
+# when the strict search of several words finds fewer than `_RELAX_BELOW_TOTAL`
+# documents, whatever the level above: a flag of the level, not a level. Only the
+# types that have context fields.
+LEVEL_CONTEXT = 4
+CONTEXT_TYPES = (WAYPOINT_TYPE, ROUTE_TYPE, OUTING_TYPE, BOOK_TYPE, MAP_TYPE)
+
 # the strict hits stay first in a relaxed result: their clauses are kept in the
 # relaxed query with a boost no relaxed score can reach
 _BOOST_STRICT_KEPT = 1000
 # the generic words matched next to the core ones: a small bonus
 _BOOST_GENERIC = 0.5
+# the documents found by their context only: after all the others, the weights of
+# the quality and the popularity order them
+_BOOST_CONTEXT = 0.01
+# the text of the articles (summary and description), after their title
+_BOOST_CONTENT = 0.02
 
 # the strict search finds "nothing good" below this number of results...
 _RELAX_BELOW_TOTAL = 5
@@ -420,15 +439,26 @@ def add_close_aggregation(search, search_term):
     return search
 
 
-def level_of_response(search_term, response):
+def context_possible(search_term, doc_type):
+    """Tell whether the context of the documents could be searched (see context.py).
+
+    Not for one word: every keystroke of the search box would search twice.
+    """
+    return doc_type in CONTEXT_TYPES and len(_WORD_RE.findall(search_term)) >= 2
+
+
+def level_of_response(search_term, doc_type, response):
     """Return the level to search with, from the response of a strict search."""
-    if not relaxation_possible(search_term):
-        return LEVEL_STRICT
-    return relax_level(
-        search_term,
-        response.hits.total.value,
-        response.aggregations[CLOSE_AGGREGATION].doc_count,
-    )
+    total = response.hits.total.value
+    level = LEVEL_STRICT
+    if relaxation_possible(search_term):
+        level = relax_level(
+            search_term, total, response.aggregations[CLOSE_AGGREGATION].doc_count
+        )
+    # whether or not the few hits are close
+    if total < _RELAX_BELOW_TOTAL and context_possible(search_term, doc_type):
+        level |= LEVEL_CONTEXT
+    return level
 
 
 def _core_word_query(word, search_lang, prefix, level):
@@ -523,32 +553,80 @@ WAYPOINT_TYPE_WEIGHTS = {
 }
 
 
+def _context_query(search_term, search_lang):
+    """Return the query of the documents found by their context (see context.py).
+
+    Every word is in the title or the context, and the title has at least one of
+    them or the document is of the kind searched (a type, an activity) in the area
+    searched: "via ferrata vercors", "meije ski", "refuge vanoise". The areas alone
+    never do ("Vercors" would find every document of the range), nor the kind
+    alone. Only for the fallback: in the strict query "Mont Blanc" would find the
+    whole Mont-Blanc range.
+    """
+    stemmed_fields = _title_fields('contentheavy', search_lang)
+    # `raw` next to the stemmed fields: a stop word of some language ("col" in
+    # Italian) is not in them, and must not match every document
+    every_word = [
+        Bool(
+            should=[
+                MultiMatch(
+                    query=word,
+                    fields=stemmed_fields,
+                    operator='and',
+                    zero_terms_query='none',
+                ),
+                MultiMatch(query=word, fields=_title_fields('raw', search_lang)),
+                MultiMatch(query=word, fields=['context', 'context_kind']),
+            ],
+            minimum_should_match=1,
+        )
+        for word in _WORD_RE.findall(search_term)
+    ]
+    about = Bool(
+        should=[
+            MultiMatch(
+                query=search_term,
+                fields=stemmed_fields,
+                operator='or',
+                zero_terms_query='none',
+            ),
+            Bool(
+                must=[
+                    MultiMatch(query=search_term, fields=['context_kind']),
+                    MultiMatch(query=search_term, fields=['context']),
+                ]
+            ),
+        ],
+        minimum_should_match=1,
+    )
+    return ConstantScore(filter=Bool(must=[*every_word, about]), boost=_BOOST_CONTEXT)
+
+
 def get_text_query_on_title(search_term, search_lang=None, level=LEVEL_STRICT):
     """Build the text query used on the titles of the documents.
 
     The strict query (see `_strict_title_query`), or, for a `level` above
     LEVEL_STRICT, the strict one OR the relaxed one (see `relax_level`, which
-    decides the level from the response of the strict query).
+    decides the level from the response of the strict query), OR the one of the
+    context (LEVEL_CONTEXT, see `_context_query`).
     """
     strict = _strict_title_query(search_term, search_lang)
     relaxed = (
-        _relaxed_title_query(search_term, search_lang, level)
-        if level > LEVEL_STRICT
+        _relaxed_title_query(search_term, search_lang, level & ~LEVEL_CONTEXT)
+        if level & ~LEVEL_CONTEXT > LEVEL_STRICT
         else None
     )
-    if relaxed is None:
-        return strict
-    return Bool(
-        should=[
-            Bool(
-                should=strict.should,
-                minimum_should_match=1,
-                boost=_BOOST_STRICT_KEPT,
-            ),
-            relaxed,
-        ],
-        minimum_should_match=1,
+    context = (
+        _context_query(search_term, search_lang) if level & LEVEL_CONTEXT else None
     )
+    if relaxed is None and context is None:
+        return strict
+    # the strict hits stay first
+    should = [
+        Bool(should=strict.should, minimum_should_match=1, boost=_BOOST_STRICT_KEPT)
+    ]
+    should += [query for query in (relaxed, context) if query is not None]
+    return Bool(should=should, minimum_should_match=1)
 
 
 # Weight of a document in a text search by its quality (1 when the document
@@ -589,13 +667,34 @@ def get_text_query(search_term, doc_type, search_lang=None, level=LEVEL_STRICT):
     The weights are those of independent families, which multiply each
     other; inside a family a document matches at most one function: the
     quality (all the types), the waypoint type (see WAYPOINT_TYPE_WEIGHTS) and
-    the age of the outings (see OUTING_AGE_WEIGHTS).
+    the age of the outings (see OUTING_AGE_WEIGHTS). The popularity (the outings
+    of the waypoints and the routes) is one more factor. The text of the articles is
+    searched too, after their title.
     """
     query = get_text_query_on_title(search_term, search_lang, level)
+    if doc_type == ARTICLE_TYPE:
+        query = Bool(
+            should=[
+                query,
+                MultiMatch(
+                    query=search_term,
+                    fields=[f'content_{lang}' for lang in default_langs],
+                    type='best_fields',
+                    operator='and',
+                    zero_terms_query='none',
+                    boost=_BOOST_CONTENT,
+                ),
+            ],
+            minimum_should_match=1,
+        )
     functions = [
         {'filter': Term(quality=sortable_quality_types[quality]), 'weight': weight}
         for quality, weight in QUALITY_WEIGHTS.items()
     ]
+    if doc_type in (WAYPOINT_TYPE, ROUTE_TYPE):
+        # computed at the indexing (scripts/es/sync.py); 1 for a document that has
+        # none (an index built before it existed)
+        functions.append({'field_value_factor': {'field': 'popularity', 'missing': 1}})
     if doc_type == WAYPOINT_TYPE:
         functions += [
             {'filter': Term(waypoint_type=waypoint_type), 'weight': weight}

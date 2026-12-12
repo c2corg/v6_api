@@ -106,7 +106,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "catalan_heavy"
+								"analyzer": "catalan_heavy",
+								"search_analyzer": "catalan_heavy_search"
 							}
 						}
 					},
@@ -126,7 +127,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "german_heavy"
+								"analyzer": "german_heavy",
+								"search_analyzer": "german_heavy_search"
 							}
 						}
 					},
@@ -146,7 +148,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "english_heavy"
+								"analyzer": "english_heavy",
+								"search_analyzer": "english_heavy_search"
 							}
 						}
 					},
@@ -166,7 +169,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "spanish_heavy"
+								"analyzer": "spanish_heavy",
+								"search_analyzer": "spanish_heavy_search"
 							}
 						}
 					},
@@ -186,7 +190,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "basque_heavy"
+								"analyzer": "basque_heavy",
+								"search_analyzer": "basque_heavy_search"
 							}
 						}
 					},
@@ -206,7 +211,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "french_heavy"
+								"analyzer": "french_heavy",
+								"search_analyzer": "french_heavy_search"
 							}
 						}
 					},
@@ -226,7 +232,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "italian_heavy"
+								"analyzer": "italian_heavy",
+								"search_analyzer": "italian_heavy_search"
 							}
 						}
 					},
@@ -246,7 +253,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "slovene_heavy"
+								"analyzer": "slovene_heavy",
+								"search_analyzer": "slovene_heavy_search"
 							}
 						}
 					},
@@ -266,7 +274,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "chinois_heavy"
+								"analyzer": "chinois_heavy",
+								"search_analyzer": "chinois_heavy_search"
 							}
 						}
 					}

@@ -20,6 +20,7 @@ from pyproj import Transformer
 from sqlalchemy import select
 
 from c2corg_api.models import DBSession
+from c2corg_api.models.article import ARTICLE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import Waypoint
@@ -28,6 +29,7 @@ from c2corg_api.search import (
     LEVEL_STRICT,
     SCORE_SORT,
     add_close_aggregation,
+    context_possible,
     create_search,
     get_text_query,
     get_text_query_on_title,
@@ -147,16 +149,23 @@ def text_search_level(url_params, doc_type):
     title that exists but is excluded by a filter is not searched more loosely.
     """
     search_term = url_params.get('q', '').strip()
-    if not search_term or not relaxation_possible(search_term):
+    if not search_term or not (
+        relaxation_possible(search_term) or context_possible(search_term, doc_type)
+    ):
         return LEVEL_STRICT
+    # the query of the listing: the text of the articles is searched too
+    if doc_type == ARTICLE_TYPE:
+        query = get_text_query(search_term, doc_type)
+    else:
+        query = get_text_query_on_title(search_term)
     search = (
         create_search(doc_type)
-        .query(get_text_query_on_title(search_term))
+        .query(query)
         .params(preference=search_preference(search_term))
         .extra(size=0, track_total_hits=True)
     )
     response = add_close_aggregation(search, search_term).execute()
-    return level_of_response(search_term, response)
+    return level_of_response(search_term, doc_type, response)
 
 
 def build_relaxed_query(url_params, meta_params, doc_type):

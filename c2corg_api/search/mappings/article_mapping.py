@@ -1,6 +1,9 @@
+from elasticsearch_dsl import Text
+
 from c2corg_api.models.article import ARTICLE_TYPE, Article
-from c2corg_api.search.mapping import BaseMeta, SearchDocument
+from c2corg_api.search.mapping import LANG_ANALYZERS, BaseMeta, SearchDocument
 from c2corg_api.search.mapping_types import QEnum, QEnumArray, QueryableMixin
+from c2corg_api.search.utils import to_plain_text
 
 
 class SearchArticle(SearchDocument):
@@ -22,9 +25,24 @@ class SearchArticle(SearchDocument):
 
         search_document['article_categories'] = document.categories
 
+        # the summary and the description, one field per language, stemmed
+        for locale in document.locales:
+            text = to_plain_text(locale.summary, locale.description)
+            if text:
+                search_document['content_' + locale.lang] = text
+
         SearchDocument.copy_fields(search_document, document, SearchArticle.FIELDS)
 
         return search_document
 
+
+# the text of the article, searched after its title (get_text_query)
+for _lang, _analyzer in LANG_ANALYZERS.items():
+    SearchArticle._doc_type.mapping.field(
+        f'content_{_lang}',
+        Text(
+            analyzer=f'{_analyzer}_heavy', search_analyzer=f'{_analyzer}_heavy_search'
+        ),
+    )
 
 SearchArticle.queryable_fields = QueryableMixin.get_queryable_fields(SearchArticle)
