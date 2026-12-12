@@ -32,7 +32,7 @@ dependencies = [
     "pymdown-extensions==13.1.2",
     "pyproj==3.8.0",
     "python-json-logger==4.2.0",
-    "python-slugify==9.2.0",
+    "python-slugify==9.2.1",
     "redis==7.4.1",
     "requests==2.34.2",
     "shapely==2.2.0",
@@ -57,7 +57,7 @@ dev = [
     "ruff==0.17.6",
     "pre-commit==4.7.0",
     # the client of FastAPI's TestClient, for the tests
-    "httpx2==2.17.2",
+    "httpx2==2.18.0",
     "ipdb==0.13.13",
     "httmock==1.4.0",
     # checks that /openapi.json is a valid OpenAPI 3.1 document (test_openapi)
@@ -75,6 +75,7 @@ reindex_es = "c2corg_api.scripts.es.reindex:main"
 es_index_fingerprint = "c2corg_api.scripts.es.fingerprint:main"
 es_mapping_version = "c2corg_api.scripts.es.mapping_version:main"
 c2corg_api_preflight = "c2corg_api.scripts.preflight:main"
+c2corg_api_smoke = "c2corg_api.scripts.smoke:main"
 recompute_outing_quality = "c2corg_api.scripts.outings.recompute_quality:main"
 rebuild_image_embeds = "c2corg_api.scripts.images.rebuild_embeds:main"
 update_navitia_coverages = "c2corg_api.scripts.navitia.update_coverages:main"

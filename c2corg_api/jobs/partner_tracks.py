@@ -31,6 +31,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from c2corg_api.models.partner_outing import PartnerTrack
 from c2corg_api.partners import gpx
@@ -214,35 +215,42 @@ def harvest_tracks(session, adapter_cls, transport, now, settings):
     session.commit()
     due = _due(session, source, now, transport.rate.max_requests_per_run)
     for external_id, url in due:
-        track = _row(session, source, external_id, url, now)
         try:
-            response = transport.get(url)
-        except SourceBlocked as e:
-            _fail(track, 'failed', f'blocked: {e}')
-            counts['failed'] += 1
-            session.commit()
-            log.warning('Partner tracks %s: blocked, stopped: %s', source, e)
-            break
-        except SourceDown as e:
-            _fail(track, 'failed', str(e))
-            counts['failed'] += 1
-            session.commit()
-            if 'budget' in str(e):
-                break
-            continue
-        if response.status != 200:
-            _fail(track, 'invalid', f'HTTP {response.status}')
-            counts['invalid'] += 1
-        else:
+            track = _row(session, source, external_id, url, now)
             try:
-                parsed = gpx.parse(response.body)
-            except gpx.GpxError as e:
-                _fail(track, 'invalid', str(e))
+                response = transport.get(url)
+            except SourceBlocked as e:
+                _fail(track, 'failed', f'blocked: {e}')
+                counts['failed'] += 1
+                session.commit()
+                log.warning('Partner tracks %s: blocked, stopped: %s', source, e)
+                break
+            except SourceDown as e:
+                _fail(track, 'failed', str(e))
+                counts['failed'] += 1
+                session.commit()
+                if 'budget' in str(e):
+                    break
+                continue
+            if response.status != 200:
+                _fail(track, 'invalid', f'HTTP {response.status}')
                 counts['invalid'] += 1
             else:
-                _store(session, track, parsed, now)
-                counts['ok'] += 1
-        session.commit()
+                try:
+                    parsed = gpx.parse(response.body)
+                except gpx.GpxError as e:
+                    _fail(track, 'invalid', str(e))
+                    counts['invalid'] += 1
+                else:
+                    _store(session, track, parsed, now)
+                    counts['ok'] += 1
+            session.commit()
+        except IntegrityError:
+            # another run (the harvest, the backfill) stored the same file first
+            session.rollback()
+            log.info(
+                'Partner tracks %s: %s was stored by another run', source, external_id
+            )
     if due:
         log.info('Partner tracks %s: %s', source, counts)
     return counts

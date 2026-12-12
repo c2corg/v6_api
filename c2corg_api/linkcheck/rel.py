@@ -6,7 +6,9 @@ nothing from camptocamp. A link known to be genuine is credited: checked
 fine lately, reviewed genuine by a moderator, or of a site they trust.
 Never a link taken over, gone (said so by a moderator too) or doubtful
 (dead, failing, parked, suspect), but a suspect one reviewed genuine since
-(the checker clears that review when the page changes again).
+(the checker clears that review when the page changes again). The copies
+of the Wayback Machine are not checked: never credited (as Wikipedia does;
+anyone can archive a page, and the credit would go to the archive only).
 The rendering (views.markdown.cook) and the invalidation of the cache of
 the documents showing a link (when the checker or a review changes it) use
 this same rule.

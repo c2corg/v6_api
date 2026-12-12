@@ -243,6 +243,26 @@ def pwned_range_limited(settings, client):
     return limited
 
 
+# The writes of the favourites of a user (and their former /tags/ routes):
+# personal lists, not changes of the guidebook. Sorting a long list into
+# folders takes one request per document, which went over the write quota of
+# the user (and counted towards being blocked). They have their own counter in
+# Redis, per user, which never blocks the account nor alerts the moderators.
+FAVOURITES_PATHS = ('/favourites/', '/tags/add', '/tags/remove')
+
+
+def favourites_rate_limited(settings, user_id):
+    """Count a write of the favourites of the user, return whether over the limit."""
+    limit = int(settings.get('rate_limiting.favourites_limit') or 300)
+    window_span = int(settings.get('rate_limiting.favourites_window_span') or 900)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'favourites', user_id)
+    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    if limited:
+        log.warning('FAVOURITES RATE LIMIT REACHED FOR USER %s', user_id)
+    return limited
+
+
 def rate_limit_error(request, settings):
     """Return the error answering a write request over its rate limit, or None."""
     # web.handlers calls it in the transaction of the request: the counters it
@@ -258,6 +278,11 @@ def rate_limit_error(request, settings):
     if request.authorization is None or request.authenticated_userid is None:
         # anonymous, or a token whose claims are refused: the permission of
         # the route answers
+        return None
+
+    if request.path.startswith(FAVOURITES_PATHS):
+        if favourites_rate_limited(settings, request.authenticated_userid):
+            return HTTPTooManyRequests('Rate limit reached')
         return None
 
     user = DBSession.get(User, request.authenticated_userid)

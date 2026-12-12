@@ -7,7 +7,8 @@ import re
 from enum import Enum
 
 import bcrypt
-from sqlalchemy import Boolean, Column, DateTime, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql.functions import func
 from sqlalchemy.sql.schema import ForeignKey, Index
@@ -151,6 +152,14 @@ class User(Base):
 
     # only show updates from followed users in the homepage feed
     feed_followed_only = Column(Boolean, server_default='FALSE', nullable=False)
+
+    # what the UI keeps for the user on all their devices (e.g. the banners
+    # they closed): {key: {"v": value, "t": when the server stored it}}, see
+    # views.user_ui_preferences; replaced, never changed in place (JSONB
+    # changes made in place are not seen)
+    ui_preferences = Column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
 
     ratelimit_remaining = Column(Integer)
     ratelimit_reset = Column(DateTime(timezone=True))

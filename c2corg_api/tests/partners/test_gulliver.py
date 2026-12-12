@@ -228,6 +228,18 @@ def test_skimo_outing_with_coordinates_and_grade():
     )
 
 
+def test_summit_is_the_head_of_the_title_put_right():
+    outings = by_id(run()[0])
+    assert outings['350643'].title == 'Pierre (Pointe de la) da Pila'
+    assert (outings['350643'].summit_name, outings['350643'].elevation_max) == (
+        'Pointe de la Pierre',
+        2653,
+    )
+    assert outings['350484'].summit_name == 'Mont Bortsalet'
+    # "(la)" is no generic word of a summit
+    assert outings['350645'].summit_name is None
+
+
 def test_snow_line():
     assert by_id(run()[0])['350625'].snow == {'line_m': 1500}
 

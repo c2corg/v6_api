@@ -6,6 +6,7 @@ from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.orm import aliased, load_only
 from sqlalchemy.sql.expression import column, or_, text, union
 
+from c2corg_api.config import asbool
 from c2corg_api.models import DBSession
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
@@ -222,7 +223,7 @@ def get_route_info(request):
 #
 #
 # Parameters:
-# `waypoint_extrapolation=true` (optional)
+# `waypoint_extrapolation=true` (optional; `false`, `no`, `0`... turn it off)
 # extrapolate starting and ending points
 # allows to reset public_transportation_rating values
 # set to true by default
@@ -230,7 +231,10 @@ def get_route_info(request):
 
 @write(permission='moderator', json=False)
 def update_public_transportation_ratings(request):
-    waypoint_extrapolation = request.params.get('waypoint_extrapolation') or True
+    # a query parameter is a string: 'false' must turn the extrapolation off
+    waypoint_extrapolation = asbool(
+        request.params.get('waypoint_extrapolation', 'true')
+    )
     update_all_pt_rating(waypoint_extrapolation)
 
 

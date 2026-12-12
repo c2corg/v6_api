@@ -16,6 +16,10 @@ from c2corg_api.web.checks import REQUIRED
 # (logout, the deletions...), whose answers phase 4 describes.
 MAX_UNTYPED_RESPONSES = 151
 
+# The routes left out of the document: only the temporary backfill of the
+# partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
+NOT_DESCRIBED = {('GET', '/partner-outings/backfill')}
+
 _METHODS = {'get', 'put', 'post', 'delete', 'patch', 'options', 'head', 'trace'}
 
 
@@ -63,9 +67,9 @@ class TestOpenApiRoutes:
         app = _app()
         routes = _routes(app)
         operations = set(_operations(_document(app)))
-        # no exception: the write routes are all described since phase 3 of
-        # #2878, with or without a body (include_handler_write)
-        missing = routes - operations
+        # the write routes are all described since phase 3 of #2878, with or
+        # without a body (include_handler_write)
+        missing = routes - operations - NOT_DESCRIBED
         assert missing == set(), (
             'routes missing from /openapi.json: mark their endpoint `described`'
         )

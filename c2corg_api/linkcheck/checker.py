@@ -7,7 +7,8 @@ times, weeks apart (see apply), at once when it points to a file of a
 computer (http://file:///C:/...). A host that keeps answering nothing
 conclusive (403 to robots...) is asked again later and later. Nothing is
 shown yet: the moderators will review the results, and genuine links will
-lose rel="nofollow ugc".
+lose rel="nofollow ugc". After the checks, the archived copies of a few links
+whose page is gone are looked up (linkcheck.wayback).
 """
 
 import logging
@@ -22,7 +23,7 @@ from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
 
 from c2corg_api.linkcheck import classify as c
-from c2corg_api.linkcheck import rel
+from c2corg_api.linkcheck import rel, wayback
 from c2corg_api.linkcheck.fetch import USER_AGENT, fetch
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -86,11 +87,16 @@ def _jitter(interval):
 def sync_link_checks(session, now):
     """Add the URLs newly linked by collaborative documents, forget the old ones."""
     # (added or seen again, forgotten). The documents shown: not merged (a
-    # deleted document has no locale any more, so no link).
+    # deleted document has no locale any more, so no link). Not the copies of
+    # the Wayback Machine (linkcheck.wayback): a moderator chose them.
     urls = (
         select(ExternalLink.url, func.min(ExternalLink.host).label('host'))
         .join(Document, Document.document_id == ExternalLink.document_id)
-        .where(Document.redirects_to.is_(None), collaborative(Document))
+        .where(
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+            ExternalLink.host != wayback.ARCHIVE_HOST,
+        )
         .group_by(ExternalLink.url)
     )
     rows = session.execute(urls).all()
@@ -122,9 +128,14 @@ def sync_link_checks(session, now):
             .on_conflict_do_nothing(index_elements=[LinkHost.host])
         )
         seen += len(batch)
+    # but a link with a decision on its archived copy: it holds if the
+    # address is written again
     forgotten = (
         session.query(LinkCheck)
-        .filter(LinkCheck.last_seen_at < now - FORGET_AFTER)
+        .filter(
+            LinkCheck.last_seen_at < now - FORGET_AFTER,
+            LinkCheck.archive_review.is_(None),
+        )
         .delete(synchronize_session=False)
     )
     return seen, forgotten
@@ -361,8 +372,9 @@ def network_ok():
     return fetch(CANARY_URL, read_body=False).http_status is not None
 
 
-def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None):
+def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None, archive_lookups=0):
     """Sync the URLs, check the due ones; return the number of requests made."""
+    # archive_lookups: links whose archived copy is looked up then (wayback)
     # One run at a time (an advisory lock held by a connection of its own);
     # each URL checked is committed at once.
     with bind.connect() as lock:
@@ -372,18 +384,18 @@ def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None):
             log.info('Link checker: another run is going on')
             return 0
         try:
-            return _run(bind, requests_per_run, now)
+            return _run(bind, requests_per_run, now, archive_lookups)
         finally:
             lock.execute(text('select pg_advisory_unlock(:key)'), {'key': _LOCK_KEY})
             lock.commit()
 
 
-def _run(bind, requests_per_run, now):
+def _run(bind, requests_per_run, now, archive_lookups=0):
     with Session(bind) as session:
-        return run_in(session, requests_per_run, now)
+        return run_in(session, requests_per_run, now, archive_lookups)
 
 
-def run_in(session, requests_per_run, now=None):
+def run_in(session, requests_per_run, now=None, archive_lookups=0):
     """Sync the URLs and check the due ones in a session (each URL committed)."""
     start = now or datetime.now(UTC)
     seen, forgotten = sync_link_checks(session, start)
@@ -407,4 +419,8 @@ def run_in(session, requests_per_run, now=None):
             session.rollback()
             _postpone(session, url, host, now or datetime.now(UTC))
     log.info('Link checker: %d requests', requests)
+    if archive_lookups:
+        archived = wayback.run(session, now or datetime.now(UTC), archive_lookups)
+        log.info('Link checker: %d requests to the archive', archived)
+        requests += archived
     return requests

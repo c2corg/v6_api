@@ -238,6 +238,8 @@ def test_a_summit_cached_before_the_routes_still_gives_the_route():
 
 def test_route_key():
     assert route_key('Bürglen', 2165, 'Nordflanke') == 'name:burglen|2165|nordflanke'
+    # the ids already stored: no `saint` for `St`, no Gulliver order
+    assert route_key('St. Anton', None, 'Grat (Pizzo)') == 'name:st anton||grat'
     long = route_key('Gipfel', 2000, 'x ' * 200)
     assert len(long) == 128
     assert long != route_key('Gipfel', 2000, 'x ' * 201)

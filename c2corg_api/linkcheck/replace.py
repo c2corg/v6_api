@@ -41,9 +41,17 @@ NOT_ALLOWED = 'the site refuses the link checker'
 NO_ROBOTS = 'the site does not answer, try later'
 
 
+# the short addresses of Google kept as written: they lead to the page, and
+# the long address (youtube.com/watch?...&feature=youtu.be, google.fr/maps/@...
+# with share parameters) is no better in a text
+KEPT_SHORT = ('youtu.be', 'goo.gl', 'maps.app.goo.gl')
+
+
 def can_replace(check):
     """Whether a link may be replaced by the address it leads to (a LinkCheck)."""
     if not check.final_url or check.review in (GONE, TAKEN_OVER):
+        return False
+    if check.host in KEPT_SHORT:
         return False
     return check.status in (OK, MOVED) or (
         check.status == OFFSITE and check.review == GENUINE
@@ -57,6 +65,7 @@ def replaceable():
     return and_(
         LinkCheck.final_url.isnot(None),
         review.notin_((GONE, TAKEN_OVER)),
+        LinkCheck.host.notin_(KEPT_SHORT),
         or_(
             LinkCheck.status.in_((OK, MOVED)),
             and_(LinkCheck.status == OFFSITE, review == GENUINE),
@@ -87,6 +96,22 @@ def new_address(check, answer, temporary=False):
     return url
 
 
+def same_page(url, other):
+    """Whether two addresses are the same page: http or https, www. or not."""
+    # a trailing slash of the path ignored too (/a and /a/); an address that
+    # cannot be read ('http://[') is no page
+    try:
+        return _page(url) == _page(other)
+    except ValueError:
+        return False
+
+
+def _page(url):
+    parts = urlsplit(url)
+    host = parts.netloc.lower().removeprefix('www.')
+    return host, parts.path.rstrip('/'), parts.query, parts.fragment
+
+
 def _with_fragment(url, old):
     """Keep the #fragment of the old address (as browsers do after a redirection)."""
     parts = urlsplit(url)
@@ -96,9 +121,58 @@ def _with_fragment(url, old):
     return urlunsplit(parts._replace(fragment=fragment))
 
 
-def replace_in_text(text, old, new):
-    """Replace an address in a text where it is written whole; (text, count)."""
+def whole(old):
+    """Return the pattern of an address written whole (regular expression)."""
     # not http://a.example/x in http://a.example/x/y nor http://a.example/x.html:
     # after the address, punctuation then the end of the address only
-    pattern = re.escape(old) + f'(?=[{_PUNCTUATION}]*(?:[{_END}]|$))'
-    return re.subn(pattern, lambda _: new, text)
+    return re.escape(old) + f'(?=[{_PUNCTUATION}]*(?:[{_END}]|$))'
+
+
+def replace_in_text(text, old, new):
+    """Replace an address in a text where it is written whole; (text, count)."""
+    return re.subn(whole(old), lambda _: new, text)
+
+
+# before an address: the target of a link [label](, of raw HTML or BBCode
+_TARGET_BEFORE_RE = re.compile(r'(?:\]\(|href\s*=\s*["\']?|\[url=)$', re.IGNORECASE)
+# before and after an address: the label of a link [... address ...](
+_LABEL_BEFORE_RE = re.compile(r'\[[^\[\]\n]*$')
+_LABEL_AFTER_RE = re.compile(r'^[^\[\]\n]*\]\(')
+# before an address: a copy of the Wayback Machine (any capture) of which it
+# is the end
+_COPY_BEFORE_RE = re.compile(r'web\.archive\.org/web/\d+[a-z_]*/$', re.IGNORECASE)
+
+
+def archive_in_text(text, old, copy):
+    """Make a text link the archived copy of an address; (text, count)."""
+    # The label stays: the target of a link becomes the copy; an address
+    # written alone, or as <address>, becomes [address](copy), so that the
+    # reader still sees what it was. An address in the label of a link is
+    # text, left as it is; so is the end of a copy already written (this
+    # one or another capture).
+    alone = f'[{old}]({copy})'
+    text, count = re.subn('<' + re.escape(old) + '>', lambda _: alone, text)
+
+    def replace(match):
+        nonlocal count
+        before, after = text[: match.start()], text[match.end() :]
+        if _COPY_BEFORE_RE.search(before):
+            return match.group(0)
+        if _TARGET_BEFORE_RE.search(before):
+            count += 1
+            return copy
+        if _LABEL_BEFORE_RE.search(before) and _LABEL_AFTER_RE.search(after):
+            return match.group(0)
+        count += 1
+        return alone
+
+    return re.sub(whole(old), replace, text), count
+
+
+def unarchive_in_text(text, copy, old):
+    """Make a text link an address again instead of its copy; (text, count)."""
+    # [address](copy) written for an address alone is the address alone again
+    alone = re.escape(f'[{old}]({copy})')
+    text, count = re.subn(alone, lambda _: old, text)
+    text, more = replace_in_text(text, copy, old)
+    return text, count + more

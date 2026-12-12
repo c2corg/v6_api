@@ -37,7 +37,7 @@ from collections import Counter
 from typing import ClassVar
 from urllib.parse import urlsplit
 
-from c2corg_api.partners import htmlparse, normalise
+from c2corg_api.partners import htmlparse, normalise, places
 from c2corg_api.partners.adapter import ParseError
 from c2corg_api.partners.lookups import LookupRequests
 from c2corg_api.partners.model import (
@@ -434,6 +434,8 @@ class GulliverAdapter:
 
 class _Run:
     def __init__(self, ctx, result):
+        # the cap of a run (the temporary backfill sets its own)
+        self.max_route_fetches = MAX_ROUTE_FETCHES
         self.ctx = ctx
         self.result = result
         self.floor = ctx.since - datetime.timedelta(days=LOOKBACK_DAYS)
@@ -610,16 +612,17 @@ class _Run:
         region_name = route.get('region') or report.get('route_region')
         district = route.get('district') or report.get('route_district')
         region = ' - '.join(p for p in (region_name, district) if p)
+        title = (
+            normalise.clean_text(route.get('title'), 300)
+            or normalise.clean_text(report.get('route_title'), 300)
+            or title_from_slug(permalink)
+            or report['id']
+        )
         values = {
             'source': 'gulliver',
             'external_id': report['id'],
             'url': permalink,
-            'title': (
-                normalise.clean_text(route.get('title'), 300)
-                or normalise.clean_text(report.get('route_title'), 300)
-                or title_from_slug(permalink)
-                or report['id']
-            ),
+            'title': title,
             'date': date,
             'activities': activities,
             'author': normalise.clean_text(report.get('author'), 100) or None,
@@ -628,6 +631,8 @@ class _Run:
             'country': _country(region_name),
             'source_activity': str(code).strip().lower(),
             'snow': self._snow(report.get('snow_alt')),
+            # "Giradili (Punta) – Gullich": the summit is the head, put right
+            'summit_name': places.reversed_summit(title),
             'elevation_max': route.get('alt_top'),
             'height_diff_up': route.get('drop'),
             'orientations': exposures(route.get('exposure')),
@@ -699,7 +704,7 @@ class _Run:
         if cached is not None:
             self.routes[route_id] = cached
             return cached
-        if self.route_fetches >= MAX_ROUTE_FETCHES or not self.requests.available:
+        if self.route_fetches >= self.max_route_fetches or not self.requests.available:
             return None  # not remembered: nothing was tried
         self.route_fetches += 1
         response = self.requests.get(f'{BASE_URL}/routes', params={'id': route_id})

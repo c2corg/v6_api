@@ -371,3 +371,20 @@ def test_reserved_to_the_moderators(client, links):
         username='contributor',
         status=403,
     )
+
+
+def test_google_short_address_not_to_replace(client, session, links):
+    """A short address of Google reviewed genuine: done, not to replace."""
+    short = 'https://youtu.be/abc'
+    _write(session, links.waypoint1, f'[v]({short})')
+    _check(
+        session,
+        short,
+        'ok',
+        review='genuine',
+        final_url='https://www.youtube.com/watch?v=abc&feature=youtu.be',
+    )
+    assert short not in _urls(_list(client).json)
+    reviewed = _list(client, '?reviewed=true&status=ok&host=youtu.be').json
+    assert _urls(reviewed) == [short]
+    assert not reviewed['links'][0]['replaceable']

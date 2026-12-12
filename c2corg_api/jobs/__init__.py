@@ -25,7 +25,11 @@ def exception_listener(event):
 
 
 def configure_scheduler_from_config(settings):
-    scheduler = BackgroundScheduler()
+    # a job starting late (a busy process or VM) still runs, once, instead of
+    # being dropped after the 1 s of grace APScheduler gives by default
+    scheduler = BackgroundScheduler(
+        job_defaults={'misfire_grace_time': 60, 'coalesce': True}
+    )
     scheduler.start()
 
     # run `purge_account` job at 0:00
@@ -157,6 +161,12 @@ def configure_scheduler_from_config(settings):
         trigger='date',
         kwargs={'settings': settings},
     )
+
+    # TEMPORARY: the backfill of the partner outings, when
+    # PARTNERS_BACKFILL_SOURCES is set (delete with the backfill_* files)
+    from c2corg_api.jobs.backfill_partner_outings import register_backfill_job
+
+    register_backfill_job(scheduler, settings)
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)
 

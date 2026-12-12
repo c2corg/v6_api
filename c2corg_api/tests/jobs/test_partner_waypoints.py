@@ -120,6 +120,50 @@ def test_the_point_tells_the_waypoints_of_a_name_apart(db, world):
     assert links(db) == {}
 
 
+def test_the_start_tells_the_waypoints_of_a_name_apart(db, world):
+    # 'Pic Test' without an altitude: two waypoints 78 km apart, one 14 km from
+    # the start of the outing
+    start = HarvestedPlace('start', lon=6.4005, lat=45.4)
+    store(db, outing('1', places=(summit('Pic Test'), start)))
+    found = links(db)
+    assert found[('summit', world['test'])][:2] == (0, 'name_geom')
+    assert 13000 < found[('summit', world['test'])][2] < 15000
+    # a start near neither: no guess
+    store(
+        db,
+        outing(
+            '1', places=(summit('Pic Test'), HarvestedPlace('start', lon=7.0, lat=45.4))
+        ),
+    )
+    assert ('summit', world['test']) not in links(db)
+    assert ('summit', world['test_far']) not in links(db)
+
+
+def test_a_climbing_outing_starting_at_a_crag_is_linked_to_it(db, world):
+    crag = make_waypoint(db, {'it': 'Falesia Test'}, 700, 8.0, 40.0, 'climbing_outdoor')
+    # gulliver.it: the point is the crag, the title names no known summit
+    climbing = {'activities': ('rock_climbing',), 'geom_quality': 'start'}
+    store(db, outing('1', lon=8.001, lat=40.0, **climbing))
+    assert [(k, v[1]) for k, v in links(db).items()] == [(('summit', crag), 'geom')]
+    # too far from it, or not climbing: nothing
+    store(db, outing('2', lon=8.005, lat=40.0, **climbing))
+    store(db, outing('3', lon=8.001, lat=40.0, geom_quality='start'))
+    assert links(db, '2') == links(db, '3') == {}
+    # a summit found by its name stays the only one
+    store(
+        db,
+        outing(
+            '4',
+            summit_name='Pic Test',
+            elevation_max=2500,
+            lon=6.5001,
+            lat=45.5,
+            **climbing,
+        ),
+    )
+    assert set(links(db, '4')) == {('summit', world['test'])}
+
+
 def test_the_nearest_of_several_close_waypoints_is_the_geom_match(db, world):
     # both Dôme Jumeau within 500 m of the point, one within 300 m of it (278 m)
     store(db, outing('1', places=(summit('Dome Jumeau', 3000, 6.7, 45.7025),)))
@@ -308,9 +352,7 @@ def test_an_outing_read_again_with_the_same_places_costs_no_scan(db, world):
         patch.object(
             waypoints_job, '_candidates', wraps=waypoints_job._candidates
         ) as scan,
-        patch.object(
-            waypoints_job, '_nearest_access', wraps=waypoints_job._nearest_access
-        ) as access,
+        patch.object(waypoints_job, '_nearest', wraps=waypoints_job._nearest) as access,
     ):
         store(db, outing('1', places=places), lookups=lookups)
         first = links(db)

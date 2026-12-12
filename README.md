@@ -236,6 +236,10 @@ migrations compatible with the version still serving.
   `c2corg_api/envfiles.py`). Exit status: 0 ok,
   1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
   is not the one of the image. `--check-es-mapping` is the last two checks.
+- `c2corg_api_smoke [--revision SHA] [base_url]`, run by the infra repository after each instance is
+  restarted (in its container, `http://127.0.0.1:8080`): `/health` answers 200 with PostgreSQL, Elasticsearch
+  and Redis `ok` (and, with `--revision`, the build of that commit), `/waypoints?limit=1` returns a document,
+  `/search` answers 200. Read-only, five requests. Exit status 0 ok, 1 a check failed (listed), 2 usage.
 - The mapping of the Elasticsearch indices has a version, `ES_MAPPING_VERSION` in
   `c2corg_api/search/index_meta.py`, written in the `_meta` of the indices when they are created (next to the
   progress of the syncer, `c2corg_last_sync`: both are always written by merging into the existing `_meta`,

@@ -156,6 +156,28 @@ class TestAccount:
             browser.get('/users/preferences', user='contributor'),
         )
 
+    @contract(('GET', '/users/ui-preferences'), ('PATCH', '/users/ui-preferences'))
+    def test_ui_preferences(self, browser):
+        patched = browser.request(
+            'PATCH',
+            '/users/ui-preferences',
+            {'onboarding.done': True},
+            user='contributor',
+        )
+        check_snapshot('users_ui_preferences_update', patched)
+        check_snapshot(
+            'users_ui_preferences',
+            browser.get('/users/ui-preferences', user='contributor'),
+        )
+        invalid = browser.request(
+            'PATCH',
+            '/users/ui-preferences',
+            {'Invalid key': 1},
+            user='contributor',
+            status=400,
+        )
+        check_snapshot('users_ui_preferences_invalid', invalid)
+
     @contract(('GET', '/users/mailinglists'), ('POST', '/users/mailinglists'))
     def test_mailinglists(self, browser):
         posted = browser.post(
@@ -255,6 +277,7 @@ class TestBlock:
 USER_READS = [
     ('/users/account', 'authenticated', False),
     ('/users/preferences', 'authenticated', False),
+    ('/users/ui-preferences', 'authenticated', False),
     ('/users/mailinglists', 'authenticated', False),
     ('/users/following', 'authenticated', True),
     ('/users/following-user/{id}', 'authenticated', True),
@@ -315,9 +338,14 @@ class TestUserReads:
         # private answers: neither a shared cache nor the browser keeps them
         for path, _, _ in USER_READS:
             response = browser.get(user_url(user_ids, path), user='moderator')
-            assert response.headers['Cache-Control'] == (
-                'max-age=0, must-revalidate, no-cache, no-store'
-            ), path
+            expected = (
+                # kept by the browser, asked again each time with its ETag:
+                # a 304 when nothing changed (see views.user_ui_preferences)
+                'private, no-cache'
+                if path == '/users/ui-preferences'
+                else 'max-age=0, must-revalidate, no-cache, no-store'
+            )
+            assert response.headers['Cache-Control'] == expected, path
 
     @contract(('GET', '/users/token'))
     def test_token(self, user_ids, browser):

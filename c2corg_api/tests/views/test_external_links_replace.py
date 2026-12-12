@@ -178,6 +178,47 @@ def test_replace_refused(client, session, docs, moved, answer, new_url, error): 
     assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
 
 
+def test_replace_same_page_elsewhere(client, session, docs, moved):  # noqa: F811
+    # redirected once more since the check, to the same page (www. and
+    # https): replaced by the address reached now, without asking again
+    newer = 'https://www.moved.example/new/'
+    moved[OLD] = _answer([301, 301, 200], [OLD, NEW, newer])
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}).json
+    assert body['new_url'] == newer
+    session.expire_all()
+    assert docs.route1.locales[0].description == (
+        f'[m]({newer}) et {OLD}/sub, {newer}.'
+    )
+
+
+def test_replace_elsewhere_gives_the_address(client, session, docs, moved):  # noqa: F811
+    # redirected to another page since the check: the address reached now,
+    # for the moderator to confirm, then replaced by it
+    newer = 'https://moved.example/newer'
+    moved[OLD] = _answer([301, 301, 200], [OLD, NEW, newer])
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
+    assert body['errors'] == [
+        {
+            'location': 'body',
+            'name': 'new_url',
+            'description': 'the link now leads to another address',
+        },
+        {'location': 'body', 'name': 'final_url', 'description': newer},
+    ]
+    session.expire_all()
+    assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
+    body = _post(client, 'replace', {'url': OLD, 'new_url': newer}).json
+    assert body['new_url'] == newer
+
+
+def test_replace_malformed_new_url(client, session, docs, moved):  # noqa: F811
+    # an address that cannot be read: refused as another address, no 500
+    body = _post(client, 'replace', {'url': OLD, 'new_url': 'http://['}, status=400)
+    assert 'now leads to another address' in str(body.json)
+    session.expire_all()
+    assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
+
+
 def test_replace_not_replaceable(client, session, moved):
     session.get(LinkCheck, OLD).status = 'failing'
     session.flush()

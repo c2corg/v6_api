@@ -85,6 +85,9 @@ class Client:
     def put_json(self, url, params=None, **kwargs):
         return self._send_json('PUT', url, params, **kwargs)
 
+    def patch_json(self, url, params=None, **kwargs):
+        return self._send_json('PATCH', url, params, **kwargs)
+
     def delete_json(self, url, params=None, **kwargs):
         return self._send_json('DELETE', url, params, **kwargs)
 
