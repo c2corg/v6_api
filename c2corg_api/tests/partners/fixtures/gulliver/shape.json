@@ -815,6 +815,47 @@
    "title": "str"
   }
  },
+ "routes_id168693.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt_start": {
+      "value": "str"
+     },
+     "alt_top": {
+      "value": "str"
+     },
+     "drop": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_hike": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
  "routes_id193229.json": {
   "*": {
    "district": "str",
@@ -830,6 +871,50 @@
       "value": "str"
      },
      "grade_skimo": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
+ "routes_id207814.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt": {
+      "value": "str"
+     },
+     "alt_top": {
+      "value": "str"
+     },
+     "drop_approach": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_ferrata": {
+      "value": "str"
+     },
+     "len_m": {
       "value": "str"
      }
     },
@@ -1112,6 +1197,88 @@
    "title": "str"
   }
  },
+ "routes_id467578.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_climb_max": {
+      "value": "str"
+     },
+     "grade_climb_min": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
+ "routes_id468311.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt": {
+      "value": "str"
+     },
+     "drop_approach": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_climb_max": {
+      "value": "str"
+     },
+     "grade_climb_req": {
+      "value": "str"
+     },
+     "len_m": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
  "routes_id489579.json": {
   "*": {
    "district": "str",
@@ -1127,6 +1294,59 @@
       "value": "str"
      },
      "grade_skisteep": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
+ "routes_id508114.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt_start": {
+      "value": "str"
+     },
+     "alt_top": {
+      "value": "str"
+     },
+     "drop": {
+      "value": "str"
+     },
+     "drop_carry": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_mtb_down": {
+      "value": "str"
+     },
+     "grade_mtb_single": {
+      "value": "str"
+     },
+     "grade_mtb_up": {
+      "value": "str"
+     },
+     "len_km": {
       "value": "str"
      }
     },
@@ -1310,6 +1530,47 @@
    "title": "str"
   }
  },
+ "routes_id71256.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt_start": {
+      "value": "str"
+     },
+     "alt_top": {
+      "value": "str"
+     },
+     "drop": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_snowshoe": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
  "routes_id776118.json": {
   "*": {
    "district": "str",
@@ -1343,6 +1604,88 @@
    "title": "str"
   }
  },
+ "routes_id795484.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt_start": {
+      "value": "str"
+     },
+     "alt_top": {
+      "value": "str"
+     },
+     "drop": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "len_km": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
+ "routes_id829944.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt_start": {
+      "value": "str"
+     },
+     "alt_top": {
+      "value": "str"
+     },
+     "drop": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_mountain": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
  "routes_id88735.json": {
   "*": {
    "district": "str",
@@ -1358,6 +1701,53 @@
       "value": "str"
      },
      "grade_skimo": {
+      "value": "str"
+     }
+    },
+    "geo": {
+     "coords": {
+      "value": {
+       "lat": "float",
+       "lng": "float"
+      }
+     }
+    }
+   },
+   "region": {
+    "name": "str"
+   },
+   "title": "str"
+  }
+ },
+ "routes_id938659.json": {
+  "*": {
+   "district": "str",
+   "meta": {
+    "common": {
+     "place_start": {
+      "value": "str"
+     }
+    },
+    "data": {
+     "alt": {
+      "value": "str"
+     },
+     "drop_approach": {
+      "value": "str"
+     },
+     "exposure": {
+      "value": "str"
+     },
+     "grade_engage": {
+      "value": "str"
+     },
+     "grade_iceclimb": {
+      "value": "str"
+     },
+     "grade_iceclimb_mixte": {
+      "value": "str"
+     },
+     "len_m": {
       "value": "str"
      }
     },

@@ -47,7 +47,7 @@ class HarvestedRoute:
     Only for the sites that give a route its own identity: a skitour.fr topo, a
     gulliver.it itinerary, a bivouak.net topo, a gipfelbuch.ch route. It is not
     stored apart: it is the shape of an entry of `partner_outings.routes`
-    (`{id, title}`, and `url` where the adapter cannot build it), each
+    (`{id, title}`, `url` where the adapter cannot build it, and `facts`), each
     outing keeping its own copy (the clients read the most recent outing of a
     route id for the up-to-date data). `external_id` identifies the route within
     the source: the id of the site, or (when the site gives it none where we
@@ -60,6 +60,11 @@ class HarvestedRoute:
     # `route_url(external_id)` cannot build it (the job stores it with the
     # outing then, and drops it otherwise).
     url: str | None = None
+    # What the partner says of the route itself, in c2c's vocabulary (see
+    # `normalise.route_facts`); None when the adapter did not read the route
+    # page. Stored in the entry of `partner_outings.routes` (and kept when a
+    # later read of the outing lacks it).
+    facts: Mapping[str, Any] | None = None
 
 
 PlaceRole = Literal['summit', 'start', 'end', 'hut']

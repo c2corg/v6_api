@@ -109,6 +109,12 @@ makes the recording hold every report the front page links to, so that the job o
 finds them all; `shapes --offline` replays it with the default 7 days. `challenge_403.html` is a Cloudflare page kept
 by hand for the block tests (also used by the bivouak tests).
 
+`routes_id508114.json`, `168693`, `468311`, `829944`, `207814`, `938659` and `795484` were added on 2026-12-12 from the
+live site (one request each, trimmed by the allow-list): the routes of the other activities (MTB, hiking, climbing,
+alpinism, via ferrata, ice, a descending ride), whose `meta.data` has the grades and lengths the 24 ski routes do not.
+No report of the recording names them: `test_gulliver.py` reads them directly. Their fields are `OPTIONAL_PATHS` of the
+adapter (a sample of ski routes has none of them).
+
 `gulliver_synthetic/` (`synthetic: true`, note starts with `SYNTHETIC EDGE CASES`) is hand-written in the same format
 for what the recording does not hold: a steep grade, an empty route skeleton, unsafe GPX links, broken items, a failing
 route, an empty report detail. It is only used by `tests/partners/test_gulliver.py`; never re-record it.

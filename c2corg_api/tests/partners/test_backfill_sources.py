@@ -67,8 +67,8 @@ def test_season_of(day, season):
 def test_skitour_walks_the_seasons_down_to_the_floor():
     result, transport = run('skitour', datetime.date(2025, 1, 1))
     # seasons 2027 (the recording), 2026 (30 outings), 2025 (empty); 2024
-    # ends before the floor
-    assert transport.request_count == 3
+    # ends before the floor; and a page of the topos (no fixture: not read)
+    assert transport.request_count == 4
     assert result.cursor == {'season': 2024, 'page': 1, 'done': True}
     ids = {o.external_id for o in result.outings}
     assert '188918' in ids
@@ -81,7 +81,7 @@ def test_skitour_walks_the_seasons_down_to_the_floor():
 
 def test_skitour_resumes_and_keeps_to_its_pages():
     first, transport = run('skitour', datetime.date(2025, 1, 1), pages=1)
-    assert transport.request_count == 1
+    assert transport.request_count == 2  # the page and one of the topos
     assert first.cursor == {'season': 2026, 'page': 1}
     second, _ = run('skitour', datetime.date(2025, 1, 1), pages=1, cursor=first.cursor)
     assert len(second.outings) == 30 and '188918' in {
@@ -98,6 +98,8 @@ def test_skitour_pages_a_full_season(monkeypatch):
         request_count = 0
 
         def get(self, url, *, params=None, headers=None):
+            if url.endswith('/api/topos'):  # the topos page of the step
+                return HttpResponse(404, {}, b'', url)
             calls.append(dict(params))
             # a full page (2 outings), then the rest of the season (none)
             if params['p'] == 1:

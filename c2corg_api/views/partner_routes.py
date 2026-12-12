@@ -184,7 +184,8 @@ def outing_routes_query(params, w_ids):
                p.geom IS NOT NULL AS has_geom, p.geom_quality,
                e.elem->>'id' AS route_id,
                e.elem->>'title' AS route_title,
-               e.elem->>'url' AS route_url
+               e.elem->>'url' AS route_url,
+               e.elem->'facts' AS route_facts
         FROM guidebook.partner_outings p
         CROSS JOIN LATERAL jsonb_array_elements(
             CASE WHEN jsonb_typeof(p.routes) = 'array'
@@ -289,9 +290,12 @@ class Group:
     orientations: list = field(default_factory=list)
     ski_rating_min: str | None = None
     ski_rating_max: str | None = None
+    # what the partner says of the route itself (`routes[].facts`), those of the
+    # most recent outing that has them
+    facts: dict | None = None
     point: tuple | None = None  # (outing id, quality) of the newest with a point
 
-    def add(self, row):
+    def add(self, row, single=True):
         """Add an outing: they come newest first, so the first one's data lead."""
         self.outing_ids.append(row['outing_id'])
         day = row['date']
@@ -300,6 +304,16 @@ class Group:
         self.activities.update(row['activities'] or ())
         self.title = self.title or row['route_title'] or None
         self.stored_url = self.stored_url or row['route_url'] or None
+        if self.facts is None and isinstance(row['route_facts'], dict):
+            self.facts = row['route_facts']
+        # the columns of an outing say nothing of one route when it followed
+        # several (the height difference of the day, not of each topo)
+        if single:
+            self._add_outing_data(row)
+        if self.point is None and row['has_geom']:
+            self.point = (row['outing_id'], row['geom_quality'])
+
+    def _add_outing_data(self, row):
         if row['elevation_max'] is not None:
             self.elevation_max = max(row['elevation_max'], self.elevation_max or 0)
         if self.height_diff_up is None:
@@ -318,23 +332,22 @@ class Group:
             or ratings.index(high) > ratings.index(self.ski_rating_max)
         ):
             self.ski_rating_max = high
-        if self.point is None and row['has_geom']:
-            self.point = (row['outing_id'], row['geom_quality'])
 
 
 def _groups(rows):
     """Return the groups of the rows by (source, route id), in the order met."""
-    groups = {}
-    seen = set()
+    # an outing that lists a route twice counts once (its first entry)
+    unique = {}
     for row in rows:
+        unique.setdefault((row['outing_id'], row['source'], row['route_id']), row)
+    unique = list(unique.values())
+    routes_of = Counter(row['outing_id'] for row in unique)
+    groups = {}
+    for row in unique:
         key = (row['source'], row['route_id'])
-        # an outing that lists a route twice counts once
-        if (row['outing_id'], key) in seen:
-            continue
-        seen.add((row['outing_id'], key))
         if key not in groups:
             groups[key] = Group(*key)
-        groups[key].add(row)
+        groups[key].add(row, single=routes_of[row['outing_id']] == 1)
     return list(groups.values())
 
 
@@ -407,6 +420,30 @@ def _candidate_routes(session, resolved, targets):
     return routes
 
 
+def _route_fields(group):
+    """Return the fields of a route: what its site says of it, else its outings'."""
+    facts = group.facts or {}
+
+    def pick(key, fallback):
+        value = facts.get(key)
+        return fallback if value in (None, [], {}) else value
+
+    return {
+        'orientations': pick('orientations', group.orientations),
+        'height_diff_up': pick('height_diff_up', group.height_diff_up),
+        'elevation_max': pick('elevation_max', group.elevation_max),
+        'ski_rating_min': pick('ski_rating_min', group.ski_rating_min),
+        'ski_rating_max': pick('ski_rating_max', group.ski_rating_max),
+        'elevation_min': facts.get('elevation_min'),
+        'height_diff_access': facts.get('height_diff_access'),
+        'mtb_height_diff_portages': facts.get('mtb_height_diff_portages'),
+        'route_length': facts.get('route_length'),
+        'ratings': facts.get('ratings') or {},
+        'grades_raw': facts.get('grades_raw') or {},
+        'start': facts.get('start'),
+    }
+
+
 def _list(session, params):
     r = params['r']
     if r is not None:
@@ -474,11 +511,7 @@ def _list(session, params):
                 'first_outing_date': group.first.isoformat(),
                 'last_outing_date': group.last.isoformat(),
                 'activities': sorted(group.activities),
-                'orientations': group.orientations,
-                'height_diff_up': group.height_diff_up,
-                'elevation_max': group.elevation_max,
-                'ski_rating_min': group.ski_rating_min,
-                'ski_rating_max': group.ski_rating_max,
+                **_route_fields(group),
                 'waypoints': _waypoints(group, links, titles, pl),
                 'geometry': geometry,
                 'credit': _credit(group.source),

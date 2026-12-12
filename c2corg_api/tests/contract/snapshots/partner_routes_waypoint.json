@@ -10,11 +10,14 @@
           "site_url": "str"
         },
         "elevation_max": "int",
+        "elevation_min": "null",
         "first_outing_date": "str",
         "geometry": {
           "geom": "str",
           "quality": "str"
         },
+        "grades_raw": {},
+        "height_diff_access": "null",
         "height_diff_up": "null",
         "id": "str",
         "last_outing_date": "str",
@@ -24,13 +27,17 @@
           "score": "float",
           "title": "str"
         },
+        "mtb_height_diff_portages": "null",
         "orientations": [
           "str"
         ],
         "outing_count": "int",
+        "ratings": {},
+        "route_length": "null",
         "ski_rating_max": "str",
         "ski_rating_min": "str",
         "source": "str",
+        "start": "null",
         "title": "str",
         "url": "str",
         "waypoints": [

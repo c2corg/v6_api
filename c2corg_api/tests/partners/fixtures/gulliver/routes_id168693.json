@@ -1,0 +1,41 @@
+{
+ "168693": {
+  "title": "Grifone (Punta di) e Punta Sbaron da Prato del Rio, anello",
+  "region": {
+   "name": "Piemonte"
+  },
+  "district": "TO",
+  "meta": {
+   "data": {
+    "drop": {
+     "value": "1100"
+    },
+    "alt_start": {
+     "value": "1440"
+    },
+    "alt_top": {
+     "value": "2408"
+    },
+    "exposure": {
+     "value": "Sud"
+    },
+    "grade_hike": {
+     "value": "EE"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 45.155078447618436,
+      "lng": 7.267402410392574
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Prato del Rio"
+    }
+   }
+  }
+ }
+}

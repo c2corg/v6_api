@@ -1,0 +1,41 @@
+{
+ "829944": {
+  "title": "Alben (Monte), Corna Piatta &#8211; Drycula",
+  "region": {
+   "name": "Lombardia"
+  },
+  "district": "BG",
+  "meta": {
+   "data": {
+    "drop": {
+     "value": "465"
+    },
+    "alt_start": {
+     "value": "1250"
+    },
+    "alt_top": {
+     "value": "1978"
+    },
+    "exposure": {
+     "value": "Nord"
+    },
+    "grade_mountain": {
+     "value": "TD+"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 45.88300766658483,
+      "lng": 9.77612776100479
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Conca dell'Alben"
+    }
+   }
+  }
+ }
+}

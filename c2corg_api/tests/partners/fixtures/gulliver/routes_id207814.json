@@ -1,0 +1,44 @@
+{
+ "207814": {
+  "title": "Toulouse (Croix de) Ferrata della Croix de Toulouse",
+  "region": {
+   "name": "Provence-Alpes-Côte d'Azur (FR)"
+  },
+  "district": "Hautes-Alpes",
+  "meta": {
+   "data": {
+    "alt_top": {
+     "value": "0"
+    },
+    "alt": {
+     "value": "1580"
+    },
+    "drop_approach": {
+     "value": "250"
+    },
+    "len_m": {
+     "value": "400"
+    },
+    "exposure": {
+     "value": "Sud"
+    },
+    "grade_ferrata": {
+     "value": "AD"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 44.90146847985383,
+      "lng": 6.645333766754642
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Briançon"
+    }
+   }
+  }
+ }
+}

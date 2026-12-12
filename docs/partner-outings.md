@@ -49,7 +49,7 @@ budget makes the run `down`). Every request carries our User-Agent.
 
 | Source | Interface | Requests of a run | Delay, budget | Position |
 | --- | --- | --- | --- | --- |
-| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings | 1.1 s, 10 | coordinates in the answer; all the summits and the start as places ([waypoints](#waypoints-of-the-outings)) |
+| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings, + 1 page of `/api/topos` (100 topos, cached as `topo:<id>`, cycling: the facts of the routes) | 1.1 s, 10 | coordinates in the answer; all the summits and the start as places ([waypoints](#waypoints-of-the-outings)) |
 | gulliver.it | WordPress REST JSON `wp-json/gulliver/`: `mobile/commentglobal?page=1..5`, `mobile/comments?id=` (≤ 15), `mobile/routes?id=` (≤ 24 new, cached); the HTML fragment `front_page/comments?sorting=id` for the reports the paging misses | 5 + 1 + 15 + 24 at most | 2 s, 45 | start point of the route; Cloudflare challenge from datacenter addresses (`blocked`) |
 | gulliver.it and skitour.fr GPX | public `https://` `.gpx` files (`gpx_url`; skitour.fr: `/sorties/gpx/<id>.gpx`, no key needed), second phase `jobs/partner_tracks.py` | `partners.tracks_per_run` (3) | `partners.tracks_interval_seconds` (10 s at least) | the track, in `partner_tracks` |
 | bivouak.net | RSS feed `rss/outings/outings.rss` (change detector), then HTML scraping: `topos/liste_des_sorties.php?id_sport=1\|2\|8\|4\|16` (only the sports new in the feed, all every 3 h), then `sortie-<id>-*.html` detail pages (≤ 10 new, cached) | 1 when nothing is new; 1 + 5 + 10 at most | 10 s (`robots.txt`), 16 | `data-lat`/`data-lng` of the detail page, else hints |
@@ -188,11 +188,35 @@ too): a topo an author adds to a report after its page was read is only seen whe
 `GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides (`id` is
 `<source>:<route id>`, `c2c:<id>` for the routes a c2c outing is associated with, `url` null): the stored `url`, else
 the one the adapter builds from the id (`route_url`: no request), else null. A route is no document, only the copy each
-outing keeps of it: `GET /partner-routes` ([below](#get-partner-routes)) derives the routes of a c2c waypoint or route
+outing keeps of it (with what its site says of it, see [Facts of a route](#facts-of-a-route)): `GET /partner-routes` ([below](#get-partner-routes)) derives the routes of a c2c waypoint or route
 from those copies, with no route table and no stored match.
 
 A `partner_routes` table can later be built from `SELECT DISTINCT` on the `routes` of the outings (the endpoint keeps
 its shape) if a route ever needs data of its own: a catalogue by area, a manual match.
+
+### Facts of a route
+
+An entry of `routes` can also carry `facts`: what the partner says of **the route itself** (not of the day), in the names
+and values of the c2c route model (`partners/normalise.py` `route_facts` keeps only what is in range or on c2c's scale):
+
+| Key | c2c field | Note |
+| --- | --- | --- |
+| `elevation_min`, `elevation_max`, `height_diff_up`, `height_diff_access`, `mtb_height_diff_portages`, `route_length` (m) | the same | `elevation_min` is the start altitude when the site gives a top too |
+| `orientations` | `orientations` | |
+| `ski_rating_min`, `ski_rating_max` | `ski_rating` | a range for a Blachère grade |
+| `ratings` | `global_rating`, `rock_free_rating`, `rock_required_rating`, `ice_rating`, `mixed_rating`, `engagement_rating`, `hiking_rating`... | only a grade written on c2c's scale |
+| `grades_raw` | none | the grades of a scale c2c does not have, as written (`{"grade_mtb_up": "MC+"}`: at most 8, 32 characters) |
+| `start`, `summits` | the main waypoint, the access | `{name, elevation, lon, lat}`: what the site gives |
+
+The facts come from the route page, read under a budget and cached, not at every read of an outing, so the upsert keeps the
+stored facts of an entry read without them (`harvest_partner_outings._keep_stored_facts`); an entry that has facts replaces
+the stored one. Today gulliver.it (its route page, read for the outing) and skitour.fr (the listing of the topos, one
+page of 100 a run, so every topo is read again every few hundred runs; a topo not cached yet has no facts until a later
+read of the outing; a failing page never fails the run) give them; the start of a skitour.fr topo is its `depart`, its
+`expo` 1 to 4 is `ski_exposition` `E1` to `E4`, its alpine grade is `global_rating` when it is c2c's (`PD-`), else
+`grades_raw.difficulte`. The topos have no summits in the listing: they are not in the facts yet (the `sommets` of the
+outings still link the summits). `GET /partner-routes` serves them over the columns of the outings (the
+columns of an outing that followed several routes say nothing of one of them and are not used).
 
 ### GET /partner-routes
 
@@ -323,6 +347,9 @@ backfilled outing has what a harvested one has: its `routes`, its `partner_outin
 `partner_lookups`) and its `gpx_url`. Then the GPX files of the source (skitour.fr, gulliver.it) are read, newest
 outings first, `PARTNERS_BACKFILL_TRACKS` at a time (100), 2 s apart: the harvest's tracks phase (3 files a run) could
 not catch up. bivouak reads a detail page per card (its topo is only there): 2 pages and 60 detail pages a step.
+The routes of a backfilled outing get their [facts](#facts-of-a-route) the same way as a harvested one: gulliver.it reads
+its route pages in the step (30 a step), and a skitour.fr step also reads one page of the topos into the lookup cache
+(an outing whose topo is not cached yet has no facts until the harvest or a later step reads it again).
 
 **Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
 environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
@@ -569,7 +596,7 @@ Runs the adapter live (nothing is written) and prints the differences between
 the shapes of the answers and the `shape.json` of the fixtures, one line per
 path: `+ path: type` added, `- path` removed, `~ path: old -> new` retyped.
 Only what the adapter reads can make it fail: each adapter declares
-`REQUIRED_PATHS` (every path it reads, also the allow-list of the recorder) (endpoint -> JSON paths, `[]` for list items, for example
+`REQUIRED_PATHS` (every path it reads, also the allow-list of the recorder; `OPTIONAL_PATHS`, same shape, for what only some answers have, e.g. the grades of a route by activity: never "missing", only a type change fails) (endpoint -> JSON paths, `[]` for list items, for example
 `sorties: [].sommets[].latlon`). Fields the adapter does not read are ignored on both sides (the
 same allow-list trims the live answers), so a new field of the site is not
 reported: the adapter does not use it. A required path under an empty list of the sample is
@@ -676,7 +703,15 @@ The trip reports ("gite") of the WordPress API of the site (`/wp-json/gulliver/`
   with the top altitude of the route when it has one ([Outings without coordinates](#outings-without-coordinates)).
   Outings harvested before keep their links until the report is read again.
 - **Routes.** `mobile/routes?id=` (heavy: about 600 KB with the media) gives the title, region, start point
-  (`geom_quality = 'start'`), top altitude, height difference, exposure and grade. At most 24 new routes a run, those of
+  (`geom_quality = 'start'`) and `place_start`, and `meta.data`, whose fields depend on the activity: altitudes
+  (`alt_start`, `alt_top`, `alt` for a crag, a via ferrata, an ice fall; 0 is "unknown"), `drop`, `drop_approach`,
+  `drop_carry`, `len_km` / `len_m`, `exposure` and the grades (`grade_skimo`, `grade_skisteep`, `grade_hike`,
+  `grade_snowshoe`, `grade_mtb_up/down/single`, `grade_mountain`, `grade_climb_min/max/req`, `grade_ferrata`,
+  `grade_iceclimb`, `grade_iceclimb_mixte`, `grade_engage`). They become the [facts](#facts-of-a-route) of the route
+  (`gulliver.route_facts`): the mountain, climbing, ferrata, ice, mixed and engagement grades are c2c's scales, the
+  hiking (CAI `T/E/EE`), snowshoe and MTB (`MC+/BC/S0`) ones stay in `grades_raw`; a route that is not a ski one gives its
+  outing that grade as `rating_raw` (`MC+/BC/S0`). A cached route of an older version (`v` < 2, no facts) is read again
+  while the budget allows, and used as it is until then. At most 24 new routes a run, those of
   the ski reports first; each kept in `partner_lookups` (`route:<id>`, the extracted fields only; an unknown id, which
   answers an empty skeleton, as `{"empty": true}`). A report whose route is not known yet keeps the title of the route
   summary of `comments?id=` or of its link, and is completed by a later run.
