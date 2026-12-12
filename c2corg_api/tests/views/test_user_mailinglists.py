@@ -3,7 +3,7 @@ import pytest
 from c2corg_api.models.common.attributes import mailinglists
 from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.user import User
-from c2corg_api.tests import auth_headers, get_error, send_json
+from c2corg_api.tests import auth_headers, send_json
 
 PREFIX = '/users/mailinglists'
 
@@ -56,14 +56,24 @@ def test_post_mailinglists_invalid(client):
 
     headers = auth_headers(username='contributor')
     response = send_json(
-        client, 'post', PREFIX, request_body, status=400, headers=headers
+        client, 'post', PREFIX, request_body, status=422, headers=headers
     )
 
-    body = response.json
-    assert body.get('status') == 'error'
-    errors = body.get('errors')
-    assert get_error(errors, 'wrong_mailinglist_name') is not None
-    assert get_error(errors, 'avalanche') is not None
+    # the schema of the body: an unknown list, a status that is no boolean
+    errors = {tuple(e['loc']): e['type'] for e in response.json['detail']}
+    assert errors == {
+        ('body', 'wrong_mailinglist_name'): 'extra_forbidden',
+        ('body', 'avalanche'): 'bool_type',
+    }
+
+
+def test_post_mailinglists_strict_booleans(client):
+    # a string or a number is no boolean
+    headers = auth_headers(username='contributor')
+    for status in ('true', 1):
+        send_json(
+            client, 'post', PREFIX, {'avalanche': status}, status=422, headers=headers
+        )
 
 
 def test_post_mailinglists(client, session, contributor):

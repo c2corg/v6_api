@@ -583,10 +583,10 @@ def request_bodies(document, routes):
     """Describe the bodies of the write routes, and their path parameters."""
     # The write routes still read their body and their path parameters in
     # their view functions (web.request): their body comes from the schema of
-    # their body validator (or the one declared for the documentation), set
-    # as `body_schema` on the endpoint. A write without a body (logout, a
-    # deletion...) has no `requestBody`, but its path parameters and the 400
-    # of its checks (the Origin, its validators, its view).
+    # their body validator, set as `body_schema` on the endpoint. A write
+    # without a body (logout, a deletion...) has no `requestBody`, but its
+    # path parameters and the 400 of its checks (the Origin, its validators,
+    # its view).
     writes = [r for r in routes if getattr(r.endpoint, 'write', False)]
     with_body = [r for r in writes if r.endpoint.body_schema is not None]
     schemas = document.setdefault('components', {}).setdefault('schemas', {})

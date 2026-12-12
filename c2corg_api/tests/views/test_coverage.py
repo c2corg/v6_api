@@ -71,8 +71,12 @@ def test_lookup_invalid_parameters(client):
 
 
 def test_polygon_invalid_geom_detail(client):
-    # a client error, not an unexpected one
-    for body in ({}, {'geom_detail': 'not geojson'}, {'geom_detail': 42}):
+    # a client error, not an unexpected one: no geom_detail string, the
+    # schema of the body (422); not a GeoJSON geometry, 400
+    for body in ({}, {'geom_detail': 42}, []):
+        response = client.post_json('/getpolygoncoverage', body, status=422)
+        assert response.json['detail'][0]['loc'][0] == 'body'
+    for body in ({'geom_detail': 'not geojson'}, {'geom_detail': '[1, 2]'}):
         response = client.post_json('/getpolygoncoverage', body, status=400)
         assert response.json['errors'] == [
             {

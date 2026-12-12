@@ -1,6 +1,6 @@
 import re
 
-from pydantic import ConfigDict, Field, create_model
+from pydantic import ConfigDict, Field, StrictBool, create_model
 
 from c2corg_api import DBSession
 from c2corg_api.models.common.attributes import mailinglists as valid_mailinglists
@@ -26,8 +26,8 @@ def validate_mailinglist_statuses(request, **kwargs):
     request.validated['mailinglists'] = mailinglists
 
 
-# The body of POST /users/mailinglists, for the OpenAPI document only:
-# validate_mailinglist_statuses checks it. A list left out is unchanged.
+# The body of POST /users/mailinglists: an unknown list, or a status that is
+# not a boolean, 422. A list left out is unchanged.
 MailinglistStatuses = create_model(
     'MailinglistStatuses',
     __config__=ConfigDict(
@@ -35,7 +35,7 @@ MailinglistStatuses = create_model(
         json_schema_extra={
             'description': 'The lists to subscribe to (`true`) or to '
             'unsubscribe from (`false`); the lists left out are unchanged. An '
-            'unknown list, or a status that is not a boolean: 400.',
+            'unknown list, or a status that is not a boolean: 422.',
             'examples': [{'avalanche': True, 'lawinen': False}],
         },
     ),
@@ -43,7 +43,7 @@ MailinglistStatuses = create_model(
         # the names of the lists are no Python names: as aliases; a factory,
         # so that no default is shown (leaving a list out changes nothing)
         re.sub(r'\W', '_', name): (
-            bool,
+            StrictBool,
             Field(default_factory=lambda: None, alias=name, title=name),
         )
         for name in valid_mailinglists

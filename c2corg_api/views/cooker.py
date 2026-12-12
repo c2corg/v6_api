@@ -27,9 +27,9 @@ def validate_markdowns(request, **kwargs):
 class Markdowns(RootModel[dict[str, Any]]):
     """Texts in Markdown, to render as HTML."""
 
-    # The body of POST /cooker, for the OpenAPI document only (the description
-    # below replaces this docstring): validate_markdowns checks it, an object
-    # whose texts are not too long.
+    # The body of POST /cooker (the description below replaces this
+    # docstring): not an object, 422; validate_markdowns then checks that its
+    # texts are not too long (400).
 
     model_config = ConfigDict(
         title='Markdowns',

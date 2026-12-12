@@ -297,20 +297,21 @@ def validate_user_from_nonce(purpose, request, **kwargs):
 class NewPassword(BaseModel):
     """The new password of an account, set with the link of the reset email."""
 
-    # The body of POST /users/validate_new_password/{nonce}, for the OpenAPI
-    # document only: validate_json_password checks it; other keys are ignored.
+    # The body of POST /users/validate_new_password/{nonce}: no password
+    # string, 422; validate_json_password then checks its strength (400).
+    # Other keys are ignored. The length is not a constraint of the schema:
+    # its 422 would answer the password back.
     password: str = Field(
-        min_length=MINIMUM_PASSWORD_LENGTH,
         description=f'The new password. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'minLength': MINIMUM_PASSWORD_LENGTH},
     )
 
 
 class PasswordChangeRequest(BaseModel):
     """The account whose password was forgotten: a reset link is emailed."""
 
-    # The body of POST /users/request_password_change, for the OpenAPI
-    # document only: validate_required_json_string checks it; other keys are
-    # ignored.
+    # The body of POST /users/request_password_change: no email string, 422.
+    # Other keys are ignored.
     email: str = Field(
         description='The email address of the account (spaces around it are '
         'removed). The answer is `{}` whatever the address: an email with a '

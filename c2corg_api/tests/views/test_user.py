@@ -623,6 +623,35 @@ def test_nonce_stored_in_clear_refused(client, session, user_ids):
     )
 
 
+def test_password_change_request_body(client):
+    # the schema of the body: an email string (422 else)
+    for body in ({}, {'email': 42}, ['contributor@camptocamp.org']):
+        response = send_json(
+            client, 'post', '/users/request_password_change', body, status=422
+        )
+        assert response.json['detail'][0]['loc'][0] == 'body'
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_new_password_body(_send_email, client, session, user_ids):
+    email = session.get(User, user_ids['contributor']).email
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    nonce = extract_nonce(_send_email, 'change_password')
+    url = f'/users/validate_new_password/{nonce}'
+
+    # no password string: 422, the nonce is not even checked
+    for body in ({}, {'password': 42}):
+        send_json(client, 'post', url, body, status=422)
+    send_json(client, 'post', '/users/validate_new_password/unknown', {}, status=422)
+
+    # too short: 400, the password is not answered back
+    response = send_json(client, 'post', url, {'password': 'Sh0rt$'}, status=400)
+    assert 'Sh0rt$' not in response.text
+
+    # the nonce was not used: it still sets the password
+    send_json(client, 'post', url, {'password': 'New$Password1'})  # nosec - test
+
+
 def _reset_password(client, send_email, email):
     """Reset the password through the link of the email; return the answer."""
     send_json(client, 'post', '/users/request_password_change', {'email': email})

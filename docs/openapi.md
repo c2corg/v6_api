@@ -12,13 +12,16 @@ serves two UIs to browse it:
 The document opens with the [guide to the API](api.md) (`info.description`: `c2corg_api/web/api_guide.md`, package
 data, which Swagger UI and ReDoc render as Markdown).
 
-Every route is described, with its parameters, its body and the authentication it requires. Not every answer has a
-schema yet: issue [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the rest (response schemas).
+Every route is described, with its path parameters, its body and the authentication it requires. Not every answer has
+a schema yet, and the query parameters a write route reads in its view are not described yet (e.g. `allow_orphan` on
+`DELETE /associations`, `waypoint_extrapolation` on `POST /routes/update_public_transportation_rating`): issue
+[#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the rest.
 
-The body of a write route comes from the schema of its body validator (`body_validator`). A view that checks its body
-itself (e.g. `POST /cooker`, `POST /users/mailinglists`) declares a schema for the document only, `@write(body=...)`:
-it validates nothing, so keep it in step with the view's validators. A write without a body (logout, the deletions...)
-has no `requestBody`.
+The body of a write route comes from the schema of its body validator (`body_validator`). A view that checks the rules
+of its body itself (e.g. `POST /cooker`, `POST /users/mailinglists`) declares its schema with `@write(body=...)`: the
+body is validated against it first (an invalid body answers 422, as a `body_validator`), then the view's validators
+check the rest (400). A write without a body (`POST /users/logout`, `DELETE /documents/delete/{id}`,
+`POST /documents/deleted/{id}/restore`...) has no `requestBody`; `DELETE /associations` has one.
 
 ## Enabling it
 

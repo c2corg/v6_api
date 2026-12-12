@@ -52,12 +52,13 @@ def validate_geom_detail(request, **kwargs):
 class PolygonCoverage(BaseModel):
     """A geometry, to find the coverages it intersects."""
 
-    # The body of POST /getpolygoncoverage, for the OpenAPI document only:
-    # validate_geom_detail checks it; other keys are ignored.
+    # The body of POST /getpolygoncoverage: no geom_detail string, 422;
+    # validate_geom_detail then checks it is a GeoJSON geometry (400). Other
+    # keys are ignored.
     geom_detail: str = Field(
         description='A GeoJSON geometry (e.g. the polygon of an isochrone), as '
-        'a string, in longitude and latitude (EPSG:4326). Not a string, or not '
-        'a GeoJSON geometry: 400.',
+        'a string, in longitude and latitude (EPSG:4326). Not a GeoJSON '
+        'geometry: 400.',
         examples=['{"type": "Point", "coordinates": [6, 45]}'],
     )
 
