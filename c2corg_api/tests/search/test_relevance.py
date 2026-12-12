@@ -129,6 +129,7 @@ CORPUS = {
     'gr54': _route('GR54', "Tour de l'Oisans"),
     'pointe_2000': _wp('Pointe 2000'),
     'grenoble_2020': _wp('Grenoble 2020'),
+    'd1091': _route('Col du Lautaret', 'par la D1091'),
     'refuge_albert': _wp('Refuge Albert 1er'),
     'pointe_albert': _wp('Pointe Albert'),
     'lac_1er_mai': _wp('Lac du 1er Mai'),
@@ -250,6 +251,11 @@ CASES = [
     Case('gr20', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble',)),
     # on the way to "GR20" and "GR54"
     Case('GR2', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble',)),
+    Case(
+        'GR20', 'w', 'search review 2026-12', found=('gr20',), absent=('grenoble_2020',)
+    ),
+    # the letters are a whole word, the number may be incomplete
+    Case('D10', 'r', 'search review 2026-12', found=('d1091',)),
     Case('GR5', 'r', 'search review 2026-12', first='gr54', absent=('grv',)),
     Case(
         'Albert1er',

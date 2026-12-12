@@ -145,8 +145,8 @@ _FUZZY_MIN_LENGTH = 5
 # `autocomplete_filter`, see the analysis settings in search/mapping.py)
 _NGRAM_MIN_LENGTH = 2
 
-# "GR2", on its way to "GR20": a digit glued to letters
-_GLUED_DIGIT_RE = re.compile(r'(?<=[^\W\d]{2})\d$')
+# "GR20", "D10", "K2": letters and the digits glued to them
+_LETTERS_DIGITS_RE = re.compile(r'([^\W\d]+)(\d+)')
 
 
 def _title_fields(suffix, search_lang):
@@ -167,19 +167,46 @@ def _title_fields(suffix, search_lang):
 
 def _prefix_query(word, search_lang, **options):
     """Return the query of a word that may be incomplete."""
-    # the analyzers split "GR2" in "gr" and "2", and a single character is not
-    # in the ngram fields: the digit is left out until the next one is typed,
-    # and the letters must be a whole word ("gr", not "Grenoble")
-    letters = _GLUED_DIGIT_RE.sub('', word)
+    glued = _LETTERS_DIGITS_RE.fullmatch(word)
+    if not glued:
+        return MultiMatch(
+            query=word,
+            fields=_title_fields('ngram', search_lang),
+            type='best_fields',
+            # "Albert1er" is one word, but the analyzer splits it: all its
+            # parts must match
+            operator='and',
+            zero_terms_query='none',
+            **options,
+        )
+    # the analyzers split "GR20" in "gr" and "20". In the ngram fields "gr" is
+    # also the beginning of "Grenoble", and the "d" of "D10" is not there at all
+    # (no single character): the letters must be a whole word, only the number
+    # may be incomplete. A single digit is not in the ngram fields either: "GR2"
+    # is "GR" until the next digit is typed, but "K2" is the whole word "K2".
+    letters, digits = glued.groups()
+    must = [_whole_word_query(letters, search_lang)]
+    if len(digits) >= _NGRAM_MIN_LENGTH:
+        must.append(
+            MultiMatch(
+                query=digits,
+                fields=_title_fields('ngram', search_lang),
+                type='best_fields',
+                operator='and',
+                zero_terms_query='none',
+            )
+        )
+    elif len(letters) < _NGRAM_MIN_LENGTH:
+        must.append(_whole_word_query(digits, search_lang))
+    return Bool(must=must, **options)
+
+
+def _whole_word_query(text, search_lang):
     return MultiMatch(
-        query=letters,
-        fields=_title_fields('ngram' if letters == word else 'raw', search_lang),
+        query=text,
+        fields=_title_fields('raw', search_lang),
         type='best_fields',
-        # "GR20" is one word, but the analyzer splits it in "gr" and "20": both
-        # must match, or every waypoint with a "20" does
-        operator='and',
         zero_terms_query='none',
-        **options,
     )
 
 
