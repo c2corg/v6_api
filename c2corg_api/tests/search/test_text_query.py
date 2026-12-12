@@ -98,8 +98,9 @@ def test_ngram_clauses_need_all_the_tokens_of_a_word():
         ('GR2', 'GR', 'raw'),
         ('(GR2)', 'GR', 'raw'),
         ('Tour GR2', 'GR', 'raw'),
-        ('GR20', 'GR20', 'ngram'),
-        ('K2', 'K2', 'ngram'),
+        ('GR20', '20', 'ngram'),
+        ('D10', '10', 'ngram'),
+        ('K2', '2', 'raw'),
     ],
 )
 def test_last_word_ending_with_one_digit(term, query, field):
