@@ -39,10 +39,16 @@ class TestCookerAndCoverageWrites:
             'lang': 'en',
             'description': '<p><strong>bold</strong></p>',
         }
-        response = browser.post('/cooker', ['**bold**'], status=400)
+        # refused by the schema of the body (#2878)
+        response = browser.post('/cooker', ['**bold**'], status=422)
         check_snapshot('cooker_not_an_object', response)
 
     @contract(('POST', '/getpolygoncoverage'))
     def test_invalid_polygon(self, browser):
-        response = browser.post('/getpolygoncoverage', {}, status=400)
+        # not a GeoJSON geometry: refused by the checks of the route
+        body = {'geom_detail': 'not geojson'}
+        response = browser.post('/getpolygoncoverage', body, status=400)
         check_snapshot('getpolygoncoverage_invalid', response)
+        # no geom_detail: refused by the schema of the body (#2878)
+        response = browser.post('/getpolygoncoverage', {}, status=422)
+        check_snapshot('getpolygoncoverage_no_geom_detail', response)

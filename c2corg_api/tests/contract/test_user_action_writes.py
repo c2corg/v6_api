@@ -93,7 +93,8 @@ class TestPreferencesAndMailinglistsWrites:
                 '/users/mailinglists',
                 {'no-such-list': True},
                 user='contributor',
-                status=400,
+                # refused by the schema of the body (#2878)
+                status=422,
             )
         check_snapshot('users_mailinglists_unknown', response)
 
