@@ -240,11 +240,20 @@ def test_get_cooked_document(client, session, image_url):
 
 
 def test_not_an_object(client):
-    # a client error, not an unexpected one
-    response = send_json(client, 'post', '/cooker', ['**bold**'], status=400)
-    assert response.json['errors'] == [
-        {'location': 'body', 'name': '', 'description': 'Should be a JSON object'}
-    ]
+    # a client error, not an unexpected one: the schema of the body (422)
+    response = send_json(client, 'post', '/cooker', ['**bold**'], status=422)
+    assert [e['loc'] for e in response.json['detail']] == [['body']]
+
+
+def test_json_body_of_another_content_type(client):
+    # read as JSON whatever its Content-Type, as before the schema
+    response = client.post(
+        '/cooker',
+        '{"lang": "fr", "description": "**bold**"}',
+        headers={'Content-Type': 'text/plain'},
+        status=200,
+    )
+    assert response.json['description'] == '<p><strong>bold</strong></p>'
 
 
 def test_text_too_long(client, monkeypatch):
