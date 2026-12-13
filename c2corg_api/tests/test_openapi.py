@@ -28,7 +28,7 @@ from c2corg_api.web.checks import REQUIRED
 # (logout, the deletions...), whose answers phase 4 describes.
 # 147: - 4, batch 4a (GET /search, /documents/changes,
 # /document/{id}/history/{lang}, /associations-history).
-MAX_UNTYPED_RESPONSES = 131
+MAX_UNTYPED_RESPONSES = 102
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -413,6 +413,51 @@ class TestOpenApiResponses:
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
+
+    def test_batch_4b(self):
+        # #2878, phase 4: the users
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/users/account'): 'Account',
+            ('POST', '/users/account'): 'AccountChanges',
+            ('GET', '/users/blocked'): 'BlockedUsers',
+            ('GET', '/users/blocked/{id}'): 'IsBlocked',
+            ('POST', '/users/discourse-redirect'): 'DiscourseRedirect',
+            ('GET', '/users/following'): 'FollowedUsers',
+            ('GET', '/users/following-user/{id}'): 'IsFollowing',
+            ('POST', '/users/login'): 'Login',
+            ('POST', '/users/logout'): 'Logout',
+            ('GET', '/users/mailinglists'): 'Mailinglists',
+            ('POST', '/users/mailinglists'): 'Empty',
+            ('GET', '/users/partners'): 'Partners',
+            ('GET', '/users/preferences'): 'FeedPreferences',
+            ('POST', '/users/preferences'): 'Empty',
+            ('POST', '/users/register'): 'NewAccount',
+            ('GET', '/users/removals'): 'RemovalRequests',
+            ('POST', '/users/removals'): 'RemovalRequest',
+            ('GET', '/users/removals/count'): 'RemovalRequestsCount',
+            ('PUT', '/users/removals/{id}'): 'RemovalRequest',
+            ('POST', '/users/removals/{id}/cancel'): 'RemovalRequest',
+            ('POST', '/users/removals/{id}/unvalidate'): 'RemovalRequest',
+            ('POST', '/users/removals/{id}/validate'): 'RemovalRequest',
+            ('POST', '/users/renew'): 'Login',
+            ('POST', '/users/request_password_change'): 'Empty',
+            ('GET', '/users/token'): 'TokenInfo',
+            ('POST', '/users/update_preferred_language'): 'Empty',
+            ('POST', '/users/validate_change_email/{nonce}'): 'Null',
+            ('POST', '/users/validate_new_password/{nonce}'): 'Login',
+            ('POST', '/users/validate_register_email/{nonce}'): 'Login',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
+        schemas = _document(_app())['components']['schemas']
+        # the mailing lists by their names, which are not Python names
+        assert {'avalanche.en', 'meteofrance-38'} <= set(
+            schemas['Mailinglists']['properties']
+        )
+        assert schemas['Null']['type'] == 'null'
+        assert schemas['Empty']['additionalProperties'] is False
 
     def test_batch_4c(self):
         # #2878, phase 4: the feeds, the favourites and their former routes

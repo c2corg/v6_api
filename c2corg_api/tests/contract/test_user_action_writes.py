@@ -1,7 +1,13 @@
-from unittest.mock import patch
+import datetime
+from unittest.mock import Mock, patch
 
 import pytest
 
+from c2corg_api.models.user import User
+from c2corg_api.security.discourse_client import (
+    get_discourse_client,
+    set_discourse_client,
+)
 from c2corg_api.tests.contract import check_snapshot, contract
 
 
@@ -166,3 +172,71 @@ def test_removal_unknown(_, browser):
     body = {'side': 'topoguide'}
     response = browser.post(f'{url}/validate', body, user='moderator', status=404)
     check_snapshot('removals_unknown', response)
+
+
+@pytest.fixture
+def removal_moderators(settings, session, user_ids):
+    """The moderators of a removal request, the closed account and the forum."""
+    # moderator: of the topoguide, makes the request; contributor2: of both,
+    # validates the topoguide side; contributor3: of the forum, validates it
+    closed_id = user_ids['contributornotos']
+    settings['users.closed_account_id'] = str(closed_id)
+    settings['users.closed_account_forum_id'] = '49513'
+    session.get(User, user_ids['contributor2']).moderator = True
+    session.flush()
+    forum_moderators = {user_ids['contributor2'], user_ids['contributor3']}
+    original = get_discourse_client(settings)
+    forum = Mock()
+    forum.is_moderator = Mock(side_effect=lambda user_id: user_id in forum_moderators)
+    forum.get_userid = Mock(side_effect=lambda user_id: 1000 + user_id)
+    set_discourse_client(forum)
+    with patch('c2corg_api.emails.email_service.EmailService._send_email'):
+        yield
+    set_discourse_client(original)
+    del settings['users.closed_account_id']
+    del settings['users.closed_account_forum_id']
+
+
+@contract(
+    ('POST', '/users/removals'),
+    ('PUT', '/users/removals/{id}'),
+    ('POST', '/users/removals/{id}/validate'),
+    ('POST', '/users/removals/{id}/unvalidate'),
+    ('POST', '/users/removals/{id}/cancel'),
+    ('GET', '/users/removals'),
+    ('GET', '/users/removals/count'),
+)
+@pytest.mark.usefixtures('removal_moderators')
+def test_removal_request(browser, user_ids):
+    # a request through all its steps, its answers checked against their
+    # response schema (#2878)
+    today = datetime.datetime.now(datetime.UTC).date()
+    body = {
+        'user_id': user_ids['contributor'],
+        'reason': 'anonymization',
+        'user_request_date': today.isoformat(),
+        'executable_after': (today + datetime.timedelta(days=7)).isoformat(),
+    }
+    created = browser.post('/users/removals', body, user='moderator')
+    check_snapshot('removal_created', created)
+    url = f'/users/removals/{created.json["id"]}'
+    forum_url = {'forum_url': 'https://forum.camptocamp.org/t/1'}
+    updated = browser.request('PUT', url, forum_url, user='moderator')
+    check_snapshot('removal_updated', updated)
+
+    topoguide = {'side': 'topoguide'}
+    browser.post(f'{url}/validate', topoguide, user='contributor2')
+    validated = browser.post(f'{url}/validate', {'side': 'forum'}, user='contributor3')
+    check_snapshot('removal_validated', validated)
+    assert validated.json['status'] == 'validated'
+    check_snapshot('removals_one', browser.get('/users/removals', user='moderator'))
+    count = browser.get('/users/removals/count', user='contributor3')
+    check_snapshot('removals_count', count)
+
+    unvalidated = browser.post(
+        f'{url}/unvalidate', {'side': 'forum', **forum_url}, user='contributor3'
+    )
+    check_snapshot('removal_unvalidated', unvalidated)
+    cancelled = browser.post(f'{url}/cancel', forum_url, user='moderator')
+    check_snapshot('removal_cancelled', cancelled)
+    assert cancelled.json['status'] == 'cancelled'

@@ -371,6 +371,19 @@ class TestUserReads:
         )
         check_snapshot('users_preferences_fr', response)
 
+    @contract(('GET', '/users/preferences'), ('POST', '/users/preferences'))
+    def test_preferences_with_an_area(self, browser, documents):
+        body = {
+            'followed_only': False,
+            'activities': [],
+            'langs': [],
+            'areas': [{'document_id': documents.ids['areas']}],
+        }
+        browser.post('/users/preferences', body, user='contributor')
+        response = browser.get('/users/preferences', user='contributor')
+        assert len(response.json['areas']) == 1
+        check_snapshot('users_preferences_area', response)
+
 
 @dataclass
 class TaggableDocs:

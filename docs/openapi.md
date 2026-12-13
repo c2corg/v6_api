@@ -87,8 +87,10 @@ the views return. They are written from the view that builds the answer, as it b
   that of a field its `Field(description=...)`;
 - a model deriving from `Inline` (a small object of an answer: an author, a locale...) has no schema of its own: its
   schema is written where it is used;
-- an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`.
-- a write that answers an empty object (`{}`: done) has the shared `Empty` model (`web/responses/__init__.py`).
+- an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`;
+- a write that answers an empty object (`{}`: done) has the shared `Empty` model (`web/responses/__init__.py`), which
+  allows no key; the `null` of `POST /users/validate_change_email/{nonce}` has the `Null` one
+  (`web/responses/users.py`).
 
 The contract tests (`c2corg_api/tests/contract/schemas.py`) check every JSON answer they get against the response
 schema of its route in `/openapi.json`: a model that no longer matches its view fails the tests. The check is stricter
