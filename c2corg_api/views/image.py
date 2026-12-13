@@ -49,6 +49,7 @@ from c2corg_api.views.validation import (
     validate_associations_in,
     validate_id,
 )
+from c2corg_api.web.responses.document_writes import ImagesCreated
 
 # Let browsers cache the redirect to the media server: the image filename
 # for a given document id is stable, so the target rarely changes.
@@ -412,3 +413,7 @@ def get_image_version(request):
     return document_version(
         request, ArchiveImage, IMAGE_TYPE, ArchiveDocumentLocale, image_schema
     )
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+create_images.response_schema = ImagesCreated

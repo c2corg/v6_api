@@ -20,7 +20,14 @@ from c2corg_api.web.params import (
     PathLang,
     VersionId,
 )
-from c2corg_api.web.responses.documents import Document, Documents, Version
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.document_writes import DocumentCreated
+from c2corg_api.web.responses.documents import (
+    Document,
+    DocumentInfo,
+    Documents,
+    Version,
+)
 from c2corg_api.web.search_parameters import search_filter_parameters
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
@@ -155,6 +162,7 @@ def include_document_type(
             return serve_read(request, user, [typed_values(validated)], get_info)
 
         info.described = True
+        info.response_schema = DocumentInfo
         app.add_api_route(
             f'/{prefix}/{{id:int}}/{{lang}}/info',
             info,
@@ -209,11 +217,14 @@ def include_handler_write(
     permission,
     content_types,
     operation_id=None,
+    response_schema=None,
 ):
     """Add a write route served by a handler of the validated request."""
     # the checks run in this order: rate limiting, content type, permission,
     # validators (web.handlers.serve_write); `operation_id`: the name of the
-    # handler by default, another one for a second route of the handler
+    # handler by default, another one for a second route of the handler;
+    # `response_schema`: its answer, the `response_schema` of the handler by
+    # default
 
     async def endpoint(request: Request, user: User):
         return await serve_write(
@@ -227,7 +238,8 @@ def include_handler_write(
     # a role the view checks itself, for the OpenAPI document (web.openapi)
     endpoint.required_role = getattr(handler, 'required_role', None)
     # its answer, for the OpenAPI document (web.openapi.document_responses)
-    response_schema = getattr(handler, 'response_schema', None)
+    if response_schema is None:
+        response_schema = getattr(handler, 'response_schema', None)
     if response_schema is not None:
         endpoint.response_schema = response_schema
     # described in the OpenAPI document (see web.openapi), with its body when
@@ -255,12 +267,21 @@ def _body_schema(validators):
 def include_document_writes(app, prefix, create, update):
     """Add the write routes of a document type, served by its functions."""
     # a numeric id only, as the read routes; no creation route if `create`
-    # is None
-    routes = [(f'/{prefix}', 'POST', create), (f'/{prefix}/{{id:int}}', 'PUT', update)]
-    for path, http_method, function in routes:
+    # is None. Their answers are those of views.document.create_document and
+    # put_document, which the functions of every type return
+    routes = [
+        (f'/{prefix}', 'POST', create, DocumentCreated),
+        (f'/{prefix}/{{id:int}}', 'PUT', update, Empty),
+    ]
+    for path, http_method, function, response_schema in routes:
         if function is not None:
             include_handler_write(
-                app, path, http_method, function, *handler_arguments(function)
+                app,
+                path,
+                http_method,
+                function,
+                *handler_arguments(function),
+                response_schema=response_schema,
             )
 
 

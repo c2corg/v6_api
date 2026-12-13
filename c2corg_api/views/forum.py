@@ -27,6 +27,7 @@ from c2corg_api.views.forum_labels import (
     WAYPOINT_TYPE_LABELS,
 )
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.document_writes import ForumTopic
 
 log = logging.getLogger(__name__)
 
@@ -430,3 +431,7 @@ def watch_by_participants(client, locale, topic_id):
                 f'Watching by forum user {forum_username} of topic {topic_id} failed',
                 exc_info=True,
             )
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+create_topic.response_schema = ForumTopic

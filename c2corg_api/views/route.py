@@ -65,6 +65,7 @@ from c2corg_api.views.validation import (
     validate_associations,
     validate_id,
 )
+from c2corg_api.web.responses.users import Null
 
 validate_route_create = make_validator_create(fields_route, 'activities', activities)
 validate_route_update = make_validator_update(fields_route, 'activities', activities)
@@ -798,3 +799,7 @@ def get_routes_reachable_ids():
         route_ids(association.c.parent_document_id, association.c.child_document_id),
     )
     return {route_id for (route_id,) in DBSession.execute(query)}
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+update_public_transportation_ratings.response_schema = Null
