@@ -20,3 +20,9 @@ Examples from this repository:
     feat(jobs): show the progress of the partner outings backfill
     fix(partners): skip a GPX file another run stored while it was downloaded
     perf(routes): run the route suggestion query without JIT
+
+## Branch names
+
+Give branches names a `feature/` prefix for a new
+feature or a change, or `fix/` for a fix (other prefixes are allowed), then a short kebab-case topic:
+`feature/openapi-users-responses`, `fix/feed-pagination`.
