@@ -33,7 +33,11 @@ from c2corg_api.web.checks import REQUIRED
 # 82: - 20, batch 4e (the stop areas, the public transport searches and
 # coverages, the avalanche bulletins; not the progress streams of the
 # Navitia jobs, server-sent events, nor the PDF bulletin).
-MAX_UNTYPED_RESPONSES = 82
+# 66: - 16, batch 4g (the health check, the map overlays, the sitemaps, the
+# Markdown renderer, and the answers that are not JSON: the XML sitemaps, the
+# PDF bulletin, the breached passwords, the progress streams, the redirect of
+# the image proxy).
+MAX_UNTYPED_RESPONSES = 66
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -73,11 +77,21 @@ def _routes(app):
 
 
 def _typed(operation):
-    """Whether a 2xx answer of the operation has a schema."""
-    return any(
+    """Whether the answer of the operation is described.
+
+    A 2xx answer with a schema (JSON or another media type), or, for an
+    operation that only redirects (no 2xx), a 3xx telling where (`Location`).
+    """
+    responses = operation['responses']
+    if any(
         status.startswith('2') and media.get('schema')
-        for status, response in operation['responses'].items()
+        for status, response in responses.items()
         for media in response.get('content', {}).values()
+    ):
+        return True
+    return not any(status.startswith('2') for status in responses) and any(
+        status.startswith('3') and 'Location' in response.get('headers', {})
+        for status, response in responses.items()
     )
 
 
@@ -454,10 +468,6 @@ class TestOpenApiResponses:
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
-        # the progress of the jobs is a stream of server-sent events
-        for kind in ('routes', 'waypoints'):
-            path = f'/navitia/journeyreachable{kind}/progress/{{job_id}}'
-            assert not _typed(operations[('GET', path)]), path
         # a pass-through answer of Navitia is left open
         schemas = _document(_app())['components']['schemas']
         assert schemas['NavitiaJourneys']['additionalProperties'] is True
@@ -535,6 +545,73 @@ class TestOpenApiResponses:
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
+
+    def test_batch_4g(self):
+        # #2878, phase 4: the health check, the maps, the sitemaps, the cooker
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/health'): 'Health',
+            ('POST', '/cooker'): 'CookedMarkdowns',
+            ('GET', '/outings/map/heatmap'): 'Heatmap',
+            ('GET', '/routes/map/heatmap'): 'Heatmap',
+            ('GET', '/outings/map/tracks'): 'MapTracks',
+            ('GET', '/routes/map/tracks'): 'MapTracks',
+            ('GET', '/waypoints/map/peaks'): 'Peaks',
+            ('GET', '/sitemaps'): 'Sitemaps',
+            ('GET', '/sitemaps/{doc_type}/{i}'): 'Sitemap',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
+        # the health check answers the same with a 500 and a 404
+        health = operations[('GET', '/health')]['responses']
+        for status in ('404', '500'):
+            assert health[status]['content']['application/json']['schema'] == {
+                '$ref': '#/components/schemas/Health'
+            }
+
+    def test_batch_4g_not_json(self):
+        # #2878, phase 4: the answers that are not JSON, in their media type
+        # (web.responses.RawAnswer), not `application/json`
+        operations = _operations(_document(_app()))
+        progress = 'text/event-stream'
+        for key, (media_type, schema) in {
+            ('GET', '/sitemaps.xml'): ('text/xml', {'type': 'string'}),
+            ('GET', '/sitemaps.xml/{doc_type}/{i}.xml'): (
+                'text/xml',
+                {'type': 'string'},
+            ),
+            ('GET', '/avalanche-bulletins/regions/{region_id}/latest/pdf'): (
+                'application/pdf',
+                {'type': 'string', 'format': 'binary'},
+            ),
+            ('GET', '/users/pwned_range/{prefix}'): ('text/plain', None),
+            ('GET', '/navitia/journeyreachableroutes/progress/{job_id}'): (
+                progress,
+                None,
+            ),
+            ('GET', '/navitia/journeyreachablewaypoints/progress/{job_id}'): (
+                progress,
+                None,
+            ),
+        }.items():
+            operation = operations[key]
+            assert _typed(operation), key
+            content = operation['responses']['200']['content']
+            assert list(content) == [media_type], key
+            assert content[media_type]['schema']['type'] == 'string', key
+            if schema is not None:
+                assert content[media_type]['schema'] == schema, key
+        # the image proxy redirects: no 200
+        proxy = operations[('GET', '/images/proxy/{id}')]
+        assert _typed(proxy)
+        assert '200' not in proxy['responses']
+        assert 'content' not in proxy['responses']['302']
+        assert 'Location' in proxy['responses']['302']['headers']
+        # a JSON 200 with an empty schema is not typed, nor a redirect next to it
+        assert not _typed({'responses': {'200': {'content': {'application/json': {}}}}})
+        redirect = {'headers': {'Location': {}}}
+        assert not _typed({'responses': {'200': {}, '302': redirect}})
 
 
 # the functions of security.rate_limiting that count a request: whoever calls

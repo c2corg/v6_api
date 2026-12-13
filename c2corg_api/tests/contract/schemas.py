@@ -3,7 +3,8 @@
 # (web.responses), apart from the code that builds the answers: every JSON
 # answer a contract test gets is checked against the schema of the 2xx answer
 # of its operation, so that a schema that no longer matches the code fails.
-# The operations without a response schema yet are not checked.
+# The operations without a response schema yet are not checked. An answer that
+# is not JSON is checked for its media type only.
 #
 # The check is stricter than the document: an object whose schema lists its
 # properties may not hold others, unless the schema says so
@@ -103,14 +104,38 @@ def schema_errors(method, url_path, status, body):
     ]
 
 
+def media_type_errors(method, url_path, status, media_type):
+    """Return the errors of the media type of a 2xx answer against its operation."""
+    # an answer that is not JSON is declared with its own media type
+    # (web.responses.RawAnswer), and a JSON one as `application/json`
+    operation = operation_of(method, url_path)
+    if operation is None:
+        return []
+    _, document = _openapi()
+    path, method = operation[1], operation[0]
+    responses = document['paths'][path].get(method.lower(), {}).get('responses', {})
+    declared = responses.get(str(status), {}).get('content', {})
+    if declared and media_type not in declared:
+        return [f'{media_type} answered, {", ".join(declared)} declared']
+    return []
+
+
 def check_schema(response):
     """Check a JSON answer against the 2xx response schema of its operation."""
     if not 200 <= response.status_int < 300:
         return
-    if response.content_type != 'application/json' or not response.body:
-        return
     request = response._response.request
     path = request.url.path
+    if response.body:
+        errors = media_type_errors(
+            request.method, path, response.status_int, response.content_type
+        )
+        assert errors == [], (
+            f'{request.method} {path}: the media type of the answer is not the '
+            'one of its operation in /openapi.json (web.responses)'
+        )
+    if response.content_type != 'application/json' or not response.body:
+        return
     errors = schema_errors(request.method, path, response.status_int, response.json)
     assert errors == [], (
         f'{request.method} {path}: the answer does not match its '

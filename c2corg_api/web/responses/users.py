@@ -12,7 +12,7 @@ from pydantic import ConfigDict, Field, RootModel, create_model
 
 from c2corg_api.models.account_removal import REASONS, SIDES, STATUSES
 from c2corg_api.models.common.attributes import mailinglists
-from c2corg_api.web.responses import Inline, ResponseModel, uri
+from c2corg_api.web.responses import Inline, RawAnswer, ResponseModel, uri
 from c2corg_api.web.responses.documents import Document
 
 
@@ -256,3 +256,22 @@ class RemovalRequestsCount(ResponseModel):
     open: int = Field(description='The requests not done nor cancelled.')
     actionable: int = Field(description='The open requests the user can validate now.')
     roles: RemovalRoles
+
+
+PWNED_RANGE = RawAnswer(
+    description='The breached passwords whose SHA-1 starts with the prefix, as '
+    'the [range API of Have I Been Pwned]'
+    '(https://haveibeenpwned.com/API/v3#SearchingPwnedPasswordsByRange) answers '
+    'them: a line `SUFFIX:COUNT` per password (the other 35 hexadecimal '
+    'characters of its SHA-1, in upper case, and the times it was seen in a '
+    'breach), lines separated by CRLF. Padded with lines of count 0, so that '
+    'the size of the answer tells nothing.',
+    media_type='text/plain',
+    schema={
+        'type': 'string',
+        'examples': [
+            '0018A45C4D1DEF81644B54AB7F969B88D65:10\r\n'
+            '00D4F6E8FA6EECAD2A3AA415EEC418D38EC:0'
+        ],
+    },
+)

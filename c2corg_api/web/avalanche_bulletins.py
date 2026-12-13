@@ -29,6 +29,7 @@ from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
 from c2corg_api.web.params import Lang
 from c2corg_api.web.responses.avalanche_bulletins import (
+    BULLETIN_PDF,
     AvalancheBulletins,
     AvalancheRatings,
 )
@@ -230,7 +231,8 @@ for endpoint in (
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
 
-# the answers, for the OpenAPI document (web.responses); the PDF is no JSON
+# the answers, for the OpenAPI document (web.responses), and the PDF
 avalanche_bulletin.response_schema = AvalancheBulletins
 avalanche_bulletin_day.response_schema = AvalancheBulletins
 avalanche_bulletin_ratings.response_schema = AvalancheRatings
+avalanche_bulletin_pdf.raw_answer = BULLETIN_PDF
