@@ -19,6 +19,7 @@ from pydantic.json_schema import PydanticJsonSchemaWarning, models_json_schema
 from c2corg_api.security.rate_limiting import BUCKETS
 from c2corg_api.views import cors_policy
 from c2corg_api.web import responses
+from c2corg_api.web.openapi_tags import TAGS
 
 log = logging.getLogger(__name__)
 
@@ -423,6 +424,9 @@ def include(app, excluded=()):
                             description=description(),
                             servers=servers(settings),
                             routes=routes,
+                            # the families of the operations, in their order
+                            # (web.openapi_tags)
+                            tags=TAGS,
                         )
                     ),
                     routes,

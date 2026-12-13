@@ -12,6 +12,7 @@ from c2corg_api.caching import cache_document_detail
 from c2corg_api.harvest import runner
 from c2corg_api.models import es_sync
 from c2corg_api.search import elasticsearch_config, index_pattern, sync_status
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.cors import origin_allowed
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
@@ -32,7 +33,8 @@ def include(app):
         health,
         methods=['GET', 'HEAD'],
         operation_id='health',
-        tags=['health'],
+        summary='Get the version of the API and its status',
+        tags=[tags.SERVICE],
         # the same answer: PostgreSQL does not answer, the maintenance mode
         responses={
             500: _health('PostgreSQL does not answer.'),

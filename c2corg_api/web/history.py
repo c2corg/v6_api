@@ -15,6 +15,7 @@ from c2corg_api.views.association_history import (
 from c2corg_api.views.document_changes import read_document_changes
 from c2corg_api.views.document_history import read_document_history
 from c2corg_api.views.feed import MAX_PAGE_LIMIT
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import (
@@ -46,21 +47,24 @@ def include(app):
         document_history,
         methods=methods,
         operation_id='get_document_history',
-        tags=['history'],
+        summary='List the versions of a document in a language',
+        tags=[tags.ASSOCIATIONS_AND_HISTORY],
     )
     app.add_api_route(
         '/documents/changes',
         document_changes,
         methods=methods,
         operation_id='list_document_changes',
-        tags=['history'],
+        summary='List the latest changes of the documents',
+        tags=[tags.ASSOCIATIONS_AND_HISTORY],
     )
     app.add_api_route(
         '/associations-history',
         associations_history,
         methods=methods,
         operation_id='list_association_changes',
-        tags=['history'],
+        summary='List the latest changes of the associations',
+        tags=[tags.ASSOCIATIONS_AND_HISTORY],
     )
 
 

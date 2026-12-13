@@ -46,6 +46,7 @@ from c2corg_api.views.site_addresses import (
     read_site_addresses,
     rewrite_site_addresses,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -69,54 +70,225 @@ from c2corg_api.web.responses.external_links import (
 User = Annotated[CurrentUser | None, Depends(current_user)]
 Moderator = Annotated[None, Depends(permission_check('moderator'))]
 
-# (path, HTTP method, function); a numeric id only, as the document routes
+# (path, HTTP method, function, tag, summary); a numeric id only, as the
+# document routes
 WRITES = [
-    ('/documents/merge', 'POST', merge_documents),
-    ('/documents/protect', 'POST', protect_document),
-    ('/documents/unprotect', 'POST', unprotect_document),
-    ('/documents/revert', 'POST', revert_document),
-    ('/versions/mask', 'POST', mask_version),
-    ('/versions/unmask', 'POST', unmask_version),
-    ('/documents/delete/{id:int}', 'DELETE', delete_document),
-    ('/documents/delete/{id:int}/{lang}', 'DELETE', delete_document_locale),
-    ('/documents/deleted/{id:int}/restore', 'POST', restore_deleted_document),
-    ('/documents/merged/{id:int}/unmerge', 'POST', unmerge_document),
-    ('/images/duplicates/dismiss', 'POST', dismiss_duplicate_images),
-    ('/images/rotate', 'POST', rotate_image),
-    ('/documents/external-links/review', 'POST', review_external_link),
-    ('/documents/external-links/review-host', 'POST', review_external_host),
-    ('/documents/external-links/recheck', 'POST', recheck_external_link),
-    ('/documents/external-links/replace', 'POST', replace_external_link),
-    ('/documents/external-links/archive', 'POST', archive_external_link),
-    ('/documents/site-addresses/rewrite', 'POST', rewrite_site_addresses),
+    (
+        '/documents/merge',
+        'POST',
+        merge_documents,
+        tags.MODERATION,
+        'Merge a document into another',
+    ),
+    (
+        '/documents/protect',
+        'POST',
+        protect_document,
+        tags.MODERATION,
+        'Protect a document from editing',
+    ),
+    (
+        '/documents/unprotect',
+        'POST',
+        unprotect_document,
+        tags.MODERATION,
+        'Open a protected document to editing',
+    ),
+    (
+        '/documents/revert',
+        'POST',
+        revert_document,
+        tags.MODERATION,
+        'Revert a document locale to an old version',
+    ),
+    (
+        '/versions/mask',
+        'POST',
+        mask_version,
+        tags.MODERATION,
+        'Mask a version of a document',
+    ),
+    (
+        '/versions/unmask',
+        'POST',
+        unmask_version,
+        tags.MODERATION,
+        'Unmask a version of a document',
+    ),
+    (
+        '/documents/delete/{id:int}',
+        'DELETE',
+        delete_document,
+        tags.DOCUMENTS,
+        'Delete a document',
+    ),
+    (
+        '/documents/delete/{id:int}/{lang}',
+        'DELETE',
+        delete_document_locale,
+        tags.MODERATION,
+        'Delete a locale of a document',
+    ),
+    (
+        '/documents/deleted/{id:int}/restore',
+        'POST',
+        restore_deleted_document,
+        tags.MODERATION,
+        'Restore a deleted document or locale',
+    ),
+    (
+        '/documents/merged/{id:int}/unmerge',
+        'POST',
+        unmerge_document,
+        tags.MODERATION,
+        'Undo a merge',
+    ),
+    (
+        '/images/duplicates/dismiss',
+        'POST',
+        dismiss_duplicate_images,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Dismiss images listed as duplicates',
+    ),
+    (
+        '/images/rotate',
+        'POST',
+        rotate_image,
+        tags.IMAGES,
+        'Rotate an image',
+    ),
+    (
+        '/documents/external-links/review',
+        'POST',
+        review_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Review a link to another site',
+    ),
+    (
+        '/documents/external-links/review-host',
+        'POST',
+        review_external_host,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Trust the links to a host',
+    ),
+    (
+        '/documents/external-links/recheck',
+        'POST',
+        recheck_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Check a link again at the next run',
+    ),
+    (
+        '/documents/external-links/replace',
+        'POST',
+        replace_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Replace a moved link by its new address',
+    ),
+    (
+        '/documents/external-links/archive',
+        'POST',
+        archive_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Decide on the archived copy of a link',
+    ),
+    (
+        '/documents/site-addresses/rewrite',
+        'POST',
+        rewrite_site_addresses,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Rewrite the addresses of the site as links',
+    ),
 ]
 
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
-    for path, endpoint in (
-        ('/documents/deleted', deleted_documents),
-        ('/documents/deleted/{id:int}', deleted_document),
-        ('/images/orphans', orphan_images),
-        ('/images/broken-embeds', broken_embeds),
-        ('/documents/broken-links', broken_links),
-        ('/documents/site-addresses', site_addresses),
-        ('/documents/link/{id:int}', document_link),
-        ('/documents/external-links', external_links),
-        ('/documents/external-links/{id:int}', document_external_links),
-        ('/images/duplicates', duplicate_images),
-        ('/documents/delete/{id:int}/images', images_of_deletion),
+    for path, endpoint, tag, summary in (
+        (
+            '/documents/deleted',
+            deleted_documents,
+            tags.MODERATION,
+            'List the deletions and merges to undo',
+        ),
+        (
+            '/documents/deleted/{id:int}',
+            deleted_document,
+            tags.MODERATION,
+            'Get a deleted document',
+        ),
+        (
+            '/images/orphans',
+            orphan_images,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the images linked to no document',
+        ),
+        (
+            '/images/broken-embeds',
+            broken_embeds,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the images shown in texts that do not show',
+        ),
+        (
+            '/documents/broken-links',
+            broken_links,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the broken links of the texts',
+        ),
+        (
+            '/documents/site-addresses',
+            site_addresses,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the documents linking to the site by address',
+        ),
+        (
+            '/documents/link/{id:int}',
+            document_link,
+            tags.DOCUMENTS,
+            'Get the link and title of a document',
+        ),
+        (
+            '/documents/external-links',
+            external_links,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the checked links to other sites, by host',
+        ),
+        (
+            '/documents/external-links/{id:int}',
+            document_external_links,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the links of a document that need a look',
+        ),
+        (
+            '/images/duplicates',
+            duplicate_images,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the sets of duplicate images',
+        ),
+        (
+            '/documents/delete/{id:int}/images',
+            images_of_deletion,
+            tags.DOCUMENTS,
+            'Count the images a deletion takes along',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=['GET', 'HEAD'],
             operation_id=endpoint.__name__,
-            tags=['documents'],
+            summary=summary,
+            tags=[tag],
         )
-    for path, http_method, function in WRITES:
+    for path, http_method, function, tag, summary in WRITES:
         include_handler_write(
-            app, path, http_method, function, *handler_arguments(function)
+            app,
+            path,
+            http_method,
+            function,
+            *handler_arguments(function),
+            tag=tag,
+            summary=summary,
         )
 
 

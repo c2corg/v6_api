@@ -25,6 +25,7 @@ from c2corg_api.views.validation import (
     validate_preferred_lang_param,
 )
 from c2corg_api.web import examples
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
 from c2corg_api.web.params import Lang, described
@@ -79,10 +80,10 @@ def include(app):
             heatmap,
             methods=methods,
             operation_id=heatmap.__name__,
-            summary=f'The density of the {prefix} in a box.',
+            summary=f'Get the density of the {prefix} in a box',
             description='Buckets `{x, y, count}` (EPSG:3857) of a grid whose '
             f'cells depend on the size of the box, for a heatmap. {FILTERS}',
-            tags=[prefix],
+            tags=[tags.MAP_LAYERS],
             openapi_extra={'parameters': parameters},
         )
         app.add_api_route(
@@ -90,12 +91,12 @@ def include(app):
             tracks,
             methods=methods,
             operation_id=tracks.__name__,
-            summary=f'The tracks of the {prefix} in a box.',
+            summary=f'Get the tracks of the {prefix} in a box',
             description='The tracks (GeoJSON) of the documents crossing the box. '
             'With too many of them (100 by default) the answer is empty and '
             f'`truncated` is set. {FILTERS} `ids` restricts the answer to some '
             'documents.',
-            tags=[prefix],
+            tags=[tags.MAP_LAYERS],
             openapi_extra={'parameters': parameters},
         )
 
@@ -109,11 +110,12 @@ def include_peaks(app):
         waypoints_peaks,
         methods=['GET', 'HEAD'],
         operation_id='waypoints_peaks',
-        summary='The summits and the passes in a box, for the names of a panorama.',
-        description='Each peak is `[document_id, waypoint_type, elevation, lon, lat, '
+        summary='Get the summits and passes in a box, for a panorama',
+        description='The summits and the passes in a box, for the names of a '
+        'panorama. Each peak is `[document_id, waypoint_type, elevation, lon, lat, '
         'title]` (EPSG:4326, the title in the language of `pl` if it exists). Above '
         '10000 peaks the answer is cut and `truncated` is set.',
-        tags=['waypoints'],
+        tags=[tags.MAP_LAYERS],
     )
 
 

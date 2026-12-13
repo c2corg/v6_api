@@ -17,6 +17,7 @@ from c2corg_api.views.route_suggestion import (
     decode_polyline,
     suggest_routes,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import Lang, Limit
@@ -68,7 +69,8 @@ def include(app):
         suggested_routes,
         methods=['GET', 'HEAD'],
         operation_id=suggested_routes.__name__,
-        tags=['routes'],
+        summary='Suggest the routes a track followed',
+        tags=[tags.WAYPOINTS_AND_ROUTES],
     )
 
 
