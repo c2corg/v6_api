@@ -309,7 +309,7 @@ def test_read_result_from_redis_unknown_status():
     response = read_result_from_redis(r, job_id)
 
     r.get.assert_called_once_with(f'job:{job_id}:status')
-    assert response == {'error': 'unknown_status', 'status': 'abcd'}
+    assert response == {'status': 'error', 'message': 'unknown_status'}
 
 
 def test_read_result_from_redis_job_error():
@@ -336,10 +336,11 @@ def test_read_result_from_redis_unknown_job():
 
     r.get.return_value = None
 
-    response = read_result_from_redis(r, job_id)
+    with pytest.raises(HTTPNotFound) as error:
+        read_result_from_redis(r, job_id)
 
     r.get.assert_called_once_with(f'job:{job_id}:status')
-    assert response == {'error': 'unknown_job_id'}
+    assert error.value.detail == 'unknown_job_id'
 
 
 def test_read_result_from_redis_job_running():

@@ -1,6 +1,6 @@
 {
   "body": {
-    "error": "str",
+    "message": "str",
     "status": "str"
   },
   "headers": {

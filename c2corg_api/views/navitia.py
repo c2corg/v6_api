@@ -941,7 +941,8 @@ def read_result_from_redis(r, job_id):
     """Return the result from redis."""
     status = r.get(f'job:{job_id}:status')
     if status is None:
-        return {'error': 'unknown_job_id'}
+        # never started, or its values expired
+        raise HTTPNotFound('unknown_job_id')
     status = status.decode()
     if status == 'running':
         return {'status': 'running'}
@@ -953,7 +954,9 @@ def read_result_from_redis(r, job_id):
         if not data:
             return {'status': 'error', 'message': 'missing_result'}
         return {'status': 'done', 'result': json.loads(data)}
-    return {'error': 'unknown_status', 'status': status}
+    # a status the jobs do not write: failed, as the progress stream says
+    log.error('Navitia job %s has an unknown status: %s', job_id, status)
+    return {'status': 'error', 'message': 'unknown_status'}
 
 
 def _event_stream(events):

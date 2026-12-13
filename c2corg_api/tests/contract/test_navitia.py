@@ -230,9 +230,9 @@ class TestJobs:
             failed = browser.get(url + 'failed-job')
             check_snapshot('navitia_job_result_error', failed)
             assert failed.json == {'status': 'error', 'message': 'no_solution'}
-            unknown = browser.get(url + 'no-such-job')
+            unknown = browser.get(url + 'no-such-job', status=404)
             check_snapshot('navitia_job_result_unknown', unknown)
-            assert unknown.json == {'error': 'unknown_job_id'}
+            assert unknown.json['errors'][0]['description'] == 'unknown_job_id'
 
     @contract(*RESULT)
     def test_result_of_a_running_job(self, browser, jobs):
@@ -246,7 +246,7 @@ class TestJobs:
             # a status the API does not write
             odd = browser.get(url + 'odd-job')
             check_snapshot('navitia_job_result_unknown_status', odd)
-            assert odd.json == {'error': 'unknown_status', 'status': 'paused'}
+            assert odd.json == {'status': 'error', 'message': 'unknown_status'}
 
     @contract(*PROGRESS)
     def test_progress(self, browser, jobs):
