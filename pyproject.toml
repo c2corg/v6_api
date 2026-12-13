@@ -53,7 +53,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pre-commit==4.7.0",
     # the client of FastAPI's TestClient, for the tests
     "httpx2==2.18.0",
