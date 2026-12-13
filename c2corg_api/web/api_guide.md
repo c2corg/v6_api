@@ -85,6 +85,8 @@ counted.
 - The write quota counts every write of the account, the Markdown preview (`POST /cooker`) included. The window
   starts with the first write. An account over its quota in more than 3 windows within 24 hours is **blocked**, and
   the moderators are told.
+- The `429` of the API carries `Retry-After`: the seconds until the window of the limit reached ends (the
+  window of the account for the write quota).
 - The public transport searches also share a daily budget: once spent, they answer `503` with `Retry-After` (the
   next day, UTC).
 - Other reads are not limited by the API, only by the proxy: the public transport searches and the
@@ -100,7 +102,7 @@ counted.
 
 ### What to do
 
-- On `429`, wait (`Retry-After` when there is one, else the window above) before retrying, and slow down.
+- On `429`, wait `Retry-After` seconds before retrying, and slow down.
 - Cache what you read (see Caching below), and send a `User-Agent` that names your application and how to
   reach you.
 - For heavy automated editing, ask the association for a robot account.
@@ -212,7 +214,8 @@ The API, not the proxy, answers CORS, for the origins of its settings only (the 
 no `*`. A request sent with an `Origin` header that is not allowed is refused (`400`, `Origin … not allowed`), on any
 route. Servers and scripts, which send no `Origin`, are not concerned. A web application on another site that needs
 to call the API from the browser must ask to be allowed. Only the proxy's own `429` and `503` answers carry
-`Access-Control-Allow-Origin: *`.
+`Access-Control-Allow-Origin: *`. A browser client can read `Content-Type`, and `Retry-After` on the answers that
+carry it (`Access-Control-Expose-Headers`).
 
 ## Search filters
 

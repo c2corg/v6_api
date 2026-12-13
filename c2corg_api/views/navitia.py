@@ -885,7 +885,8 @@ def start_job_background(target, request):
     if not _running_jobs.acquire(blocking=False):
         # the UI retries once, after the delay it reads in the message
         raise HTTPTooManyRequests(
-            f'Too many searches are running: retry after {JOB_RETRY_AFTER} seconds'
+            f'Too many searches are running: retry after {JOB_RETRY_AFTER} seconds',
+            headers={'Retry-After': str(JOB_RETRY_AFTER)},
         )
     try:
         job_id = str(uuid.uuid4())

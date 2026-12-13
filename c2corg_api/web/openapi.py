@@ -794,9 +794,8 @@ def security_requirements(document, routes):
 # route: one reusable answer, the guide (`info.description`) tells the rest.
 TOO_MANY_REQUESTS = 'TooManyRequests'
 _RETRY_AFTER = {
-    'description': 'The seconds to wait before retrying. Sent by the proxy; '
-    'not yet on the 429 of the API itself: wait for the end of the window '
-    '(`x-rate-limit`).',
+    'description': 'The seconds to wait before retrying: until the window of '
+    'the limit reached ends.',
     'schema': {'type': 'integer', 'minimum': 0},
 }
 _TOO_MANY_REQUESTS = {

@@ -1160,8 +1160,10 @@ def test_login_refused_after_failures(client, settings, passwords, low_limits):
         _failed_login(client, 'contributor')
 
     # the right password too, until the window ends
-    body = login(client, settings, passwords, 'contributor', status=429).json
-    assert_errors_contain(body, 'Too Many Requests', 'Too many failed logins')
+    response = login(client, settings, passwords, 'contributor', status=429)
+    assert_errors_contain(response.json, 'Too Many Requests', 'Too many failed logins')
+    # until the failures are forgotten
+    assert 0 < int(response.headers['Retry-After']) <= 900
     # by email as well: the same account
     _failed_login(client, 'contributor@camptocamp.org', status=429)
     # the other accounts are not concerned
@@ -1225,7 +1227,8 @@ def test_password_reset_emails_are_limited(
     url = '/users/request_password_change'
     for _ in range(2):
         send_json(client, 'post', url, {'email': email})
-    send_json(client, 'post', url, {'email': email}, status=429)
+    response = send_json(client, 'post', url, {'email': email}, status=429)
+    assert 0 < int(response.headers['Retry-After']) <= 3600
     assert _send_email.call_count == 2
 
 

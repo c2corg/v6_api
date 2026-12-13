@@ -12,7 +12,6 @@ from c2corg_api.emails.email_service import get_email_service
 from c2corg_api.httpexceptions import (
     HTTPForbidden,
     HTTPInternalServerError,
-    HTTPTooManyRequests,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentLocale
@@ -38,9 +37,11 @@ from c2corg_api.search.notify_sync import (
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.security.rate_limiting import (
     account_recovery_limited,
+    login_retry_after,
     rate_limited,
     release_login_attempt,
     reserve_login_attempt,
+    too_many_requests,
 )
 from c2corg_api.security.roles import (
     log_validated_user_i_know_what_i_do,
@@ -393,8 +394,9 @@ def request_password_change(request):
     # a pasted address often comes with a leading or trailing space
     email = request.validated['email'].strip()
     settings = request.registry.settings
-    if account_recovery_limited(settings, email):
-        raise HTTPTooManyRequests('Rate limit reached')
+    retry_after = account_recovery_limited(settings, email)
+    if retry_after:
+        raise too_many_requests(retry_after)
 
     user = DBSession.query(User).filter(User.email == email).first()
     if user is None or user.blocked:
@@ -598,7 +600,9 @@ def login_user(request):
     account = f'user:{user.id}' if user is not None else f'name:{username.lower()}'
     # counted before the password is checked, released if it is right
     if not reserve_login_attempt(settings, account):
-        raise HTTPTooManyRequests('Too many failed logins')
+        raise too_many_requests(
+            login_retry_after(settings, account), 'Too many failed logins'
+        )
 
     if user is not None:
         password = _matching_password(user, password)
