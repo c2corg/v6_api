@@ -1,12 +1,21 @@
 """Guard rails of /openapi.json while it is completed (#2878)."""
 
+import ast
+from pathlib import Path
+from unittest.mock import Mock
+
 from fastapi.routing import APIRoute
 from openapi_spec_validator import OpenAPIV31SpecValidator
 from starlette.convertors import IntegerConvertor
 
+import c2corg_api
 from c2corg_api.app import create_fastapi_app
+from c2corg_api.httpexceptions import HTTPServiceUnavailable
 from c2corg_api.models.common.attributes import mailinglists
+from c2corg_api.security import rate_limiting
+from c2corg_api.tests import settings
 from c2corg_api.tests.client import Client
+from c2corg_api.views.navitia import configure_jobs_redis
 from c2corg_api.web.checks import REQUIRED
 
 # The operations whose 2xx answer has no schema (`application/json: {}`).
@@ -334,3 +343,252 @@ class TestOpenApiPermissionGuard:
         assert answers
         for method, path, _, response in answers:
             assert response.status_code != 403, (method, path, response.text)
+
+
+# the functions of security.rate_limiting that count a request: whoever calls
+# one must be marked with its buckets (`rate_limited`), so that the document
+# declares the 429. rate_limit_error is called by serve_write only, whose
+# routes include_handler_write marks (write_rate_limits).
+_LIMITERS = {
+    'reserve_login_attempt',
+    'account_recovery_limited',
+    'navitia_rate_limited',
+    'pwned_range_limited',
+    'favourites_rate_limited',
+    '_check_anonymous_rate_limit',
+    'rate_limit_error',
+}
+_MARKED_ELSEWHERE = {('c2corg_api/web/handlers.py', '_serve_write')}
+_NAVITIA_PARAMETERS = {
+    'from': '5.0;45.0',
+    'to': '5.1;45.1',
+    'datetime': '20260116T115100',
+    'datetime_represents': 'departure',
+    'boundary_duration': '3600',
+    'walking_speed': '1.12',
+    'max_walking_duration_to_pt': '1200',
+}
+
+
+def _limiter_callers():
+    """Yield (file, function, marked) for the functions calling a limiter."""
+    root = Path(c2corg_api.__file__).parent
+    for path in sorted(root.rglob('*.py')):
+        relative = path.relative_to(root.parent).as_posix()
+        if relative.startswith('c2corg_api/tests/') or relative.endswith(
+            'security/rate_limiting.py'
+        ):
+            continue
+        tree = ast.parse(path.read_text())
+        yield from _callers(relative, tree, marked=False)
+
+
+def _callers(relative, node, marked):
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            child_marked = marked or any(
+                isinstance(d, ast.Call) and getattr(d.func, 'id', '') == 'rate_limited'
+                for d in child.decorator_list
+            )
+            calls = {
+                n.func.id if isinstance(n.func, ast.Name) else n.func.attr
+                for n in _own_nodes(child)
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name | ast.Attribute)
+            }
+            if calls & _LIMITERS:
+                yield relative, child.name, child_marked
+            yield from _callers(relative, child, child_marked)
+        else:
+            yield from _callers(relative, child, marked)
+
+
+def _own_nodes(function):
+    """Yield the nodes of a function, not those of the functions it defines."""
+    for child in ast.iter_child_nodes(function):
+        if not isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            yield child
+            yield from _own_nodes(child)
+
+
+class TestOpenApiRateLimits:
+    def test_every_write_is_rate_limited(self):
+        # serve_write counts every write in the quota of its token's account
+        # (or of its favourites): a 429 on each, with its bucket
+        operations = _operations(_document(_app()))
+        writes = {k: op for k, op in operations.items() if k[0] != 'GET'}
+        assert writes
+        for key, operation in writes.items():
+            assert operation['responses']['429'] == {
+                '$ref': '#/components/responses/TooManyRequests'
+            }, key
+            buckets = [limit['bucket'] for limit in operation['x-rate-limit']]
+            assert buckets[-1] == (
+                'favourites'
+                if key[1].startswith(('/favourites/', '/tags/'))
+                else 'write'
+            ), key
+
+    def test_sensitive_routes(self):
+        app = _app()
+        operations = _operations(_document(app))
+        buckets = {
+            key: [limit['bucket'] for limit in op['x-rate-limit']]
+            for key, op in operations.items()
+            if 'x-rate-limit' in op
+        }
+        assert buckets[('POST', '/users/login')] == ['login', 'login_failures', 'write']
+        assert buckets[('GET', '/users/pwned_range/{prefix}')] == ['pwned_range']
+        assert buckets[('GET', '/navitia/journeys')] == ['navitia']
+        assert buckets[('GET', '/navitia/journeyreachableroutes/start')] == [
+            'navitia_job'
+        ]
+        assert ('GET', '/navitia/journeyreachableroutes/result/{job_id}') not in buckets
+        assert ('GET', '/routes/{id}') not in buckets
+        assert buckets[('POST', '/users/request_password_change')] == [
+            'account_recovery',
+            'account_recovery_email',
+            'write',
+        ]
+
+    def test_values_follow_the_settings(self):
+        app = create_fastapi_app(
+            {
+                'api.openapi': 'true',
+                'rate_limiting.window_span': '600',
+                'rate_limiting.limit': '7',
+                'rate_limiting.limit_moderator': '70',
+                'rate_limiting.limit_robot': '700',
+                'rate_limiting.pwned_range_limit': '3',
+            }
+        )
+        operations = _operations(_document(app))
+        (write,) = operations[('POST', '/associations')]['x-rate-limit']
+        assert write == {
+            'bucket': 'write',
+            'description': write['description'],
+            'key': 'user',
+            'limit': {'user': 7, 'moderator': 70, 'robot': 700},
+            'window': 600,
+            'settings': [
+                'rate_limiting.limit',
+                'rate_limiting.limit_moderator',
+                'rate_limiting.limit_robot',
+                'rate_limiting.window_span',
+            ],
+        }
+        (pwned,) = operations[('GET', '/users/pwned_range/{prefix}')]['x-rate-limit']
+        # a setting not set: the default of the code
+        assert (pwned['key'], pwned['limit'], pwned['window']) == ('ip', 3, 600)
+
+    def test_too_many_requests_response(self):
+        # one 429 for the API and the proxy, which can answer it on any route
+        document = _document(_app())
+        response = document['components']['responses']['TooManyRequests']
+        assert 'Retry-After' in response['headers']
+        assert response['content']['application/json']['schema'] == {
+            '$ref': '#/components/schemas/Errors'
+        }
+        assert 'any route' in response['description']
+
+    def test_navitia_budget(self, monkeypatch, db_connection):
+        # the routes calling Navitia in the request answer its 503 when the
+        # daily budget is spent: those, and only those, declare it
+        monkeypatch.setenv('NAVITIA_API_KEY', 'test-key')
+        monkeypatch.setattr(
+            'c2corg_api.views.navitia.consume_navitia_budget',
+            Mock(
+                side_effect=HTTPServiceUnavailable(
+                    'navitia_budget_exceeded', headers={'Retry-After': '60'}
+                )
+            ),
+        )
+        monkeypatch.setattr(
+            'c2corg_api.security.rate_limiting._is_anonymous_request_rate_limited',
+            Mock(return_value=False),
+        )
+        # the jobs report the 503 in their result: not started here
+        monkeypatch.setattr(
+            'c2corg_api.views.navitia.start_job_background',
+            Mock(return_value={'job_id': 'unknown'}),
+        )
+        # the coverage of the isochrones, without the areas of the database
+        monkeypatch.setattr(
+            'c2corg_api.views.navitia.get_coverage', Mock(return_value='fr-se')
+        )
+        configure_jobs_redis(settings)
+        app = _app()
+        operations = _operations(_document(app))
+        client = Client(app)
+        answered = set()
+        for (_, path), operation in operations.items():
+            if not path.startswith('/navitia/') or path.endswith('/progress/{job_id}'):
+                continue
+            response = client._client.get(
+                path.replace('{job_id}', 'unknown'), params=_NAVITIA_PARAMETERS
+            )
+            if response.status_code == 503:
+                assert response.headers['Retry-After'] == '60'
+                answered.add(path)
+            if '503' in operation['responses']:
+                assert operation['responses']['503']['headers']['Retry-After']
+        declared = {
+            path
+            for (_, path), operation in operations.items()
+            if '503' in operation['responses'] and path.startswith('/navitia/')
+        }
+        assert (
+            answered
+            == declared
+            == {
+                '/navitia/journeys',
+                '/navitia/isochronesreachableroutes',
+                '/navitia/isochronesreachablewaypoints',
+            }
+        )
+
+    def test_limited_reads_declare_it(self, monkeypatch, db_connection):
+        # every client over every limit by address: the GET answering 429
+        # are those declaring it
+        monkeypatch.setattr(
+            'c2corg_api.security.rate_limiting._is_anonymous_request_rate_limited',
+            Mock(return_value=True),
+        )
+        # not the one of the tests (conftest.no_navitia_rate_limit)
+        monkeypatch.setattr(
+            'c2corg_api.web.navitia.navitia_rate_limited',
+            rate_limiting.navitia_rate_limited,
+        )
+        app = _app()
+        operations = _operations(_document(app))
+        client = Client(app)
+        for route in app.router.routes:
+            if not isinstance(route, APIRoute) or 'GET' not in route.methods:
+                continue
+            operation = operations.get(('GET', route.path_format))
+            if operation is None or 'security' in operation:
+                continue
+            params = {
+                p['name']: _NAVITIA_PARAMETERS.get(p['name'], '1')
+                for p in operation.get('parameters', [])
+                if p['in'] == 'query' and p.get('required')
+            }
+            path = _sample_path(route).replace('/pwned_range/fr', '/pwned_range/0A1B2')
+            response = client._client.get(path, params=params)
+            declared = '429' in operation['responses']
+            assert (response.status_code == 429) == declared, (
+                route.path_format,
+                response.status_code,
+            )
+
+    def test_limiters_are_marked(self):
+        # a new call of a limiter needs `rate_limited` on its view (or on an
+        # enclosing function): the document declares the 429 from it
+        callers = list(_limiter_callers())
+        assert callers
+        unmarked = [
+            (file, name)
+            for file, name, marked in callers
+            if not marked and (file, name) not in _MARKED_ELSEWHERE
+        ]
+        assert unmarked == [], 'mark them with security.rate_limiting.rate_limited'

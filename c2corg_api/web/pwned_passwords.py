@@ -11,7 +11,7 @@ import requests
 from fastapi import Path, Request, Response
 
 from c2corg_api.httpexceptions import HTTPServiceUnavailable, HTTPTooManyRequests
-from c2corg_api.security.rate_limiting import pwned_range_limited
+from c2corg_api.security.rate_limiting import pwned_range_limited, rate_limited
 from c2corg_api.web.answers import http_error
 
 log = logging.getLogger(__name__)
@@ -36,6 +36,7 @@ def include(app):
     )
 
 
+@rate_limited('pwned_range')
 def pwned_range(request: Request, prefix: Prefix):
     """Return the suffixes of the breached passwords of a SHA-1 prefix."""
     # as HIBP answers: a `SUFFIX:COUNT` line per password, padded with lines
