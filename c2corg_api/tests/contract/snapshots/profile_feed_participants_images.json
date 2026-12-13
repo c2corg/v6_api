@@ -1,0 +1,184 @@
+{
+  "body": {
+    "feed": [
+      {
+        "change_type": "str",
+        "document": {
+          "activities": [
+            "str"
+          ],
+          "areas": [
+            {
+              "area_type": "str",
+              "available_langs": "null",
+              "document_id": "int",
+              "locales": [
+                {
+                  "lang": "str",
+                  "title": "str",
+                  "version": "int"
+                }
+              ],
+              "protected": "bool",
+              "type": "str",
+              "version": "int"
+            }
+          ],
+          "author": {
+            "created_at": "str",
+            "name": "str",
+            "user_id": "int"
+          },
+          "available_langs": [
+            "str"
+          ],
+          "condition_rating": "null",
+          "date_end": "str",
+          "date_start": "str",
+          "document_id": "int",
+          "elevation_max": "null",
+          "geometry": {
+            "geom": "str",
+            "has_geom_detail": "bool",
+            "version": "int"
+          },
+          "height_diff_up": "null",
+          "hiking_rating": "null",
+          "img_count": "int",
+          "license": {
+            "attribution_url": "str",
+            "id": "str",
+            "url": "str"
+          },
+          "locales": [
+            {
+              "lang": "str",
+              "summary": "null",
+              "title": "str",
+              "version": "int"
+            }
+          ],
+          "protected": "bool",
+          "public_transport": "null",
+          "quality": "str",
+          "type": "str",
+          "version": "int"
+        },
+        "id": "int",
+        "image1": {
+          "areas": [],
+          "author": "null",
+          "available_langs": [
+            "str"
+          ],
+          "camera_name": "null",
+          "date_time": "null",
+          "document_id": "int",
+          "filename": "str",
+          "geometry": "null",
+          "height": "null",
+          "image_type": "str",
+          "license": {
+            "attribution_url": "str",
+            "id": "str",
+            "url": "str"
+          },
+          "locales": [
+            {
+              "lang": "str",
+              "title": "str",
+              "version": "int"
+            }
+          ],
+          "protected": "bool",
+          "type": "str",
+          "version": "int",
+          "width": "null"
+        },
+        "image2": "null",
+        "image3": "null",
+        "more_images": "bool",
+        "participants": [
+          {
+            "activities": "null",
+            "areas": [],
+            "available_langs": [
+              "str"
+            ],
+            "categories": [
+              "str"
+            ],
+            "document_id": "int",
+            "forum_username": "str",
+            "license": {
+              "attribution_url": "str",
+              "id": "str",
+              "url": "str"
+            },
+            "locales": [
+              {
+                "lang": "str",
+                "version": "int"
+              }
+            ],
+            "name": "str",
+            "protected": "bool",
+            "type": "str",
+            "version": "int"
+          }
+        ],
+        "time": "str",
+        "user": {
+          "activities": "null",
+          "areas": [
+            {
+              "area_type": "str",
+              "available_langs": "null",
+              "document_id": "int",
+              "locales": [
+                {
+                  "lang": "str",
+                  "title": "str",
+                  "version": "int"
+                }
+              ],
+              "protected": "bool",
+              "type": "str",
+              "version": "int"
+            }
+          ],
+          "available_langs": [
+            "str"
+          ],
+          "categories": [
+            "str"
+          ],
+          "document_id": "int",
+          "forum_username": "str",
+          "license": {
+            "attribution_url": "str",
+            "id": "str",
+            "url": "str"
+          },
+          "locales": [
+            {
+              "lang": "str",
+              "version": "int"
+            }
+          ],
+          "name": "str",
+          "protected": "bool",
+          "type": "str",
+          "version": "int"
+        }
+      }
+    ],
+    "pagination_token": "str"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

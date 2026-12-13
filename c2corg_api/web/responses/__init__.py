@@ -47,6 +47,12 @@ class ResponseModel(BaseModel):
     model_config = ConfigDict(extra='ignore')
 
 
+class Empty(ResponseModel):
+    """An empty object: the action is done."""
+
+    model_config = ConfigDict(extra='forbid')
+
+
 class Inline(ResponseModel):
     """A small object of an answer: written where it is used."""
 

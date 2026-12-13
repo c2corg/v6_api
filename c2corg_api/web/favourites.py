@@ -24,6 +24,11 @@ from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import Lang, natural
+from c2corg_api.web.responses.favourites import (
+    FavouriteFolders,
+    Favourites,
+    FavouriteState,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
@@ -113,3 +118,8 @@ for endpoint in (favourites, folders, has_favourite):
     endpoint.permission = 'authenticated'
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+favourites.response_schema = Favourites
+folders.response_schema = FavouriteFolders
+has_favourite.response_schema = FavouriteState
