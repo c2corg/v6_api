@@ -59,7 +59,13 @@ from c2corg_api.views.image_embeds import (
 )
 from c2corg_api.views.markdown import field_url, get_locale_references, markdown_keys
 from c2corg_api.views.resource import write
-from c2corg_api.web.responses.external_links import ArchiveDecision
+from c2corg_api.web.responses.external_links import (
+    ArchiveDecision,
+    HostReview,
+    LinkRecheck,
+    LinkReplaced,
+    LinkReview,
+)
 
 # a status of the list (not of the checks): a link a moderator said gone
 # (not the right page any more), whatever the checker says
@@ -1028,7 +1034,12 @@ def archive_external_link(request):
     }
 
 
+# their answers, for the OpenAPI document (web.openapi.document_responses)
 archive_external_link.response_schema = ArchiveDecision
+review_external_link.response_schema = LinkReview
+review_external_host.response_schema = HostReview
+recheck_external_link.response_schema = LinkRecheck
+replace_external_link.response_schema = LinkReplaced
 
 
 def _users_of(ids):

@@ -27,6 +27,7 @@ from c2corg_api.views.validation import (
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
 from c2corg_api.web.params import Lang, described
+from c2corg_api.web.responses.maps import Heatmap, MapTracks, Peaks
 from c2corg_api.web.search_parameters import search_filter_parameters
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
@@ -185,3 +186,9 @@ def routes_tracks(
         ],
         read_routes_tracks,
     )
+
+
+# the answers, for the OpenAPI document (web.responses)
+outings_heatmap.response_schema = routes_heatmap.response_schema = Heatmap
+outings_tracks.response_schema = routes_tracks.response_schema = MapTracks
+waypoints_peaks.response_schema = Peaks

@@ -190,6 +190,10 @@ class TestSitemaps:
     def test_sitemaps(self, browser):
         check_snapshot('sitemaps', browser.get('/sitemaps'))
         check_snapshot('sitemaps_waypoints', browser.get('/sitemaps/w/0'))
+        # the routes have the prefix of their title
+        routes = browser.get('/sitemaps/r/0')
+        check_snapshot('sitemaps_routes', routes)
+        assert all('title_prefix' in page for page in routes.json['pages'])
 
     @contract(('GET', '/sitemaps.xml'), ('GET', '/sitemaps.xml/{doc_type}/{i}.xml'))
     def test_sitemaps_xml(self, browser):

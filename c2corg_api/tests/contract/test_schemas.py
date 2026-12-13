@@ -1,6 +1,11 @@
 from jsonschema import Draft202012Validator
 
-from c2corg_api.tests.contract.schemas import closed, operation_of, schema_errors
+from c2corg_api.tests.contract.schemas import (
+    closed,
+    media_type_errors,
+    operation_of,
+    schema_errors,
+)
 
 # the check of the answers against their response schema (schemas.py)
 
@@ -46,8 +51,23 @@ def test_open_objects_stay_open():
 
 
 def test_untyped_answers_are_not_checked():
-    # no response schema yet (#2878, phase 4)
-    assert schema_errors('GET', '/health', 200, {'anything': 1}) == []
+    # no response schema: here a status the operation does not declare
+    assert schema_errors('GET', '/health', 201, {'anything': 1}) == []
+
+
+def test_the_media_type_of_an_answer():
+    # an answer that is not JSON has its own media type (RawAnswer)
+    assert media_type_errors('GET', '/sitemaps.xml', 200, 'text/xml') == []
+    assert media_type_errors('GET', '/sitemaps.xml', 200, 'application/json') == [
+        'application/json answered, text/xml declared'
+    ]
+    assert media_type_errors('GET', '/sitemaps', 200, 'text/xml') == [
+        'text/xml answered, application/json declared'
+    ]
+    path = '/navitia/journeyreachableroutes/progress/abc'
+    assert media_type_errors('GET', path, 200, 'text/event-stream') == []
+    # nothing declared: not checked
+    assert media_type_errors('GET', '/health', 201, 'text/plain') == []
 
 
 def test_an_archive_reviewer_as_the_api_writes_it():

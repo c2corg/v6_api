@@ -1,5 +1,5 @@
 import pytest
-from elasticsearch_dsl.query import (
+from elasticsearch.dsl.query import (
     Bool,
     Exists,
     GeoBoundingBox,

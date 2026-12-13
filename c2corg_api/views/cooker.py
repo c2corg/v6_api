@@ -10,6 +10,7 @@ from c2corg_api.views.markdown import (
     too_long_texts,
 )
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.markdown import CookedMarkdowns
 
 log = logging.getLogger(__name__)
 
@@ -59,3 +60,7 @@ def cook_markdown(request):
       c2corg_api.views.markdown.NOT_MARKDOWN_PROPERTY
     """
     return cook(request.json)
+
+
+# its answer, for the OpenAPI document (web.responses)
+cook_markdown.response_schema = CookedMarkdowns

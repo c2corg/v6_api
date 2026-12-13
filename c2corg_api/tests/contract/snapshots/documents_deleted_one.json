@@ -1,0 +1,99 @@
+{
+  "body": {
+    "associations": [
+      {
+        "document_id": "int",
+        "document_type": "str",
+        "exists": "bool",
+        "title": "str"
+      }
+    ],
+    "author": {
+      "forum_username": "str",
+      "moderator": "bool",
+      "name": "str",
+      "user_id": "int"
+    },
+    "contributors": [
+      {
+        "forum_username": "str",
+        "moderator": "bool",
+        "name": "str",
+        "user_id": "int"
+      }
+    ],
+    "created_at": "str",
+    "deleted_at": "str",
+    "deleted_by": {
+      "forum_username": "str",
+      "moderator": "bool",
+      "name": "str",
+      "user_id": "int"
+    },
+    "deleted_images": [
+      {
+        "document_id": "int",
+        "filename": "str",
+        "title": "str"
+      }
+    ],
+    "document_id": "int",
+    "document_type": "str",
+    "expires_at": "str",
+    "fields": {
+      "activities": [
+        "str"
+      ],
+      "date_end": "str",
+      "date_start": "str"
+    },
+    "id": "int",
+    "kind": "str",
+    "lang": "null",
+    "last_edited_at": "str",
+    "last_edited_by": {
+      "forum_username": "str",
+      "moderator": "bool",
+      "name": "str",
+      "user_id": "int"
+    },
+    "locales": [
+      {
+        "lang": "str",
+        "title": "str"
+      }
+    ],
+    "merged_document_ids": [],
+    "restored_at": "null",
+    "rows": {
+      "area_associations": "int",
+      "association_log": "int",
+      "associations": "int",
+      "documents": "int",
+      "documents_archives": "int",
+      "documents_geometries": "int",
+      "documents_geometries_archives": "int",
+      "documents_locales": "int",
+      "documents_locales_archives": "int",
+      "documents_versions": "int",
+      "feed_document_changes": "int",
+      "history_metadata": "int",
+      "images": "int",
+      "images_archives": "int",
+      "map_associations": "int",
+      "outings": "int",
+      "outings_archives": "int",
+      "outings_locales": "int",
+      "outings_locales_archives": "int"
+    },
+    "title": "str",
+    "topics": [],
+    "versions": "int"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

@@ -106,6 +106,7 @@ def document_responses(document, routes):
     # the endpoint names the model of its answer as `response_schema`
     # (web.responses): its schema, and those of the models it uses, are
     # added to the components
+    _raw_answers(document, routes)
     described = [r for r in routes if getattr(r.endpoint, 'response_schema', None)]
     if not described:
         return document
@@ -121,6 +122,26 @@ def document_responses(document, routes):
                 'application/json': {'schema': schema}
             }
     return document
+
+
+def _raw_answers(document, routes):
+    """Describe the answers that are not JSON (`raw_answer`: a RawAnswer)."""
+    # FastAPI writes a 200 `application/json: {}` for every route: replaced
+    # by the media type the view answers, or by the redirect it answers
+    # instead (no 200 then)
+    for route in routes:
+        answer = getattr(route.endpoint, 'raw_answer', None)
+        if answer is None:
+            continue
+        for method in route.methods:
+            operation = document['paths'][route.path_format][method.lower()]
+            others = {
+                status: response
+                for status, response in operation['responses'].items()
+                if status not in ('200', str(answer.status))
+            }
+            # the answer first, as the 200 it replaces
+            operation['responses'] = {str(answer.status): answer.response(), **others}
 
 
 _PATH_PARAMETER = re.compile(r'{(\w+)(?::(\w+))?}')

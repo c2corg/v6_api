@@ -15,6 +15,7 @@ from c2corg_api.search import elasticsearch_config, index_pattern, sync_status
 from c2corg_api.web.cors import origin_allowed
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
+from c2corg_api.web.responses.health import Health
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +33,20 @@ def include(app):
         methods=['GET', 'HEAD'],
         operation_id='health',
         tags=['health'],
+        # the same answer: PostgreSQL does not answer, the maintenance mode
+        responses={
+            500: _health('PostgreSQL does not answer.'),
+            404: _health('In maintenance mode: out of the pool of the load balancer.'),
+        },
     )
+
+
+def _health(description):
+    schema = {'$ref': '#/components/schemas/Health'}
+    return {
+        'description': description,
+        'content': {'application/json': {'schema': schema}},
+    }
 
 
 def health(request: Request, response: Response):
@@ -146,3 +160,5 @@ def _add_maintenance_mode_status(status):
 
 # described in the OpenAPI document (see web.openapi)
 health.described = True
+# its answer (web.responses)
+health.response_schema = Health

@@ -7,6 +7,8 @@
 # A route names its answer with `response_schema` on its endpoint: a model of
 # this package. web.openapi adds the schemas of these models (and of the
 # models they use) to `components.schemas`, under the name of their class.
+# An answer that is not JSON (XML, PDF, plain text, server-sent events, a
+# redirect) is a `RawAnswer` instead, named with `raw_answer`.
 #
 # The schemas are written as the hand-written ones they replace were:
 # - a field with a default (e.g. `= None`) is optional (not `required`), and
@@ -20,6 +22,7 @@
 #   it is used, as a small object of another answer.
 
 import copy
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
@@ -141,3 +144,32 @@ def components(models):
     }
     refs = {model: keys[(model, 'serialization')] for model in models}
     return refs, schemas
+
+
+@dataclass
+class RawAnswer:
+    """An answer that is not JSON: its status, media type, schema and headers.
+
+    `endpoint.raw_answer = RawAnswer(...)`, as `response_schema` for a JSON
+    one: the media type is the one the view answers (`text/xml`,
+    `application/pdf`...), the schema that of the body (`{'type': 'string'}`,
+    with `format: binary` for bytes). A redirect has no media type: its
+    `headers` (`Location`) tell where to go.
+    """
+
+    description: str
+    media_type: str | None = None
+    schema: dict = field(default_factory=dict)
+    status: int = 200
+    headers: dict = field(default_factory=dict)
+
+    def response(self):
+        """Return the OpenAPI response object of the answer."""
+        answer = {'description': self.description}
+        if self.headers:
+            answer['headers'] = copy.deepcopy(self.headers)
+        if self.media_type:
+            answer['content'] = {
+                self.media_type: {'schema': copy.deepcopy(self.schema)}
+            }
+        return answer

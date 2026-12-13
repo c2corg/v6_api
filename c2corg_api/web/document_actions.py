@@ -60,6 +60,11 @@ from c2corg_api.web.params import (
     day,
     natural,
 )
+from c2corg_api.web.responses import moderation
+from c2corg_api.web.responses.external_links import (
+    DocumentExternalLinks,
+    ExternalLinks,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 Moderator = Annotated[None, Depends(permission_check('moderator'))]
@@ -391,3 +396,19 @@ for _endpoint in (
     _endpoint.permission = 'moderator'
     # described in the OpenAPI document (see web.openapi)
     _endpoint.described = True
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+for _endpoint, _schema in (
+    (deleted_documents, moderation.DeletedDocuments),
+    (deleted_document, moderation.DeletedDocument),
+    (orphan_images, moderation.OrphanImages),
+    (broken_embeds, moderation.BrokenEmbeds),
+    (broken_links, moderation.BrokenLinks),
+    (external_links, ExternalLinks),
+    (document_external_links, DocumentExternalLinks),
+    (site_addresses, moderation.SiteAddresses),
+    (document_link, moderation.DocumentLink),
+    (duplicate_images, moderation.DuplicateImages),
+    (images_of_deletion, moderation.DeletionImages),
+):
+    _endpoint.response_schema = _schema

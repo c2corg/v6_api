@@ -2,9 +2,9 @@ import hashlib
 import re
 
 from elasticsearch import Elasticsearch
-from elasticsearch_dsl import Search
-from elasticsearch_dsl.connections import connections
-from elasticsearch_dsl.query import Bool, FunctionScore, MultiMatch, Term
+from elasticsearch.dsl import Search
+from elasticsearch.dsl.connections import connections
+from elasticsearch.dsl.query import Bool, FunctionScore, MultiMatch, Term
 from kombu import Exchange, Queue, pools
 from kombu.connection import Connection
 

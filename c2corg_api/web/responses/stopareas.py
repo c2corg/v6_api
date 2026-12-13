@@ -33,8 +33,8 @@ class StopareaAttributes(Inline):
     stoparea_name: str
     line: str
     operator: str
-    geom: str = Field(
-        description='The point, in EPSG:3857, as hex-encoded (E)WKB; `None` '
+    geom: str | None = Field(
+        description='The point, in EPSG:3857, as hex-encoded (E)WKB; `null` '
         'without geometry.'
     )
 

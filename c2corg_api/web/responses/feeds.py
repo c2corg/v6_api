@@ -46,6 +46,8 @@ class Feed(ResponseModel):
     feed: list[FeedChange]
     pagination_token: str = Field(
         None,
-        description='The `token` of the next page: absent when the page is '
-        'empty, the end of the feed.',
+        description='The `token` of the next page: absent at the end of the '
+        'feed. A page can hold fewer changes than `limit`, or none, before '
+        'the end: the changes whose document or author can no longer be read '
+        'are left out.',
     )

@@ -27,6 +27,7 @@ from c2corg_api.web.documents import handler_arguments, include_handler_write
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import described, finite, natural
 from c2corg_api.web.responses.favourites import TodoTag
+from c2corg_api.web.responses.images import IMAGE_REDIRECT
 from c2corg_api.web.responses.navitia import Coverage
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
@@ -125,3 +126,5 @@ for endpoint in (coverage_of_a_point, image_proxy, has_todo_tag):
 
 # the answer, for the OpenAPI document (web.responses)
 coverage_of_a_point.response_schema = Coverage
+# a redirect to the file of the image
+image_proxy.raw_answer = IMAGE_REDIRECT
