@@ -37,7 +37,8 @@ from c2corg_api.web.checks import REQUIRED
 # Markdown renderer, and the answers that are not JSON: the XML sitemaps, the
 # PDF bulletin, the breached passwords, the progress streams, the redirect of
 # the image proxy).
-MAX_UNTYPED_RESPONSES = 66
+# 38: - 28, batch 4f (the document actions and the moderation routes).
+MAX_UNTYPED_RESPONSES = 38
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -545,6 +546,54 @@ class TestOpenApiResponses:
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
+
+    def test_batch_4f(self):
+        # #2878, phase 4: the document actions and the moderation routes
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/documents/broken-links'): 'BrokenLinks',
+            ('DELETE', '/documents/delete/{id}'): 'Empty',
+            ('GET', '/documents/delete/{id}/images'): 'DeletionImages',
+            ('DELETE', '/documents/delete/{id}/{lang}'): 'Empty',
+            ('GET', '/documents/deleted'): 'DeletedDocuments',
+            ('GET', '/documents/deleted/{id}'): 'DeletedDocument',
+            ('POST', '/documents/deleted/{id}/restore'): 'Restored',
+            ('GET', '/documents/external-links'): 'ExternalLinks',
+            ('POST', '/documents/external-links/recheck'): 'LinkRecheck',
+            ('POST', '/documents/external-links/replace'): 'LinkReplaced',
+            ('POST', '/documents/external-links/review'): 'LinkReview',
+            ('POST', '/documents/external-links/review-host'): 'HostReview',
+            ('GET', '/documents/external-links/{id}'): 'DocumentExternalLinks',
+            ('GET', '/documents/link/{id}'): 'DocumentLink',
+            ('POST', '/documents/merge'): 'Empty',
+            ('POST', '/documents/merged/{id}/unmerge'): 'Unmerged',
+            ('POST', '/documents/protect'): 'Empty',
+            ('POST', '/documents/unprotect'): 'Empty',
+            ('POST', '/documents/revert'): 'Empty',
+            ('GET', '/documents/site-addresses'): 'SiteAddresses',
+            ('POST', '/documents/site-addresses/rewrite'): 'SiteAddressesRewritten',
+            ('GET', '/images/broken-embeds'): 'BrokenEmbeds',
+            ('GET', '/images/duplicates'): 'DuplicateImages',
+            ('POST', '/images/duplicates/dismiss'): 'DismissedDuplicates',
+            ('GET', '/images/orphans'): 'OrphanImages',
+            ('POST', '/images/rotate'): 'RotatedImage',
+            ('POST', '/versions/mask'): 'Empty',
+            ('POST', '/versions/unmask'): 'Empty',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
+        # the deletions and the merges in one list, told apart by `kind`
+        schemas = _document(_app())['components']['schemas']
+        item = schemas['DeletedDocuments']['properties']['documents']['items']
+        assert item['discriminator']['propertyName'] == 'kind'
+        assert item['discriminator']['mapping'] == {
+            'deleted': '#/components/schemas/DeletedDocumentSummary',
+            'merged': '#/components/schemas/MergedDocumentSummary',
+        }
+        # a user removed since: only the id
+        user = schemas['DeletedDocument']['properties']['contributors']['items']
+        assert user['properties']['name']['type'] == ['string', 'null']
 
     def test_batch_4g(self):
         # #2878, phase 4: the health check, the maps, the sitemaps, the cooker

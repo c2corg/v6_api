@@ -94,6 +94,8 @@ the views return. They are written from the view that builds the answer, as it b
 - an answer passed through from another service (the journeys and isochrones of Navitia, the CAAML avalanche
   bulletins) describes only what our code adds or relies on, the rest is left open (`extra='allow'`, `JsonObject`),
   with a link to the documentation of the service;
+- a list of items of several kinds is a union told apart by a key (`DeletedDocuments`: the deletions and the merges,
+  by `kind`), shown as a `oneOf` with its `discriminator`;
 - a bare value is a `RootModel` (`WaypointReachability`: a boolean, `Coverage`: a string or `null`,
   `CookedMarkdowns`: an object of any keys);
 - an answer that is not JSON has no model but a `RawAnswer` (`web/responses/__init__.py`), set as

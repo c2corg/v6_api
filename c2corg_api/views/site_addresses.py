@@ -39,6 +39,7 @@ from c2corg_api.views.image_embeds import (
 )
 from c2corg_api.views.markdown import markdown_keys
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.moderation import SiteAddressesRewritten
 
 REWRITE_COMMENT = 'Links to the site written [[type/id|label]]'
 
@@ -425,3 +426,7 @@ def rewrite_site_addresses(request):
         'rewritten': sum(len(result[1]) for result in rewrites.values() if result),
         'unsafe': unsafe,
     }
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+rewrite_site_addresses.response_schema = SiteAddressesRewritten
