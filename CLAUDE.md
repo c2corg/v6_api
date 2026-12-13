@@ -23,6 +23,6 @@ Examples from this repository:
 
 ## Branch names
 
-Branch names never mention Claude. Give them a `feature/` prefix for a new
-feature or a change, or `fix/` for a fix, then a short kebab-case topic:
+Give branches names a `feature/` prefix for a new
+feature or a change, or `fix/` for a fix (other prefixes are allowed), then a short kebab-case topic:
 `feature/openapi-users-responses`, `fix/feed-pagination`.
