@@ -12,6 +12,7 @@ from sqlalchemy import func
 from c2corg_api.models import DBSession
 from c2corg_api.models.coverage import NavitiaCoverage
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.navitia import Coverages
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +72,10 @@ def coverage_of_a_polygon(request):
     (geom_detail has to be EPSG 4326 since isochrone is 4326).
     """
     return get_coverages(request.validated['polygon'])
+
+
+# the answer, for the OpenAPI document (web.responses)
+coverage_of_a_polygon.response_schema = Coverages
 
 
 def get_coverage(lon, lat):

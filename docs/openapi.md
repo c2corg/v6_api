@@ -90,7 +90,12 @@ the views return. They are written from the view that builds the answer, as it b
 - an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`;
 - a write that answers an empty object (`{}`: done) has the shared `Empty` model (`web/responses/__init__.py`), which
   allows no key; the `null` of `POST /users/validate_change_email/{nonce}` has the `Null` one
-  (`web/responses/users.py`).
+  (`web/responses/users.py`);
+- an answer passed through from another service (the journeys and isochrones of Navitia, the CAAML avalanche
+  bulletins) describes only what our code adds or relies on, the rest is left open (`extra='allow'`, `JsonObject`),
+  with a link to the documentation of the service;
+- a bare value is a `RootModel` (`WaypointReachability`: a boolean, `Coverage`: a string or `null`);
+- an answer that is not JSON (the server-sent events of the Navitia job progress, the PDF bulletin) has no model.
 
 The contract tests (`c2corg_api/tests/contract/schemas.py`) check every JSON answer they get against the response
 schema of its route in `/openapi.json`: a model that no longer matches its view fails the tests. The check is stricter
