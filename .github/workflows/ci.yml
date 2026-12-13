@@ -55,7 +55,7 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
-    # image of the production database) and Redis 8.6. Elasticsearch (8.19) is
+    # image of the production database) and Redis 8.6. Elasticsearch (9.5) is
     # set in docker/Dockerfile.elasticsearch. Bump them together with production.
     services:
       redis:
@@ -109,7 +109,7 @@ jobs:
       - name: Create config from templates
         run: make CONFIG=config/env.test load-env
       - name: Run elasticsearch
-        # Elasticsearch 8 with the ICU analysis plugin the index settings
+        # Elasticsearch 9 with the ICU analysis plugin the index settings
         # need. Built here rather than started as a service container,
         # because a service cannot install the plugin first.
         run: |

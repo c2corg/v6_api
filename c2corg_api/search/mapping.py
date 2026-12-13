@@ -1,7 +1,7 @@
 import json
 
-from elasticsearch_dsl import Document as EsDocument
-from elasticsearch_dsl import GeoPoint, Long, Text
+from elasticsearch.dsl import Document as EsDocument
+from elasticsearch.dsl import GeoPoint, Long, Text
 
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.common.sortable_search_attributes import sortable_quality_types

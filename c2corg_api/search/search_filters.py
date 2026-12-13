@@ -7,7 +7,7 @@ import time
 from functools import cache, partial
 from pathlib import Path
 
-from elasticsearch_dsl.query import (
+from elasticsearch.dsl.query import (
     Bool,
     Exists,
     GeoBoundingBox,

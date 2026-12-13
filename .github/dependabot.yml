@@ -38,11 +38,11 @@ updates:
   # Held back on purpose; each one is listed with its reason in the stack
   # upgrade tracking issue (#2355). Remove the entry when the reason goes away.
   ignore:
-    # the client major version follows the Elasticsearch server's
+    # the client follows the Elasticsearch servers (v6-docker-compose, es_version):
+    # a client talks to servers of its minor version or newer, so a new minor
+    # only once every server runs it
     - dependency-name: "elasticsearch"
-      update-types: ["version-update:semver-major"]
-    - dependency-name: "elasticsearch-dsl"
-      update-types: ["version-update:semver-major"]
+      update-types: ["version-update:semver-major", "version-update:semver-minor"]
     # APScheduler 4 is a full API rewrite
     - dependency-name: "apscheduler"
       versions: [">=4"]

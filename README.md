@@ -44,7 +44,7 @@ recommended.
   [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 On Apple Silicon, the published database image runs under amd64 emulation (the Python container
-and Elasticsearch 8 are native): it works, the first start is just slower.
+and Elasticsearch 9 are native): it works, the first start is just slower.
 
 ### With VS Code
 
@@ -265,14 +265,14 @@ Production and the dev stack run the same versions:
 | Python        | 3.15, dependencies managed with uv                                                            |
 | Web framework | FastAPI, served by uvicorn                                                                    |
 | PostgreSQL    | PostgreSQL 18 + PostGIS 3.6 (dev: image `ghcr.io/c2corg/c2corg-dev-db`, an anonymized extract) |
-| Elasticsearch | 8.19 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally         |
+| Elasticsearch | 9.5 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally          |
 | Redis         | 8.6                                                                                           |
 
 The `prod` job of the CI (`.github/workflows/ci.yml`) runs the tests on these versions; bump them together.
 
 **One source for the dev services.** The dev container (`.devcontainer/docker-compose.yml`) and the manual setup
 (`docker-compose.yml`) use the same database image, published by
-[`scripts/dev-database/publish.sh`](scripts/dev-database/README.md), and the same Elasticsearch 8 image, built from
+[`scripts/dev-database/publish.sh`](scripts/dev-database/README.md), and the same Elasticsearch 9 image, built from
 `docker/Dockerfile.elasticsearch`. There is no prebuilt index: both setups build it from the database
 (`make init-elastic`, about 5 minutes) and keep it in their `es_data` volume.
 
