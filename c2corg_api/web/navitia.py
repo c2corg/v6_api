@@ -28,7 +28,9 @@ from c2corg_api.views.navitia import (
 )
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
+from c2corg_api.web.responses import RawAnswer
 from c2corg_api.web.responses.navitia import (
+    JOB_PROGRESS,
     IsochroneDocuments,
     NavitiaJob,
     NavitiaJobResult,
@@ -130,7 +132,7 @@ ROUTES = [
 ]
 
 # the answers, for the OpenAPI document (web.responses); the progress is a
-# stream of server-sent events, no JSON
+# stream of server-sent events (a RawAnswer)
 RESPONSES = {
     read_journeys: NavitiaJourneys,
     read_isochrone_reachable_routes: IsochroneDocuments,
@@ -139,6 +141,8 @@ RESPONSES = {
     start_journey_reachable_waypoints: NavitiaJob,
     read_journey_reachable_routes_result: NavitiaJobResult,
     read_journey_reachable_waypoints_result: NavitiaJobResult,
+    read_journey_reachable_routes_progress: JOB_PROGRESS,
+    read_journey_reachable_waypoints_progress: JOB_PROGRESS,
 }
 
 
@@ -193,7 +197,9 @@ def _endpoint(function, required, optional, job, response_schema):
     endpoint.described = True
     endpoint.rate_limits = getattr(function, 'rate_limits', ())
     endpoint.navitia_budget = getattr(function, 'navitia_budget', False)
-    if response_schema is not None:
+    if isinstance(response_schema, RawAnswer):
+        endpoint.raw_answer = response_schema
+    elif response_schema is not None:
         endpoint.response_schema = response_schema
     return endpoint
 

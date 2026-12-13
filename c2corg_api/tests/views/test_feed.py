@@ -241,6 +241,23 @@ class TestFeedRest:
         feed = body['feed']
         assert 3 == len(feed)
 
+    def test_get_public_feed_page_left_out(self, client, session, docs):
+        """A page whose changes are all left out is not the end of the feed."""
+        # the 2 latest changes: the outing and the route, both redirected
+        docs.outing.redirects_to = docs.waypoint1.document_id
+        docs.route.redirects_to = docs.waypoint1.document_id
+        session.flush()
+
+        response = client.get(PREFIX + '?limit=2', status=200)
+        body = response.json
+        assert body['feed'] == []
+        pagination_token = body['pagination_token']
+
+        # the older changes are still reached
+        response = client.get(PREFIX + '?limit=2&token=' + pagination_token, status=200)
+        document_ids = get_document_ids(response.json)
+        assert document_ids == [docs.waypoint1.document_id, docs.waypoint2.document_id]
+
 
 class TestPersonalFeedRest:
     def test_get_feed_unauthenticated(self, client):
