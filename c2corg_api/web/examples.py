@@ -82,7 +82,8 @@ ASSOCIATION = {
         'articles, or of an incident report they created or are associated '
         'with; a moderator, any. None removes an association a document needs '
         '(400): the main or the last waypoint of a route, the last route or '
-        'user of an outing, the last document of an image.',
+        'user of an outing, the last document of an image (a moderator may, '
+        'with `?allow_orphan=true`: the image is then orphan).',
         'value': {'parent_document_id': OUTING_ID, 'child_document_id': IMAGE_ID},
     }
 }
