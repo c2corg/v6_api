@@ -27,6 +27,7 @@ from c2corg_api.views.validation import (
     check_permission_for_association_removal,
     validate_association_permission,
 )
+from c2corg_api.web import examples
 from c2corg_api.web.responses import Empty
 
 
@@ -252,3 +253,6 @@ def notify_es_syncer_if_needed(association, request):
 # their answers, for the OpenAPI document (web.openapi.document_responses)
 add_association.response_schema = Empty
 remove_association.response_schema = Empty
+# the examples of their bodies, for the OpenAPI document (web.openapi)
+add_association.body_examples = examples.ASSOCIATION
+remove_association.body_examples = examples.ASSOCIATION

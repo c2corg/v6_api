@@ -176,9 +176,14 @@ def request_bodies(document, routes):
             responses = operation['responses']
             if body_schema is not None:
                 schema = keys[(body_schema, 'validation')]
+                content = {'schema': schema}
+                # the examples of the body (web.examples), for "Try it out"
+                body_examples = getattr(route.endpoint, 'body_examples', None)
+                if body_examples:
+                    content['examples'] = copy.deepcopy(body_examples)
                 operation['requestBody'] = {
                     'required': True,
-                    'content': {'application/json': {'schema': schema}},
+                    'content': {'application/json': content},
                 }
                 # an invalid body (or not JSON)
                 responses['422'] = _INVALID

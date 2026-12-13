@@ -2,6 +2,7 @@ import datetime
 import logging
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 
 import requests
 from pydantic import BaseModel, Field
@@ -23,7 +24,7 @@ from c2corg_api.models.user import (
     hash_nonce,
 )
 from c2corg_api.models.user_profile import UserProfile
-from c2corg_api.schemas.base import Schema, body_validator
+from c2corg_api.schemas.base import DROP, Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
 from c2corg_api.schemas.user import (
     UserCreateSchema,
@@ -58,6 +59,7 @@ from c2corg_api.views.document import create_new_version
 from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
+from c2corg_api.web import examples
 from c2corg_api.web.responses import Empty
 from c2corg_api.web.responses.users import (
     DiscourseRedirect,
@@ -126,6 +128,14 @@ def validate_json_password(request, require_strength=True, **kwargs):
         return
 
     password = request.json['password']
+    if not isinstance(password, str):
+        # a 400 without the value, unless the schema of the body answered it
+        # (a 422: login)
+        if not any(
+            list(e.get('loc', ()))[1:2] == ['password'] for e in request.invalid
+        ):
+            request.errors.add('body', 'password', 'Invalid')
+        return
     if require_strength and len(password) < MINIMUM_PASSWORD_LENGTH:
         request.errors.add('body', 'password', 'Password too short')
         return
@@ -232,9 +242,31 @@ def validate_captcha(request, **kwargs):
         return
 
 
+class UserRegisterSchema(UserCreateSchema):
+    """The body of POST /users/register: the account, its password, a captcha."""
+
+    # The password and the captcha are checked by their validators
+    # (validate_json_password, validate_captcha): a missing one answers their
+    # 400, as before. The schema lists them, for the OpenAPI document; it
+    # answers a 422 to a captcha that is not a string. The password is not
+    # checked by the schema (any value, a string in the document): a 422
+    # would answer it back (its `input`), the validator answers a 400 without
+    # it.
+    password: Any = Field(
+        DROP,
+        description=f'Required: else 400. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'type': 'string', 'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+    captcha: str = Field(
+        DROP,
+        description='The reCAPTCHA token of the UI. Required, unless the '
+        'server skips the check (`skip.captcha.validation`): else 400.',
+    )
+
+
 @write(
     validators=[
-        body_validator(UserCreateSchema),
+        body_validator(UserRegisterSchema),
         validate_json_password,
         partial(validate_unique_attribute, 'email'),
         partial(validate_unique_attribute, 'forum_username', lowercase=True),
@@ -746,3 +778,6 @@ request_password_change.response_schema = Empty
 validate_change_email.response_schema = Null
 logout_user.response_schema = Logout
 discourse_redirect.response_schema = DiscourseRedirect
+# the examples of their bodies, for the OpenAPI document (web.openapi)
+register_user.body_examples = examples.REGISTER
+login_user.body_examples = examples.LOGIN

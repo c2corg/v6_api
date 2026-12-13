@@ -9,6 +9,7 @@ from fastapi import Depends, Path, Query, Request
 
 from c2corg_api.security.rate_limiting import write_rate_limits
 from c2corg_api.views.document import LIMIT_DEFAULT, LIMIT_MAX
+from c2corg_api.web import examples
 from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
@@ -75,13 +76,18 @@ def include_document_type(
             Depends(permission_check(listing_permission)),
         ],
         offset: Annotated[
-            Offset | None, Query(description='The first document, from 0.')
+            Offset | None,
+            Query(
+                description='The first document, from 0.',
+                openapi_examples=examples.query_examples('offset'),
+            ),
         ] = None,
         limit: Annotated[
             Limit | None,
             Query(
                 description=f'How many documents: {LIMIT_DEFAULT} by default, '
-                f'{LIMIT_MAX} at most. With `offset`, 10000 at most.'
+                f'{LIMIT_MAX} at most. With `offset`, 10000 at most.',
+                openapi_examples=examples.query_examples('limit'),
             ),
         ] = None,
         lang: Annotated[
@@ -90,17 +96,22 @@ def include_document_type(
                 alias='pl',
                 description='The preferred language: the locale of each document '
                 'in this language if it exists, else in the best other one.',
+                openapi_examples=examples.query_examples('pl'),
             ),
         ] = None,
         q: Annotated[
             str | None,
-            Query(description='Search the titles: in the preferred language if set.'),
+            Query(
+                description='Search the titles: in the preferred language if set.',
+                openapi_examples=examples.query_examples('q', prefix),
+            ),
         ] = None,
         bbox: Annotated[
             str | None,
             Query(
                 description='Only the documents in this box: '
-                '`xmin,ymin,xmax,ymax`, in EPSG:3857.'
+                '`xmin,ymin,xmax,ymax`, in EPSG:3857.',
+                openapi_examples=examples.query_examples('bbox', prefix),
             ),
         ] = None,
         sort: Annotated[
@@ -246,6 +257,7 @@ def include_handler_write(
     summary,
     operation_id=None,
     response_schema=None,
+    body_examples=None,
 ):
     """Add a write route served by a handler of the validated request."""
     # the checks run in this order: rate limiting, content type, permission,
@@ -253,7 +265,9 @@ def include_handler_write(
     # operation in the OpenAPI document (web.openapi_tags, docs/openapi.md);
     # `operation_id`: the name of the handler by default, another one for a
     # second route of the handler; `response_schema`: its answer, the
-    # `response_schema` of the handler by default
+    # `response_schema` of the handler by default; `body_examples`: the
+    # examples of its body (web.examples), the `body_examples` of the handler
+    # by default
 
     async def endpoint(request: Request, user: User):
         return await serve_write(
@@ -277,6 +291,9 @@ def include_handler_write(
     endpoint.described = True
     endpoint.write = True
     endpoint.body_schema = _body_schema(validators)
+    if body_examples is None:
+        body_examples = getattr(handler, 'body_examples', None)
+    endpoint.body_examples = body_examples
     app.add_api_route(
         path,
         endpoint,
@@ -298,13 +315,28 @@ def include_document_writes(app, prefix, create, update):
     """Add the write routes of a document type, served by its functions."""
     # a numeric id only, as the read routes; no creation route if `create`
     # is None. Their answers are those of views.document.create_document and
-    # put_document, which the functions of every type return
+    # put_document, which the functions of every type return; the examples
+    # of their bodies are in web.examples
     one, _, tag = TYPES[prefix]
     routes = [
-        (f'/{prefix}', 'POST', create, DocumentCreated, f'Create {one}'),
-        (f'/{prefix}/{{id:int}}', 'PUT', update, Empty, f'Update {one}'),
+        (
+            f'/{prefix}',
+            'POST',
+            create,
+            DocumentCreated,
+            f'Create {one}',
+            examples.document_creation(prefix),
+        ),
+        (
+            f'/{prefix}/{{id:int}}',
+            'PUT',
+            update,
+            Empty,
+            f'Update {one}',
+            examples.document_update(prefix),
+        ),
     ]
-    for path, http_method, function, response_schema, summary in routes:
+    for path, http_method, function, response_schema, summary, body_examples in routes:
         if function is not None:
             include_handler_write(
                 app,
@@ -315,6 +347,7 @@ def include_document_writes(app, prefix, create, update):
                 tag=tag,
                 summary=summary,
                 response_schema=response_schema,
+                body_examples=body_examples,
             )
 
 
