@@ -58,9 +58,9 @@ from c2corg_api.views.document import create_new_version
 from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
+from c2corg_api.web.responses import Empty
 from c2corg_api.web.responses.users import (
     DiscourseRedirect,
-    Empty,
     Login,
     Logout,
     NewAccount,

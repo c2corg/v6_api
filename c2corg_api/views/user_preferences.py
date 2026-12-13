@@ -14,7 +14,7 @@ from c2corg_api.views import (
     to_json_dict,
 )
 from c2corg_api.views.resource import write
-from c2corg_api.web.responses.users import Empty
+from c2corg_api.web.responses import Empty
 
 
 class FilterPreferencesSchema(Schema):

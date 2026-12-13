@@ -28,7 +28,7 @@ from c2corg_api.web.checks import REQUIRED
 # (logout, the deletions...), whose answers phase 4 describes.
 # 147: - 4, batch 4a (GET /search, /documents/changes,
 # /document/{id}/history/{lang}, /associations-history).
-MAX_UNTYPED_RESPONSES = 118
+MAX_UNTYPED_RESPONSES = 102
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -458,6 +458,31 @@ class TestOpenApiResponses:
         )
         assert schemas['Null']['type'] == 'null'
         assert schemas['Empty']['additionalProperties'] is False
+
+    def test_batch_4c(self):
+        # #2878, phase 4: the feeds, the favourites and their former routes
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/feed'): 'Feed',
+            ('GET', '/personal-feed'): 'Feed',
+            ('GET', '/profile-feed'): 'Feed',
+            ('GET', '/favourites'): 'Favourites',
+            ('POST', '/favourites/add'): 'Empty',
+            ('GET', '/favourites/folders'): 'FavouriteFolders',
+            ('POST', '/favourites/folders'): 'FavouriteFolder',
+            ('POST', '/favourites/folders/order'): 'FavouriteFolders',
+            ('DELETE', '/favourites/folders/{id}'): 'Empty',
+            ('PUT', '/favourites/folders/{id}'): 'FavouriteFolder',
+            ('GET', '/favourites/has/{document_id}'): 'FavouriteState',
+            ('POST', '/favourites/move'): 'Empty',
+            ('POST', '/favourites/remove'): 'Empty',
+            ('POST', '/tags/add'): 'Empty',
+            ('GET', '/tags/has/{document_id}'): 'TodoTag',
+            ('POST', '/tags/remove'): 'Empty',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
 
 
 # the functions of security.rate_limiting that count a request: whoever calls

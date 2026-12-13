@@ -32,12 +32,6 @@ class UiPreferences(RootModel[dict[str, UiPreference]]):
     )
 
 
-class Empty(ResponseModel):
-    """`{}`: done."""
-
-    model_config = ConfigDict(extra='forbid')
-
-
 class Null(RootModel[None]):
     """`null`: done."""
 

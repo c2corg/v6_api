@@ -22,7 +22,8 @@ from c2corg_api.views.user import (
     is_unused_user_attribute,
     send_account_notice,
 )
-from c2corg_api.web.responses.users import AccountChanges, Empty
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.users import AccountChanges
 
 log = logging.getLogger(__name__)
 

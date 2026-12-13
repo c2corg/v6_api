@@ -7,7 +7,7 @@ from c2corg_api.models.common.attributes import mailinglists as valid_mailinglis
 from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.user import User
 from c2corg_api.views.resource import write
-from c2corg_api.web.responses.users import Empty
+from c2corg_api.web.responses import Empty
 
 
 def validate_mailinglist_statuses(request, **kwargs):
