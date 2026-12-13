@@ -30,6 +30,15 @@ from c2corg_api.web.params import (
     integer,
     positive,
 )
+from c2corg_api.web.responses.documents import Documents
+from c2corg_api.web.responses.stopareas import (
+    Stoparea,
+    StopareaInfo,
+    Stopareas,
+    WaypointReachability,
+    WaypointStopareaInfo,
+    WaypointStopareas,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 PageOffset = Annotated[Offset | None, Query(description='The first result, from 0.')]
@@ -181,3 +190,13 @@ for endpoint in (
 ):
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
+
+# the answers, for the OpenAPI document (web.responses)
+stoparea_listing.response_schema = Stopareas
+stoparea.response_schema = Stoparea
+stoparea_info.response_schema = StopareaInfo
+waypoint_stopareas.response_schema = WaypointStopareas
+waypoint_is_reachable.response_schema = WaypointReachability
+waypoint_stoparea_info.response_schema = WaypointStopareaInfo
+reachable_routes.response_schema = Documents
+reachable_waypoints.response_schema = Documents

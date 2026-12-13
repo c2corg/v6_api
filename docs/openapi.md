@@ -87,7 +87,12 @@ the views return. They are written from the view that builds the answer, as it b
   that of a field its `Field(description=...)`;
 - a model deriving from `Inline` (a small object of an answer: an author, a locale...) has no schema of its own: its
   schema is written where it is used;
-- an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`.
+- an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`;
+- an answer passed through from another service (the journeys and isochrones of Navitia, the CAAML avalanche
+  bulletins) describes only what our code adds or relies on, the rest is left open (`extra='allow'`, `JsonObject`),
+  with a link to the documentation of the service;
+- a bare value is a `RootModel` (`WaypointReachability`: a boolean, `Coverage`: a string or `null`);
+- an answer that is not JSON (the server-sent events of the Navitia job progress, the PDF bulletin) has no model.
 
 The contract tests (`c2corg_api/tests/contract/schemas.py`) check every JSON answer they get against the response
 schema of its route in `/openapi.json`: a model that no longer matches its view fails the tests. The check is stricter

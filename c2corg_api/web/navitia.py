@@ -28,6 +28,12 @@ from c2corg_api.views.navitia import (
 )
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
+from c2corg_api.web.responses.navitia import (
+    IsochroneDocuments,
+    NavitiaJob,
+    NavitiaJobResult,
+    NavitiaJourneys,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
@@ -123,6 +129,18 @@ ROUTES = [
     ),
 ]
 
+# the answers, for the OpenAPI document (web.responses); the progress is a
+# stream of server-sent events, no JSON
+RESPONSES = {
+    read_journeys: NavitiaJourneys,
+    read_isochrone_reachable_routes: IsochroneDocuments,
+    read_isochrone_reachable_waypoints: IsochroneDocuments,
+    start_journey_reachable_routes: NavitiaJob,
+    start_journey_reachable_waypoints: NavitiaJob,
+    read_journey_reachable_routes_result: NavitiaJobResult,
+    read_journey_reachable_waypoints_result: NavitiaJobResult,
+}
+
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
@@ -134,6 +152,7 @@ def include(app):
                 required,
                 optional,
                 '{job_id}' in path,
+                RESPONSES.get(function),
             ),
             methods=['GET', 'HEAD'],
             operation_id=function.__name__,
@@ -157,7 +176,7 @@ def _limited(function, bucket):
     return view
 
 
-def _endpoint(function, required, optional, job):
+def _endpoint(function, required, optional, job, response_schema):
     def endpoint(request: Request, user: User, **parameters):
         return serve_read(request, user, [], function)
 
@@ -174,6 +193,8 @@ def _endpoint(function, required, optional, job):
     endpoint.described = True
     endpoint.rate_limits = getattr(function, 'rate_limits', ())
     endpoint.navitia_budget = getattr(function, 'navitia_budget', False)
+    if response_schema is not None:
+        endpoint.response_schema = response_schema
     return endpoint
 
 

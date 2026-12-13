@@ -28,7 +28,10 @@ from c2corg_api.web.checks import REQUIRED
 # (logout, the deletions...), whose answers phase 4 describes.
 # 147: - 4, batch 4a (GET /search, /documents/changes,
 # /document/{id}/history/{lang}, /associations-history).
-MAX_UNTYPED_RESPONSES = 147
+# 127: - 20, batch 4e (the stop areas, the public transport searches and
+# coverages, the avalanche bulletins; not the progress streams of the
+# Navitia jobs, server-sent events, nor the PDF bulletin).
+MAX_UNTYPED_RESPONSES = 127
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -413,6 +416,50 @@ class TestOpenApiResponses:
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
+
+    def test_batch_4e(self):
+        # #2878, phase 4: public transports and avalanche bulletins
+        operations = _operations(_document(_app()))
+        result = 'NavitiaJobResult'
+        for key, component in {
+            ('GET', '/stopareas'): 'Stopareas',
+            ('GET', '/stopareas/{id}'): 'Stoparea',
+            ('GET', '/stopareas/{id}/{lang}/info'): 'StopareaInfo',
+            ('GET', '/waypoints_stopareas/{id}/{lang}/info'): 'WaypointStopareaInfo',
+            ('GET', '/waypoints/{waypoint_id}/stopareas'): 'WaypointStopareas',
+            ('GET', '/waypoints/{waypoint_id}/isReachable'): 'WaypointReachability',
+            ('GET', '/reachableroutes'): 'Documents',
+            ('GET', '/reachablewaypoints'): 'Documents',
+            ('GET', '/navitia/journeys'): 'NavitiaJourneys',
+            ('GET', '/navitia/isochronesreachableroutes'): 'IsochroneDocuments',
+            ('GET', '/navitia/isochronesreachablewaypoints'): 'IsochroneDocuments',
+            ('GET', '/navitia/journeyreachableroutes/start'): 'NavitiaJob',
+            ('GET', '/navitia/journeyreachablewaypoints/start'): 'NavitiaJob',
+            ('GET', '/navitia/journeyreachableroutes/result/{job_id}'): result,
+            ('GET', '/navitia/journeyreachablewaypoints/result/{job_id}'): result,
+            ('GET', '/getcoverage'): 'Coverage',
+            ('POST', '/getpolygoncoverage'): 'Coverages',
+            ('GET', '/avalanche-bulletins/regions/{region_id}/latest'): (
+                'AvalancheBulletins'
+            ),
+            ('GET', '/avalanche-bulletins/regions/{region_id}/{day}'): (
+                'AvalancheBulletins'
+            ),
+            ('GET', '/avalanche-bulletins/regions/{region_id}/ratings'): (
+                'AvalancheRatings'
+            ),
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
+        # the progress of the jobs is a stream of server-sent events
+        for kind in ('routes', 'waypoints'):
+            path = f'/navitia/journeyreachable{kind}/progress/{{job_id}}'
+            assert not _typed(operations[('GET', path)]), path
+        # a pass-through answer of Navitia is left open
+        schemas = _document(_app())['components']['schemas']
+        assert schemas['NavitiaJourneys']['additionalProperties'] is True
+        assert 'doc.navitia.io' in schemas['NavitiaJourneys']['description']
 
 
 # the functions of security.rate_limiting that count a request: whoever calls
