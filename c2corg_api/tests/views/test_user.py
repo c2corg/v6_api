@@ -398,6 +398,10 @@ def test_register_discourse_up(_send_email, client, session):
     del without_password['password']
     body = send_json(client, 'post', url, without_password, status=400).json
     assert_errors_contain(body, 'password', 'Required')
+    # a password or a captcha that is not a string (the schema: 422)
+    for key in ('password', 'captcha'):
+        body = send_json(client, 'post', url, {**without_password, key: 1}, status=422)
+        assert_errors_contain(body.json, key)
 
     # Usage of utf8 password
     request_utf8 = {

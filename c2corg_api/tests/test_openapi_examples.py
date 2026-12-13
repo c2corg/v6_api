@@ -45,34 +45,12 @@ def _examples(document):
                     yield where, example, parameter['schema']
 
 
-# the keys of a body its schema does not list, but the validators of the
-# route read: the password and the captcha of a registration
-# (views.user.validate_json_password, validate_captcha)
-_READ_BY_VALIDATORS = {
-    ('POST', '/users/register'): {'password', 'captcha'},
-}
-
-
-def _validator(document, schema, extra=()):
+def _validator(document, schema):
     # closed: a key the schema does not list is a typo of the example
     schema = closed({**schema, 'components': document['components']})
-    if extra:
-        schema['properties'] = {
-            **schema.get('properties', {}),
-            **{key: {} for key in extra},
-        }
     return Draft202012Validator(
         schema, format_checker=Draft202012Validator.FORMAT_CHECKER
     )
-
-
-def _resolved(document, schema):
-    ref = schema.get('$ref')
-    if ref:
-        return _resolved(
-            document, document['components']['schemas'][ref.split('/')[-1]]
-        )
-    return schema
 
 
 def test_examples_match_their_schemas(document):
@@ -82,11 +60,7 @@ def test_examples_match_their_schemas(document):
     for where, example, schema in _examples(document):
         assert set(example) <= {'summary', 'description', 'value'}, where
         assert example.get('summary'), f'{where}: no summary'
-        method, path = where.split(' ')[:2]
-        extra = _READ_BY_VALIDATORS.get((method, path), ())
-        if extra:
-            schema = _resolved(document, schema)
-        validator = _validator(document, schema, extra)
+        validator = _validator(document, schema)
         errors += [
             f'{where}: {error.json_path}: {error.message}'
             for error in validator.iter_errors(example['value'])

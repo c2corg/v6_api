@@ -144,8 +144,7 @@ Mont-Blanc range `a=14410`). No real account: the password and the captcha are p
 
 To add one, write it in `web/examples.py` and attach it as above. `c2corg_api/tests/test_openapi_examples.py` checks
 every example of the document against the schema of its body or parameter, with the validator and the format checks
-of the contract tests (`closed`: a key the schema does not list fails, unless the route's validators read it, as the
-`password` of `POST /users/register`); it sends the body examples to the API in the order of the story, as a user and
+of the contract tests (`closed`: a key the schema does not list fails); it sends the body examples to the API in the order of the story, as a user and
 with the ids of the documents it creates, and the query examples of each listing together, and expects them to be
 accepted. It also lists the operations that must keep their examples (`BODIES`, `PARAMETERS`).
 

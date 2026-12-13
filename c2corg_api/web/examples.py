@@ -59,9 +59,7 @@ REGISTER = {
     'register': {
         'summary': 'Create an account',
         'description': 'The account is used once its email is validated (the '
-        'link of the email sent). `password` (12 characters at least, with a '
-        'lowercase and an uppercase letter, a digit and a sign) and `captcha` '
-        '(the reCAPTCHA token of the UI) are read too.',
+        'link of the email sent).',
         'value': {
             'username': 'alice',
             'forum_username': 'alice',

@@ -23,7 +23,7 @@ from c2corg_api.models.user import (
     hash_nonce,
 )
 from c2corg_api.models.user_profile import UserProfile
-from c2corg_api.schemas.base import Schema, body_validator
+from c2corg_api.schemas.base import DROP, Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
 from c2corg_api.schemas.user import (
     UserCreateSchema,
@@ -127,6 +127,9 @@ def validate_json_password(request, require_strength=True, **kwargs):
         return
 
     password = request.json['password']
+    if not isinstance(password, str):
+        # the schema of the body answers it (422)
+        return
     if require_strength and len(password) < MINIMUM_PASSWORD_LENGTH:
         request.errors.add('body', 'password', 'Password too short')
         return
@@ -233,9 +236,30 @@ def validate_captcha(request, **kwargs):
         return
 
 
+class UserRegisterSchema(UserCreateSchema):
+    """The body of POST /users/register: the account, its password, a captcha."""
+
+    # The password and the captcha are checked by their validators
+    # (validate_json_password, validate_captcha): a missing one answers their
+    # 400, as before. The schema lists them, for the OpenAPI document, and
+    # answers a 422 to a value that is not a string. The length of the
+    # password is not a constraint of the schema: its 422 would answer the
+    # password back.
+    password: str = Field(
+        DROP,
+        description=f'Required: else 400. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+    captcha: str = Field(
+        DROP,
+        description='The reCAPTCHA token of the UI. Required, unless the '
+        'server skips the check (`skip.captcha.validation`): else 400.',
+    )
+
+
 @write(
     validators=[
-        body_validator(UserCreateSchema),
+        body_validator(UserRegisterSchema),
         validate_json_password,
         partial(validate_unique_attribute, 'email'),
         partial(validate_unique_attribute, 'forum_username', lowercase=True),
