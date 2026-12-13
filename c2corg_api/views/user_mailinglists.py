@@ -7,6 +7,7 @@ from c2corg_api.models.common.attributes import mailinglists as valid_mailinglis
 from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.user import User
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses import Empty
 
 
 def validate_mailinglist_statuses(request, **kwargs):
@@ -118,3 +119,7 @@ def read_mailinglists(request):
     subscribed_mailinglists = [list[0] for list in res]
 
     return {ml: ml in subscribed_mailinglists for ml in valid_mailinglists}
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+update_mailinglists.response_schema = Empty

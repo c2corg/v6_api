@@ -28,10 +28,12 @@ from c2corg_api.web.checks import REQUIRED
 # (logout, the deletions...), whose answers phase 4 describes.
 # 147: - 4, batch 4a (GET /search, /documents/changes,
 # /document/{id}/history/{lang}, /associations-history).
-# 127: - 20, batch 4e (the stop areas, the public transport searches and
+# 102: - 16, batch 4c (the feeds, the favourites), - 29, batch 4b (the
+# users).
+# 82: - 20, batch 4e (the stop areas, the public transport searches and
 # coverages, the avalanche bulletins; not the progress streams of the
 # Navitia jobs, server-sent events, nor the PDF bulletin).
-MAX_UNTYPED_RESPONSES = 127
+MAX_UNTYPED_RESPONSES = 82
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -463,6 +465,76 @@ class TestOpenApiResponses:
             'The answer of the journeys of Navitia, as it is: see '
             '[its documentation](https://doc.navitia.io/#journeys).'
         )
+
+    def test_batch_4b(self):
+        # #2878, phase 4: the users
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/users/account'): 'Account',
+            ('POST', '/users/account'): 'AccountChanges',
+            ('GET', '/users/blocked'): 'BlockedUsers',
+            ('GET', '/users/blocked/{id}'): 'IsBlocked',
+            ('POST', '/users/discourse-redirect'): 'DiscourseRedirect',
+            ('GET', '/users/following'): 'FollowedUsers',
+            ('GET', '/users/following-user/{id}'): 'IsFollowing',
+            ('POST', '/users/login'): 'Login',
+            ('POST', '/users/logout'): 'Logout',
+            ('GET', '/users/mailinglists'): 'Mailinglists',
+            ('POST', '/users/mailinglists'): 'Empty',
+            ('GET', '/users/partners'): 'Partners',
+            ('GET', '/users/preferences'): 'FeedPreferences',
+            ('POST', '/users/preferences'): 'Empty',
+            ('POST', '/users/register'): 'NewAccount',
+            ('GET', '/users/removals'): 'RemovalRequests',
+            ('POST', '/users/removals'): 'RemovalRequest',
+            ('GET', '/users/removals/count'): 'RemovalRequestsCount',
+            ('PUT', '/users/removals/{id}'): 'RemovalRequest',
+            ('POST', '/users/removals/{id}/cancel'): 'RemovalRequest',
+            ('POST', '/users/removals/{id}/unvalidate'): 'RemovalRequest',
+            ('POST', '/users/removals/{id}/validate'): 'RemovalRequest',
+            ('POST', '/users/renew'): 'Login',
+            ('POST', '/users/request_password_change'): 'Empty',
+            ('GET', '/users/token'): 'TokenInfo',
+            ('POST', '/users/update_preferred_language'): 'Empty',
+            ('POST', '/users/validate_change_email/{nonce}'): 'Null',
+            ('POST', '/users/validate_new_password/{nonce}'): 'Login',
+            ('POST', '/users/validate_register_email/{nonce}'): 'Login',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
+        schemas = _document(_app())['components']['schemas']
+        # the mailing lists by their names, which are not Python names
+        assert {'avalanche.en', 'meteofrance-38'} <= set(
+            schemas['Mailinglists']['properties']
+        )
+        assert schemas['Null']['type'] == 'null'
+        assert schemas['Empty']['additionalProperties'] is False
+
+    def test_batch_4c(self):
+        # #2878, phase 4: the feeds, the favourites and their former routes
+        operations = _operations(_document(_app()))
+        for key, component in {
+            ('GET', '/feed'): 'Feed',
+            ('GET', '/personal-feed'): 'Feed',
+            ('GET', '/profile-feed'): 'Feed',
+            ('GET', '/favourites'): 'Favourites',
+            ('POST', '/favourites/add'): 'Empty',
+            ('GET', '/favourites/folders'): 'FavouriteFolders',
+            ('POST', '/favourites/folders'): 'FavouriteFolder',
+            ('POST', '/favourites/folders/order'): 'FavouriteFolders',
+            ('DELETE', '/favourites/folders/{id}'): 'Empty',
+            ('PUT', '/favourites/folders/{id}'): 'FavouriteFolder',
+            ('GET', '/favourites/has/{document_id}'): 'FavouriteState',
+            ('POST', '/favourites/move'): 'Empty',
+            ('POST', '/favourites/remove'): 'Empty',
+            ('POST', '/tags/add'): 'Empty',
+            ('GET', '/tags/has/{document_id}'): 'TodoTag',
+            ('POST', '/tags/remove'): 'Empty',
+        }.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
 
 
 # the functions of security.rate_limiting that count a request: whoever calls

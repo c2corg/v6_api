@@ -22,6 +22,8 @@ from c2corg_api.views.user import (
     is_unused_user_attribute,
     send_account_notice,
 )
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.users import AccountChanges
 
 log = logging.getLogger(__name__)
 
@@ -180,3 +182,8 @@ def read_account(request):
         'forum_username': user.forum_username,
         'is_profile_public': user.is_profile_public,
     }
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+update_account.response_schema = AccountChanges
+update_preferred_language.response_schema = Empty

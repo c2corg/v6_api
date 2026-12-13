@@ -53,6 +53,7 @@ from c2corg_api.schemas.types import Date, Int, OneOf, Str
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses.users import RemovalRequest
 
 log = logging.getLogger(__name__)
 
@@ -664,3 +665,5 @@ for _handler in (
     cancel_removal_request,
 ):
     _handler.required_role = REQUIRED_ROLE
+    # its answer, for the OpenAPI document (web.openapi.document_responses)
+    _handler.response_schema = RemovalRequest

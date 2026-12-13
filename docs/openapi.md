@@ -88,6 +88,9 @@ the views return. They are written from the view that builds the answer, as it b
 - a model deriving from `Inline` (a small object of an answer: an author, a locale...) has no schema of its own: its
   schema is written where it is used;
 - an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`;
+- a write that answers an empty object (`{}`: done) has the shared `Empty` model (`web/responses/__init__.py`), which
+  allows no key; the `null` of `POST /users/validate_change_email/{nonce}` has the `Null` one
+  (`web/responses/users.py`);
 - an answer passed through from another service (the journeys and isochrones of Navitia, the CAAML avalanche
   bulletins) describes only what our code adds or relies on, the rest is left open (`extra='allow'`, `JsonObject`),
   with a link to the documentation of the service;
