@@ -18,6 +18,7 @@ from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import FeedToken, Lang, Limit, integer
+from c2corg_api.web.responses.feeds import Feed
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 PreferredLang = Annotated[
@@ -117,3 +118,5 @@ def profile_feed(
 for endpoint in (feed, personal_feed, profile_feed):
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
+    # its answer, for the OpenAPI document (web.openapi.document_responses)
+    endpoint.response_schema = Feed

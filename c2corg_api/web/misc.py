@@ -26,6 +26,7 @@ from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import described, finite, natural
+from c2corg_api.web.responses.favourites import TodoTag
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
@@ -114,6 +115,8 @@ def has_todo_tag(
 
 # read by the route inventory of the contract tests (routes.txt)
 has_todo_tag.permission = 'authenticated'
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+has_todo_tag.response_schema = TodoTag
 
 for endpoint in (coverage_of_a_point, image_proxy, has_todo_tag):
     # described in the OpenAPI document (see web.openapi)
