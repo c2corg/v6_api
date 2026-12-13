@@ -72,6 +72,34 @@ To call them with "Try it out":
 
 Without a token, or without the role, the API answers 403; with an unknown or expired token, 401 (on any route).
 
+## Summaries and tags
+
+Every operation has a short `summary` (the line Swagger UI and ReDoc show next to the path) and one tag (the
+family it is listed under):
+
+- The **summary** says what the operation does for the client, in the imperative, in one line of 60 characters at
+  most, without a final period: `Create a route`, `List the users you follow`, `Tell whether a document is in your
+  favourites`. "you", "your" are the authenticated user. The longer explanation goes in the `description`: the
+  docstring of a read endpoint, or `description=` of `add_api_route`. Without a summary, FastAPI would show the name
+  of the endpoint (`Endpoint` for every write).
+- The **tag** is one of the families of `c2corg_api/web/openapi_tags.py`. `TAGS` lists them in the order the pages
+  show them, each with a one-sentence description: the top-level `tags` of the document. A new family is added
+  there, at its place in the order.
+
+Where they are set, for a new route:
+
+| Route                                              | Summary and tag                                                                               |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| a read (`app.add_api_route`)                       | `summary=` and `tags=[tags.X]` of `add_api_route`, often a column of the module's route table |
+| a write (`include_handler_write`)                  | its `tag=` and `summary=` arguments (required), often columns of the module's `WRITES` table  |
+| the routes of a document type (`web/documents.py`) | built from the type's names and tag in `TYPES`: `Create a route`, `Get a version of an image` |
+| the Navitia routes (`web/navitia.py`)              | `SUMMARIES`, by view function                                                                 |
+
+`c2corg_api/tests/test_openapi.py` (`TestOpenApiSummariesAndTags`) checks it: no operation without a summary (or with
+`Endpoint`), the length, the final period and the first word (one of `SUMMARY_VERBS`: add a verb there when a summary
+needs a new one), no two operations with the same summary, one tag per operation, every tag used declared with a
+description and every declared tag used, and at most `MAX_OPERATIONS_PER_TAG` operations in a tag.
+
 ## Response schemas
 
 The answer of a route is described by a Pydantic model of `c2corg_api/web/responses/`, named by the endpoint:

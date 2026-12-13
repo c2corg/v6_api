@@ -23,6 +23,7 @@ from c2corg_api.views.partner_outings import (
 )
 from c2corg_api.views.partner_routes import list_partner_routes
 from c2corg_api.views.partner_routes import parse_params as parse_route_params
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
@@ -40,18 +41,35 @@ Text = str | None
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
-    for path, endpoint in (
-        ('/partner-outings', partner_outings),
-        ('/partner-outings/sources', partner_outings_sources),
-        ('/partner-outings/{id}/track', partner_outing_track),
-        ('/partner-routes', partner_routes),
+    for path, endpoint, summary in (
+        (
+            '/partner-outings',
+            partner_outings,
+            'List the outings of the partner sites and of c2c',
+        ),
+        (
+            '/partner-outings/sources',
+            partner_outings_sources,
+            'Get the health of the partner sources',
+        ),
+        (
+            '/partner-outings/{id}/track',
+            partner_outing_track,
+            'Get the track of a partner outing',
+        ),
+        (
+            '/partner-routes',
+            partner_routes,
+            'List the partner routes of a waypoint or a route',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=['GET', 'HEAD'],
             operation_id=endpoint.__name__,
-            tags=['partner-outings'],
+            summary=summary,
+            tags=[tags.PARTNER_SITES],
         )
 
 

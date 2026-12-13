@@ -18,7 +18,7 @@ from c2corg_api.security import rate_limiting
 from c2corg_api.tests import settings
 from c2corg_api.tests.client import Client
 from c2corg_api.views.navitia import configure_jobs_redis
-from c2corg_api.web import responses
+from c2corg_api.web import openapi_tags, responses
 from c2corg_api.web.checks import REQUIRED
 
 # The operations whose 2xx answer has no schema (`application/json: {}`).
@@ -219,6 +219,121 @@ class TestOpenApiDocument:
             f'only {len(untyped)} operations without a 2xx response schema now: '
             f'lower MAX_UNTYPED_RESPONSES to {len(untyped)}'
         )
+
+
+# The summary of an operation (docs/openapi.md): what it does for the client,
+# in one line of SUMMARY_MAX_LENGTH characters at most, in the imperative,
+# without a final period: "Create a route". Its first word is one of these
+# verbs: add a verb here when a new summary needs one.
+SUMMARY_MAX_LENGTH = 60
+SUMMARY_VERBS = {
+    'Add',
+    'Associate',
+    'Block',
+    'Cancel',
+    'Change',
+    'Check',
+    'Confirm',
+    'Count',
+    'Create',
+    'Decide',
+    'Delete',
+    'Dismiss',
+    'Follow',
+    'Get',
+    'List',
+    'Log',
+    'Mask',
+    'Merge',
+    'Move',
+    'Open',
+    'Order',
+    'Protect',
+    'Recompute',
+    'Redirect',
+    'Remove',
+    'Rename',
+    'Render',
+    'Renew',
+    'Replace',
+    'Request',
+    'Restore',
+    'Revert',
+    'Review',
+    'Rewrite',
+    'Rotate',
+    'Search',
+    'Send',
+    'Set',
+    'Start',
+    'Suggest',
+    'Tell',
+    'Trust',
+    'Unblock',
+    'Undo',
+    'Unfollow',
+    'Unmask',
+    'Update',
+    'Validate',
+}
+# the most operations a tag holds: a family a reader can scan
+MAX_OPERATIONS_PER_TAG = 25
+
+
+class TestOpenApiSummariesAndTags:
+    def test_summaries(self):
+        # FastAPI's default summary is the name of the endpoint, title-cased:
+        # `Endpoint` for every write (include_handler_write)
+        operations = _operations(_document(_app()))
+        for key, operation in operations.items():
+            summary = operation.get('summary', '')
+            assert summary and summary != 'Endpoint', key
+            assert summary == summary.strip() and '\n' not in summary, key
+            assert len(summary) <= SUMMARY_MAX_LENGTH, (key, summary)
+            assert not summary.endswith(('.', ':', ';')), (key, summary)
+            assert summary.split()[0] in SUMMARY_VERBS, (key, summary)
+
+    def test_summaries_are_unique(self):
+        # each says what its operation does, not what a family of them does
+        operations = _operations(_document(_app()))
+        summaries = {}
+        for key, operation in operations.items():
+            summaries.setdefault(operation['summary'], []).append(key)
+        assert {s: keys for s, keys in summaries.items() if len(keys) > 1} == {}
+
+    def test_document_types_are_named(self):
+        # the routes of each document type (web.documents) name it
+        operations = _operations(_document(_app()))
+        assert operations[('GET', '/routes')]['summary'] == 'List or search the routes'
+        assert operations[('POST', '/routes')]['summary'] == 'Create a route'
+        assert operations[('PUT', '/xreports/{id}')]['summary'] == (
+            'Update an incident report'
+        )
+        assert operations[('GET', '/images/{id}/{lang}/{version_id}')]['summary'] == (
+            'Get a version of an image'
+        )
+
+    def test_tags_are_declared(self):
+        # every tag used is declared, with a description, in the order of
+        # web.openapi_tags.TAGS; none is declared unused
+        document = _document(_app())
+        declared = [tag['name'] for tag in document['tags']]
+        assert declared == [tag['name'] for tag in openapi_tags.TAGS]
+        assert len(set(declared)) == len(declared)
+        for tag in document['tags']:
+            description = tag.get('description', '')
+            assert description.endswith('.') and '\n' not in description, tag
+        used = {}
+        for key, operation in _operations(document).items():
+            # one family per operation
+            assert len(operation.get('tags', [])) == 1, key
+            used.setdefault(operation['tags'][0], []).append(key)
+        assert set(used) == set(declared)
+        assert {
+            tag: len(keys)
+            for tag, keys in used.items()
+            if len(keys) > MAX_OPERATIONS_PER_TAG
+        } == {}
 
 
 class TestOpenApiSecurity:

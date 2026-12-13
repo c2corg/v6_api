@@ -9,6 +9,7 @@ from fastapi import Depends, Path, Query, Request
 
 from c2corg_api.security.rate_limiting import write_rate_limits
 from c2corg_api.views.document import LIMIT_DEFAULT, LIMIT_MAX
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.handlers import serve_read, serve_write, typed_values
@@ -32,6 +33,25 @@ from c2corg_api.web.search_parameters import search_filter_parameters
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
+# How the summaries of the routes of a type name its documents (one, all), and
+# the tag of the routes (web.openapi_tags)
+TYPES = {
+    'areas': ('an area', 'the areas', tags.AREAS_AND_MAPS),
+    'articles': ('an article', 'the articles', tags.ARTICLES_AND_BOOKS),
+    'books': ('a book', 'the books', tags.ARTICLES_AND_BOOKS),
+    'images': ('an image', 'the images', tags.IMAGES),
+    'maps': ('a topo map', 'the topo maps', tags.AREAS_AND_MAPS),
+    'outings': ('an outing', 'the outings', tags.OUTINGS_AND_XREPORTS),
+    'profiles': ('a user profile', 'the user profiles', tags.USERS),
+    'routes': ('a route', 'the routes', tags.WAYPOINTS_AND_ROUTES),
+    'waypoints': ('a waypoint', 'the waypoints', tags.WAYPOINTS_AND_ROUTES),
+    'xreports': (
+        'an incident report',
+        'the incident reports',
+        tags.OUTINGS_AND_XREPORTS,
+    ),
+}
+
 
 def include_document_type(
     app,
@@ -45,6 +65,7 @@ def include_document_type(
     """Add the read routes of a document type, served by its view classes."""
     # reads: the functions of the listing and of a document of the type
     list_documents, get_one = reads
+    one, all_, tag = TYPES[prefix]
 
     def listing(
         request: Request,
@@ -140,10 +161,11 @@ def include_document_type(
         listing,
         methods=methods,
         operation_id=f'list_{prefix}',
-        summary='A page of documents, with their total.',
-        description='Without search parameters, the latest documents first. '
-        'With any other parameter, a search in Elasticsearch.',
-        tags=[prefix],
+        summary=f'List or search {all_}',
+        description='A page of documents, with their total. Without search '
+        'parameters, the latest documents first. With any other parameter, a '
+        'search in Elasticsearch.',
+        tags=[tag],
         openapi_extra={'parameters': search_filter_parameters(doc_type)},
     )
     app.add_api_route(
@@ -151,8 +173,9 @@ def include_document_type(
         document,
         methods=methods,
         operation_id=f'get_{prefix}_document',
-        summary='A document, with its locales and associations.',
-        tags=[prefix],
+        summary=f'Get {one}',
+        description='The document, with its locales and associations.',
+        tags=[tag],
     )
 
     if get_info is not None:
@@ -168,11 +191,12 @@ def include_document_type(
             info,
             methods=methods,
             operation_id=f'get_{prefix}_info',
-            summary='The title of a document in a language, for its URL.',
-            description='The locale in this language, else in the best other one. '
-            'For a redirected document: the id and languages of the document it '
+            summary=f'Get the title of {one} in a language',
+            description='The title of the document in a language, for its URL: '
+            'the locale in this language, else in the best other one. For a '
+            'redirected document: the id and languages of the document it '
             'redirects to.',
-            tags=[prefix],
+            tags=[tag],
         )
 
     if get_version is not None:
@@ -197,8 +221,9 @@ def include_document_type(
             version,
             methods=methods,
             operation_id=f'get_{prefix}_version',
-            summary='A version of a document, with the locale of a language.',
-            tags=[prefix],
+            summary=f'Get a version of {one}',
+            description='The version of the document, with its locale in the language.',
+            tags=[tag],
         )
 
 
@@ -216,15 +241,19 @@ def include_handler_write(
     validators,
     permission,
     content_types,
+    *,
+    tag,
+    summary,
     operation_id=None,
     response_schema=None,
 ):
     """Add a write route served by a handler of the validated request."""
     # the checks run in this order: rate limiting, content type, permission,
-    # validators (web.handlers.serve_write); `operation_id`: the name of the
-    # handler by default, another one for a second route of the handler;
-    # `response_schema`: its answer, the `response_schema` of the handler by
-    # default
+    # validators (web.handlers.serve_write); `tag` and `summary`: those of the
+    # operation in the OpenAPI document (web.openapi_tags, docs/openapi.md);
+    # `operation_id`: the name of the handler by default, another one for a
+    # second route of the handler; `response_schema`: its answer, the
+    # `response_schema` of the handler by default
 
     async def endpoint(request: Request, user: User):
         return await serve_write(
@@ -253,7 +282,8 @@ def include_handler_write(
         endpoint,
         methods=[http_method],
         operation_id=operation_id or handler.__name__,
-        tags=[path.strip('/').split('/')[0]],
+        summary=summary,
+        tags=[tag],
     )
 
 
@@ -269,11 +299,12 @@ def include_document_writes(app, prefix, create, update):
     # a numeric id only, as the read routes; no creation route if `create`
     # is None. Their answers are those of views.document.create_document and
     # put_document, which the functions of every type return
+    one, _, tag = TYPES[prefix]
     routes = [
-        (f'/{prefix}', 'POST', create, DocumentCreated),
-        (f'/{prefix}/{{id:int}}', 'PUT', update, Empty),
+        (f'/{prefix}', 'POST', create, DocumentCreated, f'Create {one}'),
+        (f'/{prefix}/{{id:int}}', 'PUT', update, Empty, f'Update {one}'),
     ]
-    for path, http_method, function, response_schema in routes:
+    for path, http_method, function, response_schema, summary in routes:
         if function is not None:
             include_handler_write(
                 app,
@@ -281,6 +312,8 @@ def include_document_writes(app, prefix, create, update):
                 http_method,
                 function,
                 *handler_arguments(function),
+                tag=tag,
+                summary=summary,
                 response_schema=response_schema,
             )
 
@@ -410,6 +443,8 @@ def include(app):
         'POST',
         update_public_transportation_ratings,
         *handler_arguments(update_public_transportation_ratings),
+        tag=tags.PUBLIC_TRANSPORT,
+        summary='Recompute the public transport ratings of the routes',
     )
     # the writes, served by the functions of the views
     include_document_writes(app, 'books', book.create_book, book.update_book)

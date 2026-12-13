@@ -19,6 +19,7 @@ from c2corg_api.views.waypoint_stoparea import (
     read_waypoint_reachability,
     read_waypoint_stopareas,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import (
@@ -60,30 +61,47 @@ def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
     # a numeric id only, as the document routes (see web.documents)
-    for path, endpoint, tag in (
-        ('/stopareas', stoparea_listing, 'stopareas'),
-        ('/stopareas/{id:int}', stoparea, 'stopareas'),
-        ('/stopareas/{id:int}/{lang}/info', stoparea_info, 'stopareas'),
-        ('/waypoints/{waypoint_id:int}/stopareas', waypoint_stopareas, 'waypoints'),
+    for path, endpoint, summary in (
+        ('/stopareas', stoparea_listing, 'List the stop areas'),
+        ('/stopareas/{id:int}', stoparea, 'Get a stop area'),
+        (
+            '/stopareas/{id:int}/{lang}/info',
+            stoparea_info,
+            'Get the attributes of a stop area',
+        ),
+        (
+            '/waypoints/{waypoint_id:int}/stopareas',
+            waypoint_stopareas,
+            'List the stop areas near a waypoint',
+        ),
         (
             '/waypoints/{waypoint_id:int}/isReachable',
             waypoint_is_reachable,
-            'waypoints',
+            'Tell whether a waypoint has a stop area near it',
         ),
         (
             '/waypoints_stopareas/{id:int}/{lang}/info',
             waypoint_stoparea_info,
-            'stopareas',
+            'Get the link between a waypoint and a stop area',
         ),
-        ('/reachableroutes', reachable_routes, 'routes'),
-        ('/reachablewaypoints', reachable_waypoints, 'waypoints'),
+        (
+            '/reachableroutes',
+            reachable_routes,
+            'List the routes with an access near a stop area',
+        ),
+        (
+            '/reachablewaypoints',
+            reachable_waypoints,
+            'List the access waypoints near a stop area',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=methods,
             operation_id=endpoint.__name__,
-            tags=[tag],
+            summary=summary,
+            tags=[tags.PUBLIC_TRANSPORT],
         )
 
 

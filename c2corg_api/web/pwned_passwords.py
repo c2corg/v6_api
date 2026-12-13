@@ -16,6 +16,7 @@ from c2corg_api.security.rate_limiting import (
     rate_limited,
     too_many_requests,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.responses.users import PWNED_RANGE
 
@@ -37,7 +38,8 @@ def include(app):
         pwned_range,
         methods=['GET', 'HEAD'],
         operation_id='pwned_range',
-        tags=['users'],
+        summary='List the breached passwords of a SHA-1 prefix',
+        tags=[tags.ACCOUNT],
     )
 
 

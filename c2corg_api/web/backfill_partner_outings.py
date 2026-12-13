@@ -8,6 +8,7 @@ routes, waypoint links, GPX files). Read only, no secret.
 from fastapi import Response
 
 from c2corg_api.jobs.backfill_partner_outings import report
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.db import request_session
 
 
@@ -17,7 +18,8 @@ def include(app):
         partner_outings_backfill,
         methods=['GET', 'HEAD'],
         operation_id='partner_outings_backfill',
-        tags=['partner-outings'],
+        summary='Follow the backfill of the partner outings',
+        tags=[tags.PARTNER_SITES],
     )
 
 
