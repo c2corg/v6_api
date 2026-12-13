@@ -26,6 +26,7 @@ from c2corg_api.views.navitia import (
     start_journey_reachable_routes,
     start_journey_reachable_waypoints,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
 from c2corg_api.web.responses import RawAnswer
@@ -73,7 +74,8 @@ JOURNEY_REACHABLE = [
 
 # (path, function, required parameters, optional parameters[, rate limit
 # bucket]): the routes calling Navitia are limited per client
-# (security.rate_limiting.NAVITIA_RATE_LIMITS, BUCKETS)
+# (security.rate_limiting.NAVITIA_RATE_LIMITS, BUCKETS). Their summaries are
+# in SUMMARIES.
 ROUTES = [
     ('/navitia/journeys', read_journeys, JOURNEY, JOURNEY_OPTIONAL, 'navitia'),
     (
@@ -131,6 +133,29 @@ ROUTES = [
     ),
 ]
 
+# the summaries of the routes, for the OpenAPI document
+SUMMARIES = {
+    read_journeys: 'Search the public transport journeys between two places',
+    read_isochrone_reachable_routes: 'List the routes reachable within a travel time',
+    read_isochrone_reachable_waypoints: (
+        'List the waypoints reachable within a travel time'
+    ),
+    start_journey_reachable_routes: (
+        'Start a search of the routes reachable by a journey'
+    ),
+    start_journey_reachable_waypoints: (
+        'Start a search of the waypoints reachable by a journey'
+    ),
+    read_journey_reachable_routes_result: 'Get the routes found by a search',
+    read_journey_reachable_waypoints_result: 'Get the waypoints found by a search',
+    read_journey_reachable_routes_progress: (
+        'Follow the progress of a search of reachable routes'
+    ),
+    read_journey_reachable_waypoints_progress: (
+        'Follow the progress of a search of reachable waypoints'
+    ),
+}
+
 # the answers, for the OpenAPI document (web.responses); the progress is a
 # stream of server-sent events (a RawAnswer)
 RESPONSES = {
@@ -160,7 +185,8 @@ def include(app):
             ),
             methods=['GET', 'HEAD'],
             operation_id=function.__name__,
-            tags=['navitia'],
+            summary=SUMMARIES[function],
+            tags=[tags.PUBLIC_TRANSPORT],
         )
 
 

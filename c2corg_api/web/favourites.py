@@ -19,6 +19,7 @@ from c2corg_api.views.favourite import (
     remove_favourite,
     rename_folder,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -34,16 +35,36 @@ User = Annotated[CurrentUser | None, Depends(current_user)]
 
 JSON = ['application/json']
 
-# the writes: (path, HTTP method, function), with the checks of the
+# the writes: (path, HTTP method, function, summary), with the checks of the
 # function's decorator (see web.documents.include_document_writes)
 WRITES = [
-    ('/favourites/add', 'POST', add_favourite),
-    ('/favourites/remove', 'POST', remove_favourite),
-    ('/favourites/move', 'POST', move_favourite),
-    ('/favourites/folders', 'POST', create_folder),
-    ('/favourites/folders/order', 'POST', order_folders),
-    ('/favourites/folders/{id:int}', 'PUT', rename_folder),
-    ('/favourites/folders/{id:int}', 'DELETE', delete_folder),
+    ('/favourites/add', 'POST', add_favourite, 'Add a document to your favourites'),
+    (
+        '/favourites/remove',
+        'POST',
+        remove_favourite,
+        'Remove a document from your favourites',
+    ),
+    (
+        '/favourites/move',
+        'POST',
+        move_favourite,
+        'Move a favourite to a folder or the main list',
+    ),
+    ('/favourites/folders', 'POST', create_folder, 'Create a favourite folder'),
+    (
+        '/favourites/folders/order',
+        'POST',
+        order_folders,
+        'Order your favourite folders',
+    ),
+    ('/favourites/folders/{id:int}', 'PUT', rename_folder, 'Rename a favourite folder'),
+    (
+        '/favourites/folders/{id:int}',
+        'DELETE',
+        delete_folder,
+        'Delete a favourite folder',
+    ),
 ]
 
 
@@ -51,21 +72,32 @@ def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
     # a numeric id only, as the document routes (see web.documents)
-    for path, endpoint in (
-        ('/favourites', favourites),
-        ('/favourites/folders', folders),
-        ('/favourites/has/{document_id:int}', has_favourite),
+    for path, endpoint, summary in (
+        ('/favourites', favourites, 'List your favourites and their folders'),
+        ('/favourites/folders', folders, 'List your favourite folders'),
+        (
+            '/favourites/has/{document_id:int}',
+            has_favourite,
+            'Tell whether a document is in your favourites',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=methods,
             operation_id=endpoint.__name__,
-            tags=['favourites'],
+            summary=summary,
+            tags=[tags.FAVOURITES],
         )
-    for path, http_method, function in WRITES:
+    for path, http_method, function, summary in WRITES:
         include_handler_write(
-            app, path, http_method, function, *handler_arguments(function)
+            app,
+            path,
+            http_method,
+            function,
+            *handler_arguments(function),
+            tag=tags.FAVOURITES,
+            summary=summary,
         )
 
 

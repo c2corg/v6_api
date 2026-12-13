@@ -9,6 +9,7 @@ from fastapi import Depends, Path, Request
 
 from c2corg_api.views.sitemap import list_sitemaps, read_sitemap
 from c2corg_api.views.sitemap_xml import list_sitemaps_xml, read_sitemap_xml
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import DocType, natural
@@ -28,10 +29,10 @@ def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
     for path, endpoint, summary in (
-        ('/sitemaps', sitemap_index, 'The sitemaps of each document type.'),
-        ('/sitemaps/{doc_type}/{i:int}', sitemap, 'The documents of a sitemap.'),
-        ('/sitemaps.xml', sitemap_index_xml, 'The sitemap index, in XML.'),
-        ('/sitemaps.xml/{doc_type}/{i:int}.xml', sitemap_xml, 'A sitemap, in XML.'),
+        ('/sitemaps', sitemap_index, 'List the sitemaps of each document type'),
+        ('/sitemaps/{doc_type}/{i:int}', sitemap, 'List the documents of a sitemap'),
+        ('/sitemaps.xml', sitemap_index_xml, 'Get the sitemap index, in XML'),
+        ('/sitemaps.xml/{doc_type}/{i:int}.xml', sitemap_xml, 'Get a sitemap, in XML'),
     ):
         app.add_api_route(
             path,
@@ -39,7 +40,7 @@ def include(app):
             methods=methods,
             operation_id=endpoint.__name__,
             summary=summary,
-            tags=['sitemaps'],
+            tags=[tags.SERVICE],
         )
 
 

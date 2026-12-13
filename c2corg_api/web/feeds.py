@@ -14,6 +14,7 @@ from c2corg_api.views.feed import (
     read_personal_feed,
     read_profile_feed,
 )
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.handlers import serve_read, typed_values
@@ -45,17 +46,18 @@ Token = Annotated[
 def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
-    for path, endpoint in (
-        ('/feed', feed),
-        ('/personal-feed', personal_feed),
-        ('/profile-feed', profile_feed),
+    for path, endpoint, summary in (
+        ('/feed', feed, 'Get the public feed of the homepage'),
+        ('/personal-feed', personal_feed, 'Get your personal feed'),
+        ('/profile-feed', profile_feed, 'Get the feed of a user profile'),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=methods,
             operation_id=endpoint.__name__,
-            tags=['feeds'],
+            summary=summary,
+            tags=[tags.FEEDS],
         )
 
 

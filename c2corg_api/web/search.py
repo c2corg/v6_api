@@ -25,6 +25,7 @@ from c2corg_api.views.topo_map import topo_map_documents_config
 from c2corg_api.views.user_profile import user_profile_documents_config
 from c2corg_api.views.waypoint import waypoint_documents_config
 from c2corg_api.views.xreport import xreport_documents_config
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.db import request_session
 from c2corg_api.web.handlers import validate_query
@@ -52,8 +53,8 @@ def include(app):
         search_documents,
         methods=['GET', 'HEAD'],
         operation_id='search',
-        summary='The documents of all (or some) types matching a word.',
-        tags=['search'],
+        summary='Search the documents of all (or some) types',
+        tags=[tags.DOCUMENTS],
     )
 
 

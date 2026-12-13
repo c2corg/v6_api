@@ -24,6 +24,7 @@ from c2corg_api.avalanche_bulletins.regions import (
     stored_latest,
 )
 from c2corg_api.httpexceptions import HTTPNotFound, HTTPServiceUnavailable
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
@@ -76,24 +77,35 @@ RATINGS_MAX_DAYS = 366
 def include(app):
     """Add the routes of this module to the FastAPI application."""
     # the day last: `latest` and `ratings` are not days
-    for path, endpoint in (
-        ('/avalanche-bulletins/regions/{region_id}/latest', avalanche_bulletin),
+    for path, endpoint, summary in (
+        (
+            '/avalanche-bulletins/regions/{region_id}/latest',
+            avalanche_bulletin,
+            'Get the latest bulletins of a region, as CAAML',
+        ),
         (
             '/avalanche-bulletins/regions/{region_id}/latest/pdf',
             avalanche_bulletin_pdf,
+            'Get the PDF of the latest bulletin of a French massif',
         ),
         (
             '/avalanche-bulletins/regions/{region_id}/ratings',
             avalanche_bulletin_ratings,
+            'Get the danger of a region and its sub-regions by day',
         ),
-        ('/avalanche-bulletins/regions/{region_id}/{day}', avalanche_bulletin_day),
+        (
+            '/avalanche-bulletins/regions/{region_id}/{day}',
+            avalanche_bulletin_day,
+            'Get the bulletins of a region for a day, as CAAML',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=['GET', 'HEAD'],
             operation_id=endpoint.__name__,
-            tags=['avalanche-bulletins'],
+            summary=summary,
+            tags=[tags.AVALANCHE_BULLETINS],
         )
 
 

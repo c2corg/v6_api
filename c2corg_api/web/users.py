@@ -46,6 +46,7 @@ from c2corg_api.views.user_removal import (
     read_removal_requests_count,
 )
 from c2corg_api.views.user_ui_preferences import read_ui_preferences
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -71,21 +72,45 @@ User = Annotated[CurrentUser | None, Depends(current_user)]
 JSON = ['application/json']
 
 
-# the writes: (path, function), POST, with the checks of the function's
-# decorator (see web.documents.include_document_writes); the tokens and the
-# Discourse SSO are the same as with Pyramid
+# the writes: (path, function, summary), POST, with the checks of the
+# function's decorator (see web.documents.include_document_writes); the tokens
+# and the Discourse SSO are the same as with Pyramid
 WRITES = [
-    ('/users/register', register_user),
-    ('/users/validate_register_email/{nonce}', validate_register_email),
-    ('/users/request_password_change', request_password_change),
-    ('/users/validate_new_password/{nonce}', validate_new_password),
-    ('/users/validate_change_email/{nonce}', validate_change_email),
-    ('/users/login', login_user),
-    ('/users/renew', renew_login),
-    ('/users/logout', logout_user),
-    ('/users/account', update_account),
-    ('/users/update_preferred_language', update_preferred_language),
-    ('/users/discourse-redirect', discourse_redirect),
+    ('/users/register', register_user, 'Create an account'),
+    (
+        '/users/validate_register_email/{nonce}',
+        validate_register_email,
+        'Confirm the email of a new account and log in',
+    ),
+    (
+        '/users/request_password_change',
+        request_password_change,
+        'Send an email to reset a forgotten password',
+    ),
+    (
+        '/users/validate_new_password/{nonce}',
+        validate_new_password,
+        'Set a new password from a reset email and log in',
+    ),
+    (
+        '/users/validate_change_email/{nonce}',
+        validate_change_email,
+        'Confirm a new email address',
+    ),
+    ('/users/login', login_user, 'Log in'),
+    ('/users/renew', renew_login, 'Renew your token'),
+    ('/users/logout', logout_user, 'Log out'),
+    ('/users/account', update_account, 'Update your account'),
+    (
+        '/users/update_preferred_language',
+        update_preferred_language,
+        'Set your preferred language',
+    ),
+    (
+        '/users/discourse-redirect',
+        discourse_redirect,
+        'Get the URL that logs you in to the forum',
+    ),
 ]
 
 
@@ -93,29 +118,78 @@ def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
     # a numeric id only, as the document routes (see web.documents)
-    for path, endpoint in (
-        ('/users/account', account),
-        ('/users/token', token),
-        ('/users/preferences', preferences),
-        ('/users/ui-preferences', ui_preferences),
-        ('/users/mailinglists', mailinglists),
-        ('/users/following', following),
-        ('/users/following-user/{id:int}', is_following_user),
-        ('/users/partners', partners),
-        ('/users/blocked', blocked_users),
-        ('/users/blocked/{id:int}', is_blocked),
-        ('/users/removals', removals),
-        ('/users/removals/count', removals_count),
+    for path, endpoint, tag, summary in (
+        ('/users/account', account, tags.ACCOUNT, 'Get your account'),
+        ('/users/token', token, tags.ACCOUNT, 'Get the user and expiry of your token'),
+        (
+            '/users/preferences',
+            preferences,
+            tags.ACCOUNT,
+            'Get the filters of your feed',
+        ),
+        (
+            '/users/ui-preferences',
+            ui_preferences,
+            tags.ACCOUNT,
+            'Get your UI preferences',
+        ),
+        (
+            '/users/mailinglists',
+            mailinglists,
+            tags.ACCOUNT,
+            'Get your mailing list subscriptions',
+        ),
+        ('/users/following', following, tags.USERS, 'List the users you follow'),
+        (
+            '/users/following-user/{id:int}',
+            is_following_user,
+            tags.USERS,
+            'Tell whether you follow a user',
+        ),
+        (
+            '/users/partners',
+            partners,
+            tags.USERS,
+            'List the users of your recent outings',
+        ),
+        ('/users/blocked', blocked_users, tags.MODERATION, 'List the blocked users'),
+        (
+            '/users/blocked/{id:int}',
+            is_blocked,
+            tags.MODERATION,
+            'Tell whether a user is blocked',
+        ),
+        (
+            '/users/removals',
+            removals,
+            tags.MODERATION,
+            'List the account removal requests',
+        ),
+        (
+            '/users/removals/count',
+            removals_count,
+            tags.MODERATION,
+            'Count the account removal requests not done yet',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=methods,
             operation_id=f'user_{endpoint.__name__}',
-            tags=['users'],
+            summary=summary,
+            tags=[tag],
         )
-    for path, function in WRITES:
-        include_handler_write(app, path, 'POST', function, *handler_arguments(function))
+    for path, function, summary in WRITES:
+        include_handler_write(
+            app,
+            path,
+            'POST',
+            function,
+            *handler_arguments(function),
+            tag=tags.ACCOUNT,
+            summary=summary,
+        )
 
 
 def account(request: Request, user: User):

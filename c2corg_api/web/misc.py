@@ -21,6 +21,7 @@ from c2corg_api.views.image import (
     validate_size,
 )
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -33,13 +34,23 @@ from c2corg_api.web.responses.navitia import Coverage
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
 
-# the writes: (path, function), POST, with the checks of the function's
-# decorator (see web.documents.include_document_writes)
+# the writes: (path, function, tag, summary), POST, with the checks of the
+# function's decorator (see web.documents.include_document_writes)
 WRITES = [
-    ('/cooker', cook_markdown),
-    ('/getpolygoncoverage', coverage_of_a_polygon),
-    ('/forum/topics', create_topic),
-    ('/images/list', create_images),
+    ('/cooker', cook_markdown, tags.DOCUMENTS, 'Render Markdown texts as HTML'),
+    (
+        '/getpolygoncoverage',
+        coverage_of_a_polygon,
+        tags.PUBLIC_TRANSPORT,
+        'Get the Navitia coverages of a polygon',
+    ),
+    (
+        '/forum/topics',
+        create_topic,
+        tags.DOCUMENTS,
+        'Create the forum topic to comment a document',
+    ),
+    ('/images/list', create_images, tags.IMAGES, 'Create several images'),
 ]
 
 
@@ -47,20 +58,44 @@ def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
     # a numeric id only, as the document routes (see web.documents)
-    for path, endpoint, tag in (
-        ('/getcoverage', coverage_of_a_point, 'coverages'),
-        ('/images/proxy/{id:int}', image_proxy, 'images'),
-        ('/tags/has/{document_id:int}', has_todo_tag, 'tags'),
+    for path, endpoint, tag, summary in (
+        (
+            '/getcoverage',
+            coverage_of_a_point,
+            tags.PUBLIC_TRANSPORT,
+            'Get the Navitia coverage containing a point',
+        ),
+        (
+            '/images/proxy/{id:int}',
+            image_proxy,
+            tags.IMAGES,
+            'Redirect to the file of an image, in a size',
+        ),
+        (
+            '/tags/has/{document_id:int}',
+            has_todo_tag,
+            tags.FAVOURITES,
+            'Tell whether a document is a favourite (former route)',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=methods,
             operation_id=endpoint.__name__,
+            summary=summary,
             tags=[tag],
         )
-    for path, function in WRITES:
-        include_handler_write(app, path, 'POST', function, *handler_arguments(function))
+    for path, function, tag, summary in WRITES:
+        include_handler_write(
+            app,
+            path,
+            'POST',
+            function,
+            *handler_arguments(function),
+            tag=tag,
+            summary=summary,
+        )
 
 
 def coverage_of_a_point(
