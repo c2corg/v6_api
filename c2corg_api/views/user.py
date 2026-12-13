@@ -2,6 +2,7 @@ import datetime
 import logging
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 
 import requests
 from pydantic import BaseModel, Field
@@ -128,7 +129,12 @@ def validate_json_password(request, require_strength=True, **kwargs):
 
     password = request.json['password']
     if not isinstance(password, str):
-        # the schema of the body answers it (422)
+        # a 400 without the value, unless the schema of the body answered it
+        # (a 422: login)
+        if not any(
+            list(e.get('loc', ()))[1:2] == ['password'] for e in request.invalid
+        ):
+            request.errors.add('body', 'password', 'Invalid')
         return
     if require_strength and len(password) < MINIMUM_PASSWORD_LENGTH:
         request.errors.add('body', 'password', 'Password too short')
@@ -241,14 +247,15 @@ class UserRegisterSchema(UserCreateSchema):
 
     # The password and the captcha are checked by their validators
     # (validate_json_password, validate_captcha): a missing one answers their
-    # 400, as before. The schema lists them, for the OpenAPI document, and
-    # answers a 422 to a value that is not a string. The length of the
-    # password is not a constraint of the schema: its 422 would answer the
-    # password back.
-    password: str = Field(
+    # 400, as before. The schema lists them, for the OpenAPI document; it
+    # answers a 422 to a captcha that is not a string. The password is not
+    # checked by the schema (any value, a string in the document): a 422
+    # would answer it back (its `input`), the validator answers a 400 without
+    # it.
+    password: Any = Field(
         DROP,
         description=f'Required: else 400. {PASSWORD_STRENGTH_ERROR}: else 400.',
-        json_schema_extra={'minLength': MINIMUM_PASSWORD_LENGTH},
+        json_schema_extra={'type': 'string', 'minLength': MINIMUM_PASSWORD_LENGTH},
     )
     captcha: str = Field(
         DROP,

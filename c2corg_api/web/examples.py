@@ -78,8 +78,11 @@ ASSOCIATION = {
         'description': 'The two documents: the parent, then the child, in the '
         'order of their types (a waypoint before its routes, a route or an '
         'outing before its images...). A user may remove an association '
-        'only with one of their outings, or of their personal images or '
-        'articles; a moderator, any.',
+        'only with one of their outings, of their personal images or '
+        'articles, or of an incident report they created or are associated '
+        'with; a moderator, any. None removes an association a document needs '
+        '(400): the main or the last waypoint of a route, the last route or '
+        'user of an outing, the last document of an image.',
         'value': {'parent_document_id': OUTING_ID, 'child_document_id': IMAGE_ID},
     }
 }
