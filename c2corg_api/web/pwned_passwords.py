@@ -17,6 +17,7 @@ from c2corg_api.security.rate_limiting import (
     too_many_requests,
 )
 from c2corg_api.web.answers import http_error
+from c2corg_api.web.responses.users import PWNED_RANGE
 
 log = logging.getLogger(__name__)
 
@@ -68,3 +69,5 @@ def pwned_range(request: Request, prefix: Prefix):
 
 # described in the OpenAPI document (see web.openapi)
 pwned_range.described = True
+# its answer, plain text (web.responses)
+pwned_range.raw_answer = PWNED_RANGE

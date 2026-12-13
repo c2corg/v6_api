@@ -12,6 +12,12 @@ from c2corg_api.views.sitemap_xml import list_sitemaps_xml, read_sitemap_xml
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import DocType, natural
+from c2corg_api.web.responses.sitemaps import (
+    SITEMAP_INDEX_XML,
+    SITEMAP_XML,
+    Sitemap,
+    Sitemaps,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 DocumentType = Annotated[DocType, Path(description='The document type.')]
@@ -63,3 +69,9 @@ def sitemap_xml(request: Request, user: User, i: Page, doc_type: DocumentType):
 for endpoint in (sitemap_index, sitemap, sitemap_index_xml, sitemap_xml):
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
+
+# the answers, for the OpenAPI document (web.responses): JSON, and XML
+sitemap_index.response_schema = Sitemaps
+sitemap.response_schema = Sitemap
+sitemap_index_xml.raw_answer = SITEMAP_INDEX_XML
+sitemap_xml.raw_answer = SITEMAP_XML

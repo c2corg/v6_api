@@ -94,16 +94,26 @@ the views return. They are written from the view that builds the answer, as it b
 - an answer passed through from another service (the journeys and isochrones of Navitia, the CAAML avalanche
   bulletins) describes only what our code adds or relies on, the rest is left open (`extra='allow'`, `JsonObject`),
   with a link to the documentation of the service;
-- a bare value is a `RootModel` (`WaypointReachability`: a boolean, `Coverage`: a string or `null`);
-- an answer that is not JSON (the server-sent events of the Navitia job progress, the PDF bulletin) has no model.
+- a bare value is a `RootModel` (`WaypointReachability`: a boolean, `Coverage`: a string or `null`,
+  `CookedMarkdowns`: an object of any keys);
+- an answer that is not JSON has no model but a `RawAnswer` (`web/responses/__init__.py`), set as
+  `endpoint.raw_answer`: the media type the view answers and the schema of its body, which replace FastAPI's
+  `application/json: {}`. The XML sitemaps are `text/xml` (a `string`), the PDF bulletin `application/pdf`
+  (`string`, `binary`), the breached password ranges `text/plain`, the progress of the Navitia jobs
+  `text/event-stream` (its events are told in the description). A view that only redirects (the image proxy) has
+  its redirect status instead of the 200 (`status=302`, without media type, with the `Location` header);
+- other statuses that answer the same body (the 500 and 404 of `GET /health`) are given to `add_api_route` as
+  `responses`, referring to the component.
 
 The contract tests (`c2corg_api/tests/contract/schemas.py`) check every JSON answer they get against the response
-schema of its route in `/openapi.json`: a model that no longer matches its view fails the tests. The check is stricter
+schema of its route in `/openapi.json`: a model that no longer matches its view fails the tests. The media type of a
+2xx answer must be one its operation declares (a `RawAnswer`, or `application/json`). The check is stricter
 than the document: an object may not hold keys its schema does not list, unless the schema allows them
 (`additionalProperties`). A key added to an answer is added to its model too.
 
 `MAX_UNTYPED_RESPONSES` (`c2corg_api/tests/test_openapi.py`) counts the operations still without a response schema: it
-may only go down.
+may only go down. An operation counts as typed when a 2xx answer has a schema, of any media type, or, when it only
+redirects, when its 3xx answer has a `Location` header.
 
 ## Rate limits
 

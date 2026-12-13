@@ -6,7 +6,7 @@ import datetime
 
 from pydantic import ConfigDict, Field
 
-from c2corg_api.web.responses import Inline, JsonObject, ResponseModel
+from c2corg_api.web.responses import Inline, JsonObject, RawAnswer, ResponseModel
 
 
 class CaamlRegion(Inline):
@@ -129,3 +129,16 @@ class AvalancheRatings(ResponseModel):
     )
 
     days: list[RatingsDay]
+
+
+BULLETIN_PDF = RawAnswer(
+    description='The PDF of the last bulletin of Météo-France for the massif.',
+    media_type='application/pdf',
+    schema={'type': 'string', 'format': 'binary'},
+    headers={
+        'Content-Disposition': {
+            'description': 'Shown in the browser, as `BRA-<region_id>.pdf`.',
+            'schema': {'type': 'string'},
+        },
+    },
+)
