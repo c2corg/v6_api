@@ -62,6 +62,9 @@ dev = [
     "httmock==1.4.0",
     # checks that /openapi.json is a valid OpenAPI 3.1 document (test_openapi)
     "openapi-spec-validator==0.9.0",
+    # checks the answers of the contract tests against their response schema
+    # (tests/contract/schemas.py)
+    "jsonschema[format-nongpl]==4.26.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-xdist==3.8.0",

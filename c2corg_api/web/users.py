@@ -51,6 +51,7 @@ from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import Id, Lang, Limit, Offset
+from c2corg_api.web.responses.users import UiPreferences
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
@@ -300,7 +301,7 @@ for _endpoint in (
     partners,
 ):
     _endpoint.permission = 'authenticated'
-ui_preferences.response_schema = 'UiPreferences'
+ui_preferences.response_schema = UiPreferences
 # the view checks the role: a moderator of the forum is not always one of the
 # topoguide (shown in the OpenAPI document as `required_role`)
 for _endpoint in (removals, removals_count):

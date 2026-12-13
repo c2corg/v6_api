@@ -45,6 +45,14 @@ class TestMisc:
         # one type only, paginated
         response = browser.get('/search', params={'q': 'Mont', 't': 'w', 'limit': 1})
         check_snapshot('search_one_type', response)
+        # the profiles, for an authenticated user only (checked against the
+        # response schema of /search, as every answer)
+        response = browser.get(
+            '/search', params={'q': 'contributor', 't': 'u'}, user='contributor'
+        )
+        assert list(response.json) == ['users']
+        anonymous = browser.get('/search', params={'q': 'contributor', 't': 'u'})
+        assert anonymous.json == {}
 
 
 @pytest.mark.usefixtures('client')
