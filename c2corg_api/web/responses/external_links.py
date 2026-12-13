@@ -10,7 +10,10 @@ from c2corg_api.web.responses import Inline, JsonObject, ResponseModel
 
 class Reviewer(Inline):
     user_id: int = None
+    # null: a user removed since
     name: str | None = None
+    forum_username: str | None = None
+    moderator: bool = None
 
 
 class LinkArchive(ResponseModel):

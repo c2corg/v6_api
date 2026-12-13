@@ -1,3 +1,5 @@
+from jsonschema import Draft202012Validator
+
 from c2corg_api.tests.contract.schemas import closed, operation_of, schema_errors
 
 # the check of the answers against their response schema (schemas.py)
@@ -46,3 +48,29 @@ def test_open_objects_stay_open():
 def test_untyped_answers_are_not_checked():
     # no response schema yet (#2878, phase 4)
     assert schema_errors('GET', '/health', 200, {'anything': 1}) == []
+
+
+def test_an_archive_reviewer_as_the_api_writes_it():
+    # _user (views.document_trash): the four keys, a removed user too
+    for reviewer in (
+        {'user_id': 1, 'name': 'Mod', 'forum_username': 'mod', 'moderator': True},
+        {'user_id': 2, 'name': None, 'forum_username': None, 'moderator': False},
+    ):
+        body = {
+            'url': 'https://example.com/gone',
+            'archive': {'review': 'refused', 'reviewed_by': reviewer},
+            'documents': [],
+            'skipped': [],
+        }
+        route = '/documents/external-links/archive'
+        assert schema_errors('POST', route, 200, body) == []
+
+
+def test_the_formats_are_checked():
+    # their checkers come with jsonschema[format-nongpl]: without them, any
+    # string passes
+    checker = Draft202012Validator.FORMAT_CHECKER
+    assert checker.conforms('https://example.com/a', 'uri')
+    assert not checker.conforms('not a uri', 'uri')
+    assert checker.conforms('2026-12-13T06:00:00+00:00', 'date-time')
+    assert not checker.conforms('yesterday', 'date-time')
