@@ -97,6 +97,41 @@ than the document: an object may not hold keys its schema does not list, unless 
 `MAX_UNTYPED_RESPONSES` (`c2corg_api/tests/test_openapi.py`) counts the operations still without a response schema: it
 may only go down.
 
+## Rate limits
+
+The operations the API rate-limits (`c2corg_api/security/rate_limiting.py`) declare a `429` (the reusable
+`components.responses.TooManyRequests`, with the `Errors` body and `Retry-After`) and an `x-rate-limit` extension: a
+list of the buckets the request is counted in, e.g. for `POST /users/login`:
+
+```json
+"x-rate-limit": [
+  {"bucket": "login", "key": "ip", "limit": 20, "window": 900, "description": "…",
+   "settings": ["rate_limiting.anonymous_limit", "rate_limiting.anonymous_window_span", "rate_limiting.window_span"]},
+  {"bucket": "login_failures", "key": "account", "limit": 10, "window": 900, "description": "…",
+   "settings": ["rate_limiting.login_failures_limit", "rate_limiting.login_failures_window_span"]},
+  {"bucket": "write", "key": "user", "limit": {"user": 50, "moderator": 100, "robot": 1000}, "window": 900,
+   "description": "…", "settings": ["rate_limiting.limit", "rate_limiting.limit_moderator", "rate_limiting.limit_robot",
+   "rate_limiting.window_span"]}
+]
+```
+
+- `limit` and `window` (seconds) are read from the settings when the document is generated: those of the
+  deployment. `settings` names them (the first window setting that is set wins).
+- The buckets and their settings are in `BUCKETS` (`security/rate_limiting.py`), which the limiters read too.
+- Which operation counts in which bucket comes from the code: every write served by `include_handler_write`
+  (`write_rate_limits`: the write quota, or the favourites one, plus the per-IP buckets of `/users/login` and
+  `/users/request_password_change`), and the views or endpoints marked `@rate_limited(...)` (the failed logins, the
+  password reset emails, the public transport searches, the breached password ranges).
+- The public transport searches that call Navitia in the request also declare the `503` of its daily budget, with
+  `Retry-After` (`navitia_budget` on the view, `views/navitia.py`).
+- The proxy in front of the API can answer `429` on any route: not repeated on each operation, the guide and the
+  `TooManyRequests` response describe it.
+
+`c2corg_api/tests/test_openapi.py` (`TestOpenApiRateLimits`) checks it: a function that calls a limiter of
+`security/rate_limiting.py` must carry `@rate_limited` (or have an enclosing function that does), every write declares
+the `429`, a public `GET` answers `429` (every limit by address reached) only if it declares it, and the Navitia routes
+answering the `503` of the budget are those declaring it.
+
 ## Notes
 
 - Swagger UI and ReDoc load their JavaScript and CSS from `cdn.jsdelivr.net` (FastAPI's defaults): the browser needs

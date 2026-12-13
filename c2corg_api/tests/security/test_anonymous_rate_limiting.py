@@ -381,7 +381,8 @@ def test_navitia_rate_limited_per_client_and_bucket():
         limited = [
             navitia_rate_limited(request, settings, 'navitia_job') for _ in range(3)
         ]
-        assert limited == [False, False, True]
+        # the seconds until the window ends when over the limit (Retry-After)
+        assert limited == [0, 0, 900]
         # another client, another bucket: their own counters
         assert not navitia_rate_limited(other, settings, 'navitia_job')
         assert not navitia_rate_limited(request, settings, 'navitia')

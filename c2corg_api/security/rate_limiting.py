@@ -1,6 +1,8 @@
 import datetime
 import hashlib
 import logging
+import math
+from dataclasses import dataclass
 from smtplib import SMTPAuthenticationError
 
 from c2corg_api.caching import cache_document_detail
@@ -25,6 +27,180 @@ ANONYMOUS_RATE_LIMITED_BUCKETS = {
     # regardless of context.
     '/users/request_password_change': 'account_recovery',  # nosec B105
 }
+
+
+@dataclass(frozen=True)
+class Bucket:
+    """A rate limit: what it counts by, and the settings of its limit and window."""
+
+    # `key`: what a counter counts by: `user` (the account of the token),
+    # `ip` (the address of the client), `account` (the account a login
+    # tries, or the name tried) or `email` (the address a reset is asked for)
+    key: str
+    # the setting of the limit, or the settings by role of the user (`user`,
+    # `moderator`, `robot`), with the default of the code
+    limit: str | dict
+    default_limit: int | None
+    # the settings of the window (seconds), the first one set wins
+    window: tuple
+    default_window: int | None
+    # what it counts, for the OpenAPI document
+    description: str = ''
+
+    def limit_value(self, settings, role='user'):
+        """Return the limit of the deployment (of a role, for the write quota)."""
+        setting = self.limit[role] if isinstance(self.limit, dict) else self.limit
+        value = settings.get(setting) or self.default_limit
+        return None if value is None else int(value)
+
+    def window_value(self, settings):
+        """Return the window (seconds) of the deployment."""
+        value = next(
+            (settings.get(s) for s in self.window if settings.get(s)),
+            self.default_window,
+        )
+        return None if value is None else int(value)
+
+    def settings(self):
+        """Return the names of the settings of the bucket."""
+        limits = self.limit.values() if isinstance(self.limit, dict) else [self.limit]
+        return [*limits, *self.window]
+
+    def describe(self, settings):
+        """Describe the bucket with the values of the deployment (OpenAPI)."""
+        if isinstance(self.limit, dict):
+            limit = {role: self.limit_value(settings, role) for role in self.limit}
+        else:
+            limit = self.limit_value(settings)
+        return {
+            'description': self.description,
+            'key': self.key,
+            'limit': limit,
+            'window': self.window_value(settings),
+            'settings': self.settings(),
+        }
+
+
+_ANONYMOUS_WINDOW = ('rate_limiting.anonymous_window_span', 'rate_limiting.window_span')
+# The rate limits of the API, by bucket: the limiters below read their values
+# here, and the OpenAPI document describes them from here (`x-rate-limit`,
+# web.openapi), with the values of the deployment.
+BUCKETS = {
+    # the writes of an account (POST, PUT, DELETE with a token), see
+    # rate_limit_error; also counted on public writes sent with a token
+    'write': Bucket(
+        'user',
+        {
+            'user': 'rate_limiting.limit',
+            'moderator': 'rate_limiting.limit_moderator',
+            'robot': 'rate_limiting.limit_robot',
+        },
+        None,
+        ('rate_limiting.window_span',),
+        None,
+        'The writes of the account of the token, all routes together (also '
+        'the public ones, sent with a token), by role. An account over it in '
+        'too many windows is blocked.',
+    ),
+    # the writes of the favourites (FAVOURITES_PATHS), instead of the above
+    'favourites': Bucket(
+        'user',
+        'rate_limiting.favourites_limit',
+        300,
+        ('rate_limiting.favourites_window_span',),
+        900,
+        'The writes of the favourites of the account, instead of the above.',
+    ),
+    # ANONYMOUS_RATE_LIMITED_BUCKETS
+    'login': Bucket(
+        'ip',
+        'rate_limiting.anonymous_limit',
+        20,
+        _ANONYMOUS_WINDOW,
+        900,
+        'The logins of the client address, with or without a token.',
+    ),
+    'account_recovery': Bucket(
+        'ip',
+        'rate_limiting.anonymous_limit',
+        20,
+        _ANONYMOUS_WINDOW,
+        900,
+        'The password reset requests of the client address, with or without a token.',
+    ),
+    # the failed logins of an account, from any address (reserve_login_attempt)
+    'login_failures': Bucket(
+        'account',
+        'rate_limiting.login_failures_limit',
+        10,
+        ('rate_limiting.login_failures_window_span',),
+        900,
+        'The failed logins of an account (or of a name), from any address: '
+        'over it, its logins are refused until the window ends.',
+    ),
+    # the password reset emails of an address (account_recovery_limited)
+    'account_recovery_email': Bucket(
+        'email',
+        'rate_limiting.account_recovery_limit',
+        5,
+        ('rate_limiting.account_recovery_window_span',),
+        3600,
+        'The password reset emails of an email address.',
+    ),
+    # NAVITIA_RATE_LIMITS
+    'navitia': Bucket(
+        'ip',
+        'rate_limiting.navitia_limit',
+        60,
+        ('rate_limiting.navitia_window_span',),
+        900,
+        'The public transport searches (journeys, isochrones) of the client address.',
+    ),
+    'navitia_job': Bucket(
+        'ip',
+        'rate_limiting.navitia_job_limit',
+        10,
+        ('rate_limiting.navitia_window_span',),
+        900,
+        'The public transport search jobs started by the client address.',
+    ),
+    # pwned_range_limited
+    'pwned_range': Bucket(
+        'ip',
+        'rate_limiting.pwned_range_limit',
+        20,
+        ('rate_limiting.pwned_range_window_span',),
+        600,
+        'The breached password ranges asked by the client address.',
+    ),
+}
+
+
+def rate_limited(*buckets):
+    """Mark a view (or an endpoint) with the buckets it counts its requests in."""
+    # read by the OpenAPI document (web.openapi: a 429 and `x-rate-limit`);
+    # the test of the document checks that the functions calling a limiter
+    # of this module carry it
+    unknown = set(buckets) - set(BUCKETS)
+    if unknown:
+        raise ValueError(f'unknown rate limit buckets: {sorted(unknown)}')
+
+    def mark(function):
+        function.rate_limits = (*getattr(function, 'rate_limits', ()), *buckets)
+        return function
+
+    return mark
+
+
+def write_rate_limits(path, handler):
+    """Return the buckets a write route counts its requests in."""
+    # as rate_limit_error decides, plus those of its view (`rate_limited`)
+    buckets = []
+    if path in ANONYMOUS_RATE_LIMITED_BUCKETS:
+        buckets.append(ANONYMOUS_RATE_LIMITED_BUCKETS[path])
+    buckets.extend(getattr(handler, 'rate_limits', ()))
+    buckets.append('favourites' if path.startswith(FAVOURITES_PATHS) else 'write')
+    return tuple(buckets)
 
 
 def _client_ip(request):
@@ -84,6 +260,33 @@ def _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
     return current > limit
 
 
+def _ttl(redis_client, key, window_span):
+    """Return the seconds until the counter at `key` expires (its window ends)."""
+    # the window by default: the counter is gone, or Redis cannot tell
+    try:
+        ttl = redis_client.ttl(key)
+    except Exception:
+        log.exception('Redis error while reading the rate limit window of %s', key)
+        return window_span
+    return max(1, ttl) if ttl and ttl > 0 else window_span
+
+
+def _retry_after(redis_client, key, window_span, limit):
+    """Count the request; return the seconds to wait if over the limit, else 0."""
+    if not _is_anonymous_request_rate_limited(redis_client, key, window_span, limit):
+        return 0
+    if redis_client is None:
+        return window_span
+    return _ttl(redis_client, key, window_span)
+
+
+def too_many_requests(retry_after, message='Rate limit reached'):
+    """Return the 429 of a request over a limit, with `Retry-After` (seconds)."""
+    return HTTPTooManyRequests(
+        message, headers={'Retry-After': str(max(1, int(retry_after)))}
+    )
+
+
 def _key(settings, *parts):
     """Return the Redis key of a rate limiting counter."""
     # Namespace the key with the same prefix used for the cache, so that
@@ -130,8 +333,9 @@ def reserve_login_attempt(settings, account):
     # a failure until release_login_attempt (the right password). Over the
     # limit, the login is refused whatever the password, from any address,
     # until the window ends (ASVS V2.2.1): the password reset still works.
-    limit = int(settings.get('rate_limiting.login_failures_limit', 10))
-    window_span = int(settings.get('rate_limiting.login_failures_window_span', 900))
+    bucket = BUCKETS['login_failures']
+    limit = bucket.limit_value(settings)
+    window_span = bucket.window_value(settings)
     redis_client = _get_anonymous_rate_limit_redis_client()
     if redis_client is None:
         return True
@@ -141,6 +345,15 @@ def reserve_login_attempt(settings, account):
     except Exception:
         log.exception('Redis error while reserving a login attempt for %s', key)
         return True
+
+
+def login_retry_after(settings, account):
+    """Return the seconds until the failed logins of the account are forgotten."""
+    window_span = BUCKETS['login_failures'].window_value(settings)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    if redis_client is None:
+        return window_span
+    return _ttl(redis_client, _login_failures_key(settings, account), window_span)
 
 
 def release_login_attempt(settings, account):
@@ -156,16 +369,16 @@ def release_login_attempt(settings, account):
 
 
 def account_recovery_limited(settings, address):
-    """Count a password reset request for an address, return whether over the limit."""
+    """Count a password reset request for an address: the seconds to wait, or 0."""
     # against mailbombing one address, whatever the client addresses. Counted
     # whether an account uses the address or not: the 429 tells nothing
     # (ASVS V2.5.7); the key holds a hash, not the address
     address = hashlib.sha256(address.strip().lower().encode()).hexdigest()
-    window_span = int(settings.get('rate_limiting.account_recovery_window_span', 3600))
-    limit = int(settings.get('rate_limiting.account_recovery_limit', 5))
+    window_span = BUCKETS['account_recovery_email'].window_value(settings)
+    limit = BUCKETS['account_recovery_email'].limit_value(settings)
     redis_client = _get_anonymous_rate_limit_redis_client()
     key = _key(settings, 'account_recovery', address)
-    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    limited = _retry_after(redis_client, key, window_span, limit)
     if limited:
         log.warning('ACCOUNT RECOVERY RATE LIMIT REACHED for %s', address[:12])
     return limited
@@ -173,24 +386,21 @@ def account_recovery_limited(settings, address):
 
 def _check_anonymous_rate_limit(request, settings, bucket):
     """
-    Return True if the anonymous `request` is rate limited.
+    Return the seconds to wait if the anonymous `request` is rate limited, else 0.
 
     The request is identified by its client IP, and is considered rate
     limited if it has exceeded the allowed number of attempts for the
     given `bucket` (e.g. "login") during the current time window.
     """
-    window_span = int(
-        settings.get('rate_limiting.anonymous_window_span')
-        or settings.get('rate_limiting.window_span', 900)
-    )
-    limit = int(settings.get('rate_limiting.anonymous_limit', 20))
+    window_span = BUCKETS[bucket].window_value(settings)
+    limit = BUCKETS[bucket].limit_value(settings)
 
     # Namespace the key with the same prefix used for the cache, so that
     # dev/test/prod instances sharing a Redis server don't collide.
     key = _key(settings, 'anon', bucket, _client_ip(request))
 
     redis_client = _get_anonymous_rate_limit_redis_client()
-    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    limited = _retry_after(redis_client, key, window_span, limit)
 
     if limited:
         log.warning(
@@ -204,23 +414,22 @@ def _check_anonymous_rate_limit(request, settings, bucket):
 
 # The Navitia routes are public reads, each one paid per call to Navitia: a
 # client is limited by its address, whatever its account, in a window of
-# rate_limiting.navitia_window_span seconds. bucket -> (setting, default).
-NAVITIA_RATE_LIMITS = {
+# rate_limiting.navitia_window_span seconds (BUCKETS).
+NAVITIA_RATE_LIMITS = (
     # journeys and isochrones: one call to Navitia each
-    'navitia': ('rate_limiting.navitia_limit', 60),
+    'navitia',
     # the jobs of the journey searches: up to hundreds of calls each
-    'navitia_job': ('rate_limiting.navitia_job_limit', 10),
-}
+    'navitia_job',
+)
 
 
 def navitia_rate_limited(request, settings, bucket):
-    """Count a Navitia request of the client, return whether over its limit."""
-    setting, default = NAVITIA_RATE_LIMITS[bucket]
-    limit = int(settings.get(setting) or default)
-    window_span = int(settings.get('rate_limiting.navitia_window_span') or 900)
+    """Count a Navitia request of the client: the seconds to wait, or 0."""
+    limit = BUCKETS[bucket].limit_value(settings)
+    window_span = BUCKETS[bucket].window_value(settings)
     redis_client = _get_anonymous_rate_limit_redis_client()
     key = _key(settings, 'navitia', bucket, _client_ip(request))
-    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    limited = _retry_after(redis_client, key, window_span, limit)
     if limited:
         log.warning(
             'NAVITIA RATE LIMIT REACHED for bucket "%s" from %s',
@@ -231,13 +440,13 @@ def navitia_rate_limited(request, settings, bucket):
 
 
 def pwned_range_limited(settings, client):
-    """Count a breached passwords range request; return whether over the limit."""
+    """Count a breached passwords range request: the seconds to wait, or 0."""
     # the UI asks one when a password typed changes: a few per form
-    limit = int(settings.get('rate_limiting.pwned_range_limit') or 20)
-    window_span = int(settings.get('rate_limiting.pwned_range_window_span') or 600)
+    limit = BUCKETS['pwned_range'].limit_value(settings)
+    window_span = BUCKETS['pwned_range'].window_value(settings)
     redis_client = _get_anonymous_rate_limit_redis_client()
     key = _key(settings, 'anon', 'pwned_range', client or 'unknown')
-    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    limited = _retry_after(redis_client, key, window_span, limit)
     if limited:
         log.warning('PWNED RANGE RATE LIMIT REACHED from %s', client)
     return limited
@@ -252,12 +461,12 @@ FAVOURITES_PATHS = ('/favourites/', '/tags/add', '/tags/remove')
 
 
 def favourites_rate_limited(settings, user_id):
-    """Count a write of the favourites of the user, return whether over the limit."""
-    limit = int(settings.get('rate_limiting.favourites_limit') or 300)
-    window_span = int(settings.get('rate_limiting.favourites_window_span') or 900)
+    """Count a write of the favourites of the user: the seconds to wait, or 0."""
+    limit = BUCKETS['favourites'].limit_value(settings)
+    window_span = BUCKETS['favourites'].window_value(settings)
     redis_client = _get_anonymous_rate_limit_redis_client()
     key = _key(settings, 'favourites', user_id)
-    limited = _is_anonymous_request_rate_limited(redis_client, key, window_span, limit)
+    limited = _retry_after(redis_client, key, window_span, limit)
     if limited:
         log.warning('FAVOURITES RATE LIMIT REACHED FOR USER %s', user_id)
     return limited
@@ -272,8 +481,10 @@ def rate_limit_error(request, settings):
         return None
 
     bucket = ANONYMOUS_RATE_LIMITED_BUCKETS.get(request.path)
-    if bucket is not None and _check_anonymous_rate_limit(request, settings, bucket):
-        return HTTPTooManyRequests('Rate limit reached')
+    if bucket is not None:
+        retry_after = _check_anonymous_rate_limit(request, settings, bucket)
+        if retry_after:
+            return too_many_requests(retry_after)
 
     if request.authorization is None or request.authenticated_userid is None:
         # anonymous, or a token whose claims are refused: the permission of
@@ -281,8 +492,9 @@ def rate_limit_error(request, settings):
         return None
 
     if request.path.startswith(FAVOURITES_PATHS):
-        if favourites_rate_limited(settings, request.authenticated_userid):
-            return HTTPTooManyRequests('Rate limit reached')
+        retry_after = favourites_rate_limited(settings, request.authenticated_userid)
+        if retry_after:
+            return too_many_requests(retry_after)
         return None
 
     user = DBSession.get(User, request.authenticated_userid)
@@ -292,15 +504,11 @@ def rate_limit_error(request, settings):
     now = datetime.datetime.now(datetime.UTC)
     if user.ratelimit_reset is None or user.ratelimit_reset < now:
         # No window exists or it is expired: create a new one.
-        span = int(settings.get('rate_limiting.window_span'))
-        limit = int(
-            settings.get(
-                'rate_limiting.limit_robot'
-                if user.robot
-                else 'rate_limiting.limit_moderator'
-                if user.moderator
-                else 'rate_limiting.limit'
-            )
+        bucket = BUCKETS['write']
+        span = bucket.window_value(settings)
+        limit = bucket.limit_value(
+            settings,
+            'robot' if user.robot else 'moderator' if user.moderator else 'user',
         )
         user.ratelimit_reset = now + datetime.timedelta(seconds=span)
         user.ratelimit_remaining = limit - 1
@@ -342,6 +550,9 @@ def rate_limit_error(request, settings):
             except SMTPAuthenticationError:
                 log.error('RATE LIMIT ALERT MAIL : AUTHENTICATION ERROR')
 
-        return HTTPTooManyRequests('Rate limit reached')
+        # the window of the account ends at ratelimit_reset
+        return too_many_requests(
+            math.ceil((user.ratelimit_reset - now).total_seconds())
+        )
 
     return None

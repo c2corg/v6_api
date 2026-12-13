@@ -486,6 +486,17 @@ def read_isochrone_reachable_waypoints(request):
     }
 
 
+# The views calling Navitia in the request (navitia_get): over the daily
+# budget, they answer its 503 with Retry-After (OpenAPI document,
+# web.openapi). The jobs of the journey searches report it in their result.
+for _view in (
+    read_journeys,
+    read_isochrone_reachable_routes,
+    read_isochrone_reachable_waypoints,
+):
+    _view.navitia_budget = True
+
+
 def is_wp_journey_reachable(waypoint, journey_params):
     """Check with the Navitia journey API if a waypoint is reachable.
 
@@ -874,7 +885,8 @@ def start_job_background(target, request):
     if not _running_jobs.acquire(blocking=False):
         # the UI retries once, after the delay it reads in the message
         raise HTTPTooManyRequests(
-            f'Too many searches are running: retry after {JOB_RETRY_AFTER} seconds'
+            f'Too many searches are running: retry after {JOB_RETRY_AFTER} seconds',
+            headers={'Retry-After': str(JOB_RETRY_AFTER)},
         )
     try:
         job_id = str(uuid.uuid4())

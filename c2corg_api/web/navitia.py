@@ -10,8 +10,11 @@ from typing import Annotated
 
 from fastapi import Depends, Path, Query, Request
 
-from c2corg_api.httpexceptions import HTTPTooManyRequests
-from c2corg_api.security.rate_limiting import navitia_rate_limited
+from c2corg_api.security.rate_limiting import (
+    navitia_rate_limited,
+    rate_limited,
+    too_many_requests,
+)
 from c2corg_api.views.navitia import (
     read_isochrone_reachable_routes,
     read_isochrone_reachable_waypoints,
@@ -62,7 +65,7 @@ JOURNEY_REACHABLE = [
 
 # (path, function, required parameters, optional parameters[, rate limit
 # bucket]): the routes calling Navitia are limited per client
-# (security.rate_limiting.NAVITIA_RATE_LIMITS)
+# (security.rate_limiting.NAVITIA_RATE_LIMITS, BUCKETS)
 ROUTES = [
     ('/navitia/journeys', read_journeys, JOURNEY, JOURNEY_OPTIONAL, 'navitia'),
     (
@@ -141,10 +144,14 @@ def include(app):
 def _limited(function, bucket):
     """Return the view, refusing the requests of a client over its limit."""
 
+    @rate_limited(bucket)
     @wraps(function)
     def view(request):
-        if navitia_rate_limited(request, request.registry.settings, bucket):
-            raise HTTPTooManyRequests('Too many public transport searches: retry later')
+        retry_after = navitia_rate_limited(request, request.registry.settings, bucket)
+        if retry_after:
+            raise too_many_requests(
+                retry_after, 'Too many public transport searches: retry later'
+            )
         return function(request)
 
     return view
@@ -162,8 +169,11 @@ def _endpoint(function, required, optional, job):
             *_parameters(required, optional, job),
         ]
     )
-    # described in the OpenAPI document (see web.openapi)
+    # described in the OpenAPI document (see web.openapi), with the 429 of
+    # its rate limit and the 503 of the daily budget of Navitia
     endpoint.described = True
+    endpoint.rate_limits = getattr(function, 'rate_limits', ())
+    endpoint.navitia_budget = getattr(function, 'navitia_budget', False)
     return endpoint
 
 

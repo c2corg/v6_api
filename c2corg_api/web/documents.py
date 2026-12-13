@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import Depends, Path, Query, Request
 
+from c2corg_api.security.rate_limiting import write_rate_limits
 from c2corg_api.views.document import LIMIT_DEFAULT, LIMIT_MAX
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
@@ -221,6 +222,8 @@ def include_handler_write(
 
     # read by the route inventory of the contract tests (routes.txt)
     endpoint.permission = permission
+    # the rate limits it counts in (serve_write), for the OpenAPI document
+    endpoint.rate_limits = write_rate_limits(path, handler)
     # a role the view checks itself, for the OpenAPI document (web.openapi)
     endpoint.required_role = getattr(handler, 'required_role', None)
     # its answer, for the OpenAPI document (web.openapi.document_responses)

@@ -16,6 +16,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.routing import APIRoute
 from pydantic.json_schema import PydanticJsonSchemaWarning, models_json_schema
 
+from c2corg_api.security.rate_limiting import BUCKETS
 from c2corg_api.views import cors_policy
 from c2corg_api.web import responses
 
@@ -264,6 +265,64 @@ def security_requirements(document, routes):
     return document
 
 
+# A 429 answers a request over a rate limit, of the API (`x-rate-limit` of
+# the operation) or of the proxy in front of it, which may answer it on any
+# route: one reusable answer, the guide (`info.description`) tells the rest.
+TOO_MANY_REQUESTS = 'TooManyRequests'
+_RETRY_AFTER = {
+    'description': 'The seconds to wait before retrying: until the window of '
+    'the limit reached ends.',
+    'schema': {'type': 'integer', 'minimum': 0},
+}
+_TOO_MANY_REQUESTS = {
+    'description': 'Too many requests: over a rate limit of the API (see '
+    '`x-rate-limit`) or of the proxy in front of it, which can answer this on '
+    'any route (see "Rate limiting" in the guide). Wait, then retry slower.',
+    'headers': {'Retry-After': _RETRY_AFTER},
+    'content': _ERRORS_CONTENT,
+}
+# the daily budget of the Navitia calls is spent (views.navitia)
+_NAVITIA_BUDGET = {
+    'description': 'The public transport searches are unavailable: their daily '
+    'budget is spent (`navitia_budget_exceeded`, with `Retry-After`: the next '
+    'day, UTC), or it cannot be counted (`navitia_budget_unavailable`).',
+    'headers': {
+        'Retry-After': {
+            'description': 'The seconds until the next day (UTC), when the '
+            'budget is spent.',
+            'schema': {'type': 'integer', 'minimum': 1},
+        }
+    },
+    'content': _ERRORS_CONTENT,
+}
+
+
+def rate_limits(document, routes, settings):
+    """Describe the rate limits of the operations: a 429 and `x-rate-limit`."""
+    # from the buckets the endpoint counts in (`rate_limits`: web.documents
+    # for the writes, `rate_limited` for the others), with the values of the
+    # settings of the deployment (security.rate_limiting.BUCKETS)
+    document.setdefault('components', {}).setdefault('responses', {})[
+        TOO_MANY_REQUESTS
+    ] = _TOO_MANY_REQUESTS
+    for route in routes:
+        buckets = getattr(route.endpoint, 'rate_limits', ())
+        budget = getattr(route.endpoint, 'navitia_budget', False)
+        for method in route.methods:
+            operation = document['paths'][route.path_format][method.lower()]
+            if buckets:
+                operation['responses']['429'] = {
+                    '$ref': f'#/components/responses/{TOO_MANY_REQUESTS}'
+                }
+                operation['x-rate-limit'] = [
+                    {'bucket': bucket, **BUCKETS[bucket].describe(settings)}
+                    for bucket in buckets
+                ]
+            if budget:
+                operation['responses']['503'] = _NAVITIA_BUDGET
+    return document
+
+
 TITLE = 'camptocamp.org API'
 # The guide to the rules of the API (authentication, rate limiting, errors...)
 # heads the document: Swagger UI and ReDoc render its Markdown (#2878). Package
@@ -345,6 +404,7 @@ def include(app, excluded=()):
                 routes,
             )
             app.openapi_schema = security_requirements(app.openapi_schema, routes)
+            app.openapi_schema = rate_limits(app.openapi_schema, routes, settings)
         return app.openapi_schema
 
     app.openapi = openapi
