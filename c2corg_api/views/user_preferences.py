@@ -14,6 +14,7 @@ from c2corg_api.views import (
     to_json_dict,
 )
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.users import Empty
 
 
 class FilterPreferencesSchema(Schema):
@@ -96,3 +97,7 @@ def read_preferences(request):
         'langs': user.feed_filter_langs,
         'areas': [to_json_dict(a, area_listing_schema) for a in areas],
     }
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+update_preferences.response_schema = Empty

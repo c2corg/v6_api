@@ -58,6 +58,14 @@ from c2corg_api.views.document import create_new_version
 from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
+from c2corg_api.web.responses.users import (
+    DiscourseRedirect,
+    Empty,
+    Login,
+    Logout,
+    NewAccount,
+    Null,
+)
 
 log = logging.getLogger(__name__)
 
@@ -726,3 +734,15 @@ def read_token(request):
     # its user blocked. The token was checked before this view (401, 403).
     expire = token_expire(request.authorization.token)
     return {'user': request.authenticated_userid, 'expire': int(expire.timestamp())}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+register_user.response_schema = NewAccount
+validate_register_email.response_schema = Login
+validate_new_password.response_schema = Login
+login_user.response_schema = Login
+renew_login.response_schema = Login
+request_password_change.response_schema = Empty
+validate_change_email.response_schema = Null
+logout_user.response_schema = Logout
+discourse_redirect.response_schema = DiscourseRedirect
