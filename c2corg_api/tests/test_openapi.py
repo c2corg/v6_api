@@ -459,7 +459,10 @@ class TestOpenApiResponses:
         # a pass-through answer of Navitia is left open
         schemas = _document(_app())['components']['schemas']
         assert schemas['NavitiaJourneys']['additionalProperties'] is True
-        assert 'doc.navitia.io' in schemas['NavitiaJourneys']['description']
+        assert schemas['NavitiaJourneys']['description'] == (
+            'The answer of the journeys of Navitia, as it is: see '
+            '[its documentation](https://doc.navitia.io/#journeys).'
+        )
 
 
 # the functions of security.rate_limiting that count a request: whoever calls
