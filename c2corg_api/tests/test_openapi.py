@@ -38,7 +38,9 @@ from c2corg_api.web.checks import REQUIRED
 # PDF bulletin, the breached passwords, the progress streams, the redirect of
 # the image proxy).
 # 38: - 28, batch 4f (the document actions and the moderation routes).
-MAX_UNTYPED_RESPONSES = 38
+# 0: - 38, batch 4d (the document writes and their info, the associations,
+# the follows and blocks, the forum topics).
+MAX_UNTYPED_RESPONSES = 0
 
 # The routes left out of the document: only the temporary backfill of the
 # partner outings (c2corg/v6_api#2763), deleted with the backfill_* files
@@ -546,6 +548,60 @@ class TestOpenApiResponses:
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
+
+    def test_batch_4d(self):
+        # #2878, phase 4: the document writes, their info, the associations,
+        # the follows and blocks, the forum topics
+        operations = _operations(_document(_app()))
+        expected = {
+            ('POST', '/images/list'): 'ImagesCreated',
+            ('POST', '/associations'): 'Empty',
+            ('DELETE', '/associations'): 'Empty',
+            ('POST', '/users/follow'): 'Empty',
+            ('POST', '/users/unfollow'): 'Empty',
+            ('POST', '/users/block'): 'Empty',
+            ('POST', '/users/unblock'): 'Empty',
+            ('POST', '/forum/topics'): 'ForumTopic',
+            ('POST', '/routes/update_public_transportation_rating'): 'Null',
+        }
+        prefixes = (
+            'areas',
+            'articles',
+            'books',
+            'images',
+            'maps',
+            'outings',
+            'profiles',
+            'routes',
+            'waypoints',
+            'xreports',
+        )
+        for prefix in prefixes:
+            if prefix != 'profiles':
+                expected[('POST', f'/{prefix}')] = 'DocumentCreated'
+            expected[('PUT', f'/{prefix}/{{id}}')] = 'Empty'
+            expected[('GET', f'/{prefix}/{{id}}/{{lang}}/info')] = 'DocumentInfo'
+        assert len(expected) == 38
+        for key, component in expected.items():
+            assert _schema_of_200(operations[key]) == {
+                '$ref': f'#/components/schemas/{component}'
+            }, key
+        schemas = _document(_app())['components']['schemas']
+        # the answer of Discourse, passed through
+        assert schemas['ForumTopic']['additionalProperties'] is True
+        # the two shapes of the info: a locale, or the redirection
+        info = schemas['DocumentInfo']
+        assert 'required' not in info
+        assert set(info['properties']) == {
+            'document_id',
+            'locales',
+            'redirects_to',
+            'available_langs',
+        }
+        title_prefix = info['properties']['locales']['items']['properties'][
+            'title_prefix'
+        ]
+        assert title_prefix['type'] == ['string', 'null']
 
     def test_batch_4f(self):
         # #2878, phase 4: the document actions and the moderation routes

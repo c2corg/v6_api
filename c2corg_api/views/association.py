@@ -27,6 +27,7 @@ from c2corg_api.views.validation import (
     check_permission_for_association_removal,
     validate_association_permission,
 )
+from c2corg_api.web.responses import Empty
 
 
 def validate_association(request, **kwargs):
@@ -246,3 +247,8 @@ def _is_last_parent(association, parent_type, child_type):
 def notify_es_syncer_if_needed(association, request):
     if sync.requires_updates(association):
         notify_es_syncer(request.registry.queue_config)
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+add_association.response_schema = Empty
+remove_association.response_schema = Empty

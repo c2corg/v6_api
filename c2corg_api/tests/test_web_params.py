@@ -474,7 +474,9 @@ class TestDocumentResponses:
         }
         assert schemas['License']['type'] == ['object', 'null']
 
-    def test_other_reads_left_open(self):
-        # the info of a document is not a document
+    def test_info_is_not_a_document(self):
+        # the info of a document has a schema of its own (#2878)
         document = self._document()
-        assert self._schema(document, '/routes/{id}/{lang}/info') == {}
+        assert self._schema(document, '/routes/{id}/{lang}/info') == {
+            '$ref': '#/components/schemas/DocumentInfo'
+        }

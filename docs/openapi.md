@@ -89,11 +89,15 @@ the views return. They are written from the view that builds the answer, as it b
   schema is written where it is used;
 - an answer whose keys depend on the document type (`Document`) says so with `extra='allow'`;
 - a write that answers an empty object (`{}`: done) has the shared `Empty` model (`web/responses/__init__.py`), which
-  allows no key; the `null` of `POST /users/validate_change_email/{nonce}` has the `Null` one
-  (`web/responses/users.py`);
+  allows no key: the updates of the documents, the associations, the follows and blocks...; the `null` of
+  `POST /users/validate_change_email/{nonce}` and `POST /routes/update_public_transportation_rating` has the `Null`
+  one (`web/responses/users.py`);
+- the creation of a document answers its id (`DocumentCreated`, `web/responses/document_writes.py`): the creations
+  and updates of every type return what `create_document` and `put_document` (`views/document.py`) build, so
+  `include_document_writes` (`web/documents.py`) names their answers for all the types;
 - an answer passed through from another service (the journeys and isochrones of Navitia, the CAAML avalanche
-  bulletins) describes only what our code adds or relies on, the rest is left open (`extra='allow'`, `JsonObject`),
-  with a link to the documentation of the service;
+  bulletins, the post of Discourse that `POST /forum/topics` creates) describes only what our code adds or relies on,
+  the rest is left open (`extra='allow'`, `JsonObject`), with a link to the documentation of the service;
 - a list of items of several kinds is a union told apart by a key (`DeletedDocuments`: the deletions and the merges,
   by `kind`), shown as a `oneOf` with its `discriminator`;
 - a bare value is a `RootModel` (`WaypointReachability`: a boolean, `Coverage`: a string or `null`,

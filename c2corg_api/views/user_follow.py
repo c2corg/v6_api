@@ -10,6 +10,7 @@ from c2corg_api.views.resource import write
 from c2corg_api.views.validation import (
     validate_body_user_id,
 )
+from c2corg_api.web.responses import Empty
 
 log = logging.getLogger(__name__)
 
@@ -138,3 +139,8 @@ def read_following(request):
     ).get('documents')
 
     return {'following': followed_users}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+follow_user.response_schema = Empty
+unfollow_user.response_schema = Empty
