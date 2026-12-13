@@ -121,6 +121,34 @@ than the document: an object may not hold keys its schema does not list, unless 
 may only go down. An operation counts as typed when a 2xx answer has a schema, of any media type, or, when it only
 redirects, when its 3xx answer has a `Location` header.
 
+## Examples
+
+The main request bodies and query parameters carry examples, which Swagger UI puts in "Try it out" (a list to choose
+from when there are several) and ReDoc shows next to the schemas. They live in `c2corg_api/web/examples.py` and tell
+one story on camptocamp.org data: an account, a summit (the Mont Blanc du Tacul), a route on it, an outing of that
+route, an image, an article, a book, an incident report; the listings search around Chamonix (`bbox` in EPSG:3857, the
+Mont-Blanc range `a=14410`). No real account: the password and the captcha are placeholders.
+
+- A body example is an OpenAPI `examples` map (`{name: {summary, description, value}}`), added to the
+  `application/json` content of the `requestBody` by `request_bodies()` (`web/openapi.py`) from the `body_examples`
+  of the route's endpoint. `include_handler_write` takes it from the `body_examples` of the handler (set next to its
+  `response_schema`: `login_user.body_examples = examples.LOGIN`), or from its `body_examples` argument:
+  `include_document_writes` gives the creation (`document_creation(prefix)`) and the update (`document_update(prefix)`)
+  of the waypoints, routes, outings, images, articles, books and incident reports. The update shows the document sent
+  back whole with the `version` it was read at, and those of its locales and geometry, and a `message`.
+- A query parameter example is the `openapi_examples` of its `Query` (`query_examples(name, prefix)`: `q`, `pl`,
+  `bbox`, `limit`, `offset`, `t`), or, for the search filters (`web/search_parameters.py`), the `examples` of
+  `filter_examples(doc_type, name)` (`FILTERS`: `act`, `a`, `wtyp`, `date`). Swagger UI fills every parameter with its
+  first example: the examples of a listing make sense together (a word of the titles of the documents in the box), and
+  `bbox` has none on the listings of documents without a place (articles, books).
+
+To add one, write it in `web/examples.py` and attach it as above. `c2corg_api/tests/test_openapi_examples.py` checks
+every example of the document against the schema of its body or parameter, with the validator and the format checks
+of the contract tests (`closed`: a key the schema does not list fails, unless the route's validators read it, as the
+`password` of `POST /users/register`); it sends the body examples to the API in the order of the story, as a user and
+with the ids of the documents it creates, and the query examples of each listing together, and expects them to be
+accepted. It also lists the operations that must keep their examples (`BODIES`, `PARAMETERS`).
+
 ## Rate limits
 
 The operations the API rate-limits (`c2corg_api/security/rate_limiting.py`) declare a `429` (the reusable

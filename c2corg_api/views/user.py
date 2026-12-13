@@ -58,6 +58,7 @@ from c2corg_api.views.document import create_new_version
 from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
+from c2corg_api.web import examples
 from c2corg_api.web.responses import Empty
 from c2corg_api.web.responses.users import (
     DiscourseRedirect,
@@ -746,3 +747,6 @@ request_password_change.response_schema = Empty
 validate_change_email.response_schema = Null
 logout_user.response_schema = Logout
 discourse_redirect.response_schema = DiscourseRedirect
+# the examples of their bodies, for the OpenAPI document (web.openapi)
+register_user.body_examples = examples.REGISTER
+login_user.body_examples = examples.LOGIN

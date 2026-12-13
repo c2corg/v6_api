@@ -24,6 +24,7 @@ from c2corg_api.views.validation import (
     validate_bbox,
     validate_preferred_lang_param,
 )
+from c2corg_api.web import examples
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
 from c2corg_api.web.params import Lang, described
@@ -34,7 +35,10 @@ User = Annotated[CurrentUser | None, Depends(current_user)]
 # checked by the validators of views/validation.py
 Bbox = Annotated[
     described({'type': 'string'}),
-    Query(description='The box: `xmin,ymin,xmax,ymax`, in EPSG:3857.'),
+    Query(
+        description='The box: `xmin,ymin,xmax,ymax`, in EPSG:3857.',
+        openapi_examples=examples.query_examples('bbox'),
+    ),
 ]
 PreferredLang = Annotated[
     Lang | None,
@@ -42,6 +46,7 @@ PreferredLang = Annotated[
         alias='pl',
         description='The locale of each document in this language if it exists, '
         'else in the best other one.',
+        openapi_examples=examples.query_examples('pl'),
     ),
 ]
 
