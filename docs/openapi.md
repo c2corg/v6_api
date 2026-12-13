@@ -42,6 +42,34 @@ In a deployment, set `api_openapi=true` (and `api_openapi_server_url`) in the en
 Docker entrypoint: it reads `config/env.default` first and keeps the first value it finds, so a value only in `.env`
 does not replace the default.
 
+## Getting the document without running the API
+
+`c2corg_api/scripts/export_openapi.py` writes the document as `GET /openapi.json` serves it (it builds the application
+and asks it, in the process), as stable JSON: sorted keys, indented by 2, a final newline. No database,
+Elasticsearch or Redis is needed, only the dependencies (`uv sync`):
+
+```sh
+uv run --frozen python -m c2corg_api.scripts.export_openapi --server-url https://api.camptocamp.org -o openapi.json
+```
+
+- The settings the document reads (its `servers`, the limits of `x-rate-limit`) are those of `common.ini.in` filled
+  from `config/env.default`, the values of a deployment that does not change them, not of the environment of the
+  shell. `--env-file FILE` (repeatable) reads more env files after it, the last one wins; `--config production.ini`
+  reads a rendered `.ini` instead. `--server-url` sets `servers` (`api_openapi_server_url`); without it, the document
+  has none, as when the setting is empty. Without `-o`, the document is written to the standard output.
+- `TestOpenApiExport` (`c2corg_api/tests/test_openapi.py`) checks that the output is what `/openapi.json` answers with
+  the same settings.
+
+CI (the `openapi` job of `.github/workflows/ci.yml`) exports it on every run, with the production URL as `servers`:
+
+- the `openapi.json` artifact of the run holds it (Actions, the run, "Artifacts");
+- on a pull request, the job summary shows its diff with the document of the target branch, built from that branch's
+  code (the first 2000 lines; the whole diff is the `openapi.diff` artifact), or "No change";
+- on master, once the tests pass, the `pages` job publishes it at <https://c2corg.github.io/v6_api/openapi.json>,
+  next to the diagrams of `docs/` (the same site). It runs only when GitHub Pages publishes from GitHub Actions
+  (Settings → Pages → Source: "GitHub Actions"; the `pages-source` job reads it): while Pages deploys `docs/` from the
+  branch, the job is skipped and the document is not published.
+
 ## Authentication in Swagger UI
 
 The routes that need a user carry `security: [{jwt: []}]` (a lock in Swagger UI); those of the moderators also
