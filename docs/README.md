@@ -1,6 +1,8 @@
 # Architecture diagrams
 
-Published with GitHub Pages (Settings > Pages > Deploy from a branch: `master`, folder `/docs`): no workflow to maintain.
+Published with GitHub Pages, as they are (`.nojekyll`): from the branch (Settings > Pages > Deploy from a branch:
+`master`, folder `/docs`), or, once the source is "GitHub Actions", by the `pages` job of the CI workflow on master,
+with the OpenAPI document at `openapi.json` (see [`openapi.md`](openapi.md)).
 
 - `index.html`: the landing page.
 - `architecture/<name>.html`: one standalone diagram per subject (preprod infra, frontend, backend, background jobs

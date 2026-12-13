@@ -1,6 +1,7 @@
 """Guard rails of /openapi.json while it is completed (#2878)."""
 
 import ast
+import json
 import re
 from pathlib import Path
 from unittest.mock import Mock
@@ -14,7 +15,9 @@ import c2corg_api
 from c2corg_api.app import create_fastapi_app
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
 from c2corg_api.models.common.attributes import mailinglists
+from c2corg_api.scripts import export_openapi
 from c2corg_api.security import rate_limiting
+from c2corg_api.tests import configfile as test_configfile
 from c2corg_api.tests import settings
 from c2corg_api.tests.client import Client
 from c2corg_api.views.navitia import configure_jobs_redis
@@ -966,3 +969,49 @@ class TestOpenApiRateLimits:
             if not marked and (file, name) not in _MARKED_ELSEWHERE
         ]
         assert unmarked == [], 'mark them with security.rate_limiting.rate_limited'
+
+
+class TestOpenApiExport:
+    """The document CI publishes (scripts.export_openapi), see docs/openapi.md."""
+
+    SERVER = 'https://api.example.org'
+
+    def test_writes_the_served_document(self, tmp_path):
+        output = tmp_path / 'openapi.json'
+        assert (
+            export_openapi.main(['--server-url', self.SERVER, '-o', str(output)]) == 0
+        )
+        text = output.read_text('utf-8')
+        exported = json.loads(text)
+        # what GET /openapi.json answers with the same settings
+        settings = {
+            **export_openapi.default_settings(),
+            'api.openapi': 'true',
+            'api.openapi.server_url': self.SERVER,
+        }
+        assert exported == _document(create_fastapi_app(settings))
+        assert exported['servers'] == [{'url': self.SERVER}]
+        # stable: sorted keys, indented, a final newline
+        assert (
+            text
+            == json.dumps(exported, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
+        )
+
+    def test_settings_of_a_deployment(self):
+        # config/env.default, not the test values (test.ini.in): the limits
+        # a deployment has unless its environment changes them
+        login = _operations(export_openapi.document(export_openapi.default_settings()))[
+            ('POST', '/users/login')
+        ]
+        limits = {r['bucket']: r['limit'] for r in login['x-rate-limit']}
+        assert limits['login'] == 20
+        assert limits['write'] == {'user': 50, 'moderator': 100, 'robot': 1000}
+
+    def test_settings_of_a_config_file(self, tmp_path, capsys):
+        # a rendered .ini (test.ini: 10000 logins), written to stdout
+        assert export_openapi.main(['--config', test_configfile]) == 0
+        document = json.loads(capsys.readouterr().out)
+        login = _operations(document)[('POST', '/users/login')]
+        limits = {r['bucket']: r['limit'] for r in login['x-rate-limit']}
+        assert limits['login'] == 10000
+        assert 'servers' not in document
