@@ -21,6 +21,7 @@ Exit status: 0 written, 2 usage.
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -35,6 +36,18 @@ TEMPLATE = ROOT / 'common.ini.in'
 DEFAULT_ENV = ROOT / 'config' / 'env.default'
 
 
+# `${name}` or `${name:-default}`, as python-dotenv expands them
+_REFERENCE = re.compile(r'\$\{(?P<name>[^}:]*)(?::-(?P<default>[^}]*))?\}')
+
+
+def expand(value, env):
+    """Return `value` with its `${name}` replaced by their value in `env`."""
+    return _REFERENCE.sub(
+        lambda m: env.get(m['name']) or m['default'] or '',
+        value,
+    )
+
+
 def default_settings(env_files=()):
     """Return the settings of `common.ini.in`, filled from the env files."""
     # as scripts/env_replace renders it (without the environment of the
@@ -43,7 +56,11 @@ def default_settings(env_files=()):
     # empty, the document takes the version of the package (web.openapi)
     env = {}
     for path in (DEFAULT_ENV, *env_files):
-        env.update({k: v or '' for k, v in dotenv_values(path).items()})
+        # `${name}` is expanded as the files are read, from the values read
+        # before it (as load_dotenv into the environment of env_replace), but
+        # never from the environment of the process
+        for key, value in dotenv_values(path, interpolate=False).items():
+            env[key] = expand(value or '', env)
     env['version'] = ''
     rendered = TEMPLATE.read_text('utf-8').format(**env)
     with tempfile.TemporaryDirectory() as directory:
@@ -102,6 +119,10 @@ def parse_args(argv):
     args = parser.parse_args(argv)
     if args.config and args.env_file:
         parser.error('--config and --env-file are exclusive')
+    # a missing file would give no settings, and a document of the defaults
+    for path in (*args.env_file, *([args.config] if args.config else [])):
+        if not path.is_file():
+            parser.error(f'{path}: no such file')
     return args
 
 

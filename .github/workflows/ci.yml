@@ -143,8 +143,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # `workflow` (GitHub Actions) or `legacy` (from a branch)
-          echo "build-type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type || true)" >> "$GITHUB_OUTPUT"
+          # `workflow` (GitHub Actions) or `legacy` (from a branch); none when
+          # Pages is off (404). Another error fails the job: a publication
+          # would be missed without a sign
+          if build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>error.txt); then
+            echo "build-type=$build_type" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' error.txt; then
+            echo 'Pages is off: nothing to publish'
+          else
+            cat error.txt >&2
+            exit 1
+          fi
 
   pages:
     # The site of docs/ (the architecture diagrams, as Pages serves them from

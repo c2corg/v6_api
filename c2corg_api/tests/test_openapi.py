@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from fastapi.routing import APIRoute
 from openapi_spec_validator import OpenAPIV31SpecValidator
 from pydantic import BaseModel
@@ -1015,3 +1016,24 @@ class TestOpenApiExport:
         limits = {r['bucket']: r['limit'] for r in login['x-rate-limit']}
         assert limits['login'] == 10000
         assert 'servers' not in document
+
+    def test_a_missing_file_is_refused(self, tmp_path, capsys):
+        for option in ('--env-file', '--config'):
+            with pytest.raises(SystemExit) as raised:
+                export_openapi.main([option, str(tmp_path / 'missing')])
+            assert raised.value.code == 2
+            assert 'no such file' in capsys.readouterr().err
+
+    def test_references_are_expanded_from_the_files_only(self, tmp_path, monkeypatch):
+        # `${ui_url}` from the env files read before, never from the
+        # environment of the process
+        monkeypatch.setenv('ui_url', 'https://shell.example.org')
+        monkeypatch.setenv('not_in_the_files', 'shell')
+        env_file = tmp_path / 'env.site'
+        env_file.write_text(
+            'ui_url=https://www.example.org\n'
+            'cors_allowed_origins="${ui_url} ${not_in_the_files} ${none:-x}"\n',
+            'utf-8',
+        )
+        settings = export_openapi.default_settings([env_file])
+        assert settings['cors.allowed_origins'] == 'https://www.example.org  x'
