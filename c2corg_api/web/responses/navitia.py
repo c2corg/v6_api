@@ -55,17 +55,13 @@ class NavitiaJobResult(ResponseModel):
         json_schema_extra={
             'description': (
                 'The state of a search: `{status: running}`, `{status: done, '
-                'result}`, `{status: error, message}`; `{error: unknown_job_id}` '
-                'for an unknown (or expired) job.'
+                'result}` or `{status: error, message}`. An unknown (or expired) '
+                'job answers 404.'
             ),
         }
     )
 
-    status: str = Field(
-        None,
-        description='`running`, `done` or `error`; another value with `error` '
-        '`unknown_status`.',
-    )
+    status: Literal['running', 'done', 'error']
     result: Documents = Field(
         None,
         description='The documents (routes or waypoints) reachable, as the '
@@ -76,7 +72,6 @@ class NavitiaJobResult(ResponseModel):
         description='Why the search failed: an error id of Navitia (e.g. '
         '`no_solution`), or a message.',
     )
-    error: Literal['unknown_job_id', 'unknown_status'] = None
 
 
 class Coverage(RootModel[CoverageType | None]):
