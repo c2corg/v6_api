@@ -571,9 +571,11 @@ class TestRequest:
 class TestSql:
     def test_the_outings_are_found_by_the_index_of_the_links(self, session, data):
         # With the sequential scans off (the tables of a test are tiny), the
-        # plan starts from the links of the waypoints, by their index. How the
-        # outings are then read (primary key or date index) is the choice of
-        # the planner and depends on the statistics: not asserted.
+        # links are found by an index on their waypoint and the outings by an
+        # index. Which index, and which table the plan starts from, is the
+        # choice of the planner and depends on the statistics: not asserted
+        # (it starts from the date index of the outings when the tables look
+        # empty, and probes the primary key of the links).
         from c2corg_api.views.partner_routes import outing_routes_query
 
         params = {'date': None, 'act': None, 'sources': None}
@@ -582,5 +584,6 @@ class TestSql:
         plan = '\n'.join(
             row[0] for row in session.execute(text(f'EXPLAIN {sql}'), binds)
         )
-        assert 'partner_outing_waypoints_document_id_idx' in plan, plan
-        assert 'Seq Scan on partner_outings' not in plan, plan
+        assert 'Seq Scan' not in plan, plan
+        assert 'on partner_outing_waypoints pw' in plan, plan
+        assert 'Index Cond: (document_id = ANY' in plan, plan
