@@ -5,6 +5,7 @@ import json
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from shapely import wkt
 from sqlalchemy import func, select, text
 
@@ -18,6 +19,7 @@ from c2corg_api.avalanche_bulletins.region_polygons import (
 from c2corg_api.harvest import runner
 from c2corg_api.models.avalanche_region import AvalancheRegion
 from c2corg_api.models.document import Document, DocumentGeometry
+from c2corg_api.models.harvest import HarvestSource
 from c2corg_api.tests.harvest.conftest import clock, harvest_session  # noqa: F401
 
 
@@ -222,6 +224,59 @@ def test_harvest(harvest_session, clock):  # noqa: F811
         )
     }
     assert rows == {'TEST-01': {'en': 'One'}, 'TEST-02': {}}
+
+
+def test_names_kept_until_their_country_is_harvested(harvest_session, clock):  # noqa: F811
+    unavailable = Mock(status_code=503, ok=False, content=b'<html>', headers={})
+    unavailable.raise_for_status.side_effect = requests.HTTPError('503')
+    country_answer = [unavailable]
+
+    def ok(content):
+        return Mock(status_code=200, ok=True, content=content, headers={})
+
+    def fake_get(url, headers=None, timeout=None):
+        if 'TEST_micro-regions' in url:
+            return country_answer[0]
+        return ok(json.dumps({'TEST-01': 'One'}).encode())
+
+    harvester = RegionsHarvester()
+    harvester.sources = lambda: ['country:TEST', 'names:en']
+    with patch(
+        'c2corg_api.avalanche_bulletins.region_polygons.requests.get',
+        side_effect=fake_get,
+    ):
+        runner.harvest_tick(all_harvesters=[harvester], workers=1)
+        harvest_session.expire_all()
+        country = harvest_session.get(HarvestSource, 'avalanche.regions:country:TEST')
+        # an HTTP error is a failed fetch, not a success
+        assert country.last_success is None
+        assert country.error_count == 1
+        assert regions(harvest_session, 'TEST') == []
+
+        # the country is back; the names file is not even stored again
+        country_answer[0] = ok(TWO_REGIONS.encode())
+        clock.now += datetime.timedelta(days=8)
+        runner.harvest_tick(all_harvesters=[harvester], workers=1)
+    harvest_session.expire_all()
+    assert {r.region_id: r.names for r in regions(harvest_session, 'TEST')} == {
+        'TEST-01': {'en': 'One'},
+        'TEST-02': {},
+    }
+
+
+def test_version_changes_with_any_row_update(session):
+    day = datetime.date(2026, 1, 1)
+    region_polygons._store_country(session, 'TEST', TWO_REGIONS)
+    session.flush()
+    before = region_polygons.version(session, day, None, False)
+    # an update stamped earlier than the latest one: the maximum is unchanged
+    session.execute(
+        text(
+            'UPDATE guidebook.avalanche_regions SET updated_at = '
+            "updated_at - interval '1 hour' WHERE region_id = 'TEST-01'"
+        )
+    )
+    assert region_polygons.version(session, day, None, False) != before
 
 
 def test_regions_for_geometry_joins_documents_geometries(session):

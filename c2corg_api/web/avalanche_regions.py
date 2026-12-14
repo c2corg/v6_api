@@ -23,6 +23,7 @@ from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
 from c2corg_api.web.params import Lang
+from c2corg_api.web.request import parse_if_none_match
 from c2corg_api.web.responses.avalanche_regions import AvalancheRegions
 
 log = logging.getLogger(__name__)
@@ -108,8 +109,9 @@ def avalanche_regions(
         return http_error(
             HTTPServiceUnavailable('the avalanche regions are not available')
         )
+    sent = parse_if_none_match(request.headers.get('If-None-Match'))
     etag = f'"{hashlib.sha256(key.encode()).hexdigest()[:32]}"'
-    if request.headers.get('if-none-match') == etag:
+    if etag.strip('"') in sent:
         return Response(
             status_code=304, headers={'ETag': etag, 'Cache-Control': CACHE_CONTROL}
         )

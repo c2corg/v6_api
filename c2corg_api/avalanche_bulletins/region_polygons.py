@@ -57,6 +57,8 @@ DEFAULT_START = date(1900, 1, 1)
 # same tolerance (degrees, the source files are WGS84): roughly 50 m
 TOLERANCE_DEGREES = 0.0005
 
+LOCK = 'avalanche.regions'
+
 
 def regions_for_geometry(session, geometry, day):
     """Return the ids of the regions a document geometry intersects on `day`.
@@ -78,13 +80,18 @@ def regions_for_geometry(session, geometry, day):
 
 
 def version(session, day, bbox, simplified):
-    """Return what changes with the regions valid on `day` (a box, or all)."""
+    """Return what changes with the regions valid on `day` (a box, or all).
+
+    A fingerprint of every selected row and its update stamp, not their latest
+    stamp: stamps are taken before the commit, so a transaction committing
+    after a later-stamped one would leave a maximum unchanged.
+    """
     minx, miny, maxx, maxy = bbox or (None, None, None, None)
-    count, last = session.execute(
+    count, fingerprint = session.execute(
         _VERSION_QUERY[simplified],
         {'day': day, 'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy},
     ).one()
-    return f'{count}:{last.isoformat() if last else "none"}'
+    return f'{count}:{fingerprint}'
 
 
 def feature_collection(session, day, bbox, simplified, lang):
@@ -132,7 +139,9 @@ def feature_collection(session, day, bbox, simplified, lang):
 _VERSION_QUERY = {
     False: text(
         """
-        SELECT count(*), max(updated_at)
+        SELECT count(*), md5(COALESCE(string_agg(
+            region_id || '|' || start_date || '|' || updated_at,
+            ',' ORDER BY region_id, start_date), ''))
         FROM guidebook.avalanche_regions
         WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
           AND (:minx IS NULL OR geom && ST_Transform(
@@ -141,7 +150,9 @@ _VERSION_QUERY = {
     ),
     True: text(
         """
-        SELECT count(*), max(updated_at)
+        SELECT count(*), md5(COALESCE(string_agg(
+            region_id || '|' || start_date || '|' || updated_at,
+            ',' ORDER BY region_id, start_date), ''))
         FROM guidebook.avalanche_regions
         WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
           AND (:minx IS NULL OR geom_simplified && ST_Transform(
@@ -206,6 +217,8 @@ class RegionsHarvester(Harvester):
             headers={**state.conditional_headers(), 'User-Agent': USER_AGENT},
             timeout=TIMEOUT,
         )
+        # an HTTP error is a failed fetch (recorded, retried), not an empty file
+        response.raise_for_status()
         return Payload.of(response)
 
     def store(self, session, source, payload):
@@ -227,6 +240,8 @@ def _store_country(session, file_id, content):
     groups = _grouped(data.get('features') or [])
     if not groups:
         return Stored()
+    _lock_regions(session)
+    names = _harvested_names(session)
     rows = [
         {
             'region_id': region_id,
@@ -234,6 +249,7 @@ def _store_country(session, file_id, content):
             'end_date': end,
             'country': _country_of(region_id),
             'source': file_id,
+            'names': json.dumps(names.get(region_id, {})),
             'wkt': geom.wkt,
         }
         for (region_id, start, end), geom in groups.items()
@@ -252,6 +268,7 @@ def _store_names(session, lang, content):
         raise ValueError(f'names {lang}: empty or invalid')
     ids = list(data.keys())
     names = [str(value) for value in data.values()]
+    _lock_regions(session)
     session.execute(
         text(
             """
@@ -268,8 +285,34 @@ def _store_names(session, lang, content):
         ),
         {'lang': lang, 'ids': ids, 'names': names},
     )
-    # a merge, not a new publication: never slows down the polling
-    return Stored()
+    # kept in the source state too: the countries harvested later (or whose
+    # rows are new) take their names from it, the unchanged names file being
+    # skipped by the runner
+    return Stored(state={'names': dict(zip(ids, names, strict=True))})
+
+
+def _lock_regions(session):
+    # serializes the stores of names and countries (until commit): each sees
+    # what the other committed, so no name is lost between the two
+    session.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'), {'key': LOCK})
+
+
+def _harvested_names(session):
+    """Return the names of the names files harvested so far, by region id."""
+    names = defaultdict(dict)
+    for source_id, by_region in session.execute(
+        text(
+            """
+            SELECT id, state -> 'names' FROM guidebook.harvest_sources
+            WHERE harvester = :harvester AND state -> 'names' IS NOT NULL
+            """
+        ),
+        {'harvester': RegionsHarvester.name},
+    ):
+        lang = source_id.rpartition(':')[2]
+        for region_id, name in by_region.items():
+            names[region_id][lang] = name
+    return names
 
 
 def _grouped(features):
@@ -318,7 +361,7 @@ def _upsert_polygons(session, rows):
             """
             CREATE TEMP TABLE IF NOT EXISTS avalanche_region_staging (
                 region_id text, start_date date, end_date date,
-                country text, source text, geom4326 geometry
+                country text, source text, names jsonb, geom4326 geometry
             ) ON COMMIT DROP
             """
         )
@@ -328,9 +371,10 @@ def _upsert_polygons(session, rows):
         text(
             """
             INSERT INTO avalanche_region_staging
-                (region_id, start_date, end_date, country, source, geom4326)
+                (region_id, start_date, end_date, country, source, names, geom4326)
             VALUES (
                 :region_id, :start_date, :end_date, :country, :source,
+                CAST(:names AS jsonb),
                 ST_MakeValid(ST_SetSRID(ST_GeomFromText(:wkt), 4326))
             )
             """
@@ -345,7 +389,7 @@ def _upsert_polygons(session, rows):
                 (region_id, start_date, end_date, country, source, names,
                  geom, geom_simplified, updated_at)
             SELECT s.region_id, s.start_date, s.end_date, s.country, s.source,
-                   '{}'::jsonb,
+                   s.names,
                    ST_Multi(ST_Transform(s.geom4326, 3857)),
                    ST_Multi(ST_Transform(COALESCE(x.geom4326, s.geom4326), 3857)),
                    clock_timestamp()

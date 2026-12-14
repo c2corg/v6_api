@@ -99,6 +99,14 @@ class TestAvalancheRegions:
             status=304,
         )
         assert again.headers['ETag'] == etag
+        # one validator of a list, or any
+        for header in (f'"other", W/{etag}', '*'):
+            browser.get(
+                '/avalanche-regions',
+                params={'bbox': '-1,-1,3,2'},
+                headers={'If-None-Match': header},
+                status=304,
+            )
 
 
 def test_today_default(client, session):
