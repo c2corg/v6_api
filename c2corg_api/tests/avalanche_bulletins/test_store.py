@@ -338,6 +338,97 @@ def test_multi_day_later_bulletin_replaces_one_day(session):
     assert region_16.bulletin == second_id
 
 
+def test_correction_narrows_coverage_revokes_dropped_days(session):
+    # a multi-day bulletin, days 15 and 16
+    first = synthetic(
+        'XX-04',
+        '2026-12-14T19:00:00+01:00',
+        '2026-12-16T19:00:00+01:00',
+        '2026-12-16',
+        'considerable',
+        '2026-12-14T19:00:00+01:00',
+        'corr',
+    )
+    store.save(session, 'icgc', 'en', first)
+    days = {
+        r.main_date
+        for r in session.scalars(
+            select(AvalancheBulletinRegion).where(
+                AvalancheBulletinRegion.region_id == 'XX-04'
+            )
+        )
+    }
+    assert days == {date(2026, 12, 15), date(2026, 12, 16)}
+    # the same publication, corrected to drop the first day (same
+    # bulletin_id and publication_time: an update in place, not a new one)
+    corrected = synthetic(
+        'XX-04',
+        '2026-12-15T19:00:00+01:00',
+        '2026-12-16T19:00:00+01:00',
+        '2026-12-16',
+        'considerable',
+        '2026-12-14T19:00:00+01:00',
+        'corr',
+    )
+    store.save(session, 'icgc', 'en', corrected)
+    days = {
+        r.main_date
+        for r in session.scalars(
+            select(AvalancheBulletinRegion).where(
+                AvalancheBulletinRegion.region_id == 'XX-04'
+            )
+        )
+    }
+    assert days == {date(2026, 12, 16)}
+
+
+def test_correction_does_not_revoke_a_day_owned_by_a_later_publication(session):
+    # a multi-day bulletin, days 15 and 16
+    first = synthetic(
+        'XX-06',
+        '2026-12-14T19:00:00+01:00',
+        '2026-12-16T19:00:00+01:00',
+        '2026-12-16',
+        'considerable',
+        '2026-12-14T19:00:00+01:00',
+        'first6',
+    )
+    store.save(session, 'icgc', 'en', first)
+    # a later, separate publication takes over the second day
+    second = synthetic(
+        'XX-06',
+        '2026-12-15T19:00:00+01:00',
+        '2026-12-16T19:00:00+01:00',
+        '2026-12-16',
+        'low',
+        '2026-12-15T19:00:00+01:00',
+        'second6',
+    )
+    store.save(session, 'icgc', 'en', second)
+    # the first publication corrected to only ever cover its own first day:
+    # it no longer "covers" the second day, but it had already lost it
+    corrected = synthetic(
+        'XX-06',
+        '2026-12-14T19:00:00+01:00',
+        '2026-12-15T19:00:00+01:00',
+        '2026-12-15',
+        'considerable',
+        '2026-12-14T19:00:00+01:00',
+        'first6',
+    )
+    store.save(session, 'icgc', 'en', corrected)
+    by_day = {
+        r.main_date: r.max_rating
+        for r in session.scalars(
+            select(AvalancheBulletinRegion).where(
+                AvalancheBulletinRegion.region_id == 'XX-06'
+            )
+        )
+    }
+    # the second publication's day is untouched: never owned by `first6`
+    assert by_day == {date(2026, 12, 15): 3, date(2026, 12, 16): 1}
+
+
 def test_save_caaml(session):
     assert store.save(session, 'CH', 'fr', slf()) is True
     assert store.save(session, 'CH', 'de', slf('de')) is True

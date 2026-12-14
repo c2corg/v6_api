@@ -244,7 +244,12 @@ def avalanche_ratings_latest(response: Response):
 
 
 def avalanche_ratings_day(day: Day, response: Response):
-    """Return the danger of every region with a rating for a day."""
+    """Return the danger of every region with a rating for a day.
+
+    A rating (unlike a raw bulletin) can still be corrected or harvested
+    late after its day is over (as `/regions/{region_id}/ratings`): never
+    `immutable`, even for a day well in the past.
+    """
     parsed = _date(day)
     if parsed is None:
         return error_response([('path', 'day', 'invalid date (YYYY-MM-DD)')])
@@ -253,9 +258,7 @@ def avalanche_ratings_day(day: Day, response: Response):
             regions_ratings = all_ratings_day(session, parsed)
     except SQLAlchemyError:
         return _not_stored_all()
-    response.headers['Cache-Control'] = (
-        CACHE_CONTROL_OVER if is_over(parsed) else CACHE_CONTROL
-    )
+    response.headers['Cache-Control'] = CACHE_CONTROL
     return {'regions': regions_ratings}
 
 

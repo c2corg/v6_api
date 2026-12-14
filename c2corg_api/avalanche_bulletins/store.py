@@ -4,7 +4,7 @@
 
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Text, and_, func, literal, select, text, tuple_, update
+from sqlalchemy import Text, and_, delete, func, literal, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on, insert
 
 from c2corg_api.avalanche_bulletins import weather
@@ -83,6 +83,18 @@ def save(session, provider, lang, bulletins, source_id=None):
         for region_id in row['region_ids']:
             for day in days:
                 _save_region(session, region_id, {**row, 'main_date': day}, id, danger)
+            # a correction narrowing the validity (same publication, a
+            # shorter run of days than before): drop the days it still owns
+            # (its `bulletin` FK) but no longer covers. A day already
+            # replaced by a later, separate publication is untouched (its
+            # `bulletin` is no longer this one): never undone here.
+            session.execute(
+                delete(AvalancheBulletinRegion).where(
+                    AvalancheBulletinRegion.region_id == region_id,
+                    AvalancheBulletinRegion.bulletin == id,
+                    AvalancheBulletinRegion.main_date.not_in(days),
+                )
+            )
     return new
 
 
@@ -357,19 +369,30 @@ def prune_superseded(session, now=None):
     return session.execute(
         text(
             """
-            DELETE FROM guidebook.avalanche_bulletins b
-            WHERE b.publication_time < :before
-            AND NOT EXISTS (
-                SELECT 1 FROM unnest(b.region_ids) AS r(region_id)
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM guidebook.avalanche_bulletins n
-                    WHERE n.provider = b.provider
-                    AND n.lang = b.lang
-                    AND n.main_date = b.main_date
-                    AND n.publication_time > b.publication_time
-                    AND n.region_ids @> ARRAY[r.region_id]
+            WITH superseded AS (
+                SELECT b.id FROM guidebook.avalanche_bulletins b
+                WHERE b.publication_time < :before
+                AND NOT EXISTS (
+                    SELECT 1 FROM unnest(b.region_ids) AS r(region_id)
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM guidebook.avalanche_bulletins n
+                        WHERE n.provider = b.provider
+                        AND n.lang = b.lang
+                        AND n.main_date = b.main_date
+                        AND n.publication_time > b.publication_time
+                        AND n.region_ids @> ARRAY[r.region_id]
+                    )
                 )
+            ),
+            -- touched before the FK cascade nulls `bulletin` below: a
+            -- cached `groupId` (store._region_rating) expires with it
+            touched AS (
+                UPDATE guidebook.avalanche_bulletin_regions r
+                SET updated_at = clock_timestamp()
+                WHERE r.bulletin IN (SELECT id FROM superseded)
             )
+            DELETE FROM guidebook.avalanche_bulletins b
+            WHERE b.id IN (SELECT id FROM superseded)
             """
         ),
         {'before': now - SUPERSEDED_RETENTION},

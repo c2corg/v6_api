@@ -170,9 +170,12 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   recent window they read (`store.ratings_latest_version`, `store.ratings_all_version`: the count and last
   `updated_at` of `avalanche_bulletin_regions` in the window, never a scan of the whole table). `/ratings/latest` is
   routed before `/ratings/{date}` (a literal path segment first, else `latest` would be parsed as a day and answer
-  400); a region with nothing current (not harvested, stale, pruned without a backfilled `valid_end`) is left out of
-  both rather than shown stale or null-only. `groupId` is the `bulletin` FK as a string, a display hint only (`null`
-  without a stored bulletin: the ratings-only hook of #2684, not implemented yet).
+  400). `/ratings/latest` leaves out a region with nothing current (not harvested, stale, pruned without a
+  backfilled `valid_end`) rather than showing it stale; `/ratings/{date}` answers the stored rows of that date as
+  they are, `valid_end` included, whatever its staleness now (a history, like `/regions/{id}/ratings`: never marked
+  `immutable`, a late harvest or correction of that day changes its answer). `groupId` is the `bulletin` FK as a
+  string, a display hint only (`null` without a stored bulletin: the ratings-only hook of #2684, not implemented
+  yet).
 - **On demand**: a region with nothing stored still valid (not harvested yet, harvest off, the next bulletin not
   harvested yet) or a database error falls back to the services, as before the harvester, cached in Redis 10 minutes
   around the publications and an hour otherwise; the last copy is answered while the service fails. The database

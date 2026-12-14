@@ -365,12 +365,12 @@ class TestRatingsAll:
             'CH-1112',
             'CH-1113',
         ]
-        # the day of the recorded bulletins is not over
         assert response.headers['Cache-Control'] == 'public, max-age=300'
-        # the day before is
+        # the day before, over: still revalidatable (a rating, unlike a raw
+        # bulletin, may still be harvested late or corrected)
         before = browser.get('/avalanche-bulletins/ratings/2026-11-21')
         assert sorted(r['maxRating'] for r in before.json['regions']) == [4, 4]
-        assert 'immutable' in before.headers['Cache-Control']
+        assert before.headers['Cache-Control'] == 'public, max-age=300'
 
     @contract(ALL_DAY)
     def test_empty_db_day(self, browser):
