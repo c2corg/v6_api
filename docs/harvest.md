@@ -123,8 +123,16 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   regions and all the regions holding them (`AT-07-14-01`: `AT-07-14`, `AT-07`, `AT`), GIN-indexed, to find the
   bulletins of a region at any level.
 - **`avalanche_bulletin_regions`**: the danger of each region on each day, from its latest publication of the day: the
-  maximum rating (1-5), the ratings below and above the elevation bound, all the bands, the problems and the aspects.
-  A few hundred rows a day, **kept forever** for the history of the danger.
+  maximum rating (1-5), the ratings below and above the elevation bound, all the bands, the problems and the aspects,
+  and the `valid_start`/`valid_end` of the publication it is from (backfilled by the migration from
+  `avalanche_bulletins.valid_start`/`valid_end` through the `bulletin` FK; null when that publication was already
+  pruned, so the row is never current). A few hundred rows a day, **kept forever** for the history of the danger.
+- **Day fan-out**: a bulletin whose validity spans several days (ICGC, Romania...) is stored for every day it covers,
+  one row each, not only its `main_date` (`store.main_dates`, the same rule as pyAvaCore's `main_dates()`): the first
+  day is the one after `valid_start` from 15:00 CET (an overnight bulletin), one more per full day of validity, until
+  less than a day is left; `main_date` itself is always the last day written, whatever the computed run ends on. A
+  later publication of the same region and day replaces the earlier one by `publication_time` (ties included), the
+  other days of a multi-day bulletin untouched.
 - **Superseded publications**: a publication whose regions are all in a later publication of the same provider,
   language and day is deleted after **7 days** (`prune_harvest`, 02:00).
 - **Compaction**: the 1st of each month at 03:00, `compact_avalanche_bulletins` removes the bulky `customData` of the
@@ -149,6 +157,8 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
 | `GET /avalanche-bulletins/regions/{region_id}/latest/pdf` | the PDF of Météo-France, always on demand |
 | `GET /avalanche-bulletins/regions/{region_id}/{date}` | the stored bulletins of a day (`YYYY-MM-DD`, else 400), 404 without |
 | `GET /avalanche-bulletins/regions/{region_id}/ratings?from&to` | the danger by day from `avalanche_bulletin_regions` (7 days by default, a year at most) |
+| `GET /avalanche-bulletins/ratings/latest` | the latest current rating of every region (`store.ratings_latest`), one row each |
+| `GET /avalanche-bulletins/ratings/{date}` | the rating of every region for a day (`YYYY-MM-DD`, else 400), `store.ratings_all` |
 
 - **Stored bulletins** go through Redis (`cache_avalanche_bulletin`) under a key holding a version of the region and
   day (`store.version`: the rows, the last id, the last `updated_at`, set at each insert and change): a new
@@ -156,6 +166,16 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   over, without expiry for a day over (answered with `Cache-Control: immutable`, a week).
 - **Ratings** too, keyed by region, period and `store.ratings_version` (the rows and the last `updated_at` of
   `avalanche_bulletin_regions`): without expiry for a period over, 10 minutes otherwise.
+- **`/ratings/latest` and `/ratings/{date}`** (every region, for the Yeti map): keyed by a version bound to the same
+  recent window they read (`store.ratings_latest_version`, `store.ratings_all_version`: the count and last
+  `updated_at` of `avalanche_bulletin_regions` in the window, never a scan of the whole table). `/ratings/latest` is
+  routed before `/ratings/{date}` (a literal path segment first, else `latest` would be parsed as a day and answer
+  400). `/ratings/latest` leaves out a region with nothing current (not harvested, stale, pruned without a
+  backfilled `valid_end`) rather than showing it stale; `/ratings/{date}` answers the stored rows of that date as
+  they are, `valid_end` included, whatever its staleness now (a history, like `/regions/{id}/ratings`: never marked
+  `immutable`, a late harvest or correction of that day changes its answer). `groupId` is the `bulletin` FK as a
+  string, a display hint only (`null` without a stored bulletin: the ratings-only hook of #2684, not implemented
+  yet).
 - **On demand**: a region with nothing stored still valid (not harvested yet, harvest off, the next bulletin not
   harvested yet) or a database error falls back to the services, as before the harvester, cached in Redis 10 minutes
   around the publications and an hour otherwise; the last copy is answered while the service fails. The database

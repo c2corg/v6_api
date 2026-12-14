@@ -77,6 +77,30 @@ def ratings(session, region_id, date_from, date_to):
     )
 
 
+def all_ratings_latest(session):
+    """Return the latest danger of every region (store.ratings_latest), cached."""
+    version = store.ratings_latest_version(session, _now())
+    key = f'{caching.CACHE_VERSION}:ratings:all:latest:{version}'
+    return caching.get_or_create(
+        cache_avalanche_bulletin,
+        key,
+        lambda: store.ratings_latest(session, _now()),
+        expiration_time=STORED_EXPIRATION,
+    )
+
+
+def all_ratings_day(session, day):
+    """Return the danger of every region for a day (store.ratings_all), cached."""
+    version = store.ratings_all_version(session, day)
+    key = f'{caching.CACHE_VERSION}:ratings:all:{day}:{version}'
+    return caching.get_or_create(
+        cache_avalanche_bulletin,
+        key,
+        lambda: store.ratings_all(session, day),
+        expiration_time=-1 if is_over(day) else STORED_EXPIRATION,
+    )
+
+
 def is_over(day):
     """Tell whether a day is over, in the time zone of the services."""
     return day < _now().date()

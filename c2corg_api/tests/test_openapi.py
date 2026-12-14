@@ -586,6 +586,8 @@ class TestOpenApiResponses:
             ('GET', '/avalanche-bulletins/regions/{region_id}/ratings'): (
                 'AvalancheRatings'
             ),
+            ('GET', '/avalanche-bulletins/ratings/latest'): 'AvalancheRatingsAll',
+            ('GET', '/avalanche-bulletins/ratings/{day}'): 'AvalancheRatingsAll',
         }.items():
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
