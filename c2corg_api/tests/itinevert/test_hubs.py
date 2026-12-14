@@ -137,15 +137,27 @@ def test_select_gates_thresholds():
     assert select_gates([]) == []
 
 
-def test_select_gates_separation_and_overlap():
+def test_select_gates_overlap_and_nearby_groups():
     best = _gate('best', 5.000, [f'l{i}' for i in range(10)])
-    # 500 m away: too close
+    # 500 m away with its own lines: a gate
     close = _gate('close', 5.007, [f'x{i}' for i in range(9)])
-    # 2 km away, 10 lines of its 10 already served
+    # 500 m away, 6 lines of its 10 already served: a duplicate
+    near_twin = _gate('near-twin', 5.008, [f'l{i}' for i in range(6)] + list('abcd'))
+    # 500 m away, 4 lines of its 10 already served: its lines are new enough
+    near_other = _gate(
+        'near-other', 5.006, [f'l{i}' for i in range(4)] + list('efghij')
+    )
+    # 2 km away, all its lines already served
     twin = _gate('twin', 5.030, [f'l{i}' for i in range(10)])
-    # 2.5 km away, 8 lines of 10 served: a gate of its own
+    # 2.5 km away, 8 lines of 10 served: far, so a gate of its own
     other = _gate('other', 5.040, [f'l{i}' for i in range(8)] + ['a', 'b'])
-    assert _names(select_gates([best, close, twin, other])) == ['best', 'other']
+    # 2.5 km away, 9 lines of 10 served: a duplicate even far away
+    far_twin = _gate('far-twin', 5.045, [f'l{i}' for i in range(9)] + ['z'])
+    hubs = [best, close, near_twin, near_other, twin, other, far_twin]
+    assert _names(select_gates(hubs)) == ['best', 'close', 'near-other', 'other']
+    # configurable
+    assert 'near-twin' in _names(select_gates(hubs, near_overlap=0.7))
+    assert 'far-twin' in _names(select_gates(hubs, overlap=1.1))
 
 
 def test_select_gates_paris_with_the_long_distance_lines():
@@ -155,7 +167,9 @@ def test_select_gates_paris_with_the_long_distance_lines():
     assert _names(gates) == [
         'Gare de Lyon',
         'Gare Montparnasse',
+        "Gare d'Austerlitz",
         'Gare du Nord',
+        "Gare de l'Est",
         'Gare Saint-Lazare',
     ]
     lyon = gates[0]
@@ -180,7 +194,7 @@ def test_supplement_stop_areas_keeps_the_national_lines_only():
 
 def test_select_gates_lyon():
     gates = _gates('lyon')
-    # the bus station beside Part-Dieu is within 1 km of it
+    # the bus station beside Part-Dieu serves its lines
     assert _names(gates) == ['Lyon Part Dieu', 'Lyon Perrache', 'Grange Blanche']
     assert [h.lines for h in gates][:2] == [47, 37]
 

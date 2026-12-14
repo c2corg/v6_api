@@ -12,10 +12,12 @@ are grouped when closer than GROUP_RADIUS. The value of a group is its number
 of distinct exit lines. The groups are taken by decreasing value (select_gates):
 
 - at least max(GATE_MIN_LINES, GATE_RELATIVE x the lines of the best group);
-- at least GATE_SEPARATION from every gate already taken;
 - less than GATE_OVERLAP of its lines already served by the gates taken
   (the coach stops of a network all along a town, the bus station beside a
   station that was not grouped with it);
+- when closer than GATE_SEPARATION to a gate taken, less than
+  GATE_NEW_LINES_OVERLAP of its lines already served (a station beside
+  another one is a gate when it brings its own lines);
 - at most MAX_GATES.
 
 A town without any gate falls back on its other stop areas (select_hubs).
@@ -52,7 +54,10 @@ GATE_WIDE_RADIUS = 15000  # meters
 GATE_MIN_LINES = 2
 # a gate has at least this part of the lines of the best one
 GATE_RELATIVE = 0.1
+# a group closer than this to a gate is a duplicate of it when GATE_NEW_LINES_OVERLAP
+# of its lines are already served: a nearby group with mostly new lines is a gate
 GATE_SEPARATION = 1000  # meters
+GATE_NEW_LINES_OVERLAP = 0.5
 MAX_GATES = 8
 # a gate is not one when this part of its lines are already served
 GATE_OVERLAP = 0.9
@@ -239,6 +244,7 @@ def select_gates(
     separation: float = GATE_SEPARATION,
     max_gates: int = MAX_GATES,
     overlap: float = GATE_OVERLAP,
+    near_overlap: float = GATE_NEW_LINES_OVERLAP,
 ) -> list[Hub]:
     """Return the exit gates among hubs sorted by decreasing lines."""
     if not hubs:
@@ -249,10 +255,13 @@ def select_gates(
     for hub in hubs:
         if len(gates) >= max_gates or hub.lines < threshold:
             break
-        if any(distance(hub.lon, hub.lat, g.lon, g.lat) < separation for g in gates):
-            continue
         lines = set(hub.line_ids)
-        if lines and len(lines & served) >= overlap * len(lines):
+        shared = len(lines & served) / len(lines) if lines else 0
+        if shared >= overlap:
+            continue
+        # near a gate, a group is kept for its own lines only
+        near = any(distance(hub.lon, hub.lat, g.lon, g.lat) < separation for g in gates)
+        if near and shared >= near_overlap:
             continue
         gates.append(hub)
         served |= lines
