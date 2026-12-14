@@ -96,7 +96,7 @@ def test_provider_and_day_added_when_missing():
     [slf, _] = [_normalized(b, service) for b in caaml('CH_fr.json')['bulletins']]
     assert slf['source']['provider'] == {
         'name': 'SLF',
-        'website': 'https://www.slf.ch',
+        'website': 'https://whiterisk.ch/en/conditions',
     }
     assert slf['customData']['ALBINA'] == {'mainDate': '2026-11-22'}
     # kept when given
