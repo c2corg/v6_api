@@ -13,7 +13,7 @@ routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the 
 
 - not in the outings nor in the accident reports: they are their authors';
 - the villages and the access points are suggested, and so are the documents already associated;
-- one suggestion per locale and target: the first mention.
+- one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
 
 Two levels of confidence, from the precision measured by hand:
 
@@ -56,6 +56,73 @@ that kind and are gone, as are 4 of the 53 right ones):
 
 In all: 8 100 suggestions in 6 300 documents. No other generic word (site, village, gare, gîte...): decided with
 the moderators.
+
+## Duplicate links and the choice of the mention
+
+Measured on the production copy with [mentions.py](../scripts/link-suggestions/mentions.py).
+
+### The same document linked several times
+
+In the routes, waypoints, articles, books and areas, **3 800 cases of a document linked more than once in the same
+text** (one locale), 5 000 links too many, in 2 000 documents (outings: 271 more, out of scope). Most are not
+mistakes:
+
+| Kind | Cases | Links too many | Documents | What to do |
+| --- | ---: | ---: | ---: | --- |
+| In tables, pitches (`L#`), lists: each row read alone (a table of the routes of a sector, the pitch crossing a route) | 1 670 | 2 160 | 960 | nothing: not reported |
+| Same words, same field, plain text (median 460 characters apart) | 890 | 1 080 | 530 | **remove** the links after the one kept |
+| Same words, in different fields (description and remarks...) | 250 | 400 | 200 | depends on the rule chosen (one per text or per field) |
+| Different words (`Moskito`, `Moskitos`; `Refuge de Vens`, `Refuge de Rabuons`) | 1 000 | 1 330 | 650 | **check**: a variant of the name, or a wrong link |
+
+Among the different words to a waypoint or route, 51 of 790 are the name of another document associated or within
+10 km: probably a wrong link (`Versant W` and `Col des Écrins`, both to the route, the second meant the col). Those
+are suggested to **retarget** to that document; the others are treated as the same words.
+
+The fix: the link kept is chosen as below; the others become their plain words (`[[routes/123|Tout va mal]]` ->
+`Tout va mal`), a new version by the moderator, as an apply. The same job finds them (a scan of the links of the
+locales it analyses, no matching): `link_suggestions` gets an `action`, `add` (the missing links), `remove` (a link
+too many) or `retarget` (a link to another document), and the same apply, dismiss, decisions and measures. On the
+list: a filter by action.
+
+### Which mention gets the link
+
+Where contributors wrote a link to a waypoint or route whose name is also written elsewhere in the text as plain
+words (3 250 cases), the link is on the first mention in 72 % of them. The share of mentions linked, by kind:
+
+| Mention | Linked |
+| --- | ---: |
+| In a table | 78 % |
+| In a pitch line (`L#`) | 62 % |
+| In plain text or a list | 56 % |
+| In a heading | **28 %** |
+| In the summary | 53 % (description 58 %) |
+| In parentheses | 45 % (58 % outside) |
+| Route with its waypoint prefix / route title / full name / short name | 95 / 63 / 50 / **26 %** |
+
+Rules tried, the mention they choose compared with the contributors' one:
+
+| Rule | Same mention |
+| --- | ---: |
+| The first | 72 % |
+| The first not in the summary | 74 % |
+| The first not in a heading | 76 % |
+| **The first not in a heading nor in the summary** | **77 %** |
+| The first capitalized, not in parentheses, with the longest name | 72 % (no gain) |
+
+The other 23 % are a choice of the writer: the link where the place is used ("faire 4 rappels dans [[Sensodyne]]",
+the access) rather than where it is first named. No rule found picks them.
+
+Contributors also link the same document again in another section (`## Descente`) in 26 % of these cases. One link
+per section would find 79 % of their links, but propose twice as many (64 % written by them, against 77 %).
+
+So:
+
+- **Default**: one link per text, on the first mention **outside the headings and the summary**.
+- **The moderator sees every mention** of the target in the line of the suggestion and can move the link to another
+  one in a click (`corrected`, with the position): the decisions then measure which mention moderators prefer, and
+  the rule is adjusted on that.
+- **One link per text or per section**: a question for the moderators. The duplicate links in different sections
+  and fields are reported only if they choose one per text.
 
 ## Plan
 
@@ -151,7 +218,9 @@ included): **40 MB** (22 MB of data, 18 MB of indexes).
 | `document_id`, `lang`, `locale_version` | the locale and its version analysed |
 | `field`, `start_pos`, `end_pos`, `matched` | where the name is written, as written |
 | `key` | the folded name: the per-name feedback |
+| `action` | `add` (a missing link), `remove` (a link too many), `retarget` (a link to another document) |
 | `target_id` | the document to link (its type from `documents`) |
+| `mentions` | the other positions of the same name, to move the link to one of them |
 | `rule`, `level` | the group, `high` or `check` |
 | `associated`, `distance_km`, `capitalized` | why, shown to the moderator |
 | `created_at` | |
@@ -313,8 +382,9 @@ implementations would drift apart: not kept.
   suggestions (routes 52 300, waypoints 3 200, books 600, articles 200), 50/50 correct on the validation page.
 - **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): everything by an
   endpoint of the API, generic words included; about 150 ms a call.
-- **Only the first mention: yes.** A document named several times in a locale is linked once, at its first mention
-  in the whole text (summary, description, remarks...), as is the practice on the site.
+- **One link per text, on the best mention**: the first outside the headings and the summary by default, the others
+  shown to the moderator ([Which mention](#which-mention-gets-the-link)). No help page sets a rule; one link per
+  section instead is a question for the moderators.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
   wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
   Result: 50/50 correct (one reviewer).

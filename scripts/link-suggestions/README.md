@@ -16,6 +16,8 @@ into plain text: found again or not) and `cap_rates.csv`. About 2 minutes on the
 cases: the figures of the section "Measures" of [docs/link-suggestions.md](../../docs/link-suggestions.md).
 `bench_call.py` (`--cap-rates` of the probe's output) measures one call of a match endpoint that keeps no index in
 memory: the section "Cost of a call" of the same page.
+`mentions.py` (same arguments, `--out`) studies the links already written: the same document linked several times
+(`duplicates.csv`), and which mention of a name gets the link (`mentions.csv`).
 
 ## How it works
 
