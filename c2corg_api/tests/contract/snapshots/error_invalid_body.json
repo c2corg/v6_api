@@ -5,12 +5,6 @@
         "ctx": {
           "message": "str"
         },
-        "input": {
-          "any_of": [
-            "\"str\"",
-            "{\"lang\": \"str\"}"
-          ]
-        },
         "loc": [
           {
             "any_of": [

@@ -40,13 +40,8 @@ def _body_validator(schema):
         except ValueError, LookupError:
             # not JSON: answered as before, by the validators of the route
             return
-        # without the values sent (`input`): a password is not answered back,
-        # and a number out of the range of JSON (`1e1000`, read as inf) does
-        # not fail the answer
-        errors = validate(schema, body)[1]
-        request.invalid.extend(
-            {k: v for k, v in error.items() if k != 'input'} for error in errors
-        )
+        # without the values sent (schemas.base.validation_errors)
+        request.invalid.extend(validate(schema, body)[1])
 
     # read by the OpenAPI document: the body of the route
     validator.schema = schema
