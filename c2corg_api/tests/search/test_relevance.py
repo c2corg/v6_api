@@ -718,9 +718,23 @@ def _associate(session, documents):
     session.flush()
 
 
-@pytest.fixture
-def corpus(session):
-    """Index the corpus alone, return the document id of each key."""
+# The corpus is built and indexed once for all the cases of this module, not
+# once per case (~4 s each): the cases only search, they never write. It lives
+# in a transaction of its own, rolled back after the last case; each case runs
+# in a SAVEPOINT of it, so that a write would still be undone after the case.
+
+
+@pytest.fixture(scope='module')
+def corpus_db(test_database, db_engine, module_navitia_mocked):
+    """Index the corpus alone, in a transaction kept for the whole module.
+
+    Return the connection and the document id of each key.
+    """
+    from c2corg_api.models import sessionmaker
+
+    connection = db_engine.connect()
+    trans = connection.begin()
+    session = sessionmaker()(bind=connection)
     documents = {key: _make(doc) for key, doc in CORPUS.items()}
     session.add_all(documents.values())
     session.flush()
@@ -729,7 +743,35 @@ def corpus(session):
     # database but stay in the index, and would push the corpus out of the
     # results
     reset_search_index(session)
-    return {key: doc.document_id for key, doc in documents.items()}
+    ids = {key: doc.document_id for key, doc in documents.items()}
+    session.close()
+    yield connection, ids
+    trans.rollback()
+    connection.close()
+
+
+@pytest.fixture
+def db_connection(corpus_db):
+    """The connection of the corpus, in a SAVEPOINT rolled back after the case.
+
+    Replaces the fixture of conftest.py for this module: `client` and the views
+    then see the corpus.
+    """
+    from c2corg_api.models import DBSession
+
+    connection, _ = corpus_db
+    savepoint = connection.begin_nested()
+    DBSession.configure(bind=connection, join_transaction_mode='create_savepoint')
+    yield connection
+    if savepoint.is_active:
+        savepoint.rollback()
+    DBSession.remove()
+
+
+@pytest.fixture
+def corpus(corpus_db):
+    """The document id of each key of the corpus."""
+    return corpus_db[1]
 
 
 _RESULT_KEYS = {
