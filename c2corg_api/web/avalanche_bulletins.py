@@ -17,6 +17,8 @@ from c2corg_api.avalanche_bulletins import meteofrance
 from c2corg_api.avalanche_bulletins.cache import UpstreamError
 from c2corg_api.avalanche_bulletins.regions import (
     UnknownRegion,
+    all_ratings_day,
+    all_ratings_latest,
     day_bulletins,
     is_over,
     latest_bulletins,
@@ -33,6 +35,7 @@ from c2corg_api.web.responses.avalanche_bulletins import (
     BULLETIN_PDF,
     AvalancheBulletins,
     AvalancheRatings,
+    AvalancheRatingsAll,
 )
 
 log = logging.getLogger(__name__)
@@ -76,7 +79,10 @@ RATINGS_MAX_DAYS = 366
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
-    # the day last: `latest` and `ratings` are not days
+    # the day last: `latest` and `ratings` are not days; `ratings/latest`
+    # before `ratings/{day}` for the same reason, and neither collides with
+    # `regions/{region_id}/ratings` or `regions/{region_id}/{day}` (another
+    # path segment)
     for path, endpoint, summary in (
         (
             '/avalanche-bulletins/regions/{region_id}/latest',
@@ -92,6 +98,16 @@ def include(app):
             '/avalanche-bulletins/regions/{region_id}/ratings',
             avalanche_bulletin_ratings,
             'Get the danger of a region and its sub-regions by day',
+        ),
+        (
+            '/avalanche-bulletins/ratings/latest',
+            avalanche_ratings_latest,
+            'Get the latest danger of every region',
+        ),
+        (
+            '/avalanche-bulletins/ratings/{day}',
+            avalanche_ratings_day,
+            'Get the danger of every region for a day',
         ),
         (
             '/avalanche-bulletins/regions/{region_id}/{day}',
@@ -211,11 +227,48 @@ def avalanche_bulletin_ratings(
     return {'days': days}
 
 
+def avalanche_ratings_latest(response: Response):
+    """Return the latest danger of every region with a current rating.
+
+    Per region, the newest day still valid (as `/regions/{region_id}/latest`,
+    at most 3 days ago): a region whose service is late or out of season is
+    left out, rather than shown stale.
+    """
+    try:
+        with request_session() as session:
+            regions_ratings = all_ratings_latest(session)
+    except SQLAlchemyError:
+        return _not_stored_all()
+    response.headers['Cache-Control'] = CACHE_CONTROL
+    return {'regions': regions_ratings}
+
+
+def avalanche_ratings_day(day: Day, response: Response):
+    """Return the danger of every region with a rating for a day."""
+    parsed = _date(day)
+    if parsed is None:
+        return error_response([('path', 'day', 'invalid date (YYYY-MM-DD)')])
+    try:
+        with request_session() as session:
+            regions_ratings = all_ratings_day(session, parsed)
+    except SQLAlchemyError:
+        return _not_stored_all()
+    response.headers['Cache-Control'] = (
+        CACHE_CONTROL_OVER if is_over(parsed) else CACHE_CONTROL
+    )
+    return {'regions': regions_ratings}
+
+
 def _not_stored(region_id):
     # the database fails, or its tables are not there yet (a deployment
     # before `alembic upgrade head`): the stored bulletins are unavailable
     log.exception('Reading the stored bulletins of %s failed', region_id)
     return http_error(HTTPServiceUnavailable('the stored bulletins are not available'))
+
+
+def _not_stored_all():
+    log.exception('Reading the stored ratings failed')
+    return http_error(HTTPServiceUnavailable('the stored ratings are not available'))
 
 
 def _date(value):
@@ -239,6 +292,8 @@ for endpoint in (
     avalanche_bulletin_pdf,
     avalanche_bulletin_day,
     avalanche_bulletin_ratings,
+    avalanche_ratings_latest,
+    avalanche_ratings_day,
 ):
     # described in the OpenAPI document (see web.openapi)
     endpoint.described = True
@@ -247,4 +302,6 @@ for endpoint in (
 avalanche_bulletin.response_schema = AvalancheBulletins
 avalanche_bulletin_day.response_schema = AvalancheBulletins
 avalanche_bulletin_ratings.response_schema = AvalancheRatings
+avalanche_ratings_latest.response_schema = AvalancheRatingsAll
+avalanche_ratings_day.response_schema = AvalancheRatingsAll
 avalanche_bulletin_pdf.raw_answer = BULLETIN_PDF

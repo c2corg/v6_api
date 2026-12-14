@@ -33,6 +33,8 @@ MISSING_TABLE = ProgrammingError(
 
 DAY = ('GET', '/avalanche-bulletins/regions/{region_id}/{day}')
 RATINGS = ('GET', '/avalanche-bulletins/regions/{region_id}/ratings')
+ALL_LATEST = ('GET', '/avalanche-bulletins/ratings/latest')
+ALL_DAY = ('GET', '/avalanche-bulletins/ratings/{day}')
 
 
 def massif(number=3):
@@ -311,3 +313,83 @@ class TestRatings:
     def test_tables_missing(self, browser):
         with patch.object(views, 'ratings', side_effect=MISSING_TABLE):
             browser.get('/avalanche-bulletins/regions/FR-03/ratings', status=503)
+
+
+@pytest.mark.usefixtures('client')
+class TestRatingsAll:
+    @contract(ALL_LATEST)
+    def test_several_providers(self, browser, session):
+        store.save(session, 'meteofrance', 'fr', massif())
+        store.save(session, 'CH', 'fr', slf())
+        session.flush()
+        # 'latest', not captured by the day route registered after it
+        response = browser.get('/avalanche-bulletins/ratings/latest')
+        check_snapshot('avalanche_ratings_latest', response)
+        found = {r['regionId']: r for r in response.json['regions']}
+        assert set(found) == {'FR-03', 'CH-1112', 'CH-1113'}
+        assert found['FR-03']['maxRating'] == 4
+        assert found['FR-03']['groupId'] is not None
+        assert response.headers['Cache-Control'] == 'public, max-age=300'
+
+    @contract(ALL_LATEST)
+    def test_stale_region_left_out(self, browser, session, monkeypatch):
+        store.save(session, 'meteofrance', 'fr', massif())
+        session.flush()
+        # within the recent window (RECENT_DAYS) but past STALE_AFTER of its
+        # validity (2026-11-22T18:00): the window alone would not exclude it
+        monkeypatch.setattr(
+            'c2corg_api.avalanche_bulletins.regions._now',
+            lambda: datetime(2026, 11, 25, 12, tzinfo=CET),
+        )
+        response = browser.get('/avalanche-bulletins/ratings/latest')
+        assert response.json == {'regions': []}
+
+    @contract(ALL_LATEST)
+    def test_empty_db_latest(self, browser):
+        response = browser.get('/avalanche-bulletins/ratings/latest')
+        assert response.json == {'regions': []}
+
+    @contract(ALL_LATEST)
+    def test_tables_missing_latest(self, browser):
+        with patch.object(views, 'all_ratings_latest', side_effect=MISSING_TABLE):
+            browser.get('/avalanche-bulletins/ratings/latest', status=503)
+
+    @contract(ALL_DAY)
+    def test_a_day(self, browser, session):
+        store.save(session, 'CH', 'fr', slf())
+        store.save(session, 'CH', 'fr', moved(slf(), -24, '2026-11-21', 'high'))
+        session.flush()
+        response = browser.get('/avalanche-bulletins/ratings/2026-11-22')
+        check_snapshot('avalanche_ratings_day', response)
+        assert sorted(r['regionId'] for r in response.json['regions']) == [
+            'CH-1112',
+            'CH-1113',
+        ]
+        # the day of the recorded bulletins is not over
+        assert response.headers['Cache-Control'] == 'public, max-age=300'
+        # the day before is
+        before = browser.get('/avalanche-bulletins/ratings/2026-11-21')
+        assert sorted(r['maxRating'] for r in before.json['regions']) == [4, 4]
+        assert 'immutable' in before.headers['Cache-Control']
+
+    @contract(ALL_DAY)
+    def test_empty_db_day(self, browser):
+        response = browser.get('/avalanche-bulletins/ratings/2026-11-22')
+        assert response.json == {'regions': []}
+
+    @contract(ALL_DAY)
+    @pytest.mark.parametrize('day', ['2026-02-30', '22-11-2026', 'today', '20261122'])
+    def test_invalid_day(self, browser, day):
+        response = browser.get(f'/avalanche-bulletins/ratings/{day}', status=400)
+        assert response.json['errors'] == [
+            {
+                'location': 'path',
+                'name': 'day',
+                'description': 'invalid date (YYYY-MM-DD)',
+            }
+        ]
+
+    @contract(ALL_DAY)
+    def test_tables_missing_day(self, browser):
+        with patch.object(views, 'all_ratings_day', side_effect=MISSING_TABLE):
+            browser.get('/avalanche-bulletins/ratings/2026-11-22', status=503)

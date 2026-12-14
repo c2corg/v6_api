@@ -159,6 +159,64 @@ def test_region_keys(region_id, keys):
     assert store.region_keys(region_id) == keys
 
 
+@pytest.mark.parametrize(
+    ('start', 'end', 'day', 'expected'),
+    [
+        # overnight (BRA, SLF, ALBINA): one day, unchanged
+        (
+            '2026-11-21T16:00:00+01:00',
+            '2026-11-22T18:00:00+01:00',
+            date(2026, 11, 22),
+            [date(2026, 11, 22)],
+        ),
+        # within the same day (SLF, CH_fr.json): one day, unchanged
+        (
+            '2026-11-22T08:00:00+01:00',
+            '2026-11-22T17:00:00+01:00',
+            date(2026, 11, 22),
+            [date(2026, 11, 22)],
+        ),
+        # Czechia: published in the morning, valid until the next morning: one
+        # day, the morning's
+        (
+            '2026-12-14T09:48:00+01:00',
+            '2026-12-15T09:48:00+01:00',
+            date(2026, 12, 14),
+            [date(2026, 12, 14)],
+        ),
+        # Romania: published in the evening, valid for two days
+        (
+            '2026-12-14T19:00:00+01:00',
+            '2026-12-16T19:00:00+01:00',
+            date(2026, 12, 16),
+            [date(2026, 12, 15), date(2026, 12, 16)],
+        ),
+        # ICGC: one bulletin for several days, until the next morning
+        (
+            '2026-12-07T17:00:00+01:00',
+            '2026-12-11T12:00:00+01:00',
+            date(2026, 12, 10),
+            [date(2026, 12, 8), date(2026, 12, 9), date(2026, 12, 10)],
+        ),
+        # the computed run does not end on `day` (a provider whose day is not
+        # the end of a full-day run): the safety net keeps `day` alone
+        (
+            '2026-12-14T09:48:00+01:00',
+            '2026-12-15T09:48:00+01:00',
+            date(2026, 12, 15),
+            [date(2026, 12, 15)],
+        ),
+    ],
+)
+def test_main_dates(start, end, day, expected):
+    assert (
+        store.main_dates(
+            datetime.fromisoformat(start), datetime.fromisoformat(end), day
+        )
+        == expected
+    )
+
+
 def test_save_meteofrance(session):
     assert store.save(session, 'meteofrance', 'fr', bra(3)) is True
     # stored once
@@ -179,6 +237,7 @@ def test_save_meteofrance(session):
     assert (region.max_rating, region.rating_low, region.rating_high) == (4, 3, 4)
     assert region.region_keys == ['FR', 'FR-03']
     assert len(region.bands) == 2
+    assert (region.valid_start, region.valid_end) == (row.valid_start, row.valid_end)
 
 
 def test_publication_changed_at_the_same_time(session):
@@ -192,6 +251,91 @@ def test_publication_changed_at_the_same_time(session):
     [region] = session.scalars(select(AvalancheBulletinRegion)).all()
     session.refresh(region)
     assert (region.max_rating, region.elevation_bound) == (2, None)
+
+
+def synthetic(
+    region_id, start, end, main_date, rating, publication_time, bulletin_id='synthetic'
+):
+    """Return a minimal CAAML bulletin (a future multi-day provider's shape)."""
+    return [
+        {
+            'bulletinID': bulletin_id,
+            'lang': 'en',
+            'publicationTime': publication_time,
+            'validTime': {'startTime': start, 'endTime': end},
+            'regions': [{'regionID': region_id}],
+            'dangerRatings': [{'mainValue': rating}],
+            'customData': {'ALBINA': {'mainDate': main_date}},
+        }
+    ]
+
+
+def test_multi_day_fan_out(session):
+    # ICGC-like: one bulletin, valid for three days
+    bulletin = synthetic(
+        'XX-01',
+        '2026-12-07T17:00:00+01:00',
+        '2026-12-11T12:00:00+01:00',
+        '2026-12-10',
+        'considerable',
+        '2026-12-07T17:00:00+01:00',
+    )
+    assert store.save(session, 'icgc', 'en', bulletin) is True
+    [published] = session.scalars(select(AvalancheBulletin)).all()
+    assert published.main_date == date(2026, 12, 10)
+    regions = session.scalars(
+        select(AvalancheBulletinRegion).order_by(AvalancheBulletinRegion.main_date)
+    ).all()
+    assert [r.main_date for r in regions] == [
+        date(2026, 12, 8),
+        date(2026, 12, 9),
+        date(2026, 12, 10),
+    ]
+    # the same bulletin, the same danger and validity, for every day
+    assert {r.bulletin for r in regions} == {published.id}
+    assert all(r.max_rating == 3 for r in regions)
+    assert all(
+        (r.valid_start, r.valid_end) == (published.valid_start, published.valid_end)
+        for r in regions
+    )
+
+
+def test_multi_day_later_bulletin_replaces_one_day(session):
+    # the multi-day bulletin of two days
+    first = synthetic(
+        'XX-02',
+        '2026-12-14T19:00:00+01:00',
+        '2026-12-16T19:00:00+01:00',
+        '2026-12-16',
+        'considerable',
+        '2026-12-14T19:00:00+01:00',
+        'first',
+    )
+    store.save(session, 'icgc', 'en', first)
+    # a later, single-day bulletin only for the second day, with a new rating
+    second = synthetic(
+        'XX-02',
+        '2026-12-15T19:00:00+01:00',
+        '2026-12-16T19:00:00+01:00',
+        '2026-12-16',
+        'low',
+        '2026-12-15T19:00:00+01:00',
+        'second',
+    )
+    store.save(session, 'icgc', 'en', second)
+    regions = session.scalars(
+        select(AvalancheBulletinRegion).order_by(AvalancheBulletinRegion.main_date)
+    ).all()
+    by_day = {r.main_date: r.max_rating for r in regions}
+    # the first day, only ever in the first (multi-day) bulletin: unaffected
+    assert by_day[date(2026, 12, 15)] == 3
+    # the second day: the later publication wins
+    assert by_day[date(2026, 12, 16)] == 1
+    [second_id] = session.scalars(
+        select(AvalancheBulletin.id).where(AvalancheBulletin.bulletin_id == 'second')
+    ).all()
+    [region_16] = [r for r in regions if r.main_date == date(2026, 12, 16)]
+    assert region_16.bulletin == second_id
 
 
 def test_save_caaml(session):
@@ -319,6 +463,51 @@ def test_ratings(session):
         ('2026-11-23', 4),
     ]
     assert [r['regionId'] for r in found[0]['regions']] == ['CH-1112', 'CH-1113']
+
+
+def test_ratings_all(session):
+    store.save(session, 'meteofrance', 'fr', bra(3))
+    store.save(session, 'CH', 'fr', slf())
+    found = store.ratings_all(session, DAY)
+    assert sorted(r['regionId'] for r in found) == ['CH-1112', 'CH-1113', 'FR-03']
+    [fr] = [r for r in found if r['regionId'] == 'FR-03']
+    assert fr['mainDate'] == '2026-11-22'
+    assert fr['maxRating'] == 4
+    assert fr['groupId'] is not None
+    assert store.ratings_all(session, date(2026, 11, 21)) == []
+
+
+def test_ratings_all_empty_db(session):
+    assert store.ratings_all(session, DAY) == []
+
+
+def test_ratings_latest_several_providers(session):
+    store.save(session, 'meteofrance', 'fr', bra(3))
+    store.save(session, 'CH', 'fr', slf())
+    now = datetime(2026, 11, 22, 12, tzinfo=UTC)
+    found = {r['regionId']: r for r in store.ratings_latest(session, now)}
+    assert set(found) == {'FR-03', 'CH-1112', 'CH-1113'}
+    assert found['FR-03']['maxRating'] == 4
+    assert found['CH-1112']['mainDate'] == '2026-11-22'
+
+
+def test_ratings_latest_stale(session):
+    store.save(session, 'meteofrance', 'fr', bra(3))
+    # well past the staleness of its validity: no longer current
+    stale_now = datetime(2026, 11, 22, 12, tzinfo=UTC) + timedelta(days=3)
+    assert store.ratings_latest(session, stale_now) == []
+
+
+def test_ratings_latest_region_with_a_later_update(session):
+    store.save(session, 'meteofrance', 'fr', bra(3))
+    store.save(session, 'meteofrance', 'fr', later(bra(3), 2, 'low'))
+    now = datetime(2026, 11, 22, 12, tzinfo=UTC)
+    [found] = store.ratings_latest(session, now)
+    assert found['maxRating'] == 1
+
+
+def test_ratings_latest_empty_db(session):
+    assert store.ratings_latest(session) == []
 
 
 def test_prune_superseded(session):
