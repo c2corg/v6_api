@@ -11,7 +11,8 @@ site, showing them to the moderators, then helping in the editor ([plan](#plan))
 On production, 158 000 suggestions in 55 000 documents (median 2 a document; 1 500 documents have 10 or more, one 713):
 routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the moderators:
 
-- not in the outings nor in the accident reports: they are their authors';
+- not in the outings, the accident reports nor the personal articles: they are their authors' (the personal
+  articles: 2 200 suggestions in 309 of them, out of the counts below);
 - the villages and the access points are suggested, and so are the documents already associated;
 - one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
 
@@ -337,7 +338,9 @@ positions. The UI shows the field in a text area with the suggestions highlighte
   `POST /documents/link-suggestions/{id}/save` with the field, the version it started from and the suggestions
   applied; refused if the locale changed in between (the UI reloads it).
 
-Apply and save write a new version by the moderator (`update_version`, comment `Internal links added`), visible in the
+Apply and save write a new version by the moderator (`update_version`), one per locale, with a comment in the
+language of that locale that says what was done (`Liens internes ajoutés : 3`, `Internal links added: 3`, `Lien
+interne en double retiré`...), visible in the
 history, revertable; the decisions are written in the same transaction.
 
 ### Automatic links: later, on the measures
@@ -386,6 +389,14 @@ with it, builds their index, and matches. Measured on the production copy (`benc
 A port of the generic words to the UI was considered (all their data is in the editor), but the call is cheap and two
 implementations would drift apart: not kept.
 
+## Goals
+
+1. **Automate what is without risk**, once proven by the moderators' edits: the rules whose measures allow it
+   (maybe 50 000 links).
+2. **Help every contributor fix the links** when they edit a document (step 3).
+
+The tab of the moderators serves both: their decisions are the measures.
+
 ## Decisions
 
 - **Apply from the list: yes.** A new version by the moderator, without going through the editor; the excerpt
@@ -401,4 +412,21 @@ implementations would drift apart: not kept.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
   wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
   Result: 50/50 correct (one reviewer).
+- **Not in the personal articles**, as in the outings and the accident reports.
+- **The comment of each version** says what the link processing did, in the language of the locale edited.
+- **The tab: for the moderators only**, for now.
 - **Discussion:** [forum](https://forum.camptocamp.org/t/wikilinks-internes/371748).
+
+## Open questions
+
+- **Recent changes.** An apply does not touch the activity feed (only the geometry, the figures and the participants
+  of an outing do), but each one is a version in the recent changes and the history: do those who watch the recent
+  changes want a filter on them (the comment is recognizable)?
+- **Who else, later.** The tab is for the moderators; the "contributeurs réguliers" could help with the 158 000.
+- **Organizing the work.** Region by region with the area filter; what the badge counts (158 000 means nothing: the
+  high level only, or the moderator's areas).
+- **Telling the contributors**, before the links appear in their documents (forum, news).
+- **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the weekly run
+  (about 15 minutes): to confirm with those who run the servers before the job is switched on. `association_log` is
+  empty in the dump: to check it is filled in production (the code writes it).
+- **The editor panel** (step 3): its design.
