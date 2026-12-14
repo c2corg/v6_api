@@ -8,6 +8,10 @@ built from it by `setup.sh` (`make init-elastic`, a minute or two), there is no 
 
 Only `c2corg/v6_api` and `c2corg/c2c_ui` are needed; the infra repo (`docker_compose`, CD) is not.
 
+Commits are authored by the person behind the session, not by Claude: set `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+`GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` in your own cloud environment (not a shared one). The hooks and the
+pull request check refuse commits by `Claude <noreply@anthropic.com>` and generated branch names.
+
 ## One command
 
 ```bash

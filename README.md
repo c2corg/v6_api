@@ -203,9 +203,11 @@ make lint     # ruff check + ruff format --check, as in CI
 make audit    # known vulnerabilities of the locked dependencies (exceptions: AUDIT_IGNORE in the Makefile)
 ```
 
-A git pre-commit hook runs ruff before each commit (installed by the setup). It uses the Python of the
-app container: commit from the dev container (VS Code does), or install `pre-commit` on the host too
-(`uv tool install pre-commit` or `brew install pre-commit`) to commit from a host terminal.
+Git hooks run ruff before each commit and refuse commits authored by Claude and generated `claude/...` or
+`ccr-...` branch names (`scripts/check-authorship.sh`), at commit and at push. The setup installs them; in an
+existing clone, run `pre-commit install` again. They use the Python of the app container: commit from the dev
+container (VS Code does), or install `pre-commit` on the host too (`uv tool install pre-commit` or
+`brew install pre-commit`) to commit from a host terminal.
 
 ### Other
 
