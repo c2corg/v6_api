@@ -12,7 +12,7 @@ from elasticsearch.dsl.query import (
     Range,
     Term,
 )
-from kombu import Exchange, Queue, pools
+from kombu import Exchange, Queue
 from kombu.connection import Connection
 
 from c2corg_api.models.area import AREA_TYPE
@@ -105,9 +105,6 @@ def index_pattern():
 
 
 def get_queue_config(settings):
-    # set the number of connections to Redis
-    pools.set_limit(int(settings['redis.queue_pool']))
-
     class QueueConfiguration:
         def __init__(self, settings):
             self.connection = Connection(
