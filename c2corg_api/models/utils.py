@@ -134,8 +134,9 @@ def windowed_query(q, column, windowsize, where=None):
     native streaming.
 
     `where` is an optional list of conditions on the table of `column`: the
-    windows then cover only the matching rows (they should be the rows read by
-    the query, else the windows are mostly empty).
+    windows are cut among the matching rows only (they should be the rows read by
+    the query, else the windows are mostly empty). The windows still cover every
+    value of the column, see `column_windows`.
     """
     for whereclause in column_windows(q.session, column, windowsize, where):
         for row in q.filter(whereclause).order_by(column):
@@ -164,17 +165,21 @@ def column_windows(session, column, windowsize, where=None):
     Requires a database that supports window functions,
     i.e. Postgresql, SQL Server, Oracle.
 
-    `where` is an optional list of conditions: the windows are computed on the
-    matching rows only.
+    `where` is an optional list of conditions: the windows are cut among the
+    matching rows only. The first window has no lower bound and the last one no
+    upper bound: a row that starts matching while the windows are read (e.g. a
+    document whose redirection is removed) is still in a window.
 
     Source: https://bitbucket.org/zzzeek/sqlalchemy/wiki/UsageRecipes/WindowedRangeQuery
     """
 
-    def int_for_range(start_id, end_id):
+    def int_for_range(start_id, end_id, first):
+        conditions = []
+        if not first:
+            conditions.append(column >= start_id)
         if end_id:
-            return and_(column >= start_id, column < end_id)
-        else:
-            return column >= start_id
+            conditions.append(column < end_id)
+        return and_(*conditions) if conditions else sa.true()
 
     subq = session.query(
         column.label('_window_col'),
@@ -189,10 +194,12 @@ def column_windows(session, column, windowsize, where=None):
 
     intervals = [id for (id,) in q]
 
+    first = True
     while intervals:
         start = intervals.pop(0)
         if intervals:
             end = intervals[0]
         else:
             end = None
-        yield int_for_range(start, end)
+        yield int_for_range(start, end, first)
+        first = False

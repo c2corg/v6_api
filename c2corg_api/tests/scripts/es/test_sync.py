@@ -10,12 +10,13 @@ from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
-from c2corg_api.models.document import DocumentGeometry, DocumentLocale
+from c2corg_api.models.document import Document, DocumentGeometry, DocumentLocale
 from c2corg_api.models.es_sync import ESDeletedDocument, ESDeletedLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import UserProfile
+from c2corg_api.models.utils import windowed_query
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.scripts.es.sync import (
     SYNC_OVERLAP,
@@ -313,6 +314,20 @@ def test_get_documents_all_windows_cover_only_the_type(db_connection, session, d
     assert len(windows) == 1
     assert 'guidebook.documents.type' in windows[0]
     assert 'redirects_to IS NULL' in windows[0]
+
+
+def test_windows_cover_the_rows_below_the_first_one(session, docs):
+    # a document that starts matching `where` while the windows are read (its
+    # redirection removed) must not fall below the first window
+    ids = sorted(
+        doc.document_id for doc in (docs.waypoint1, docs.waypoint2, docs.waypoint3)
+    )
+    where = [Document.type == 'w', Document.document_id != ids[0]]
+    query = session.query(Waypoint).filter(Waypoint.document_id.in_(ids))
+    found = [
+        doc.document_id for doc in windowed_query(query, Document.document_id, 1, where)
+    ]
+    assert found == ids
 
 
 def test_get_documents_per_type():
