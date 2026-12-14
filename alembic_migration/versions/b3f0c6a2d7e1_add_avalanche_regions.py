@@ -11,7 +11,7 @@ it. `names`, `country`, `source` are documented on the ORM model
 (models/avalanche_region.py).
 
 Revision ID: b3f0c6a2d7e1
-Revises: 81dde63874b1
+Revises: cd37b5fe8bad
 Create Date: 2026-12-14 20:00:00.000000
 
 """
@@ -23,7 +23,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = 'b3f0c6a2d7e1'
-down_revision = '81dde63874b1'
+down_revision = 'cd37b5fe8bad'
 branch_labels = None
 depends_on = None
 
