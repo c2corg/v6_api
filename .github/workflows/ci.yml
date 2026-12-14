@@ -10,7 +10,16 @@ on:
     branches: [master]
     tags: ['*']
   pull_request:
+    # ready_for_review: nothing runs on a draft pull request (see DRAFT below),
+    # its first run starts when it is marked ready for review
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+# A newer push to a pull request cancels the run of the previous one. master
+# and tag runs each get their own group (run_id): never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Default to the minimum permissions the GITHUB_TOKEN needs. Jobs that
 # need more (e.g. pushing container images) grant it explicitly below.
@@ -20,6 +29,8 @@ permissions:
 jobs:
   audit:
     name: audit
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,6 +43,8 @@ jobs:
 
   migrations:
     name: migrations
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,6 +69,8 @@ jobs:
     # (docs/openapi.md): uploaded as the `openapi.json` artifact; on a pull
     # request, what it changes compared with the branch it targets.
     name: openapi
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     env:
       SERVER_URL: https://api.camptocamp.org
@@ -194,6 +209,8 @@ jobs:
 
   test:
     name: test
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
     # image of the production database) and Redis 8.6. Elasticsearch (9.5) is
@@ -224,6 +241,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start elasticsearch
+        # Elasticsearch 9 with the ICU analysis plugin the index settings
+        # need. Built here rather than started as a service container,
+        # because a service cannot install the plugin first. In the
+        # background: the build (~25 s) and the start (~15 s) overlap the
+        # steps below, "Wait for elasticsearch" waits for it before the tests.
+        run: |
+          ( docker build --tag c2corg_es --file docker/Dockerfile.elasticsearch docker \
+            && docker run --detach --name elasticsearch --publish 9200:9200 \
+              --env discovery.type=single-node --env xpack.security.enabled=false \
+              --env ES_JAVA_OPTS='-Xms512m -Xmx512m' \
+              c2corg_es \
+            ; echo "exit $?" ) > "$RUNNER_TEMP/es.log" 2>&1 &
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -249,21 +279,17 @@ jobs:
           PGPORT: 5432
       - name: Create config from templates
         run: make CONFIG=config/env.test load-env
-      - name: Run elasticsearch
-        # Elasticsearch 9 with the ICU analysis plugin the index settings
-        # need. Built here rather than started as a service container,
-        # because a service cannot install the plugin first.
+      - name: Wait for elasticsearch
+        # bounded: build, start and health together, at most 3 minutes; stops
+        # early when the build or the run failed (`exit N` in its log)
         run: |
-          docker build --tag c2corg_es --file docker/Dockerfile.elasticsearch docker
-          docker run --detach --name elasticsearch --publish 9200:9200 \
-            --env discovery.type=single-node --env xpack.security.enabled=false \
-            --env ES_JAVA_OPTS='-Xms512m -Xmx512m' \
-            c2corg_es
-          for i in $(seq 1 90); do
+          for i in $(seq 1 180); do
             if curl -sf http://localhost:9200; then exit 0; fi
+            if grep -q '^exit [1-9]' "$RUNNER_TEMP/es.log"; then break; fi
             sleep 1
           done
-          docker logs elasticsearch
+          cat "$RUNNER_TEMP/es.log"
+          docker logs elasticsearch || true
           exit 1
       - name: Run tests (with secrets)
         # Dependabot runs do not get the repository secrets
