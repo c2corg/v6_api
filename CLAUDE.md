@@ -26,3 +26,8 @@ Examples from this repository:
 Give branches names a `feature/` prefix for a new
 feature or a change, or `fix/` for a fix (other prefixes are allowed), then a short kebab-case topic:
 `feature/openapi-users-responses`, `fix/feed-pagination`.
+
+## Pull requests
+
+Open the pull request as a draft while still pushing to it, and mark it ready
+for review when done: CI and CodeQL do not run on drafts.

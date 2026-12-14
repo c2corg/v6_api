@@ -5,6 +5,14 @@ on:
     branches: [ master ]
   pull_request:
     branches: [ master ]
+    # ready_for_review: draft pull requests are not analysed (see the job's `if`)
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Nothing to analyse in a pull request that only changes these. Ignored
+    # only when EVERY changed file matches. No required status check depends
+    # on this workflow
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   schedule:
     - cron: '0 5 * * 3'
 
@@ -17,6 +25,8 @@ permissions:
 
 jobs:
   CodeQL-Build:
+    # a draft is analysed once marked ready for review
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
 
     steps:
