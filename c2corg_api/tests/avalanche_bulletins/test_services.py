@@ -44,6 +44,11 @@ def test_massif_of(region_id, massif):
         ('IT-32-TN', 'IT-32-TN'),
         ('AT-07-14-01', 'AT-07'),
         ('SI-1', 'SI'),
+        ('CH-11', 'CH'),
+        ('ES-CT-L-04', None),
+        # held by several services: none of them
+        ('AT', None),
+        ('IT-32', None),
         ('IT-3', None),
         ('CHX-1', None),
         ('FR-03', None),

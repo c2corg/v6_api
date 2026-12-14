@@ -19,7 +19,8 @@ than `region_id.startswith(service_id)`.
 A region a service's file does not list as a leaf, but that holds some of
 its listed leaves (`CH-11` holds `CH-1112`, `CH-1113`), still belongs to it:
 resolved as the ancestor of an explicit leaf, never by matching the id
-against the (potentially wrong) service id itself.
+against the (potentially wrong) service id itself, and only when no other
+service holds leaves of it too (`AT`, `IT-32`: unknown, not one of them).
 """
 
 import importlib.resources
@@ -43,20 +44,28 @@ def regions_of(service_id, *, current=True):
 def service_for_region(region_id):
     """Return the id of the service a region belongs to, None if unknown."""
     service_id = _by_region().get(region_id)
-    return service_id if service_id is not None else _ancestor_service(region_id)
+    return service_id if service_id is not None else _by_ancestor().get(region_id)
 
 
 @cache
-def _ancestor_service(region_id):
-    # a region id not listed itself (CH-11), but the ancestor of one that is
-    # (CH-1112, CH-1113): resolved from the explicit leaves of its service
+def _by_ancestor():
+    # a region id not listed itself (CH-11), but the ancestor of ones that
+    # are (CH-1112, CH-1113): resolved from the explicit leaves of its service
     # (store.region_keys: the same "holds" relationship bulletins are
     # filtered by), never from the service id alone (the bug ES-CT-L-04
-    # showed)
+    # showed). Only when one service holds it: AT, IT or IT-32 span several
+    # services, none of which covers it whole. Computed once, so that a
+    # region id from a request never grows a cache.
+    holders = {}
     for service_id, regions in _by_service().items():
-        if any(region_id in store.region_keys(r) for r in regions):
-            return service_id
-    return None
+        for region_id in regions:
+            for key in store.region_keys(region_id):
+                holders.setdefault(key, set()).add(service_id)
+    return {
+        key: next(iter(services))
+        for key, services in holders.items()
+        if len(services) == 1
+    }
 
 
 @cache

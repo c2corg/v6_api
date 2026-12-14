@@ -160,7 +160,7 @@ def _langs(region_id, urls):
 def _website(urls):
     # the English page, else the first two-letter (language) key: as
     # pyAvaCore's own BulletinProvider.get() picks one absent the lang asked
-    return urls.get('en') or next(u for k, u in urls.items() if len(k) == 2)
+    return urls.get('en') or next((u for k, u in urls.items() if len(k) == 2), '')
 
 
 def _load():
