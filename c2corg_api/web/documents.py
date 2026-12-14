@@ -37,19 +37,19 @@ User = Annotated[CurrentUser | None, Depends(current_user)]
 # How the summaries of the routes of a type name its documents (one, all), and
 # the tag of the routes (web.openapi_tags)
 TYPES = {
-    'areas': ('an area', 'the areas', tags.AREAS_AND_MAPS),
-    'articles': ('an article', 'the articles', tags.ARTICLES_AND_BOOKS),
-    'books': ('a book', 'the books', tags.ARTICLES_AND_BOOKS),
+    'areas': ('an area', 'the areas', tags.AREAS),
+    'articles': ('an article', 'the articles', tags.ARTICLES),
+    'books': ('a book', 'the books', tags.BOOKS),
     'images': ('an image', 'the images', tags.IMAGES),
-    'maps': ('a topo map', 'the topo maps', tags.AREAS_AND_MAPS),
-    'outings': ('an outing', 'the outings', tags.OUTINGS_AND_XREPORTS),
+    'maps': ('a topo map', 'the topo maps', tags.MAPS),
+    'outings': ('an outing', 'the outings', tags.OUTINGS),
     'profiles': ('a user profile', 'the user profiles', tags.USERS),
-    'routes': ('a route', 'the routes', tags.WAYPOINTS_AND_ROUTES),
-    'waypoints': ('a waypoint', 'the waypoints', tags.WAYPOINTS_AND_ROUTES),
+    'routes': ('a route', 'the routes', tags.ROUTES),
+    'waypoints': ('a waypoint', 'the waypoints', tags.WAYPOINTS),
     'xreports': (
         'an incident report',
         'the incident reports',
-        tags.OUTINGS_AND_XREPORTS,
+        tags.XREPORTS,
     ),
 }
 

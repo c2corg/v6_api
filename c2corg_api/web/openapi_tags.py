@@ -7,11 +7,15 @@
 # (test_openapi.py).
 
 DOCUMENTS = 'Documents'
-WAYPOINTS_AND_ROUTES = 'Waypoints and routes'
-OUTINGS_AND_XREPORTS = 'Outings and incident reports'
+WAYPOINTS = 'Waypoints'
+ROUTES = 'Routes'
+OUTINGS = 'Outings'
+XREPORTS = 'Incident reports'
 IMAGES = 'Images'
-AREAS_AND_MAPS = 'Areas and maps'
-ARTICLES_AND_BOOKS = 'Articles and books'
+AREAS = 'Areas'
+MAPS = 'Maps'
+ARTICLES = 'Articles'
+BOOKS = 'Books'
 ASSOCIATIONS_AND_HISTORY = 'Associations and history'
 MAP_LAYERS = 'Map layers'
 PUBLIC_TRANSPORT = 'Public transport'
@@ -32,27 +36,42 @@ TAGS = [
         'Markdown, link, comment and delete them.',
     },
     {
-        'name': WAYPOINTS_AND_ROUTES,
-        'description': 'The waypoints (summits, huts, parkings...) and the '
-        'routes that climb them.',
+        'name': WAYPOINTS,
+        'description': 'The waypoints: summits, huts, parkings, climbing sites...',
     },
     {
-        'name': OUTINGS_AND_XREPORTS,
-        'description': 'The outings the users did on the routes, and the '
-        'reports of their accidents and incidents.',
+        'name': ROUTES,
+        'description': 'The routes that climb the waypoints, and the routes a '
+        'track followed.',
+    },
+    {
+        'name': OUTINGS,
+        'description': 'The outings the users did on the routes.',
+    },
+    {
+        'name': XREPORTS,
+        'description': 'The reports of the accidents and incidents of the users.',
     },
     {
         'name': IMAGES,
         'description': 'The images, their upload and their files.',
     },
     {
-        'name': AREAS_AND_MAPS,
-        'description': 'The areas (countries, ranges...) and the topographic '
-        'maps that cover the documents.',
+        'name': AREAS,
+        'description': 'The areas (countries, ranges, administrative '
+        'divisions) that cover the documents.',
     },
     {
-        'name': ARTICLES_AND_BOOKS,
-        'description': 'The articles of the users and the books of the guidebook.',
+        'name': MAPS,
+        'description': 'The topographic maps that cover the documents.',
+    },
+    {
+        'name': ARTICLES,
+        'description': 'The articles of the users.',
+    },
+    {
+        'name': BOOKS,
+        'description': 'The books of the guidebook.',
     },
     {
         'name': ASSOCIATIONS_AND_HISTORY,

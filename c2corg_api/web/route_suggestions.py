@@ -70,7 +70,7 @@ def include(app):
         methods=['GET', 'HEAD'],
         operation_id=suggested_routes.__name__,
         summary='Suggest the routes a track followed',
-        tags=[tags.WAYPOINTS_AND_ROUTES],
+        tags=[tags.ROUTES],
     )
 
 
