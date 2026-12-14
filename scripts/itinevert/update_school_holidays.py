@@ -12,10 +12,10 @@ school again. The one-day bridges (Ascension) are left out.
 
 import json
 import pathlib
-import urllib.parse
-import urllib.request
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+import requests
 
 URL = (
     'https://data.education.gouv.fr/api/explore/v2.1/catalog/datasets/'
@@ -44,19 +44,19 @@ def _day(value):
 
 def fetch(year):
     where = f'annee_scolaire="{year}" and population in ("-", "Élèves")'
-    query = urllib.parse.urlencode(
-        {
+    response = requests.get(
+        URL,
+        params={
             'select': 'description,start_date,end_date,zones',
             'where': where,
             'group_by': 'description,start_date,end_date,zones',
             'limit': 100,
-        }
+        },
+        headers={'User-Agent': 'c2corg-api'},
+        timeout=30,
     )
-    request = urllib.request.Request(
-        f'{URL}?{query}', headers={'User-Agent': 'c2corg-api'}
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)['results']
+    response.raise_for_status()
+    return response.json()['results']
 
 
 def main():
@@ -79,7 +79,7 @@ def main():
         + '\n ]'
         for zone, periods in holidays.items()
     )
-    TARGET.write_text('{\n' + zones + '\n}\n', encoding='utf-8')
+    TARGET.write_text('{\n' + zones + '\n}\n', encoding='utf-8', newline='\n')
     print(TARGET, {zone: len(periods) for zone, periods in holidays.items()})
 
 
