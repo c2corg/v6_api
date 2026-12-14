@@ -508,6 +508,14 @@ class TestImageRest:
         errors = body.get('errors')
         assert errors[0].get('description') == 'Unique'
 
+    def test_post_thumbnail_filename(self, client, docs):
+        # deleting the new image would delete the thumbnail of another one
+        body_post = _post_success_document(docs)
+        body_post['filename'] = '1790000000_123MI.jpg'
+        body = scenarios.post_error(client, IMAGES, body_post)
+        errors = body.get('errors')
+        assert errors[0].get('description') == 'Invalid filename'
+
     def test_post_filename_of_an_older_version(self, client, session, docs, user_ids):
         # the file an image showed before (e.g. before a rotation) is still its own
         docs.image.filename = 'image_rotated.jpg'
@@ -734,15 +742,13 @@ class TestImageRest:
             status=200,
         )
 
-    @pytest.mark.parametrize('username', ['contributor', 'moderator'])
-    def test_put_filename_changed(self, client, docs, username):
-        # the file of an image changes only with a rotation
+    def _put_filename(self, client, docs, filename, status):
         body = {
             'message': 'Update',
             'document': {
                 'document_id': docs.image4.document_id,
                 'version': docs.image4.version,
-                'filename': docs.image2.filename,
+                'filename': filename,
                 'activities': ['skitouring'],
                 'image_type': 'personal',
                 'locales': [
@@ -753,15 +759,51 @@ class TestImageRest:
                 ],
             },
         }
-        with patch('c2corg_api.views.image.requests.post') as post:
+        with patch(
+            'c2corg_api.views.image.requests.post', return_value=Mock(status_code=200)
+        ) as post:
             response = send_json(
                 client,
                 'put',
                 IMAGES.prefix + '/' + str(docs.image4.document_id),
                 body,
-                headers=auth_headers(username=username),
-                status=400,
+                headers=auth_headers(username='contributor'),
+                status=status,
             )
+        return response, post
+
+    def test_put_new_version_of_the_file(self, client, session, docs):
+        # "Upload a new version" of the edit form: a new file, published
+        response, post = self._put_filename(client, docs, 'new_version.jpg', 200)
+        post.assert_called_once()
+        assert post.call_args.args[1]['filename'] == 'new_version.jpg'
+        session.expire_all()
+        assert session.get(Image, docs.image4.document_id).filename == (
+            'new_version.jpg'
+        )
+
+    def test_put_thumbnail_filename(self, client, docs):
+        response, post = self._put_filename(client, docs, '1790000000_123MI.jpg', 400)
+        error = response.json['errors'][0]
+        assert error['name'] == 'document.filename'
+        assert error['description'] == 'Invalid filename'
+        post.assert_not_called()
+
+    def test_put_filename_of_another_image(self, client, docs):
+        response, post = self._put_filename(client, docs, docs.image2.filename, 400)
+        assert response.json['errors'][0]['name'] == 'document.filename'
+        post.assert_not_called()
+
+    def test_put_filename_of_an_older_version_of_another_image(
+        self, client, session, docs, user_ids
+    ):
+        # image.jpg stays in the archives of docs.image after a rotation
+        docs.image.filename = 'image_rotated.jpg'
+        session.flush()
+        user_id = user_ids['contributor']
+        update_version(docs.image, user_id, 'turned', [UpdateType.FIGURES], [])
+        session.flush()
+        response, post = self._put_filename(client, docs, 'image.jpg', 400)
         assert response.json['errors'][0]['name'] == 'document.filename'
         post.assert_not_called()
 

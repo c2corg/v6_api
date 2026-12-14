@@ -52,6 +52,17 @@ class TestTypedParameterErrors:
             ('query', 'pl', 'invalid lang'),
         ]
 
+    def test_negative_pagination(self):
+        # refused before the database or Elasticsearch is read
+        for path in ('/routes', '/outings', '/associations-history', '/search'):
+            params = {'offset': '-1', 'limit': '-5', 'q': 'x'}
+            response = _client().get(path, params=params, status=422)
+            assert ('query', 'limit', 'invalid limit') in _invalid(response), path
+            if path != '/search':
+                assert ('query', 'offset', 'invalid offset') in _invalid(response), path
+        response = _client().get('/feed', params={'limit': '-1'}, status=422)
+        assert _invalid(response) == [('query', 'limit', 'invalid limit')]
+
     def test_permission_first(self):
         # the listing of the profiles is for the authenticated users: the
         # permission is checked before the parameters, as Pyramid did
@@ -214,15 +225,15 @@ class TestOpenApi:
         document = _client({'api.openapi': 'true'}).get('/openapi.json').json
         assert document['info']['title'] == 'camptocamp.org API'
         # the document routes of each type, once: not the copies for the
-        # other ids, nor the writes (not described yet)
+        # other ids
         for path in ('/routes/{id}', '/routes/{id}/{lang}/info'):
             assert path in document['paths']
         assert '/routes/{id}/{lang}/{version_id}' in document['paths']
         # maps have no version route
         assert '/maps/{id}/{lang}/{version_id}' not in document['paths']
         assert '/routes' in document['paths']
-        # the writes without a body schema are not described yet
-        assert '/users/logout' not in document['paths']
+        # the writes without a body are described too, without a body
+        assert 'requestBody' not in document['paths']['/users/logout']['post']
         assert all(':' not in path for path in document['paths'])
 
     def test_parameters(self):
@@ -337,11 +348,12 @@ class TestEveryReadDescribed:
         # every GET route is described
         document = _client({'api.openapi': 'true'}).get('/openapi.json').json
         app = create_fastapi_app({})
+        # TEMPORARY backfill route: delete with the backfill_* files
         paths = {
             re.sub(r':\w+}', '}', route.path)
             for route in app.router.routes
             if 'GET' in getattr(route, 'methods', ())
-        }
+        } - {'/partner-outings/backfill'}
         missing = paths - set(document['paths'])
         assert missing == set()
 
@@ -462,7 +474,9 @@ class TestDocumentResponses:
         }
         assert schemas['License']['type'] == ['object', 'null']
 
-    def test_other_reads_left_open(self):
-        # the info of a document is not a document
+    def test_info_is_not_a_document(self):
+        # the info of a document has a schema of its own (#2878)
         document = self._document()
-        assert self._schema(document, '/routes/{id}/{lang}/info') == {}
+        assert self._schema(document, '/routes/{id}/{lang}/info') == {
+            '$ref': '#/components/schemas/DocumentInfo'
+        }

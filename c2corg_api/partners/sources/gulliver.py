@@ -37,7 +37,7 @@ from collections import Counter
 from typing import ClassVar
 from urllib.parse import urlsplit
 
-from c2corg_api.partners import htmlparse, normalise
+from c2corg_api.partners import htmlparse, normalise, places
 from c2corg_api.partners.adapter import ParseError
 from c2corg_api.partners.lookups import LookupRequests
 from c2corg_api.partners.model import (
@@ -182,6 +182,25 @@ def title_from_slug(permalink):
         return ''
     text = normalise.clean_text(slug.replace('-', ' ').replace('_', ' '), 300)
     return text[:1].upper() + text[1:]
+
+
+def route_page(permalink):
+    """Return the page of the route of a report link, None if it is not one.
+
+    A report is a WordPress comment of its route (`comment_post_ID`), its link
+    the route page plus `/<yyyy>/<mm>/<dd>/<id>/`:
+    '.../itinerari/cima-bianca/2026/11/26/350636/' -> '.../itinerari/cima-bianca/'.
+    """
+    if not isinstance(permalink, str):
+        return None
+    parts = urlsplit(permalink)
+    match = _REPORT_LINK.search(parts.path)
+    if not match or f'{parts.scheme}://{parts.netloc}' != SITE:
+        return None
+    path = parts.path[: match.start()]
+    if not path.startswith('/itinerari/') or path.rstrip('/') == '/itinerari':
+        return None
+    return f'{SITE}{path.rstrip("/")}/'
 
 
 def gpx_url(tracks):
@@ -353,6 +372,16 @@ class GulliverAdapter:
     TRACK_LICENCE = 'CC BY-NC-ND'
     # 5 pages + 1 front page + 15 reports + 24 routes = 45 at most
     rate = RateLimit(2.0, 45, 20)
+
+    @staticmethod
+    def route_url(route_id) -> str | None:
+        """None: the id is a WordPress post id, with no verified page to build.
+
+        The route page derived from the link of a report is stored with each
+        outing instead (`route_page`).
+        """
+        return None
+
     # two endpoints end with `/comments`
     ENDPOINTS: ClassVar[dict[str, str]] = {
         '/front_page/comments': 'front_page_comments'
@@ -405,6 +434,8 @@ class GulliverAdapter:
 
 class _Run:
     def __init__(self, ctx, result):
+        # the cap of a run (the temporary backfill sets its own)
+        self.max_route_fetches = MAX_ROUTE_FETCHES
         self.ctx = ctx
         self.result = result
         self.floor = ctx.since - datetime.timedelta(days=LOOKBACK_DAYS)
@@ -581,16 +612,17 @@ class _Run:
         region_name = route.get('region') or report.get('route_region')
         district = route.get('district') or report.get('route_district')
         region = ' - '.join(p for p in (region_name, district) if p)
+        title = (
+            normalise.clean_text(route.get('title'), 300)
+            or normalise.clean_text(report.get('route_title'), 300)
+            or title_from_slug(permalink)
+            or report['id']
+        )
         values = {
             'source': 'gulliver',
             'external_id': report['id'],
             'url': permalink,
-            'title': (
-                normalise.clean_text(route.get('title'), 300)
-                or normalise.clean_text(report.get('route_title'), 300)
-                or title_from_slug(permalink)
-                or report['id']
-            ),
+            'title': title,
             'date': date,
             'activities': activities,
             'author': normalise.clean_text(report.get('author'), 100) or None,
@@ -599,6 +631,8 @@ class _Run:
             'country': _country(region_name),
             'source_activity': str(code).strip().lower(),
             'snow': self._snow(report.get('snow_alt')),
+            # "Giradili (Punta) – Gullich": the summit is the head, put right
+            'summit_name': places.reversed_summit(title),
             'elevation_max': route.get('alt_top'),
             'height_diff_up': route.get('drop'),
             'orientations': exposures(route.get('exposure')),
@@ -608,6 +642,13 @@ class _Run:
         lat, lng = route.get('lat'), route.get('lng')
         if normalise.valid_lonlat(lng, lat):
             values.update(lon=lng, lat=lat, geom_quality='start')
+        partner_route = normalise.route(
+            _int(report['route_id']),
+            values['title'] if values['title'] != report['id'] else None,
+            url=route_page(permalink),
+        )
+        if partner_route is not None:
+            values['routes'] = (partner_route,)
         if 'skitouring' in activities:
             steep = self._ski_grade(route, values) or steep
         values['steep'] = steep
@@ -663,7 +704,7 @@ class _Run:
         if cached is not None:
             self.routes[route_id] = cached
             return cached
-        if self.route_fetches >= MAX_ROUTE_FETCHES or not self.requests.available:
+        if self.route_fetches >= self.max_route_fetches or not self.requests.available:
             return None  # not remembered: nothing was tried
         self.route_fetches += 1
         response = self.requests.get(f'{BASE_URL}/routes', params={'id': route_id})

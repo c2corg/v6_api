@@ -1,0 +1,9 @@
+Hello
+
+The account "%(username)s" on Camptocamp.org has just asked to change its email address to %(address)s. The change happens once the link sent to that address is followed.
+
+If you made this request, there is nothing to do.
+
+Otherwise, someone else may know your password: ask for a new one on %(link)s, which also cancels this change.
+
+The Camptocamp.org team

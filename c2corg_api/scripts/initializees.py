@@ -14,6 +14,7 @@ from c2corg_api.search import (
     index_name,
     search_documents,
 )
+from c2corg_api.search.index_meta import ES_MAPPING_VERSION, MAPPING_VERSION_KEY
 
 # the settings (analyzers) and the mapping of each document type, applied to
 # the index of the document type
@@ -76,10 +77,15 @@ def create_type_index(client, name, doc_type, extra_settings=None):
     """Create the index `name` with the settings and the mapping of a document type.
 
     `extra_settings` are added to the analyzers (`index_management` uses them to
-    tune an index for the initial import).
+    tune an index for the initial import). The index is born with the version of
+    the mapping in its `_meta` (search/index_meta.py).
     """
     settings = {**_load('settings'), **(extra_settings or {})}
-    client.indices.create(index=name, settings=settings, mappings=_load(doc_type))
+    mappings = {
+        **_load(doc_type),
+        '_meta': {MAPPING_VERSION_KEY: ES_MAPPING_VERSION},
+    }
+    client.indices.create(index=name, settings=settings, mappings=mappings)
 
 
 def drop_index(silent=True):

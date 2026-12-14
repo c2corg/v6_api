@@ -213,3 +213,10 @@ def discourse(settings):
     discourse = FakeDiscourse(settings)
     yield discourse
     discourse.restore()
+
+
+@pytest.fixture(autouse=True)
+def links_sent_inline():
+    """Send the links of the password resets in the test, not in a thread."""
+    with patch('c2corg_api.views.user.in_background', side_effect=lambda op: op()):
+        yield

@@ -39,7 +39,7 @@ def main(argv=sys.argv):
     setup_logging(config_uri)
     logging.getLogger('sqlalchemy.engine').setLevel(logging.ERROR)
     settings = get_appsettings(config_uri, options=options)
-    engine = engine_from_config(settings, 'sqlalchemy.')
+    engine = engine_from_config(settings, 'sqlalchemy.', hide_parameters=True)
     Session = sessionmaker()  # noqa
     session = Session(bind=engine)
     configure_es_from_config(settings)

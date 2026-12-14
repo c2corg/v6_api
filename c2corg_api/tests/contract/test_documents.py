@@ -149,6 +149,29 @@ class TestDocumentGet:
             browser.get(documents.url(prefix, '/en/info')),
         )
 
+    @contract(('POST', '/documents/merge'), ('GET', '/articles/{id}/{lang}/info'))
+    def test_info_of_a_redirected_document(self, browser, documents):
+        source = browser.create(
+            'articles',
+            {
+                'categories': ['site_info'],
+                'activities': ['hiking'],
+                'article_type': 'collab',
+                'locales': [{'lang': 'en', 'title': 'Duplicate'}],
+            },
+        )
+        body = {
+            'source_document_id': source,
+            'target_document_id': documents.ids['articles'],
+        }
+        browser.post('/documents/merge', body, user='moderator')
+        response = browser.get(f'/articles/{source}/en/info')
+        check_snapshot('articles_info_redirected', response)
+        assert response.json == {
+            'redirects_to': documents.ids['articles'],
+            'available_langs': ['en'],
+        }
+
     @contract(
         *_routes('GET', '/{prefix}/{{id}}/{{lang}}/{{version_id}}', WITH_VERSION),
         ('GET', '/document/{id}/history/{lang}'),

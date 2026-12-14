@@ -9,7 +9,7 @@ database, for development. It keeps the edge cases (see below) and the public tr
 The dump is restored by an image on first start (PostgreSQL 18 + PostGIS):
 
 ```sh
-cp c2corg-dev-pg96.dump scripts/dev-database/c2corg-dev.dump   # or pass --build-arg DUMP=...
+cp c2corg-dev-pg18.dump scripts/dev-database/c2corg-dev.dump   # or pass --build-arg DUMP=...
 docker build -t c2corg-dev-db scripts/dev-database
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=test c2corg-dev-db
 ```
@@ -78,15 +78,12 @@ From a production dump (custom format, as made by the nightly backup: extract
 `c2corg.YYYY-MM-DD.dump` from the tar). It runs in a throwaway container, nothing is installed on the host:
 
 ```sh
-scripts/dev-database/run-in-docker.sh 96 /path/to/c2corg.2026-07-19.dump ./out   # PostgreSQL 9.6
-scripts/dev-database/run-in-docker.sh 18 /path/to/c2corg.2026-07-19.dump ./out   # PostgreSQL 18
+scripts/dev-database/run-in-docker.sh 18 /path/to/c2corg.2026-07-19.dump ./out   # PostgreSQL 18, as production
 ```
 
 Needs about 10 GB of disk and 4 GB of memory (`MEM=` to change it), and takes around an hour: most of
-it is restoring the full dump. The same SQL runs on both versions.
-
-**Prefer the `96` build as long as older PostgreSQL versions must be supported**: its dump can be restored by 9.6 *and* by
-18, whereas a dump made by a PostgreSQL 18 server can only be restored by 18.
+it is restoring the full dump. The dump is made by PostgreSQL 18, the version of production, and can only be
+restored by 18 (`pg_dump` is not backward compatible).
 
 The production dump contains personal data and must not leave the machine that builds the extract,
 nor be committed (`*.dump` is ignored). Only the resulting dump is meant to be shared, after the
@@ -95,7 +92,7 @@ checks passed.
 ## Publishing
 
 ```sh
-scripts/dev-database/publish.sh c2corg-dev-pg96.dump 2026-07-19
+scripts/dev-database/publish.sh c2corg-dev-pg18.dump 2026-07-19
 ```
 
 It builds the database image, restores it in a throwaway container and runs `60-verify.sql` (nothing is

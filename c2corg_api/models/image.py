@@ -7,7 +7,6 @@ from sqlalchemy import (
     SmallInteger,
     String,
 )
-from sqlalchemy.orm import declared_attr
 from sqlalchemy.sql.functions import func
 
 from c2corg_api.models import Base, DBSession, enums, schema
@@ -38,9 +37,9 @@ class _ImageMixin:
 
     file_size = Column(Integer)
 
-    @declared_attr
-    def filename(self):
-        return Column(String(30), nullable=False, unique=(self.__name__ == 'Image'))
+    # Looked up by name when an image is created or updated (no duplicate
+    # file). Not unique in the database: the model said so, no migration did.
+    filename = Column(String(30), nullable=False, index=True)
 
     date_time = Column(DateTime(timezone=True))
 

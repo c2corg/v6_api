@@ -1,6 +1,7 @@
 import logging
 import re
 
+import pytest
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 
@@ -14,6 +15,10 @@ def _client():
     @app.get('/hello')
     def hello():
         return PlainTextResponse('hello', status_code=201)
+
+    @app.post('/users/{action}/{nonce}')
+    def email_link(action, nonce):
+        return PlainTextResponse('ok')
 
     @app.get('/fails')
     def fails():
@@ -77,3 +82,28 @@ class TestAccessLog:
         [record] = _records(caplog)
         assert record.status == 500
         assert record.path == '/fails'
+
+    @pytest.mark.parametrize(
+        'action',
+        ['validate_register_email', 'validate_new_password', 'validate_change_email'],
+    )
+    def test_the_codes_of_the_email_links_are_masked(self, caplog, action):
+        caplog.set_level(logging.INFO, logger='c2corg_api.access')
+        code = 'newpass_' + 'ab' * 32
+        _client().post(f'/users/{action}/{code}', status=200)
+        [record] = _records(caplog)
+        assert record.path == f'/users/{action}/newpass_***'
+        assert f'"POST /users/{action}/newpass_*** HTTP/1.' in record.getMessage()
+        assert 'abab' not in record.getMessage()
+
+    def test_a_code_without_purpose_is_masked(self, caplog):
+        caplog.set_level(logging.INFO, logger='c2corg_api.access')
+        _client().post('/users/validate_new_password/0123456789', status=200)
+        [record] = _records(caplog)
+        assert record.path == '/users/validate_new_password/***'
+
+    def test_other_user_paths_are_kept(self, caplog):
+        caplog.set_level(logging.INFO, logger='c2corg_api.access')
+        _client().post('/users/request_password_change/x', status=200)
+        [record] = _records(caplog)
+        assert record.path == '/users/request_password_change/x'

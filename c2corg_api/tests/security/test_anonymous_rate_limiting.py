@@ -349,16 +349,17 @@ class TestAccountRecovery:
     @patch(_CLIENT)
     def test_limited_over_the_limit(self, get_client):
         get_client.return_value = FakeRedis()
-        assert not account_recovery_limited(_SETTINGS, 1)
-        assert not account_recovery_limited(_SETTINGS, 1)
-        assert account_recovery_limited(_SETTINGS, 1)
-        assert not account_recovery_limited(_SETTINGS, 2)
+        assert not account_recovery_limited(_SETTINGS, 'me@example.org')
+        assert not account_recovery_limited(_SETTINGS, 'me@example.org')
+        # the same address, whatever its case and spaces
+        assert account_recovery_limited(_SETTINGS, ' Me@Example.org')
+        assert not account_recovery_limited(_SETTINGS, 'other@example.org')
 
     @patch(_CLIENT)
     def test_fails_open_without_redis(self, get_client):
         get_client.return_value = FailingRedis()
         for _ in range(3):
-            assert not account_recovery_limited(_SETTINGS, 1)
+            assert not account_recovery_limited(_SETTINGS, 'me@example.org')
 
 
 if __name__ == '__main__':
@@ -380,7 +381,8 @@ def test_navitia_rate_limited_per_client_and_bucket():
         limited = [
             navitia_rate_limited(request, settings, 'navitia_job') for _ in range(3)
         ]
-        assert limited == [False, False, True]
+        # the seconds until the window ends when over the limit (Retry-After)
+        assert limited == [0, 0, 900]
         # another client, another bucket: their own counters
         assert not navitia_rate_limited(other, settings, 'navitia_job')
         assert not navitia_rate_limited(request, settings, 'navitia')

@@ -77,6 +77,7 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.forum import hide_topics
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses.moderation import Restored
 
 # the version of the snapshot format
 FORMAT = 1
@@ -1068,3 +1069,7 @@ def _replace_user(tables, user_id, target_user_id):
                     and row[f'{side}_document_id'] == user_id
                 ):
                     row[f'{side}_document_id'] = target_user_id
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+restore_deleted_document.response_schema = Restored

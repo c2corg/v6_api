@@ -66,16 +66,53 @@ class Answer:
     url: str
     # the URLs requested, the first one included
     urls: list = field(default_factory=list)
+    # the HTTP status of each answer received (redirections included)
+    statuses: list = field(default_factory=list)
     http_status: int | None = None
     error: str | None = None
     content_type: str = ''
     # the start of the body, decoded (pages only)
     text: str = ''
     title: str | None = None
+    # the https address of the last page (http), answering as it: the address
+    # to write in its place (see checker.https_upgrade)
+    upgraded: str | None = None
 
     @property
     def final_url(self):
-        return self.urls[-1] if self.urls else self.url
+        if self.upgraded:
+            return self.upgraded
+        if not self.urls:
+            return self.url
+        return _without_consent_marker(self.urls[-1], self.urls[:-1])
+
+    @property
+    def permanently_moved(self):
+        """Whether it was redirected, by permanent redirections only (301, 308)."""
+        # the same page over https (upgraded): as permanent as its redirections
+        redirections = self.statuses[:-1]
+        if not redirections:
+            return bool(self.upgraded)
+        return all(s in (301, 308) for s in redirections)
+
+
+# the cookie consent page of Google (EU), on the way to a page of Google or
+# YouTube: it sends a client without cookies back with ?ucbcb=1 added, a
+# marker of no use to a visitor (not an address to write in a text)
+_CONSENT_HOST_RE = re.compile(r'^consent\.(?:google|youtube)\.[a-z.]+$')
+_CONSENT_MARKER = 'ucbcb=1'
+
+
+def _without_consent_marker(url, before):
+    """Drop the marker the consent page added (before: the urls before it)."""
+    if not any(_CONSENT_HOST_RE.match(urlsplit(u).hostname or '') for u in before):
+        return url
+    parts = urlsplit(url)
+    params = parts.query.split('&')
+    if _CONSENT_MARKER not in params:
+        return url
+    query = '&'.join(p for p in params if p != _CONSENT_MARKER)
+    return urlunsplit(parts._replace(query=query))
 
 
 class FetchError(Exception):
@@ -328,6 +365,7 @@ def _fetch(answer, url, read_body, deadline, watchdog):
             answer.error = TIMEOUT
             return
         answer.http_status = response.status
+        answer.statuses.append(response.status)
         location = response.headers.get('Location')
         if 300 <= response.status < 400 and location:
             # not read: each connection serves one request only

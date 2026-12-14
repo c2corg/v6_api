@@ -190,6 +190,30 @@ def docs(session) -> Docs:
                 ],
             )
         )
+    # titles that match "Meije" about equally well, of every kind of type
+    # (see test_search_waypoint_type_breaks_close_matches), and an exact
+    # title next to a longer summit title (test_search_exact_title_beats_type)
+    for waypoint_type, title in (
+        ('local_product', 'Objectif Meije'),
+        ('virtual', 'La Meije - Raids'),
+        ('locality', 'Glacier de la Meije'),
+        ('pass', 'Brèche de la Meije'),
+        ('summit', 'La Meije'),
+        ('lake', 'Lac Blanc'),
+        ('summit', 'Aiguille du Lac Blanc'),
+    ):
+        session.add(
+            Waypoint(
+                waypoint_type=waypoint_type,
+                elevation=2000,
+                geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
+                locales=[
+                    WaypointLocale(
+                        lang='fr', title=title, description='...', summary='...'
+                    )
+                ],
+            )
+        )
     book1 = Book(
         activities=['hiking'],
         book_types=['biography'],
@@ -329,6 +353,28 @@ def test_search_incomplete_last_word_of_a_common_title(client):
 def test_search_typo_is_still_tolerated_but_ranked_last(client):
     """A one-letter typo on a long word still finds the document."""
     assert 'Venise' in _waypoint_titles(client, 'Venoise')
+
+
+def test_search_waypoint_type_breaks_close_matches(client):
+    """Among titles that match about equally well, the most searched waypoint
+    types come first: the summit, then the pass, before the shop with a
+    shorter title (see WAYPOINT_TYPE_WEIGHTS)."""
+    titles = _waypoint_titles(client, 'Meije')
+    assert titles[:3] == ['La Meije', 'Brèche de la Meije', 'Objectif Meije'], titles
+
+
+def test_search_listing_waypoint_type_breaks_close_matches(client):
+    """The waypoint listing with a search term ranks the same way."""
+    response = client.get('/waypoints?q=Meije', status=200)
+    titles = [doc['locales'][0]['title'] for doc in response.json['documents']]
+    assert titles[:3] == ['La Meije', 'Brèche de la Meije', 'Objectif Meije'], titles
+
+
+def test_search_exact_title_beats_type(client):
+    """The type weights stay small: an exact title still ranks above a
+    longer title of a higher weighted type."""
+    titles = _waypoint_titles(client, 'Lac Blanc')
+    assert titles[:2] == ['Lac Blanc', 'Aiguille du Lac Blanc'], titles
 
 
 def test_search_by_article_title(client, docs):

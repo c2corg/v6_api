@@ -53,6 +53,7 @@ from c2corg_api.schemas.types import Date, Int, OneOf, Str
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses.users import RemovalRequest
 
 log = logging.getLogger(__name__)
 
@@ -163,6 +164,13 @@ def _check_moderator(request):
     if not topoguide and not forum:
         raise HTTPForbidden('Only the moderators can manage the removal requests')
     return {SIDE_TOPOGUIDE: topoguide, SIDE_FORUM: forum}
+
+
+# the role the routes require, checked by the views (_check_moderator,
+# _check_side): their `permission` is `authenticated`, as a moderator of the
+# forum is not always one of the topoguide. Described in the OpenAPI
+# document (web.openapi), not checked by the routes.
+REQUIRED_ROLE = 'topoguide_or_forum_moderator'
 
 
 def _get_request(request_id):
@@ -647,3 +655,15 @@ def cancel_removal_request(request):
         removal, ACTION_CANCEL, user_id, forum_url=request.validated.get('forum_url')
     )
     return _answer(request, removal, roles)
+
+
+for _handler in (
+    create_removal_request,
+    validate_removal_request,
+    unvalidate_removal_request,
+    update_removal_request,
+    cancel_removal_request,
+):
+    _handler.required_role = REQUIRED_ROLE
+    # its answer, for the OpenAPI document (web.openapi.document_responses)
+    _handler.response_schema = RemovalRequest

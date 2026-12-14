@@ -2,6 +2,7 @@
   "source": "gipfelbuch",
   "recorded_at": "2026-11-25",
   "synthetic": false,
+  "note": "2026-11-28: three report pages (2355428, 2355522, 2355569) re-trimmed from the live pages with the route link selector (`.page-title h2 a[href^=\"/routen/\"]`), and the route name under the summit (`.main-title .main + div`) added to their cards of the listing from that heading. The other pages and cards are as recorded on 2026-11-25.",
   "entries": [
     {
       "url": "https://www.gipfelbuch.ch/verhaeltnisse/uebersicht",

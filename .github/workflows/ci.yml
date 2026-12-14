@@ -23,34 +23,184 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
       - name: Check the locked dependencies for known vulnerabilities
         run: make audit
 
-  test:
-    name: test (${{ matrix.services }})
+  migrations:
+    name: migrations
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Same versions as production: PostgreSQL 18 with PostGIS 3.6
-          # (the base image of the production database) and Redis 8.6.
-          # Elasticsearch (8.19) is set in docker/Dockerfile.elasticsearch.
-          # Bump them together with production.
-          - services: prod
-            postgres: postgis/postgis:18-3.6
-            redis: redis:8.6
-          # Latest releases, to see early what a server upgrade would break.
-          - services: latest
-            postgres: postgis/postgis:latest
-            redis: redis:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the history, to find the migrations added by the pull request
+          fetch-depth: 0
+      - name: Check the migrations (single head, no unannounced drop or rename)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # standard library only. The destructive changes are only checked in
+          # pull requests: the base is the branch they target
+          if [ -n "$BASE_REF" ]; then
+            python3 scripts/check_migrations.py --base "origin/$BASE_REF"
+          else
+            python3 scripts/check_migrations.py
+          fi
+
+  openapi:
+    # The OpenAPI document (/openapi.json), written without any service
+    # (docs/openapi.md): uploaded as the `openapi.json` artifact; on a pull
+    # request, what it changes compared with the branch it targets.
+    name: openapi
+    runs-on: ubuntu-latest
+    env:
+      SERVER_URL: https://api.camptocamp.org
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.1"
+          enable-cache: true
+      - name: Export the OpenAPI document
+        run: |
+          uv sync --frozen
+          uv run --frozen python -m c2corg_api.scripts.export_openapi \
+            --server-url "$SERVER_URL" --output openapi.json
+      - name: Upload the OpenAPI document
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openapi.json
+          path: openapi.json
+          if-no-files-found: error
+      - name: Compare with the target branch
+        # the document of the branch the pull request targets, built from its
+        # own code, then the diff in the job summary (no comment on the PR)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="$RUNNER_TEMP/base"
+          git fetch --depth=1 origin "$BASE_REF"
+          git worktree add --detach "$base" FETCH_HEAD
+          {
+            echo "## OpenAPI document"
+            echo
+            if [ ! -f "$base/c2corg_api/scripts/export_openapi.py" ]; then
+              echo "\`$BASE_REF\` cannot export its document yet: nothing to compare."
+              exit 0
+            fi
+            (cd "$base" && uv sync --frozen && uv run --frozen python -m \
+              c2corg_api.scripts.export_openapi --server-url "$SERVER_URL" \
+              --output "$RUNNER_TEMP/base.json") >&2
+            if diff -u --label "$BASE_REF" --label "this pull request" \
+              "$RUNNER_TEMP/base.json" openapi.json > openapi.diff; then
+              echo "No change to the document compared with \`$BASE_REF\`."
+              rm openapi.diff
+              exit 0
+            fi
+            lines=$(wc -l < openapi.diff)
+            echo "Changes compared with \`$BASE_REF\`: $(grep -c '^[-+][^-+]' openapi.diff || true) lines changed."
+            echo "The whole diff is the \`openapi.diff\` artifact."
+            echo
+            echo '```diff'
+            head -n 2000 openapi.diff
+            echo '```'
+            if [ "$lines" -gt 2000 ]; then
+              echo
+              echo "(the first 2000 lines of $lines)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the diff
+        if: github.event_name == 'pull_request' && hashFiles('openapi.diff') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openapi.diff
+          path: openapi.diff
+
+  pages-source:
+    # Whether GitHub Pages publishes from GitHub Actions (Settings > Pages >
+    # Source: GitHub Actions), on master only. Until a maintainer switches it,
+    # Pages deploys docs/ from the branch and the job below is skipped.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      # to read the settings of the site
+      pages: read
+    outputs:
+      build-type: ${{ steps.pages.outputs.build-type }}
+    steps:
+      - id: pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # `workflow` (GitHub Actions) or `legacy` (from a branch); none when
+          # Pages is off (404). Another error fails the job: a publication
+          # would be missed without a sign
+          if build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>error.txt); then
+            echo "build-type=$build_type" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' error.txt; then
+            echo 'Pages is off: nothing to publish'
+          else
+            cat error.txt >&2
+            exit 1
+          fi
+
+  pages:
+    # The site of docs/ (the architecture diagrams, as Pages serves them from
+    # the branch: .nojekyll) and the OpenAPI document of master at
+    # https://c2corg.github.io/v6_api/openapi.json, once the tests passed.
+    needs: [openapi, test, pages-source]
+    if: needs.pages-source.outputs.build-type == 'workflow'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # to deploy to Pages, with the OIDC token deploy-pages verifies
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # one deployment at a time, the last one wins
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the OpenAPI document
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openapi.json
+          path: docs
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
+    # image of the production database) and Redis 8.6. Elasticsearch (9.5) is
+    # set in docker/Dockerfile.elasticsearch. Bump them together with production.
     services:
       redis:
-        image: ${{ matrix.redis }}
+        image: redis:8.6
         # Set health checks to wait until redis has started
         options: >-
           --health-cmd "redis-cli ping"
@@ -60,7 +210,7 @@ jobs:
         ports:
           - 6379:6379
       postgres:
-        image: ${{ matrix.postgres }}
+        image: postgis/postgis:18-3.6
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: test
@@ -73,11 +223,11 @@ jobs:
           - 5432:5432
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
           enable-cache: true
@@ -100,7 +250,7 @@ jobs:
       - name: Create config from templates
         run: make CONFIG=config/env.test load-env
       - name: Run elasticsearch
-        # Elasticsearch 8 with the ICU analysis plugin the index settings
+        # Elasticsearch 9 with the ICU analysis plugin the index settings
         # need. Built here rather than started as a service container,
         # because a service cannot install the plugin first.
         run: |
@@ -134,15 +284,15 @@ jobs:
           pytest -n 4 --cov-report term --cov-report xml --cov=c2corg_api -k "not test_navitia"
       - name: Send coverage to codacy
         # secrets are not available for PR from forks, and dependabot PRs
-        if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' && matrix.services == 'prod' }}
-        uses: codacy/codacy-coverage-reporter-action@v1
+        if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
+        uses: codacy/codacy-coverage-reporter-action@89d6c85cfafaec52c72b6c5e8b2878d33104c699 # v1.3.0
         with:
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
           coverage-reports: coverage.xml
 
   Docker:
     # only publish if tests passed
-    needs: test
+    needs: [test, migrations]
     # secrets are not available for PR from forks, and dependabot PRs, we don't want to build them
     if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
@@ -152,23 +302,36 @@ jobs:
       packages: write
     steps:
       - name: Login to DockerHub
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the whole history and the tags, for git describe
+          fetch-depth: 0
+      - name: Describe the commit
+        # shown by /health next to the version (the SHA): where the commit
+        # sits relative to the releases (v6.45.0-12-gabc1234), and its date
+        id: git_info
+        run: |
+          echo "describe=$(git describe --tags --always "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          echo "commit_date=$(git log -1 --format=%cI "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       - name: Docker meta
         id: docker_meta
-        uses: docker/metadata-action@v6.2.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/c2corg/v6_api
-      - name: Checkout repository
-        uses: actions/checkout@v7
+          labels: |
+            org.c2corg.git.describe=${{ steps.git_info.outputs.describe }}
+            org.c2corg.git.commit-date=${{ steps.git_info.outputs.commit_date }}
       - run: git archive --format=tar --output project.tar "$GITHUB_SHA"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Publish the docker image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./docker/Dockerfile
@@ -177,3 +340,5 @@ jobs:
           labels: ${{ steps.docker_meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.sha }}
+            GIT_DESCRIBE=${{ steps.git_info.outputs.describe }}
+            COMMIT_DATE=${{ steps.git_info.outputs.commit_date }}

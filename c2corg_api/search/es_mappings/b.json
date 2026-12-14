@@ -1,19 +1,16 @@
 {
 				"properties": {
 					"activities": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"areas": {
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"book_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"description_ca": {
 						"type": "text",

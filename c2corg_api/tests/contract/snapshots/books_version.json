@@ -39,6 +39,7 @@
       "quality": "str",
       "type": "str",
       "url": "null",
+      "url_credited": "bool",
       "version": "int"
     },
     "next_version_id": "null",

@@ -487,6 +487,17 @@ def read_isochrone_reachable_waypoints(request):
     }
 
 
+# The views calling Navitia in the request (navitia_get): over the daily
+# budget, they answer its 503 with Retry-After (OpenAPI document,
+# web.openapi). The jobs of the journey searches report it in their result.
+for _view in (
+    read_journeys,
+    read_isochrone_reachable_routes,
+    read_isochrone_reachable_waypoints,
+):
+    _view.navitia_budget = True
+
+
 def is_wp_journey_reachable(waypoint, journey_params):
     """Check with the Navitia journey API if a waypoint is reachable.
 
@@ -534,11 +545,14 @@ def is_wp_journey_reachable(waypoint, journey_params):
                 return True
 
         return False
-    except Exception as e:
+    except HTTPException as e:
         if str(e) == 'no_solution':
             return False
-        else:
-            raise HTTPInternalServerError(e) from e
+        raise
+    except Exception as e:
+        # its text (a database error...) stays in the logs
+        log.exception('Error checking a journey')
+        raise HTTPInternalServerError('unknown_error') from e
 
 
 def get_navitia_isochrone(isochrone_params):
@@ -831,11 +845,10 @@ def navitia_get(url, *, params=None, headers=None, timeout=30):
     except requests.exceptions.Timeout as e:
         raise HTTPInternalServerError('Timeout when calling the Navitia API') from e
 
-    except requests.exceptions.RequestException as e:
-        raise HTTPInternalServerError(str(e)) from e
-
     except Exception as e:
-        raise HTTPInternalServerError(str(e)) from e
+        # the text of the error (URL, query) stays in the logs
+        log.exception('Error calling the Navitia API')
+        raise HTTPInternalServerError('navitia_internal_error') from e
 
 
 def navitia_get_items(url, prefix, *, params=None, headers=None, timeout=30):
@@ -901,7 +914,8 @@ def start_job_background(target, request):
     if not _running_jobs.acquire(blocking=False):
         # the UI retries once, after the delay it reads in the message
         raise HTTPTooManyRequests(
-            f'Too many searches are running: retry after {JOB_RETRY_AFTER} seconds'
+            f'Too many searches are running: retry after {JOB_RETRY_AFTER} seconds',
+            headers={'Retry-After': str(JOB_RETRY_AFTER)},
         )
     try:
         job_id = str(uuid.uuid4())
@@ -956,7 +970,8 @@ def read_result_from_redis(r, job_id):
     """Return the result from redis."""
     status = r.get(f'job:{job_id}:status')
     if status is None:
-        return {'error': 'unknown_job_id'}
+        # never started, or its values expired
+        raise HTTPNotFound('unknown_job_id')
     status = status.decode()
     if status == 'running':
         return {'status': 'running'}
@@ -968,7 +983,9 @@ def read_result_from_redis(r, job_id):
         if not data:
             return {'status': 'error', 'message': 'missing_result'}
         return {'status': 'done', 'result': json.loads(data)}
-    return {'error': 'unknown_status', 'status': status}
+    # a status the jobs do not write: failed, as the progress stream says
+    log.error('Navitia job %s has an unknown status: %s', job_id, status)
+    return {'status': 'error', 'message': 'unknown_status'}
 
 
 def _event_stream(events):
@@ -1038,7 +1055,11 @@ def _progress_events(r, job_id):
 def _job_error(exc):
     """Return the error of a failed job, as the UI reads them: id and message."""
     # a single word is an error id of Navitia (e.g. date_out_of_bounds), which
-    # the UI may translate; it shows the message of the others
+    # the UI may translate; it shows the message of the others. Only the
+    # HTTP errors raised by the API are shown: the text of another exception
+    # (a database error...) stays in the logs
+    if not isinstance(exc, HTTPException):
+        return {'id': 'job_error', 'message': 'unknown error'}
     message = str(exc)
     error_id = message if re.fullmatch(r'\w+', message) else 'job_error'
     return {'id': error_id, 'message': message}

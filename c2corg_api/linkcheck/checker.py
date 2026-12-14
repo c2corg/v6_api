@@ -7,7 +7,8 @@ times, weeks apart (see apply), at once when it points to a file of a
 computer (http://file:///C:/...). A host that keeps answering nothing
 conclusive (403 to robots...) is asked again later and later. Nothing is
 shown yet: the moderators will review the results, and genuine links will
-lose rel="nofollow ugc".
+lose rel="nofollow ugc". After the checks, the archived copies of a few links
+whose page is gone are looked up (linkcheck.wayback).
 """
 
 import logging
@@ -22,7 +23,7 @@ from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
 
 from c2corg_api.linkcheck import classify as c
-from c2corg_api.linkcheck import rel
+from c2corg_api.linkcheck import rel, wayback
 from c2corg_api.linkcheck.fetch import USER_AGENT, fetch
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -86,11 +87,16 @@ def _jitter(interval):
 def sync_link_checks(session, now):
     """Add the URLs newly linked by collaborative documents, forget the old ones."""
     # (added or seen again, forgotten). The documents shown: not merged (a
-    # deleted document has no locale any more, so no link).
+    # deleted document has no locale any more, so no link). Not the copies of
+    # the Wayback Machine (linkcheck.wayback): a moderator chose them.
     urls = (
         select(ExternalLink.url, func.min(ExternalLink.host).label('host'))
         .join(Document, Document.document_id == ExternalLink.document_id)
-        .where(Document.redirects_to.is_(None), collaborative(Document))
+        .where(
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+            ExternalLink.host != wayback.ARCHIVE_HOST,
+        )
         .group_by(ExternalLink.url)
     )
     rows = session.execute(urls).all()
@@ -122,9 +128,14 @@ def sync_link_checks(session, now):
             .on_conflict_do_nothing(index_elements=[LinkHost.host])
         )
         seen += len(batch)
+    # but a link with a decision on its archived copy: it holds if the
+    # address is written again
     forgotten = (
         session.query(LinkCheck)
-        .filter(LinkCheck.last_seen_at < now - FORGET_AFTER)
+        .filter(
+            LinkCheck.last_seen_at < now - FORGET_AFTER,
+            LinkCheck.archive_review.is_(None),
+        )
         .delete(synchronize_session=False)
     )
     return seen, forgotten
@@ -202,12 +213,14 @@ def apply(check, outcome, answer, now):
         check.http_status = answer.http_status
         check.error = answer.error
         check.final_url = answer.final_url if answer.final_url != check.url else None
+        check.permanent = answer.permanently_moved if check.final_url else None
         check.last_title = answer.title
     if outcome in c.UNUSABLE:
         # never a page of the web: dead at once
         check.http_status = None
         check.error = outcome
         check.final_url = None
+        check.permanent = None
         check.failures = (check.failures or 0) + 1
         check.first_failure_at = check.first_failure_at or now
         check.status = DEAD
@@ -241,11 +254,16 @@ def apply(check, outcome, answer, now):
         check.last_ok_at = now
         if check.first_title is None:
             check.first_title = answer.title
-    elif outcome == c.SUSPECT and check.review == GENUINE:
-        # reviewed genuine until the page changes completely
-        check.review = None
-        check.reviewed_by = None
-        check.reviewed_at = None
+    elif outcome == c.SUSPECT:
+        # why: its title changed completely, or a spam word appeared in it
+        check.error = c.suspect_reason(answer.title, check.first_title)
+        if check.review == GENUINE:
+            # reviewed genuine until the page changes (the title of reference
+            # is the one seen at the review: a spam word already there is no
+            # change)
+            check.review = None
+            check.reviewed_by = None
+            check.reviewed_at = None
 
 
 def check_link(session, check, host_row, now):
@@ -295,9 +313,47 @@ def _check_link(session, check, host_row, now):
     answer = fetch(check.url)
     requests += 1
     outcome = c.classify(check.url, answer, check.first_title)
+    if outcome in (c.OK, c.MOVED) and https_upgrade(answer):
+        requests += 1
     apply(check, outcome, answer, now)
     host_row.next_request_at = host_backoff(host_row, outcome, now)
     return requests
+
+
+def _content_kind(answer):
+    return answer.content_type.split(';')[0].strip().lower()
+
+
+def https_upgrade(answer, pause=True):
+    """Try the https address of a page that answers over http; whether it does."""
+    # Many links are http:// to sites that answer over https too (browsers
+    # often go there themselves: HSTS, "https first"). The same page over https
+    # (2xx, valid certificate, not redirected, same title, same kind of
+    # content) is then the address to write: answer.upgraded. One request
+    # more, after a second (pause), to the same host.
+    final = answer.final_url
+    if (
+        answer.error
+        or answer.http_status is None
+        or not 200 <= answer.http_status < 300
+        or not final.lower().startswith('http://')
+    ):
+        return False
+    secure = 'https://' + final[len('http://') :]
+    if pause:
+        time.sleep(1)
+    other = fetch(secure)
+    if (
+        other.error
+        or other.http_status is None
+        or not 200 <= other.http_status < 300
+        or other.final_url != secure
+        or (other.title or None) != (answer.title or None)
+        or _content_kind(other) != _content_kind(answer)
+    ):
+        return False
+    answer.upgraded = secure
+    return True
 
 
 def _postpone(session, url, host, now):
@@ -316,8 +372,9 @@ def network_ok():
     return fetch(CANARY_URL, read_body=False).http_status is not None
 
 
-def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None):
+def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None, archive_lookups=0):
     """Sync the URLs, check the due ones; return the number of requests made."""
+    # archive_lookups: links whose archived copy is looked up then (wayback)
     # One run at a time (an advisory lock held by a connection of its own);
     # each URL checked is committed at once.
     with bind.connect() as lock:
@@ -327,18 +384,18 @@ def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None):
             log.info('Link checker: another run is going on')
             return 0
         try:
-            return _run(bind, requests_per_run, now)
+            return _run(bind, requests_per_run, now, archive_lookups)
         finally:
             lock.execute(text('select pg_advisory_unlock(:key)'), {'key': _LOCK_KEY})
             lock.commit()
 
 
-def _run(bind, requests_per_run, now):
+def _run(bind, requests_per_run, now, archive_lookups=0):
     with Session(bind) as session:
-        return run_in(session, requests_per_run, now)
+        return run_in(session, requests_per_run, now, archive_lookups)
 
 
-def run_in(session, requests_per_run, now=None):
+def run_in(session, requests_per_run, now=None, archive_lookups=0):
     """Sync the URLs and check the due ones in a session (each URL committed)."""
     start = now or datetime.now(UTC)
     seen, forgotten = sync_link_checks(session, start)
@@ -362,4 +419,8 @@ def run_in(session, requests_per_run, now=None):
             session.rollback()
             _postpone(session, url, host, now or datetime.now(UTC))
     log.info('Link checker: %d requests', requests)
+    if archive_lookups:
+        archived = wayback.run(session, now or datetime.now(UTC), archive_lookups)
+        log.info('Link checker: %d requests to the archive', archived)
+        requests += archived
     return requests

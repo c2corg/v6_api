@@ -57,7 +57,6 @@ from c2corg_api.models import article  # noqa
 from c2corg_api.models import book  # noqa
 from c2corg_api.models import feed  # noqa
 from c2corg_api.models import mailinglist  # noqa
-from c2corg_api.models import sso  # noqa
 from c2corg_api.models import account_removal  # noqa
 from c2corg_api.models import deleted_document  # noqa
 from c2corg_api.models import document_link  # noqa
@@ -70,7 +69,7 @@ from c2corg_api.models import harvest  # noqa
 from c2corg_api.models import avalanche_bulletin  # noqa
 from c2corg_api.models import region_weather  # noqa
 from c2corg_api.models import partner_outing  # noqa
-from c2corg_api.models import outing_participant_notification  # noqa
+from c2corg_api.models import participant_notification  # noqa
 
 document_types = {
     xreport.XREPORT_TYPE: xreport.Xreport,

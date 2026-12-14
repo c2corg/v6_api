@@ -1,8 +1,7 @@
 {
 				"properties": {
 					"activities": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"aid_rating": {
 						"type": "integer"
@@ -11,16 +10,13 @@
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"climbing_outdoor_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"configuration": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"description_ca": {
 						"type": "text",
@@ -86,8 +82,7 @@
 						"ignore_malformed": true
 					},
 					"glacier_gear": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"global_rating": {
 						"type": "integer"
@@ -142,8 +137,7 @@
 						"type": "integer"
 					},
 					"orientations": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"quality": {
 						"type": "integer"
@@ -158,15 +152,13 @@
 						"type": "integer"
 					},
 					"rock_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"route_length": {
 						"type": "integer"
 					},
 					"route_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"ski_exposition": {
 						"type": "integer"
@@ -175,8 +167,7 @@
 						"type": "integer"
 					},
 					"slackline_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"snowshoe_rating": {
 						"type": "integer"

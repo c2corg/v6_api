@@ -1,8 +1,11 @@
 import datetime
 import logging
 from functools import partial
+from types import SimpleNamespace
+from typing import Any
 
 import requests
+from pydantic import BaseModel, Field
 from sqlalchemy.sql.expression import and_, func
 
 from c2corg_api.config import asbool
@@ -10,26 +13,36 @@ from c2corg_api.emails.email_service import get_email_service
 from c2corg_api.httpexceptions import (
     HTTPForbidden,
     HTTPInternalServerError,
-    HTTPTooManyRequests,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentLocale
-from c2corg_api.models.user import Purpose, User
+from c2corg_api.models.user import (
+    NONCE_FORMAT,
+    PasswordUtil,
+    Purpose,
+    User,
+    hash_nonce,
+)
 from c2corg_api.models.user_profile import UserProfile
-from c2corg_api.schemas.base import Schema, body_validator
+from c2corg_api.schemas.base import DROP, Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
 from c2corg_api.schemas.user import (
     UserCreateSchema,
-    forum_username_check,
     user_create_schema,
     user_schema,
 )
-from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.search.notify_sync import (
+    notify_es_syncer,
+    run_on_successful_transaction,
+)
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.security.rate_limiting import (
     account_recovery_limited,
+    login_retry_after,
+    rate_limited,
     release_login_attempt,
     reserve_login_attempt,
+    too_many_requests,
 )
 from c2corg_api.security.roles import (
     log_validated_user_i_know_what_i_do,
@@ -43,17 +56,30 @@ from c2corg_api.views import (
     to_json_dict,
 )
 from c2corg_api.views.document import create_new_version
+from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
+from c2corg_api.web import examples
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.users import (
+    DiscourseRedirect,
+    Login,
+    Logout,
+    NewAccount,
+    Null,
+)
 
 log = logging.getLogger(__name__)
 
 ENCODING = 'UTF-8'
 VALIDATION_EXPIRE_DAYS = 3
-# NIST SP 800-63B recommends a minimum of 8 characters; 10 gives a bit more
-# margin against brute-force/credential-stuffing while staying easy to
-# remember.
-MINIMUM_PASSWORD_LENGTH = 10
+# a password reset is asked right before it is used
+PASSWORD_RESET_EXPIRE_DAYS = 1
+# The CNIL recommendation on passwords (deliberation 2022-100) asks, for an
+# authentication by password alone, for at least 12 characters mixing
+# lowercase and uppercase letters, digits and special characters (see
+# is_password_strong_enough() below).
+MINIMUM_PASSWORD_LENGTH = 12
 
 PASSWORD_STRENGTH_ERROR = (
     f'Password must be at least {MINIMUM_PASSWORD_LENGTH} characters long and '
@@ -102,6 +128,14 @@ def validate_json_password(request, require_strength=True, **kwargs):
         return
 
     password = request.json['password']
+    if not isinstance(password, str):
+        # a 400 without the value, unless the schema of the body answered it
+        # (a 422: login)
+        if not any(
+            list(e.get('loc', ()))[1:2] == ['password'] for e in request.invalid
+        ):
+            request.errors.add('body', 'password', 'Invalid')
+        return
     if require_strength and len(password) < MINIMUM_PASSWORD_LENGTH:
         request.errors.add('body', 'password', 'Password too short')
         return
@@ -136,29 +170,6 @@ def validate_unique_attribute(attrname, request, lowercase=False, **kwargs):
             request.validated[attrname] = value
         else:
             request.errors.add('body', attrname, 'already used ' + attrname)
-
-
-# https://github.com/discourse/discourse/blob/master/app/models/username_validator.rb
-def check_forum_username(value):
-    """Return why a forum username is invalid, or False."""
-    if len(value) < 3:
-        return 'Shorter than minimum length 3'
-    if len(value) > 25:
-        return 'Longer than maximum length 25'
-    return forum_username_check(value) or False
-
-
-def validate_forum_username(request, **kwargs):
-    """Check the forum username given to an SSO sync."""
-    # the other routes check it in their schema (forum_username_check)
-    attrname = 'forum_username'
-    if attrname in request.json:
-        value = request.json[attrname]
-        res = check_forum_username(value)
-        if res is False:
-            request.validated[attrname] = value
-        else:
-            request.errors.add('body', attrname, res)
 
 
 def validate_username(request, **kwargs):
@@ -231,9 +242,31 @@ def validate_captcha(request, **kwargs):
         return
 
 
+class UserRegisterSchema(UserCreateSchema):
+    """The body of POST /users/register: the account, its password, a captcha."""
+
+    # The password and the captcha are checked by their validators
+    # (validate_json_password, validate_captcha): a missing one answers their
+    # 400, as before. The schema lists them, for the OpenAPI document; it
+    # answers a 422 to a captcha that is not a string. The password is not
+    # checked by the schema (any value, a string in the document): a 422
+    # would answer it back (its `input`), the validator answers a 400 without
+    # it.
+    password: Any = Field(
+        DROP,
+        description=f'Required: else 400. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'type': 'string', 'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+    captcha: str = Field(
+        DROP,
+        description='The reCAPTCHA token of the UI. Required, unless the '
+        'server skips the check (`skip.captcha.validation`): else 400.',
+    )
+
+
 @write(
     validators=[
-        body_validator(UserCreateSchema),
+        body_validator(UserRegisterSchema),
         validate_json_password,
         partial(validate_unique_attribute, 'email'),
         partial(validate_unique_attribute, 'forum_username', lowercase=True),
@@ -245,7 +278,7 @@ def validate_captcha(request, **kwargs):
 def register_user(request):
     user = user_create_schema.objectify(request.validated)
     user.password = request.validated['password']
-    user.update_validation_nonce(Purpose.registration, VALIDATION_EXPIRE_DAYS)
+    nonce = user.update_validation_nonce(Purpose.registration, VALIDATION_EXPIRE_DAYS)
 
     # Directly create the user profile, the document id of the profile
     # is the user id
@@ -269,7 +302,6 @@ def register_user(request):
 
     # The user needs validation
     email_service = get_email_service(request)
-    nonce = user.validation_nonce
     settings = request.registry.settings
     link = settings['mail.validate_register_url_template'].format('#', nonce)
     email_service.send_registration_confirmation(user, link)
@@ -281,12 +313,18 @@ def validate_user_from_nonce(purpose, request, **kwargs):
     nonce = request.matchdict['nonce']
     if nonce is None:
         request.errors.add('querystring', 'nonce', 'missing nonce')
+    elif not NONCE_FORMAT.fullmatch(nonce):
+        # also refuses a stored hash given as a nonce
+        request.errors.add('querystring', 'nonce', 'invalid nonce')
     else:
         now = datetime.datetime.now(datetime.UTC)
         user = (
             DBSession.query(User)
             .filter(
-                and_(User.validation_nonce == nonce, User.validation_nonce_expire > now)
+                and_(
+                    User.validation_nonce == hash_nonce(nonce),
+                    User.validation_nonce_expire > now,
+                )
             )
             .first()
         )
@@ -296,6 +334,31 @@ def validate_user_from_nonce(purpose, request, **kwargs):
             request.errors.add('querystring', 'nonce', 'unexpected purpose')
         else:
             request.validated['user'] = user
+
+
+class NewPassword(BaseModel):
+    """The new password of an account, set with the link of the reset email."""
+
+    # The body of POST /users/validate_new_password/{nonce}: no password
+    # string, 422; validate_json_password then checks its strength (400).
+    # Other keys are ignored. The length is not a constraint of the schema:
+    # its 422 would answer the password back.
+    password: str = Field(
+        description=f'The new password. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+
+
+class PasswordChangeRequest(BaseModel):
+    """The account whose password was forgotten: a reset link is emailed."""
+
+    # The body of POST /users/request_password_change: no email string, 422.
+    # Other keys are ignored.
+    email: str = Field(
+        description='The email address of the account (spaces around it are '
+        'removed). The answer is `{}` whatever the address: an email with a '
+        'link is sent only to an account that can use it.',
+    )
 
 
 # Set a new password for a user who forgot theirs.
@@ -311,6 +374,7 @@ def validate_user_from_nonce(purpose, request, **kwargs):
         validate_json_password,
     ],
     json=True,
+    body=NewPassword,
 )
 def validate_new_password(request):
     user = request.validated['user']
@@ -341,6 +405,7 @@ def validate_new_password(request):
             log.warning('Error persisting user', exc_info=True)
             raise HTTPInternalServerError('Error persisting user') from e
 
+        send_account_notice(request, user, 'send_password_changed')
         return response
     else:
         request.errors.status = 403
@@ -348,37 +413,47 @@ def validate_new_password(request):
         return None
 
 
-def validate_required_user_from_email(request, **kwargs):
-    validate_required_json_string('email', request)
-    if len(request.errors) != 0:
-        return
-    # a pasted address often comes with a leading or trailing space
-    email = request.validated['email'].strip()
-    user = DBSession.query(User).filter(User.email == email).first()
-    if user:
-        request.validated['user'] = user
-    else:
-        request.errors.add('body', 'email', 'No user with this email')
-
-
 # This web-service is used when a user has forgotten their password.
 #
 # It will send out an email containing a link to a page on which the user can enter a
 # new password. The new password is sent to the web-service
 # `/users/validate_new_password/{nonce}` (see above).
+#
+# The answer is the same whatever the address (ASVS V2.5.7): no account, a
+# blocked one (no email), one not validated yet (the link of the registration
+# again). The email goes once the answer is sent: its time tells nothing either.
 
 
-@write(validators=[validate_required_user_from_email], json=True)
+@rate_limited('account_recovery_email')
+@write(
+    validators=[partial(validate_required_json_string, 'email')],
+    json=True,
+    body=PasswordChangeRequest,
+)
 def request_password_change(request):
-    user = request.validated['user']
+    # a pasted address often comes with a leading or trailing space
+    email = request.validated['email'].strip()
+    settings = request.registry.settings
+    retry_after = account_recovery_limited(settings, email)
+    if retry_after:
+        raise too_many_requests(retry_after)
 
-    if user.blocked:
-        raise HTTPForbidden('account blocked')
+    user = DBSession.query(User).filter(User.email == email).first()
+    if user is None or user.blocked:
+        return {}
 
-    if account_recovery_limited(request.registry.settings, user.id):
-        raise HTTPTooManyRequests('Rate limit reached')
-
-    user.update_validation_nonce(Purpose.new_password, VALIDATION_EXPIRE_DAYS)
+    if user.email_validated:
+        nonce = user.update_validation_nonce(
+            Purpose.new_password, PASSWORD_RESET_EXPIRE_DAYS
+        )
+        template = 'mail.request_password_change_url_template'
+        send = 'send_request_change_password'
+    else:
+        nonce = user.update_validation_nonce(
+            Purpose.registration, VALIDATION_EXPIRE_DAYS
+        )
+        template = 'mail.validate_register_url_template'
+        send = 'send_registration_confirmation'
 
     try:
         DBSession.flush()
@@ -386,13 +461,24 @@ def request_password_change(request):
         log.warning('Error persisting user', exc_info=True)
         raise HTTPInternalServerError('Error persisting user') from e
 
-    email_service = get_email_service(request)
-    nonce = user.validation_nonce
-    settings = request.registry.settings
-    link = settings['mail.request_password_change_url_template'].format('#', nonce)
-    email_service.send_request_change_password(user, link)
-
+    link = settings[template].format('#', nonce)
+    # plain values: the thread runs once the session of the request is closed
+    recipient = SimpleNamespace(
+        id=user.id, email=user.email, lang=user.lang, username=user.username
+    )
+    send = getattr(get_email_service(request), send)
+    run_on_successful_transaction(
+        partial(in_background, partial(_send_link, send, recipient, link))
+    )
     return {}
+
+
+def _send_link(send, recipient, link):
+    """Send the email of a link, in the background: a failure is logged."""
+    try:
+        send(recipient, link)
+    except Exception:
+        log.warning('Error sending a link to %d', recipient.id, exc_info=True)
 
 
 @write(validators=[partial(validate_user_from_nonce, Purpose.registration)], json=True)
@@ -433,6 +519,15 @@ def validate_register_email(request):
         request.errors.status = 403
         request.errors.add('body', 'user', 'Login failed')
         return None
+
+
+def send_account_notice(request, user, notice):
+    """Send a notice of a change of the account, without failing the change."""
+    # notice: a send_* method of the email service (ASVS V2.5.5, V6.3.7)
+    try:
+        getattr(get_email_service(request), notice)(user)
+    except Exception:
+        log.warning('Error sending %s for %d', notice, user.id, exc_info=True)
 
 
 def own_token(request, user):
@@ -501,6 +596,8 @@ def token_to_response(user, token, request):
         'roles': roles,
         'id': user.id,
         'lang': user.lang,
+        # read at sign-in and renewal: no request more (#2694)
+        'ui_preferences': user.ui_preferences,
     }
 
 
@@ -519,6 +616,7 @@ def _matching_password(user, password):
     return password
 
 
+@rate_limited('login_failures')
 @write(
     validators=[
         body_validator(LoginSchema),
@@ -542,13 +640,21 @@ def login_user(request):
     account = f'user:{user.id}' if user is not None else f'name:{username.lower()}'
     # counted before the password is checked, released if it is right
     if not reserve_login_attempt(settings, account):
-        raise HTTPTooManyRequests('Too many failed logins')
+        raise too_many_requests(
+            login_retry_after(settings, account), 'Too many failed logins'
+        )
 
     if user is not None:
         password = _matching_password(user, password)
     remember = request.validated['remember']
     installed = request.validated['installed']
-    token = try_login(user, password, request, remember, installed) if user else None
+    if user is not None:
+        token = try_login(user, password, request, remember, installed)
+    else:
+        # the time of a check, as for an account: an unknown name answers
+        # no faster (ASVS V2.2.2)
+        PasswordUtil.check_without_account(password)
+        token = None
     if token:
         release_login_attempt(settings, account)
         # Check if the user has validated Terms of Service, if not,
@@ -644,14 +750,12 @@ def logout_user(request):
     userid = request.authenticated_userid
     result = {'user': userid}
     remove_token(request.authorization.token)
-    if 'discourse' in request.json:
-        try:
-            settings = request.registry.settings
-            client = get_discourse_client(settings)
-            result['logged_out_discourse_user'] = client.logout(userid)
-        except Exception:
-            # Any error with discourse should not prevent logout
-            log.warning('Error logging out of discourse for %d', userid, exc_info=True)
+    # The forum session of the browser is closed by the UI, as the forum's own
+    # sign out does: the admin log_out of Discourse would close the forum
+    # sessions of the user on all their devices. `discourse` in the body (UIs
+    # before this change) is ignored. The forum sessions are closed everywhere
+    # only when the password or the email changes, and when the last token of
+    # the user expires (jobs/purge_expired_tokens.py).
     return result
 
 
@@ -662,3 +766,18 @@ def read_token(request):
     # its user blocked. The token was checked before this view (401, 403).
     expire = token_expire(request.authorization.token)
     return {'user': request.authenticated_userid, 'expire': int(expire.timestamp())}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+register_user.response_schema = NewAccount
+validate_register_email.response_schema = Login
+validate_new_password.response_schema = Login
+login_user.response_schema = Login
+renew_login.response_schema = Login
+request_password_change.response_schema = Empty
+validate_change_email.response_schema = Null
+logout_user.response_schema = Logout
+discourse_redirect.response_schema = DiscourseRedirect
+# the examples of their bodies, for the OpenAPI document (web.openapi)
+register_user.body_examples = examples.REGISTER
+login_user.body_examples = examples.LOGIN

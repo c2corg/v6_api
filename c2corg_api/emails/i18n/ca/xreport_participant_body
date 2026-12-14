@@ -1,0 +1,8 @@
+Hola
+
+%(name)s us ha afegit a l'informe d'incident / accident "%(title)s" a Camptocamp.org:
+%(url)s%(comments)s
+
+Si no hi vau estar implicat, podeu treure-us-en editant l'informe.
+
+L'equip de Camptocamp.org

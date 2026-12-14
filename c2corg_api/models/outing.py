@@ -1,4 +1,13 @@
-from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, SmallInteger, String
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+)
 
 from c2corg_api.models import Base, enums, schema
 from c2corg_api.models.common import document_types
@@ -156,6 +165,14 @@ class Outing(_OutingMixin, Document):
     def update(self, other):
         super().update(other)
         copy_attributes(other, self, attributes)
+
+
+# The outings list without filter: ORDER BY date_end DESC, document_id DESC.
+Index(
+    'ix_guidebook_outings_date_end_document_id',
+    Outing.__table__.c.date_end.desc(),
+    Outing.__table__.c.document_id.desc(),
+)
 
 
 class ArchiveOuting(_OutingMixin, ArchiveDocument):

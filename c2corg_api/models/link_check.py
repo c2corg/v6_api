@@ -1,7 +1,14 @@
 """The checks of the links to other sites (see c2corg_api.linkcheck)."""
 
 from sqlalchemy.sql.schema import Column, ForeignKey, Index
-from sqlalchemy.sql.sqltypes import DateTime, Integer, SmallInteger, String, Text
+from sqlalchemy.sql.sqltypes import (
+    Boolean,
+    DateTime,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+)
 
 from c2corg_api.models import Base, schema, users_schema
 
@@ -29,6 +36,12 @@ GENUINE = 'genuine'
 GONE = 'gone'
 TAKEN_OVER = 'taken_over'
 TRUSTED = 'trusted'
+
+# the decisions of the moderators on the archived copy of a link (Wayback
+# Machine, see linkcheck.wayback): the texts link the copy now, or no copy is
+# usable (the link stays to fix by hand)
+ARCHIVE_VALIDATED = 'validated'
+ARCHIVE_REFUSED = 'refused'
 
 
 class LinkHost(Base):
@@ -76,14 +89,19 @@ class LinkCheck(Base):
     # the HTTP status of the last answer, or the kind of error (dns, tls,
     # refused, timeout, private, too_many_redirects..., or home / login /
     # closed: a page redirected to the home page, to a login page, to the page
-    # of a hosting platform saying the site is no more; local_file: a file of
+    # of a hosting platform saying the site is no more; title_changed /
+    # spam_title: why a page is suspect; local_file: a file of
     # the computer of the writer, http://file:///C:/...; malformed: the scheme
     # written twice, http://http://...)
     http_status = Column(SmallInteger)
     error = Column(String(30))
 
-    # where the redirections led, when elsewhere
+    # where the redirections led, when elsewhere; whether by permanent
+    # redirections only (301, 308: the address may be replaced in the texts
+    # without a doubt) or not (a 302 from blogspot.fr to blogspot.com...);
+    # unknown (NULL) until checked again
     final_url = Column(Text)
+    permanent = Column(Boolean)
 
     # the title of the page when first seen (or when reviewed genuine) and
     # now: a page whose title changed completely is suspect
@@ -106,6 +124,26 @@ class LinkCheck(Base):
     review = Column(String(20))
     reviewed_by = Column(Integer, ForeignKey(users_schema + '.user.id'))
     reviewed_at = Column(DateTime(timezone=True))
+
+    # the archived copy of the page proposed in its place (Wayback Machine,
+    # see linkcheck.wayback): its address (https://web.archive.org/web/<14
+    # digits>/<url>), when it was captured, its title, what a moderator should
+    # look at before using it (comma separated: home, soft_404, parked,
+    # title_changed, file), and when it was looked up (a NULL archive_url
+    # then: no copy)
+    archive_url = Column(Text)
+    archive_captured_at = Column(DateTime(timezone=True))
+    archive_title = Column(String(300))
+    archive_doubts = Column(String(100))
+    archive_looked_up_at = Column(DateTime(timezone=True))
+
+    # by a moderator: ARCHIVE_VALIDATED (the texts link the copy now) or
+    # ARCHIVE_REFUSED (no copy usable); when and by whom. A link with a
+    # decision is kept when no text links it any more (the decision holds if
+    # the address comes back)
+    archive_review = Column(String(20))
+    archive_reviewed_by = Column(Integer, ForeignKey(users_schema + '.user.id'))
+    archive_reviewed_at = Column(DateTime(timezone=True))
 
     __table_args__ = (
         Index('ix_guidebook_link_checks_host', 'host'),

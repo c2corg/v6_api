@@ -17,12 +17,16 @@ discourse.url = {tests_discourse_url}
 discourse.api_key = {discourse_api_key}
 discourse.sso_secret = {discourse_sso_secret}
 skip.captcha.validation = True
+# the tests that need the OpenAPI document switch it on, whatever the dev
+# environment says
+api.openapi = false
 feed.admin_user_account =
 guidebook.anonymous_user_account =
 rate_limiting.window_span = 5
 rate_limiting.limit = 12
 rate_limiting.limit_moderator = 15
 rate_limiting.max_times = 2
+rate_limiting.max_times_reset_after = 60
 # Kept high so that the many login / password reset calls made across the
 # test suite (unrelated to rate limiting itself) don't get rejected; the
 # anonymous rate limiting logic is covered by its own unit tests instead.

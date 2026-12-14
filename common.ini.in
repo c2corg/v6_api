@@ -20,8 +20,12 @@ sqlalchemy.max_overflow=10
 server.threads = {server_threads}
 
 # serve the OpenAPI document of the routes with typed parameters at
-# /openapi.json (#2512)
-# api.openapi = false
+# /openapi.json, with Swagger UI at /docs and ReDoc at /redoc (#2512, #2878)
+api.openapi = {api_openapi}
+# the public URL of the API in the document (its `servers`), where the "Try it
+# out" of Swagger UI sends the requests, e.g. https://api.camptocamp.org;
+# empty: the server that serves the document
+api.openapi.server_url = {api_openapi_server_url}
 
 elasticsearch.host = {elasticsearch_host}
 elasticsearch.port = {elasticsearch_port}
@@ -68,6 +72,11 @@ redis.cache_status_refresh_period = {redis_cache_status_refresh_period}
 
 cache_version = {version}
 cache_version_timestamp = False
+# shown by /health next to the version (the commit): git describe --tags
+# --always and the committer date (ISO 8601) of the commit, given by the CI
+# Docker build (see docker/Dockerfile), empty elsewhere
+version.describe = {git_describe}
+version.commit_date = {commit_date}
 
 # User id to use for anonymous contributions in the guidebook
 guidebook.anonymous_user_account = {guidebook_anonymous_user_account}
@@ -131,6 +140,9 @@ partners.tracks_interval_seconds = {partners_tracks_interval}
 link_checker.enabled = {link_checker_enabled}
 # requests per run (every 10 min, robots.txt included)
 link_checker.requests_per_run = {link_checker_requests_per_run}
+# links whose archived copy (Wayback Machine) is looked up per run, about 3
+# requests each, 5 s apart (0: none)
+link_checker.archive_lookups_per_run = {link_checker_archive_lookups_per_run}
 
 ui.url = {ui_url}
 
@@ -190,6 +202,8 @@ rate_limiting.limit_moderator = {rate_limiting_limit_moderator}
 rate_limiting.limit_robot = {rate_limiting_limit_robot}
 # Max number of times a user can be rate limited before being blocked:
 rate_limiting.max_times = {rate_limiting_max_times}
+# Seconds without being rate limited after which that count starts again from 0:
+rate_limiting.max_times_reset_after = {rate_limiting_max_times_reset_after}
 # Email address rate limiting alert messages are sent to
 rate_limiting.alert_address = {rate_limiting_alert_address}
 

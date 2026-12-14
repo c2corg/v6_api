@@ -84,7 +84,8 @@ def test_update_account_email_discourse_up(
     assert user.email_to_validate == new_email
     assert user.email != new_email
 
-    _send_email.assert_called_once()
+    # the confirmation to the new address, the notice to the current one
+    assert _send_email.call_count == 2
 
     # Simulate confirmation email validation
     nonce = extract_nonce(_send_email, 'validate_change_email')
@@ -362,3 +363,64 @@ def test_update_preferred_lang(client, session, user_ids):
     session.expunge(user)
     user = session.get(User, user_id)
     assert user.lang == 'en'
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_email_change_tells_the_current_address(
+    _send_email, client, session, user_ids, passwords
+):
+    data = {'currentpassword': passwords['contributor'], 'email': 'new@example.org'}
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    confirmation, notice = _send_email.call_args_list
+    assert confirmation.args[0] == 'new@example.org'
+    assert notice.args[0] == 'contributor@camptocamp.org'
+    body = notice.kwargs['body']
+    assert 'n***@example.org' in body
+    assert 'new@example.org' not in body
+    assert 'http://localhost:6553/auth' in body
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_change_tells_the_user(_send_email, client, passwords):
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    _send_email.assert_called_once()
+    notice = _send_email.call_args
+    assert notice.args[0] == 'contributor@camptocamp.org'
+    assert '"contributor"' in notice.kwargs['body']
+    assert 'http://localhost:6553/auth' in notice.kwargs['body']
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_name_change_sends_no_notice(_send_email, client, passwords):
+    data = {'currentpassword': passwords['contributor'], 'name': 'Other name'}
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    _send_email.assert_not_called()
+
+
+@patch(
+    'c2corg_api.emails.email_service.EmailService._send_email',
+    side_effect=OSError('smtp down'),
+)
+def test_password_change_without_the_notice(
+    _send_email, client, session, user_ids, passwords
+):
+    user = session.get(User, user_ids['contributor'])
+    initial_encoded_password = user.password
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    # the notice is lost, the change stays
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    session.expunge(user)
+    assert session.get(User, user_ids['contributor']).password != (
+        initial_encoded_password
+    )

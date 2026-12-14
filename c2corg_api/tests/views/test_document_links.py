@@ -67,9 +67,13 @@ def _broken(client, query=''):
             '[m](https://m.camptocamp.org/outings/8?x=1)',
             [('routes', 6, True), ('summits', 7, True), ('outings', 8, True)],
         ),
-        # not links to a document: a bare URL is not a link, a list, the forum
+        # an address written alone is a link too, www. included
         (
-            'https://www.camptocamp.org/routes/9 '
+            'https://www.camptocamp.org/routes/9 www.camptocamp.org/waypoints/10.',
+            [('routes', 9, True), ('waypoints', 10, True)],
+        ),
+        # not links to a document: a list, the forum, another site
+        (
             '[l](https://www.camptocamp.org/routes#a=1) '
             '[f](https://forum.camptocamp.org/t/10) '
             '[o](https://www.camptocamp.org.example.com/routes/11)',

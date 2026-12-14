@@ -45,6 +45,19 @@ The Camptocamp.org team""",
     )
 
 
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_masked_new_address(_send_email, email_service):
+    user = User(
+        username='me', email='me@localhost', email_to_validate='newme@example.org'
+    )
+    user.lang = 'en'
+    email_service.send_email_change_requested(user)
+
+    (to,) = _send_email.call_args.args
+    assert to == 'me@localhost'
+    assert 'n***@example.org' in _send_email.call_args.kwargs['body']
+
+
 def test_localization():
     localizator = EmailLocalizator()
     for key in ['registration', 'password_change']:
@@ -73,6 +86,20 @@ def test_localization():
                 if stage == 'planned':
                     assert '2026-12-01' in text
                     assert text.count(' f\n') == 1
+
+    # the notices of the account changes
+    values = {'username': 'u', 'link': 'L', 'address': 'a***@example.org'}
+    for key in ['password_changed', 'email_change_requested']:
+        for lang in default_langs:
+            subject = localizator.get_translation(lang, key + '_subject')
+            body = localizator.get_translation(lang, key + '_body')
+            text = body % values
+            assert '\n' not in subject
+            assert '%' not in text
+            assert any(q in text for q in ('"u"', '« u »', '»u«', '“u”', '「u」'))
+            assert ' L' in text or 'L\n' in text or text.endswith('L')
+            if key == 'email_change_requested':
+                assert 'a***@example.org' in text
 
     def badlang():
         localizator.get_translation('toto', 'registration_subject')

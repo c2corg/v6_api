@@ -49,13 +49,21 @@ class _Hint:
 
     @property
     def cache_key(self):
+        return self._key('resolve:summit:')
+
+    @property
+    def link_key(self):
+        """The key of the waypoints a hint can be (`jobs.partner_waypoints`)."""
+        return self._key('link:summit:')
+
+    def _key(self, prefix):
         name = self.full
         tail = f'|{self.altitude or ""}|{self.country}'
-        room = KEY_LENGTH - len('resolve:summit:') - len(tail)
+        room = KEY_LENGTH - len(prefix) - len(tail)
         if len(name) > room:
             digest = hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:10]
             name = f'{name[: room - 11]}~{digest}'
-        return f'resolve:summit:{name}{tail}'
+        return f'{prefix}{name}{tail}'
 
 
 def resolve_locations(session, lookups, outings):
@@ -164,6 +172,19 @@ def _summits(session, lookups, hints):
 
 def _pick(hint, candidates):
     """Return the one waypoint matching a hint, None when none or several do."""
+    rows = matches(hint, candidates)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    return {'waypoint_id': row['waypoint_id'], 'lon': row['lon'], 'lat': row['lat']}
+
+
+def matches(hint, candidates):
+    """Return the waypoints (rows of `_candidates`) a hint can be.
+
+    Same folded name, the altitude within the tolerance when the hint has one,
+    the country of the hint when it has one.
+    """
 
     def keep(row):
         if hint.country_area is not None and hint.country_area not in row['countries']:
@@ -181,10 +202,7 @@ def _pick(hint, candidates):
         exact = {
             r['waypoint_id']: r for r in candidates['short'][hint.short] if keep(r)
         }
-    if len(exact) != 1:
-        return None
-    row = next(iter(exact.values()))
-    return {'waypoint_id': row['waypoint_id'], 'lon': row['lon'], 'lat': row['lat']}
+    return list(exact.values())
 
 
 def _candidates(session, hints):

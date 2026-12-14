@@ -1,0 +1,42 @@
+{
+  "body": {
+    "embeds": [
+      {
+        "deleted": {
+          "any_of": [
+            "\"null\"",
+            "{\"by\": {\"forum_username\": \"str\", \"moderator\": \"bool\", \"name\": \"str\", \"user_id\": \"int\"}, \"deleted_at\": \"str\", \"document_id\": \"int\", \"document_type\": \"str\", \"entry_id\": \"int\", \"expires_at\": \"str\"}"
+          ]
+        },
+        "document_id": "int",
+        "document_type": "str",
+        "image_document_title": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "image_document_type": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "image_id": "int",
+        "langs": [
+          "str"
+        ],
+        "reason": "str",
+        "title": "str",
+        "title_prefix": "str"
+      }
+    ],
+    "total": "int"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

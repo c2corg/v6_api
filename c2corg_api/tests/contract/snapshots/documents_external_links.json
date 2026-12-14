@@ -1,5 +1,6 @@
 {
   "body": {
+    "archived_links": "int",
     "counts": {
       "blocked": "int",
       "dead": "int",
@@ -14,6 +15,7 @@
     },
     "hand_checks": "int",
     "links": [],
+    "new_links": "int",
     "total": "int"
   },
   "headers": {

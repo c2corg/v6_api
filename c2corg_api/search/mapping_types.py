@@ -1,4 +1,4 @@
-from elasticsearch_dsl import Boolean, Date, Integer, Long, Text
+from elasticsearch.dsl import Boolean, Date, Integer, Long, Text
 
 # this module contains classes to mark the fields of a mapping that can be
 # used in a search.

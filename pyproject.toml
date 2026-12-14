@@ -17,37 +17,36 @@ classifiers = [
 dependencies = [
     "alembic==1.20.1",
     "apscheduler==3.11.3",
-    "bcrypt==5.0.0",
+    "bcrypt==5.1.0",
     "nh3==0.3.8",
-    "dogpile.cache==1.5.0",
-    "elasticsearch==8.19.3",
-    "elasticsearch-dsl==8.18.0",
+    "dogpile-cache==1.5.0",
+    "elasticsearch==9.5.1",
     "geoalchemy2==0.21.0",
     "geojson==3.3.0",
     "geomet==1.1.0",
     "kombu==5.7.0",
-    "Markdown==3.11.3",
+    "markdown==3.11.3",
     "psycopg2-binary==2.9.13",
     "pyjwt==2.15.1",
     "pymdown-extensions==13.1.2",
     "pyproj==3.8.0",
     "python-json-logger==4.2.0",
-    "python-slugify==9.2.0",
-    "redis==7.4.1",
+    "python-slugify==9.2.1",
+    "redis==8.2.0",
     "requests==2.34.2",
-    "Shapely==2.2.0",
-    "SQLAlchemy==2.1.4",
+    "shapely==2.2.0",
+    "sqlalchemy==2.1.10",
     "gunicorn==27.0.1",
     # parses the big Navitia answers while reading them (Itinevert)
     "ijson==3.6.0",
     # the ASGI server, run by gunicorn: -k uvicorn_worker.UvicornWorker
-    "uvicorn==0.54.0",
+    "uvicorn==0.55.0",
     "uvicorn-worker==0.4.0",
     "python-dotenv==1.2.4",
     # Discourse API client
     "pydiscourse==1.7.0",
     "pydantic==2.14.4",
-    "fastapi==0.165.0",
+    "fastapi==0.165.2",
     # parses the XML of the Météo-France avalanche bulletins
     "defusedxml==0.7.1",
     "tldextract==5.4.0",
@@ -56,12 +55,17 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pre-commit==4.7.0",
     # the client of FastAPI's TestClient, for the tests
-    "httpx2==2.16.2",
+    "httpx2==2.18.1",
     "ipdb==0.13.13",
     "httmock==1.4.0",
+    # checks that /openapi.json is a valid OpenAPI 3.1 document (test_openapi)
+    "openapi-spec-validator==0.9.0",
+    # checks the answers of the contract tests against their response schema
+    # (tests/contract/schemas.py)
+    "jsonschema[format-nongpl]==4.26.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-xdist==3.8.0",
@@ -73,6 +77,9 @@ initialize_c2corg_api_es = "c2corg_api.scripts.initializees:main"
 fill_es_index = "c2corg_api.scripts.es.fill_index:main"
 reindex_es = "c2corg_api.scripts.es.reindex:main"
 es_index_fingerprint = "c2corg_api.scripts.es.fingerprint:main"
+es_mapping_version = "c2corg_api.scripts.es.mapping_version:main"
+c2corg_api_preflight = "c2corg_api.scripts.preflight:main"
+c2corg_api_smoke = "c2corg_api.scripts.smoke:main"
 recompute_outing_quality = "c2corg_api.scripts.outings.recompute_quality:main"
 rebuild_image_embeds = "c2corg_api.scripts.images.rebuild_embeds:main"
 update_navitia_coverages = "c2corg_api.scripts.navitia.update_coverages:main"
@@ -84,10 +91,18 @@ include-package-data = true
 [tool.setuptools.packages.find]
 include = ["c2corg_api*"]
 
+# the guide to the API, the description of its OpenAPI document (web.openapi)
+[tool.setuptools.package-data]
+"c2corg_api.web" = ["api_guide.md"]
+
 [tool.uv]
-# fastapi's dependency, held to a release older than two weeks (the
-# cooldown we apply to every dependency); drop when the next bump allows it
-constraint-dependencies = ["starlette<=1.7.0"]
+# openapi-spec-validator's dependencies, held to a release older than two
+# weeks (the cooldown we apply to every dependency); drop when the next bump
+# allows it
+constraint-dependencies = [
+    "lazy-object-proxy<=1.13.0",
+    "pydantic-settings<=2.16.3",
+]
 
 [tool.ruff]
 line-length = 88
@@ -159,11 +174,5 @@ markers = [
 # a new warning fails the tests: fix it rather than hide it
 filterwarnings = [
     "error",
-    # shown, not raised: they come from the Elasticsearch 2 client (invalid
-    # escapes in its code, seen when it is compiled) and the urllib3 1.26 it
-    # holds (its vendored six changes http.client's __spec__); they go with
-    # the move to Elasticsearch 8 (#2550)
-    "default::SyntaxWarning:elasticsearch",
-    "default::DeprecationWarning:elasticsearch",
     "default:Module globals:DeprecationWarning",
 ]

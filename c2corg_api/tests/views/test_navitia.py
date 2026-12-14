@@ -219,6 +219,7 @@ def test_running_jobs_are_limited():
         with pytest.raises(HTTPTooManyRequests) as error:
             start_job_background(job, request=None)
         assert f'retry after {JOB_RETRY_AFTER} seconds' in error.value.detail
+        assert error.value.headers['Retry-After'] == str(JOB_RETRY_AFTER)
 
         # an ended job frees its place
         release.set()
@@ -308,7 +309,7 @@ def test_read_result_from_redis_unknown_status():
     response = read_result_from_redis(r, job_id)
 
     r.get.assert_called_once_with(f'job:{job_id}:status')
-    assert response == {'error': 'unknown_status', 'status': 'abcd'}
+    assert response == {'status': 'error', 'message': 'unknown_status'}
 
 
 def test_read_result_from_redis_job_error():
@@ -335,10 +336,11 @@ def test_read_result_from_redis_unknown_job():
 
     r.get.return_value = None
 
-    response = read_result_from_redis(r, job_id)
+    with pytest.raises(HTTPNotFound) as error:
+        read_result_from_redis(r, job_id)
 
     r.get.assert_called_once_with(f'job:{job_id}:status')
-    assert response == {'error': 'unknown_job_id'}
+    assert error.value.detail == 'unknown_job_id'
 
 
 def test_read_result_from_redis_job_running():
@@ -1636,8 +1638,59 @@ def test_navitia_get_other_request_exception():
     with mock.patch('requests.get') as mock_get:
         mock_get.side_effect = requests.exceptions.RequestException('An error occurred')
 
-        with pytest.raises(HTTPInternalServerError):
+        with pytest.raises(HTTPInternalServerError) as error:
             navitia_get(BASE_URL)
+        # the text of the error (URL, query) stays in the logs
+        assert error.value.detail == 'navitia_internal_error'
+
+
+def test_navitia_get_other_exception():
+    with mock.patch('requests.get') as mock_get:
+        mock_get.side_effect = ValueError('https://api.navitia.io/v1/x?from=1;2')
+
+        with pytest.raises(HTTPInternalServerError) as error:
+            navitia_get(BASE_URL)
+        assert error.value.detail == 'navitia_internal_error'
+
+
+def test_job_error_of_an_http_error():
+    assert navitia._job_error(HTTPNotFound('date_out_of_bounds')) == {
+        'id': 'date_out_of_bounds',
+        'message': 'date_out_of_bounds',
+    }
+
+
+def test_job_error_hides_other_exceptions():
+    # e.g. a database error, with its SQL
+    error = navitia._job_error(RuntimeError('SELECT email FROM users.user'))
+    assert error == {'id': 'job_error', 'message': 'unknown error'}
+
+
+def test_journey_reachable_hides_other_exceptions():
+    geom = json.dumps({'type': 'Point', 'coordinates': [700000, 5700000]})
+    waypoint = {'geometry': {'geom': geom}}
+    with (
+        mock.patch.object(navitia, 'get_coverage', return_value=None),
+        mock.patch.dict(os.environ, {'NAVITIA_API_KEY': 'key'}),
+        mock.patch.object(navitia, 'navitia_get', side_effect=RuntimeError('SQL')),
+        pytest.raises(HTTPInternalServerError) as error,
+    ):
+        navitia.is_wp_journey_reachable(waypoint, {'datetime': '20261204T0800'})
+    assert error.value.detail == 'unknown_error'
+
+
+def test_journey_reachable_keeps_the_navitia_errors():
+    geom = json.dumps({'type': 'Point', 'coordinates': [700000, 5700000]})
+    waypoint = {'geometry': {'geom': geom}}
+    with (
+        mock.patch.object(navitia, 'get_coverage', return_value=None),
+        mock.patch.dict(os.environ, {'NAVITIA_API_KEY': 'key'}),
+        mock.patch.object(
+            navitia, 'navitia_get', side_effect=HTTPNotFound('date_out_of_bounds')
+        ),
+        pytest.raises(HTTPNotFound),
+    ):
+        navitia.is_wp_journey_reachable(waypoint, {'datetime': '20261204T0800'})
 
 
 def test_navitia_extract_meta_params_no_lang():
@@ -1936,12 +1989,14 @@ def test_navitia_routes_limited_per_client(client, path, bucket):
     # over the limit of its address, a client gets a 429, before any search
     with (
         mock.patch(
-            'c2corg_api.web.navitia.navitia_rate_limited', return_value=True
+            'c2corg_api.web.navitia.navitia_rate_limited', return_value=42
         ) as limited,
         mock.patch('c2corg_api.views.navitia.navitia_get') as mock_get,
         mock.patch('c2corg_api.views.navitia.start_job_background') as start,
     ):
-        client.get(path, status=429)
+        response = client.get(path, status=429)
+    # the seconds until the window of the client ends
+    assert response.headers['Retry-After'] == '42'
     assert limited.call_args.args[2] == bucket
     mock_get.assert_not_called()
     start.assert_not_called()
