@@ -411,7 +411,7 @@ def test_register_discourse_up(_send_email, client, session):
     assert_errors_contain(body.json, 'password', 'Invalid')
     assert 'Example-passw0rd' not in body.text
     # a missing key: its 422 does not answer the body back (the password)
-    without_username = {**request_body, 'password': 'Example-passw0rd'}
+    without_username = {**request_body, 'password': 'Example-passw0rd'}  # nosec B105 (a test password)
     del without_username['username']
     body = send_json(client, 'post', url, without_username, status=422)
     assert_errors_contain(body.json, 'username')
@@ -912,7 +912,7 @@ def test_logout_from_forum(settings):
 
 def test_login_invalid_body_does_not_answer_the_password(client):
     # the 422 of a missing key held the whole body as its `input`
-    body = {'password': 'Example-passw0rd'}
+    body = {'password': 'Example-passw0rd'}  # nosec B105 (a test password)
     response = send_json(client, 'post', '/users/login', body, status=422)
     assert_errors_contain(response.json, 'username')
     assert 'Example-passw0rd' not in response.text
