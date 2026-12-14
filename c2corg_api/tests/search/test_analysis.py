@@ -1,9 +1,11 @@
 import json
+from unittest.mock import MagicMock
 
 import pytest
+from elasticsearch import ApiError, NotFoundError
 
 from c2corg_api.scripts.initializees import ES_MAPPINGS_DIR
-from c2corg_api.search import elasticsearch_config, index_name
+from c2corg_api.search import elasticsearch_config, index_name, synonyms
 from c2corg_api.search.mapping import analysis_settings
 from c2corg_api.search.synonyms import SYNONYM_SETS, put_synonym_sets
 
@@ -66,15 +68,55 @@ def test_search_analyzers(analyzer, text, expected, absent):
 
 
 @pytest.mark.usefixtures('session')
-def test_a_change_of_the_rules_needs_no_reindex():
-    client = elasticsearch_config['client']
+def test_the_sets_of_the_cluster_are_those_of_the_code():
     # written when the indices were created
+    assert put_synonym_sets(elasticsearch_config['client']) == []
+
+
+def _stored(rules):
+    return {
+        'synonyms_set': [
+            {'id': f'{number:04d}', 'synonyms': rule}
+            for number, rule in enumerate(rules)
+        ]
+    }
+
+
+def test_an_unchanged_set_is_not_written():
+    client = MagicMock()
+    client.synonyms.get_synonym.side_effect = lambda id, size: _stored(SYNONYM_SETS[id])
     assert put_synonym_sets(client) == []
-    try:
-        client.synonyms.put_synonym(
-            id='c2corg-raw-synonyms', synonyms_set=[{'id': '0', 'synonyms': 'zz, pic'}]
-        )
-        assert 'pic' in _tokens('search_raw', 'zz')
-    finally:
-        assert put_synonym_sets(client) == ['c2corg-raw-synonyms']
-    assert 'pic' not in _tokens('search_raw', 'zz')
+    client.synonyms.put_synonym.assert_not_called()
+
+
+def test_a_changed_or_missing_set_is_written_in_the_order_of_its_rules():
+    client = MagicMock()
+    stored = {'c2corg-abbreviations': _stored(['st, saint'])}
+
+    def get_synonym(id, size):
+        if id not in stored:
+            raise NotFoundError('not found', MagicMock(status=404), {})
+        return stored[id]
+
+    client.synonyms.get_synonym.side_effect = get_synonym
+    assert put_synonym_sets(client) == list(SYNONYM_SETS)
+    put = client.synonyms.put_synonym.call_args_list[-1].kwargs
+    assert put['synonyms_set'] == _stored(SYNONYM_SETS[put['id']])['synonyms_set']
+
+
+def test_a_set_is_read_again_while_its_index_is_not_ready(monkeypatch):
+    monkeypatch.setattr(synonyms, '_READ_DELAY', 0)
+    client = MagicMock()
+    not_ready = ApiError('search_phase_execution_exception', MagicMock(status=503), {})
+    answers = {
+        name: [not_ready, _stored(rules)] for name, rules in SYNONYM_SETS.items()
+    }
+
+    def get_synonym(id, size):
+        answer = answers[id].pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    client.synonyms.get_synonym.side_effect = get_synonym
+    assert put_synonym_sets(client) == []

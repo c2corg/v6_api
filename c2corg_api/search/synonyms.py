@@ -9,7 +9,9 @@ an index is created, and `update_es_synonyms` writes a change of the rules to th
 live indices, without a reindex.
 """
 
-from elasticsearch import NotFoundError
+import time
+
+from elasticsearch import ApiError, NotFoundError
 
 # the abbreviations of the titles, searched in the whole-word title fields (not the
 # ngram one: "saint" would be a prefix of "st", and find "Stelvio")
@@ -48,11 +50,25 @@ SYNONYM_SETS = {
 }
 
 
+# a few seconds for the index of the sets to become searchable
+_READ_ATTEMPTS = 10
+_READ_DELAY = 0.5
+
+
 def _rules(client, name):
-    try:
-        response = client.synonyms.get_synonym(id=name, size=10000)
-    except NotFoundError:
-        return None
+    for attempt in range(1, _READ_ATTEMPTS + 1):
+        try:
+            response = client.synonyms.get_synonym(id=name, size=10000)
+            break
+        except NotFoundError:
+            return None
+        except ApiError as error:
+            # the index of the sets, that Elasticsearch creates with the first
+            # set (here by another process, such as a test worker), cannot be
+            # searched yet
+            if error.meta.status != 503 or attempt == _READ_ATTEMPTS:
+                raise
+            time.sleep(_READ_DELAY)
     # in the order of their ids, which keep the order of the rules
     return [rule['synonyms'] for rule in response['synonyms_set']]
 
