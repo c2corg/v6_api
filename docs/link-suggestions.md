@@ -71,7 +71,7 @@ mistakes:
 | --- | ---: | ---: | ---: | --- |
 | In tables, pitches (`L#`), lists: each row read alone (a table of the routes of a sector, the pitch crossing a route) | 1 670 | 2 160 | 960 | nothing: not reported |
 | Same words, same field, plain text (median 460 characters apart) | 890 | 1 080 | 530 | **remove** the links after the one kept |
-| Same words, in different fields (description and remarks...) | 250 | 400 | 200 | depends on the rule chosen (one per text or per field) |
+| Same words, in different fields (description and remarks...) | 250 | 400 | 200 | **remove**, as above (one link per document) |
 | Different words (`Moskito`, `Moskitos`; `Refuge de Vens`, `Refuge de Rabuons`) | 1 000 | 1 330 | 650 | **check**: a variant of the name, or a wrong link |
 
 Among the different words to a waypoint or route, 51 of 790 are the name of another document associated or within
@@ -115,14 +115,28 @@ the access) rather than where it is first named. No rule found picks them.
 Contributors also link the same document again in another section (`## Descente`) in 26 % of these cases. One link
 per section would find 79 % of their links, but propose twice as many (64 % written by them, against 77 %).
 
-So:
+Is a route linked at each of its mentions? Counting the mentions outside the headings and the summary, for the
+documents named twice or more:
 
-- **Default**: one link per text, on the first mention **outside the headings and the summary**.
+| Target | Cases | Mentions linked | Every mention linked | Exactly one linked |
+| --- | ---: | ---: | ---: | ---: |
+| Route | 1 570 | 64 % | 39 % | 51 % |
+| Waypoint | 1 220 | 50 % | 22 % | 70 % |
+
+Routes are linked again more often than waypoints (their pitch lines and lists name the routes they cross), but half
+of the time once only: a link at each mention of a route would add as many links that contributors did not write
+(64 % of them written, against 82 % for one link). Not consistent enough: one link for routes too.
+
+Decided:
+
+- **One link per document** (per locale and target), routes included.
+- **Not in a heading nor in the summary when possible**: on the first mention outside them; on the first mention in
+  them only when the name is nowhere else.
 - **The moderator sees every mention** of the target in the line of the suggestion and can move the link to another
   one in a click (`corrected`, with the position): the decisions then measure which mention moderators prefer, and
   the rule is adjusted on that.
-- **One link per text or per section**: a question for the moderators. The duplicate links in different sections
-  and fields are reported only if they choose one per text.
+- The duplicate links in plain text, in the same field or not, are suggested for removal; those of the tables, pitch
+  lines and lists are left alone: each row is read alone, and contributors write them on purpose.
 
 ## Plan
 
@@ -382,9 +396,8 @@ implementations would drift apart: not kept.
   suggestions (routes 52 300, waypoints 3 200, books 600, articles 200), 50/50 correct on the validation page.
 - **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): everything by an
   endpoint of the API, generic words included; about 150 ms a call.
-- **One link per text, on the best mention**: the first outside the headings and the summary by default, the others
-  shown to the moderator ([Which mention](#which-mention-gets-the-link)). No help page sets a rule; one link per
-  section instead is a question for the moderators.
+- **One link per document, routes included**, on the first mention outside the headings and the summary when there
+  is one ([Which mention](#which-mention-gets-the-link)); the other mentions shown to the moderator, who can move it.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
   wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
   Result: 50/50 correct (one reviewer).
