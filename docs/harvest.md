@@ -184,6 +184,74 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   `CH-4231`).
 - The language asked, else English, else the one published, by provider.
 
+## Avalanche services
+
+`c2corg_api.avalanche_bulletins.caaml.SERVICES` (the native CAAML v6 ones, read by `caaml.py`) and the regions each
+service covers (`region_registry.regions_of`/`service_for_region`) are **derived**, not hand-written:
+
+- `eaws_metadata.py` reads `avacore/pyAvaCore.py.json`, a package data file shipped by the `pyavacore` dependency
+  (itself a pinned copy of eaws-regions' `outline_properties/index.json`): one entry by EAWS id, each with the `aws`
+  (services) publishing for it. A **native CAAML v6** service is picked by its `aws` **name** (ids repeat across
+  entries: `IT-21`, `IT-23`... each list several `aws`), never by id, and only if its `api` URL contains `CAAMLv6`
+  and it declares `api:lang` (else it is "not sane": `IT-25-SO-LI`'s only CAAMLv6-looking `aws` has none, dead on
+  every language anyway). `LANG_OVERRIDES`/`_NATIVE_CAAML_OVERRIDE`/`_CUSTOM_KIND`/`_DEAD_AWS` hold the few verified
+  exceptions to this metadata (Aragon's real languages, SLF not spelling "CAAMLv6", Météo-France staying on its own
+  mapper, IT-25-SO-LI's dead entry); they are not meant to grow without a live check first (see below).
+- `region_registry.py` reads `eaws_regions/*.json`, a pinned, trimmed copy of eaws-regions'
+  `public/micro-regions_properties/*.json` (id and `end_date` only): the **explicit** region ids of each service,
+  since a micro-region id does not always nest under the service id looking like its prefix (`ES-CT-L-04` is
+  ICGC's, `ES-CT`, not Lauegi's, `ES-CT-L`). A region not listed itself but holding listed ones (`CH-11` holds
+  `CH-1112`, `CH-1113`) resolves to their service through `store.region_keys`, the same "holds" relationship the
+  read path already uses, never through a prefix match on the service id.
+
+### Adding a non-EAWS service (avalanche.ca, avalanche.org, NZ, Japan...)
+
+The registry is open past the EAWS/pyAvaCore metadata: add an entry to `eaws_metadata.EXTRA_SERVICES`, merged after
+the derived ones (overriding the same id if it collides). Give it directly, never assuming an EAWS id pattern or
+tile:
+
+```python
+EXTRA_SERVICES = {
+    'CA-BC': {
+        'name': 'Avalanche Canada',
+        'kind': KIND_CAAML6,  # or KIND_PYAVACORE (PR 2), or KIND_CUSTOM (its own mapper)
+        'urls': {
+            'en': 'https://www.avalanche.ca',
+            'api': 'https://api.avalanche.ca/forecasts/{lang}/{region}.json',
+            'api:lang': ['en', 'fr'],
+        },
+        'regions': ('CA-BC-01', 'CA-BC-02'),  # its own ids, not nested under any EAWS file
+    },
+}
+```
+
+`kind: caaml6` is read by `caaml.py` like any derived service (same `url_for`/`lang_for`); `pyavacore` and `custom`
+are for the harvester of PR 2 and an own mapper (as `meteofrance.py`) respectively, not implemented by this module.
+
+### Bumping `pyavacore`
+
+Pin a new commit archive in `pyproject.toml` (`uv lock -P pyavacore` after changing the URL, hash-locked, no git
+needed in `docker/Dockerfile`), then re-run the derivation (`eaws_metadata.native_services()`) and **probe every
+declared language of every derived service live** (a plain `GET`, 200 kept, 404 dropped via `LANG_OVERRIDES` or
+`_DEAD_AWS`, anything else investigated) before trusting the new metadata: upstream services have shipped wrong
+`api:lang` lists before (Aragon).
+
+### Updating the region files
+
+Fetch the tag/commit to use from <https://github.com/eaws-regions/eaws-regions>, then for each
+`micro-regions_properties/<id>_micro-regions.json`, write `c2corg_api/avalanche_bulletins/eaws_regions/<id>_micro-
+regions.json` keeping only `id` and (when present) `end_date`:
+
+```python
+import json
+
+src = json.load(open('micro-regions_properties/CH_micro-regions.json'))
+dst = [{'id': e['id'], **({'end_date': e['end_date']} if e.get('end_date') else {})} for e in src]
+json.dump(dst, open('c2corg_api/avalanche_bulletins/eaws_regions/CH_micro-regions.json', 'w'))
+```
+
+Use the same tag/commit as the pmtiles the UI self-hosts, so the region ids line up.
+
 ## Adding a harvester
 
 The *Next harvester*, *Next service* and *Next tables* boxes of the
