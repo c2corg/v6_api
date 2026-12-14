@@ -57,8 +57,6 @@ DEFAULT_START = date(1900, 1, 1)
 # same tolerance (degrees, the source files are WGS84): roughly 50 m
 TOLERANCE_DEGREES = 0.0005
 
-GEOM_COLUMNS = {False: 'geom', True: 'geom_simplified'}
-
 
 def regions_for_geometry(session, geometry, day):
     """Return the ids of the regions a document geometry intersects on `day`.
@@ -81,54 +79,28 @@ def regions_for_geometry(session, geometry, day):
 
 def version(session, day, bbox, simplified):
     """Return what changes with the regions valid on `day` (a box, or all)."""
-    geom_column = GEOM_COLUMNS[simplified]
-    params = {'day': day}
-    bbox_clause = ''
-    if bbox:
-        bbox_clause = (
-            f'AND {geom_column} && ST_Transform('
-            'ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326), 3857)'
-        )
-        params.update(zip(('minx', 'miny', 'maxx', 'maxy'), bbox, strict=True))
+    minx, miny, maxx, maxy = bbox or (None, None, None, None)
     count, last = session.execute(
-        text(
-            f"""
-            SELECT count(*), max(updated_at)
-            FROM guidebook.avalanche_regions
-            WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
-            {bbox_clause}
-            """
-        ),
-        params,
+        _VERSION_QUERY[simplified],
+        {'day': day, 'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy},
     ).one()
     return f'{count}:{last.isoformat() if last else "none"}'
 
 
 def feature_collection(session, day, bbox, simplified, lang):
     """Return the regions valid on `day` as a GeoJSON FeatureCollection (WGS84)."""
-    geom_column = GEOM_COLUMNS[simplified]
-    params = {'day': day, 'lang': lang}
-    bbox_clause = ''
-    if bbox:
-        bbox_clause = (
-            f'AND {geom_column} && ST_Transform('
-            'ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326), 3857)'
-        )
-        params.update(zip(('minx', 'miny', 'maxx', 'maxy'), bbox, strict=True))
+    minx, miny, maxx, maxy = bbox or (None, None, None, None)
     rows = (
         session.execute(
-            text(
-                f"""
-                SELECT region_id, country, start_date, end_date,
-                       COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
-                       ST_AsGeoJSON(ST_Transform({geom_column}, 4326), 5) AS geojson
-                FROM guidebook.avalanche_regions
-                WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
-                {bbox_clause}
-                ORDER BY region_id, start_date
-                """
-            ),
-            params,
+            _FEATURES_QUERY[simplified],
+            {
+                'day': day,
+                'lang': lang,
+                'minx': minx,
+                'miny': miny,
+                'maxx': maxx,
+                'maxy': maxy,
+            },
         )
         .mappings()
         .all()
@@ -153,6 +125,56 @@ def feature_collection(session, day, bbox, simplified, lang):
             for row in rows
         ],
     }
+
+
+# the bbox is an optional filter (`:minx IS NULL`: no box, matches all):
+# written out once per column, with no SQL built from a variable or f-string
+_VERSION_QUERY = {
+    False: text(
+        """
+        SELECT count(*), max(updated_at)
+        FROM guidebook.avalanche_regions
+        WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
+          AND (:minx IS NULL OR geom && ST_Transform(
+              ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326), 3857))
+        """
+    ),
+    True: text(
+        """
+        SELECT count(*), max(updated_at)
+        FROM guidebook.avalanche_regions
+        WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
+          AND (:minx IS NULL OR geom_simplified && ST_Transform(
+              ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326), 3857))
+        """
+    ),
+}
+_FEATURES_QUERY = {
+    False: text(
+        """
+        SELECT region_id, country, start_date, end_date,
+               COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
+               ST_AsGeoJSON(ST_Transform(geom, 4326), 5) AS geojson
+        FROM guidebook.avalanche_regions
+        WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
+          AND (:minx IS NULL OR geom && ST_Transform(
+              ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326), 3857))
+        ORDER BY region_id, start_date
+        """
+    ),
+    True: text(
+        """
+        SELECT region_id, country, start_date, end_date,
+               COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
+               ST_AsGeoJSON(ST_Transform(geom_simplified, 4326), 5) AS geojson
+        FROM guidebook.avalanche_regions
+        WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
+          AND (:minx IS NULL OR geom_simplified && ST_Transform(
+              ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326), 3857))
+        ORDER BY region_id, start_date
+        """
+    ),
+}
 
 
 class RegionsHarvester(Harvester):
@@ -378,15 +400,14 @@ def _simplify(session):
     return 'coverage'
 
 
-_SIMPLIFIED_TABLE = 'CREATE TEMP TABLE avalanche_region_simplified ON COMMIT DROP AS'
-_FALLBACK_SQL = f"""
-    {_SIMPLIFIED_TABLE}
+_FALLBACK_SQL = """
+    CREATE TEMP TABLE avalanche_region_simplified ON COMMIT DROP AS
     SELECT region_id, start_date,
            ST_SetSRID(ST_SimplifyPreserveTopology(geom4326, :tol), 4326) AS geom4326
     FROM avalanche_region_staging
 """
-_COVERAGE_SQL = f"""
-    {_SIMPLIFIED_TABLE}
+_COVERAGE_SQL = """
+    CREATE TEMP TABLE avalanche_region_simplified ON COMMIT DROP AS
     SELECT region_id, start_date,
            ST_SetSRID(ST_CoverageSimplify(geom4326, :tol) OVER (), 4326) AS geom4326
     FROM avalanche_region_staging
