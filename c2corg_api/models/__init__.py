@@ -67,6 +67,7 @@ from c2corg_api.models import image_embed  # noqa
 from c2corg_api.models import image_duplicate  # noqa
 from c2corg_api.models import harvest  # noqa
 from c2corg_api.models import avalanche_bulletin  # noqa
+from c2corg_api.models import avalanche_region  # noqa
 from c2corg_api.models import region_weather  # noqa
 from c2corg_api.models import partner_outing  # noqa
 from c2corg_api.models import participant_notification  # noqa
