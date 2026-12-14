@@ -97,7 +97,7 @@ class SkitourBackfill:
     details_per_run = 0
 
     def requests(self, pages, details):
-        return pages
+        return pages + 1  # + a page of the topos
 
     def step(self, ctx, pages, details):
         adapter = skitour.SkitourAdapter()
@@ -122,6 +122,10 @@ class SkitourBackfill:
                 season, page = season - 1, 1
             else:
                 page += 1
+        # the topos give the routes of the outings their facts: one more
+        # request a step, read again by the harvest (it cycles through them)
+        if adapter.CRAWL_TOPOS:
+            adapter._crawl_topos(ctx, headers)
         result.cursor = {'season': season, 'page': page}
         if datetime.date(season, 8, 31) < ctx.since:
             result.cursor = _done(result.cursor)

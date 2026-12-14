@@ -1,0 +1,47 @@
+{
+ "938659": {
+  "title": "Pont Canavese &#8211; Crutin (Falesia Dry)",
+  "region": {
+   "name": "Piemonte"
+  },
+  "district": "TO",
+  "meta": {
+   "data": {
+    "alt": {
+     "value": "400"
+    },
+    "drop_approach": {
+     "value": "2"
+    },
+    "len_m": {
+     "value": "15"
+    },
+    "exposure": {
+     "value": "Nord"
+    },
+    "grade_engage": {
+     "value": "I"
+    },
+    "grade_iceclimb": {
+     "value": "1"
+    },
+    "grade_iceclimb_mixte": {
+     "value": "M7"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 45.41775855905473,
+      "lng": 7.598763697710167
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Pont Canavese"
+    }
+   }
+  }
+ }
+}

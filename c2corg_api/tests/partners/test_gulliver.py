@@ -13,16 +13,20 @@ from pathlib import Path
 
 import pytest
 
+from c2corg_api.partners import normalise
 from c2corg_api.partners.adapter import ParseError, SourceBlocked, SourceDown
 from c2corg_api.partners.lookups import MemoryLookupCache
 from c2corg_api.partners.model import FetchContext, HarvestedOuting, HarvestedRoute
 from c2corg_api.partners.sources import REGISTRY, gulliver
 from c2corg_api.partners.sources.gulliver import (
+    ROUTE_VERSION,
     GulliverAdapter,
     exposures,
     extract_route,
     front_page_reports,
     gpx_url,
+    raw_grade,
+    route_facts,
     title_from_slug,
 )
 from c2corg_api.partners.transport import FixtureTransport, HttpResponse
@@ -223,6 +227,15 @@ def test_skimo_outing_with_coordinates_and_grade():
                 external_id='10191',
                 title='Cialma (la) o Punta Cia da Carello',
                 url='https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/',
+                facts={
+                    'elevation_max': 2196,
+                    'height_diff_up': 795,
+                    'orientations': ['E'],
+                    'ski_rating_min': '1.1',
+                    'ski_rating_max': '2.3',
+                    'grades_raw': {'grade_skimo': 'MS'},
+                    'start': {'lon': 7.4328, 'lat': 45.40894},
+                },
             ),
         ),
     )
@@ -309,6 +322,7 @@ def test_route_lookups_are_cached():
     _, spy, _ = run(lookups=lookups)
     route = lookups.get('route:88735')
     assert route == {
+        'v': ROUTE_VERSION,
         'title': 'Anges (Sommet des), Fort du Gondran da Montgenèvre',
         'region': "Provence-Alpes-Côte d'Azur (FR)",
         'district': 'Hautes-Alpes',
@@ -319,9 +333,182 @@ def test_route_lookups_are_cached():
         'exposure': 'Nord-Est',
         'grade_skimo': 'MS',
         'grade_skisteep': None,
+        'place_start': None,
+        'data': {
+            'alt_top': '2455',
+            'drop': '605',
+            'exposure': 'Nord-Est',
+            'grade_skimo': 'MS',
+        },
     }
     _, spy, _ = run(lookups=lookups)
     assert '88735' not in spy.ids('routes')
+
+
+# the routes of every activity, recorded live on 2026-12-12 (`routes_id*.json`)
+ROUTE_FACTS = {
+    # mountain bike: the Italian MTB scales stay as written
+    '508114': (
+        {
+            'elevation_min': 350,
+            'elevation_max': 1176,
+            'height_diff_up': 1287,
+            'route_length': 34000,
+            'orientations': ['S'],
+            'grades_raw': {
+                'grade_mtb_up': 'MC+',
+                'grade_mtb_down': 'BC',
+                'grade_mtb_single': 'S0',
+            },
+            'start': {
+                'name': 'Villardora',
+                'elevation': 350,
+                'lon': 7.38898,
+                'lat': 45.1175,
+            },
+        },
+        'MC+/BC/S0',
+    ),
+    '168693': (
+        {
+            'elevation_min': 1440,
+            'elevation_max': 2408,
+            'height_diff_up': 1100,
+            'orientations': ['S'],
+            'grades_raw': {'grade_hike': 'EE'},
+            'start': {
+                'name': 'Prato del Rio',
+                'elevation': 1440,
+                'lon': 7.2674,
+                'lat': 45.15508,
+            },
+        },
+        'EE',
+    ),
+    # multi-pitch climb: grades of c2c's scale, one altitude (no top)
+    '468311': (
+        {
+            'height_diff_access': 150,
+            'route_length': 200,
+            'orientations': ['S'],
+            'ratings': {'rock_free_rating': '6a', 'rock_required_rating': '5c'},
+            'grades_raw': {'grade_climb_max': '6a', 'grade_climb_req': '5c'},
+            'start': {
+                'name': 'Berghe',
+                'elevation': 1100,
+                'lon': 7.56425,
+                'lat': 44.02809,
+            },
+        },
+        '6a',
+    ),
+    '829944': (
+        {
+            'elevation_min': 1250,
+            'elevation_max': 1978,
+            'height_diff_up': 465,
+            'orientations': ['N'],
+            'ratings': {'global_rating': 'TD+'},
+            'grades_raw': {'grade_mountain': 'TD+'},
+            'start': {
+                'name': "Conca dell'Alben",
+                'elevation': 1250,
+                'lon': 9.77613,
+                'lat': 45.88301,
+            },
+        },
+        'TD+',
+    ),
+    # a via ferrata: `alt_top` is 0 (unknown), not an elevation of 0 m
+    '207814': (
+        {
+            'height_diff_access': 250,
+            'route_length': 400,
+            'orientations': ['S'],
+            'ratings': {'global_rating': 'AD'},
+            'grades_raw': {'grade_ferrata': 'AD'},
+            'start': {
+                'name': 'Briançon',
+                'elevation': 1580,
+                'lon': 6.64533,
+                'lat': 44.90147,
+            },
+        },
+        'AD',
+    ),
+    '938659': (
+        {
+            'height_diff_access': 2,
+            'route_length': 15,
+            'orientations': ['N'],
+            'ratings': {
+                'engagement_rating': 'I',
+                'ice_rating': '1',
+                'mixed_rating': 'M7',
+            },
+            'grades_raw': {
+                'grade_iceclimb': '1',
+                'grade_iceclimb_mixte': 'M7',
+                'grade_engage': 'I',
+            },
+            'start': {
+                'name': 'Pont Canavese',
+                'elevation': 400,
+                'lon': 7.59876,
+                'lat': 45.41776,
+            },
+        },
+        '1/M7',
+    ),
+    # a ride that ends below its start: the lowest is the min
+    '795484': (
+        {
+            'elevation_min': 5,
+            'elevation_max': 10,
+            'height_diff_up': 30,
+            'route_length': 45000,
+            'orientations': ['S'],
+            'start': {
+                'name': 'Imperia',
+                'elevation': 10,
+                'lon': 8.03935,
+                'lat': 43.88973,
+            },
+        },
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize('route_id', sorted(ROUTE_FACTS))
+def test_route_facts_of_every_activity(route_id):
+    data = json.loads((FIXTURES / 'gulliver' / f'routes_id{route_id}.json').read_text())
+    route = extract_route(data, route_id)
+    facts, grade = ROUTE_FACTS[route_id]
+    assert normalise.route_facts(route_facts(route)) == facts
+    assert raw_grade(route) == grade
+
+
+def test_a_route_cached_before_the_facts_is_read_again():
+    lookups = MemoryLookupCache()
+    run(lookups=lookups)
+    lookups.put('route:88735', {'title': 'old', 'alt_top': 1, 'drop': 1})
+    result, spy, _ = run(lookups=lookups)
+    assert '88735' in spy.ids('routes')
+    assert lookups.get('route:88735')['v'] == ROUTE_VERSION
+    outing = next(o for o in result.outings if o.routes[0].external_id == '88735')
+    assert outing.routes[0].facts['elevation_max'] == 2455
+
+
+def test_a_stale_cached_route_is_used_when_the_budget_is_spent(monkeypatch):
+    monkeypatch.setattr(gulliver, 'MAX_ROUTE_FETCHES', 0)
+    lookups = MemoryLookupCache()
+    stale = {'title': 'Old title', 'alt_top': 1234, 'drop': 321, 'exposure': 'Nord'}
+    lookups.put('route:88735', stale)
+    result = run(lookups=lookups)[0]
+    outing = next(o for o in result.outings if o.routes[0].external_id == '88735')
+    assert (outing.elevation_max, outing.height_diff_up) == (1234, 321)
+    assert outing.routes[0].facts is None  # nothing to say yet: the stored ones stay
 
 
 def test_french_region_gives_the_country():
