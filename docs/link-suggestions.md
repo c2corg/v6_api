@@ -272,17 +272,36 @@ A panel of the document editor shows the suggestions of the text being edited; a
 moderators' list: no dismissal is stored (a contributor ignoring one is no signal), and the links written this way
 are seen by the job as `linked_by_contributor`.
 
-What can run in the browser:
+**Everything in the API**, generic words included: `POST /documents/link-suggestions/match` (the text of the fields,
+the language, the document id) returns the suggestions, by the same package as the job: one implementation, the same
+rules, the same measures. The UI calls it on a click ("Find the missing links") or after a pause in typing, never at
+each keystroke. The inline edit of the moderators (step 2) uses it too, to show the suggestions of the edited text.
 
-| Case | Data needed | Where |
-| --- | --- | --- |
-| Generic words (`du parking`: the only associated access point) | the text, its language, the associated waypoints and their types: all in the editor | **UI only**: a port of `generic.py`'s rules, short |
-| The name of an associated document | their titles in the editor; the capitalization rates missing | UI possible, with a list of everyday words; better by the API |
-| The name of a document around (10 km, 30 km) | every waypoint and route within 30 km, in every language, and the rates | **API**: `POST /documents/link-suggestions/match` (text, language, document id), the same package, the index in memory |
+### Cost of a call
 
-The same rules twice (Python and TypeScript) drift apart: only the generic words, short and stable, go to the UI;
-the rest calls the API on a click ("Find the missing links") or after a pause in typing, never at each keystroke.
-First the generic words (UI only), then the endpoint.
+The API runs 12 workers on each of 3 hosts: an index in the memory of each worker (1.5 GB with the prototype, a few
+hundred MB expected) would be multiplied by 36. So **a call keeps nothing in memory**: it reads from the database the
+waypoints and routes within 30 km of the document (or of its associated routes and waypoints) and those associated
+with it, builds their index, and matches. Measured on the production copy (`bench_call.py`, 100 documents drawn):
+
+| | Median | p90 | Max |
+| --- | ---: | ---: | ---: |
+| Targets read | 1 270 | | 7 000 |
+| Reading them (one spatial query) | 99 ms | 463 ms | 2.0 s |
+| Their index | 50 ms | 100 ms | |
+| Matching one locale | 1 ms | 3 ms | 10 ms |
+| **The call** | **150 ms** | **580 ms** | **2.0 s** |
+
+- The capitalization rates of the names of the index are read from `link_suggestion_cap_rates` (one query by key
+  list), the dismissals are not needed; the generic words add a query of the associated waypoints (milliseconds).
+- The slowest calls are documents with many associated routes and waypoints spread out (articles, books, large
+  areas): many points to search around. To keep them short: merge the points closer than a few km, cap their number,
+  and reuse the targets read for the same document for a few minutes (the next calls of an editing session).
+- Volume: about 190 versions a day of the documents analysed; with a few calls per editing session, about 1 000 calls
+  a day, a few minutes of database and CPU a day in all, each call taking a sync worker for 0.15 s (0.6 s at p90).
+
+A port of the generic words to the UI was considered (all their data is in the editor), but the call is cheap and two
+implementations would drift apart: not kept.
 
 ## Decisions
 
@@ -292,8 +311,8 @@ First the generic words (UI only), then the endpoint.
   a rule becomes automatic only when its measures allow it ([Automatic links](#automatic-links-later-on-the-measures)).
   The likely first one: a document **directly** associated, its **full name**, written **capitalized**: 56 000
   suggestions (routes 52 300, waypoints 3 200, books 600, articles 200), 50/50 correct on the validation page.
-- **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): the generic words in
-  the UI only, the other names by an endpoint of the API.
+- **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): everything by an
+  endpoint of the API, generic words included; about 150 ms a call.
 - **Only the first mention: yes.** A document named several times in a locale is linked once, at its first mention
   in the whole text (summary, description, remarks...), as is the practice on the site.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,

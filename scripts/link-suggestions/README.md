@@ -14,6 +14,8 @@ into plain text: found again or not) and `cap_rates.csv`. About 2 minutes on the
 
 `bench.py` (same command line, without `--out`) measures the time and memory of each phase, and of the incremental
 cases: the figures of the section "Measures" of [docs/link-suggestions.md](../../docs/link-suggestions.md).
+`bench_call.py` (`--cap-rates` of the probe's output) measures one call of a match endpoint that keeps no index in
+memory: the section "Cost of a call" of the same page.
 
 ## How it works
 
