@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterable
 from zoneinfo import ZoneInfo
 
+from c2corg_api.models.common import attributes
 from c2corg_api.models.common.attributes import orientation_types, ski_ratings
 from c2corg_api.partners.model import HarvestedRoute
 
@@ -200,14 +201,119 @@ def to_int(value):
 
 ROUTE_ID_MAX_LENGTH = 128
 
+# what a partner says of a route, in the names and values of the c2c route
+# model (c2corg_api/models/route.py); the integers in these bounds only
+_FACT_INTS = {
+    'elevation_min': (0, 9000),
+    'elevation_max': (1, 9000),
+    'height_diff_up': (0, 10000),
+    'height_diff_access': (0, 10000),
+    'mtb_height_diff_portages': (0, 10000),
+    'route_length': (1, 2_000_000),  # metres
+}
+# c2c rating field -> its values
+_FACT_RATINGS = {
+    'global_rating': attributes.global_ratings,
+    'engagement_rating': attributes.engagement_ratings,
+    'rock_free_rating': attributes.climbing_ratings,
+    'rock_required_rating': attributes.climbing_ratings,
+    'ice_rating': attributes.ice_ratings,
+    'mixed_rating': attributes.mixed_ratings,
+    'hiking_rating': attributes.hiking_ratings,
+    'snowshoe_rating': attributes.snowshoe_ratings,
+    'via_ferrata_rating': attributes.via_ferrata_ratings,
+    'mtb_up_rating': attributes.mtb_up_ratings,
+    'mtb_down_rating': attributes.mtb_down_ratings,
+    'ski_exposition': attributes.exposition_ratings,
+}
+_FACT_PLACES_MAX = 10
 
-def route(external_id, title, url=None):
+
+def _fact_int(value, low, high):
+    number = to_int(value)
+    return number if number is not None and low <= number <= high else None
+
+
+def _fact_place(place):
+    """Return `{name, elevation, lon, lat}` of a place (what it has), or None."""
+    if not isinstance(place, dict):
+        return None
+    result = {}
+    name = clean_text(place.get('name'), 120)
+    if name:
+        result['name'] = name
+    elevation = _fact_int(place.get('elevation'), 0, 9000)
+    if elevation is not None:
+        result['elevation'] = elevation
+    lon, lat = place.get('lon'), place.get('lat')
+    if isinstance(lon, int | float) and isinstance(lat, int | float):
+        if valid_lonlat(lon, lat):
+            result['lon'], result['lat'] = round(lon, 5), round(lat, 5)
+    return result or None
+
+
+def route_facts(facts):
+    """Return the clean `HarvestedRoute.facts` of a dict, None when nothing is left.
+
+    Keeps the keys it knows, each in its bounds or its c2c values; the rest (a
+    grade of a scale c2c does not have) goes to `grades_raw`, as the partner
+    writes it (`{partner key: raw grade}`, at most 8, 32 characters each).
+    """
+    if not isinstance(facts, dict):
+        return None
+    result = {}
+    for key, (low, high) in _FACT_INTS.items():
+        number = _fact_int(facts.get(key), low, high)
+        if number is not None:
+            result[key] = number
+    found = orientations(facts.get('orientations'))
+    if found:
+        result['orientations'] = list(found)
+    ski_low = ski_rating(facts.get('ski_rating_min'))
+    ski_high = ski_rating(facts.get('ski_rating_max'))
+    if ski_low and ski_high:
+        result['ski_rating_min'], result['ski_rating_max'] = ski_low, ski_high
+    ratings = facts.get('ratings')
+    if isinstance(ratings, dict):
+        ratings = {
+            field: ratings[field]
+            for field, values in _FACT_RATINGS.items()
+            if ratings.get(field) in values
+        }
+        if ratings:
+            result['ratings'] = ratings
+    raw = facts.get('grades_raw')
+    if isinstance(raw, dict):
+        raw = {
+            str(key)[:40]: value.strip()[:32]
+            for key, value in raw.items()
+            if isinstance(value, str) and value.strip()
+        }
+        if raw:
+            result['grades_raw'] = dict(list(raw.items())[:8])
+    start = _fact_place(facts.get('start'))
+    if start:
+        result['start'] = start
+    summits = [_fact_place(p) for p in (facts.get('summits') or ())]
+    summits = [p for p in summits if p and p.get('name')]
+    if summits:
+        result['summits'] = summits[:_FACT_PLACES_MAX]
+    return result or None
+
+
+def route(external_id, title, url=None, facts=None):
     """Return a `HarvestedRoute`, or None without an id or a title.
 
-    The title is cleaned (HTML, spaces), the id is stripped.
+    The title is cleaned (HTML, spaces), the id is stripped, the facts are
+    checked (`route_facts`).
     """
     external_id = str(external_id).strip() if external_id is not None else ''
     title = clean_text(title, 300)
     if not external_id or len(external_id) > ROUTE_ID_MAX_LENGTH or not title:
         return None
-    return HarvestedRoute(external_id=external_id, title=title, url=url or None)
+    return HarvestedRoute(
+        external_id=external_id,
+        title=title,
+        url=url or None,
+        facts=route_facts(facts),
+    )

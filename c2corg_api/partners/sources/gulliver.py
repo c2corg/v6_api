@@ -248,6 +248,57 @@ def exposures(raw):
     return tuple(result)
 
 
+# the version of a cached route (`route:<id>`): an older entry has none of the
+# route facts, it is read again (under the budget) the next time it is needed
+ROUTE_VERSION = 2
+# the fields of `meta.data` of a route that are read, whatever its activity
+_DATA_KEYS = (
+    'alt',  # the altitude of a crag, a via ferrata, an ice fall
+    'alt_start',
+    'alt_top',
+    'drop',
+    'drop_approach',
+    'drop_carry',
+    'len_km',
+    'len_m',
+    'exposure',
+    'grade_skimo',
+    'grade_skisteep',
+    'grade_hike',
+    'grade_snowshoe',
+    'grade_mtb_up',
+    'grade_mtb_down',
+    'grade_mtb_single',
+    'grade_mountain',
+    'grade_climb_max',
+    'grade_climb_min',
+    'grade_climb_req',
+    'grade_ferrata',
+    'grade_iceclimb',
+    'grade_iceclimb_mixte',
+    'grade_engage',
+)
+# the grades whose scale is c2c's, field of the c2c route -> the key of the route
+_C2C_GRADES = {
+    'global_rating': ('grade_mountain', 'grade_ferrata'),
+    'rock_free_rating': ('grade_climb_max',),
+    'rock_required_rating': ('grade_climb_req',),
+    'ice_rating': ('grade_iceclimb',),
+    'mixed_rating': ('grade_iceclimb_mixte',),
+    'engagement_rating': ('grade_engage',),
+}
+# the grade shown as the rating of an outing that has no ski rating, in order
+_RAW_GRADES = (
+    ('grade_mtb_up', 'grade_mtb_down', 'grade_mtb_single'),
+    ('grade_hike',),
+    ('grade_snowshoe',),
+    ('grade_mountain',),
+    ('grade_ferrata',),
+    ('grade_climb_max',),
+    ('grade_iceclimb', 'grade_iceclimb_mixte'),
+)
+
+
 def extract_route(data, route_id=None):
     """Return the dict to cache for a `routes?id=` answer, None if unusable.
 
@@ -270,18 +321,81 @@ def extract_route(data, route_id=None):
     if title is None and lat is None:
         return {'empty': True}
     region = route.get('region')
+    fields = {key: _text(_meta_value(info, key)) for key in _DATA_KEYS}
+    top = _int(fields['alt_top'])
     return {
+        'v': ROUTE_VERSION,
         'title': title,
         'region': _text(region.get('name') if isinstance(region, dict) else None),
         'district': _text(route.get('district')),
         'lat': lat,
         'lng': lng,
-        'alt_top': _int(_meta_value(info, 'alt_top')),
-        'drop': _int(_meta_value(info, 'drop')),
-        'exposure': _text(_meta_value(info, 'exposure')),
-        'grade_skimo': _text(_meta_value(info, 'grade_skimo')),
-        'grade_skisteep': _text(_meta_value(info, 'grade_skisteep')),
+        # 0 is "unknown" (a via ferrata or an ice fall has no top: `alt`)
+        'alt_top': top if top and top > 0 else None,
+        'drop': _int(fields['drop']),
+        'exposure': fields['exposure'],
+        'grade_skimo': fields['grade_skimo'],
+        'grade_skisteep': fields['grade_skisteep'],
+        'place_start': _text(_meta_value(_dict(meta.get('common')), 'place_start')),
+        'data': {k: v.strip() for k, v in fields.items() if v},
     }
+
+
+def _positive(value):
+    number = _int(value)
+    return number if number is not None and number > 0 else None
+
+
+def route_facts(route):
+    """Return the facts of a cached route, in c2c's vocabulary (see `normalise`).
+
+    The elevations, height differences and length, the exposure as orientations,
+    the grades whose scale is c2c's (`mountain`, `climb`, `ice` and `via
+    ferrata` grades are written as in c2c) and the ski ones; the other grades
+    (CAI hiking `EE`, MTB `MC+/BC/S0`, snowshoe `MR`) stay as written in
+    `grades_raw`. The start is the start place with its altitude and point.
+    """
+    data = _dict(route.get('data'))
+    top = route.get('alt_top')
+    start_elevation = _positive(data.get('alt_start')) or _positive(data.get('alt'))
+    length = _float(data.get('len_km'))
+    length = round(length * 1000) if length else _positive(data.get('len_m'))
+    ratings = {}
+    for field, keys in _C2C_GRADES.items():
+        grade = next((_text(data.get(k)) for k in keys if _text(data.get(k))), None)
+        if grade:
+            ratings[field] = (
+                grade.strip().lower() if 'rock' in field else grade.strip().upper()
+            )
+    # a route that ends lower than it starts (a descent): the lowest is the min
+    both = bool(top and start_elevation)
+    return {
+        'elevation_max': max(top, start_elevation) if both else top,
+        'elevation_min': min(top, start_elevation) if both else None,
+        'height_diff_up': _positive(route.get('drop')),
+        'height_diff_access': _positive(data.get('drop_approach')),
+        'mtb_height_diff_portages': _positive(data.get('drop_carry')),
+        'route_length': length,
+        'orientations': exposures(route.get('exposure')),
+        'ratings': ratings,
+        'grades_raw': {k: v for k, v in data.items() if k.startswith('grade_')},
+        'start': {
+            'name': route.get('place_start'),
+            'elevation': start_elevation,
+            'lon': route.get('lng'),
+            'lat': route.get('lat'),
+        },
+    }
+
+
+def raw_grade(route):
+    """Return the grade of a route as written ('MC+/BC/S0'), None if it has none."""
+    data = _dict(route.get('data'))
+    for keys in _RAW_GRADES:
+        grades = [data[k] for k in keys if data.get(k)]
+        if grades:
+            return '/'.join(grades)[:32]
+    return None
 
 
 def _texts(content, meta):
@@ -409,6 +523,19 @@ class GulliverAdapter:
         ],
         # an HTML fragment in a JSON string: trimmed to EMBEDDED_HTML
         'front_page_comments': ['content'],
+    }
+    # the rest of what a route says depends on its activity (a crag has no top,
+    # a hike no climbing grade...): read when there
+    OPTIONAL_PATHS: ClassVar[dict[str, list[str]]] = {
+        'routes': [
+            *[
+                f'*.meta.data.{key}.value'
+                for key in _DATA_KEYS
+                if key
+                not in ('alt_top', 'drop', 'exposure', 'grade_skimo', 'grade_skisteep')
+            ],
+            '*.meta.common.place_start.value',
+        ]
     }
     EMBEDDED_HTML: ClassVar[dict[str, dict[str, list[str]]]] = {
         'front_page_comments': {'content': [FRONT_PAGE_LINK]}
@@ -642,16 +769,23 @@ class _Run:
         lat, lng = route.get('lat'), route.get('lng')
         if normalise.valid_lonlat(lng, lat):
             values.update(lon=lng, lat=lat, geom_quality='start')
+        if 'skitouring' in activities:
+            steep = self._ski_grade(route, values) or steep
+        elif route:
+            values['rating_raw'] = raw_grade(route)
+        values['steep'] = steep
+        facts = route_facts(route) if route.get('v') == ROUTE_VERSION else None
+        if facts and values.get('ski_rating_min'):
+            facts['ski_rating_min'] = values['ski_rating_min']
+            facts['ski_rating_max'] = values['ski_rating_max']
         partner_route = normalise.route(
             _int(report['route_id']),
             values['title'] if values['title'] != report['id'] else None,
             url=route_page(permalink),
+            facts=facts,
         )
         if partner_route is not None:
             values['routes'] = (partner_route,)
-        if 'skitouring' in activities:
-            steep = self._ski_grade(route, values) or steep
-        values['steep'] = steep
         return HarvestedOuting(**values)
 
     @staticmethod
@@ -692,7 +826,11 @@ class _Run:
         return {'line_m': line} if line is not None and 0 < line < 9000 else None
 
     def _route(self, route_id):
-        """Return the route dict, or None when it cannot be had this run."""
+        """Return the route dict, or None when it cannot be had this run.
+
+        An entry cached by an older version (no facts) is read again when the
+        budget allows, and used as it is until then.
+        """
         route_id = _int(route_id)
         if route_id is None:
             raise ValueError('bad comment_post_ID')
@@ -701,16 +839,18 @@ class _Run:
             return None if found is _UNRESOLVED else found
         key = f'route:{route_id}'
         cached = self.ctx.lookups.get(key)
-        if cached is not None:
+        if cached is not None and (
+            cached.get('v') == ROUTE_VERSION or cached.get('empty')
+        ):
             self.routes[route_id] = cached
             return cached
         if self.route_fetches >= self.max_route_fetches or not self.requests.available:
-            return None  # not remembered: nothing was tried
+            return cached  # not remembered: nothing was tried
         self.route_fetches += 1
         response = self.requests.get(f'{BASE_URL}/routes', params={'id': route_id})
         if response is None:  # the site failed for it: asked again next run
-            self.routes[route_id] = _UNRESOLVED
-            return None
+            self.routes[route_id] = cached if cached is not None else _UNRESOLVED
+            return cached
         route = None
         if response.status == 200:
             try:
@@ -721,8 +861,8 @@ class _Run:
             log.info(
                 'gulliver route %s: no usable answer (%s)', route_id, response.status
             )
-            self.routes[route_id] = _UNRESOLVED
-            return None
+            self.routes[route_id] = cached if cached is not None else _UNRESOLVED
+            return cached
         self.ctx.lookups.put(key, route)
         self.routes[route_id] = route
         return route

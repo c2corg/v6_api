@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
-from sqlalchemy import delete, func, null, select, text
+from sqlalchemy import delete, func, null, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -183,8 +183,55 @@ def _route_entries(outing):
         entry = {'id': route.external_id, 'title': route.title}
         if route.url and build(route.external_id) is None:
             entry['url'] = route.url
+        if route.facts:
+            entry['facts'] = dict(route.facts)
         entries.append(entry)
     return entries
+
+
+def _keep_stored_facts(session, outings):
+    """Give the entries read without `facts` the ones the outing already stores.
+
+    The facts of a route come from its own page, read under a budget and cached,
+    not at every read of an outing: a run that could not read it (budget spent,
+    site failing) must not erase what an earlier run stored. An entry with
+    facts replaces the stored one. Returns the outings, some of them replaced.
+    """
+    pending = {
+        (o.source, o.external_id): o
+        for o in outings
+        if o.routes and any(r.facts is None for r in o.routes)
+    }
+    if not pending:
+        return outings
+    rows = session.execute(
+        select(
+            PartnerOuting.source, PartnerOuting.external_id, PartnerOuting.routes
+        ).where(
+            tuple_(PartnerOuting.source, PartnerOuting.external_id).in_(list(pending)),
+            PartnerOuting.routes.is_not(None),
+        )
+    )
+    stored = {}
+    for source, external_id, routes in rows:
+        if isinstance(routes, list):
+            stored[(source, external_id)] = {
+                e['id']: e['facts']
+                for e in routes
+                if isinstance(e, dict) and e.get('facts') and e.get('id')
+            }
+    replaced = {}
+    for key, outing in pending.items():
+        known = stored.get(key)
+        if known:
+            routes = tuple(
+                r
+                if r.facts is not None or r.external_id not in known
+                else dataclasses.replace(r, facts=known[r.external_id])
+                for r in outing.routes
+            )
+            replaced[key] = dataclasses.replace(outing, routes=routes)
+    return [replaced.get((o.source, o.external_id), o) for o in outings]
 
 
 def _outing_values(outing, now, area_ids=None):
@@ -240,7 +287,7 @@ def upsert_outings(session, outings, now, area_ids=None):
     area_ids = area_ids or {}
     # one statement cannot update a row twice: the last occurrence wins
     unique = {(o.source, o.external_id): o for o in outings}
-    outings = list(unique.values())
+    outings = _keep_stored_facts(session, list(unique.values()))
     ids = []
     for start in range(0, len(outings), BATCH_SIZE):
         rows = [

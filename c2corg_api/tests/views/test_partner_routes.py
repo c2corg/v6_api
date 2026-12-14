@@ -211,6 +211,48 @@ def outings(session, data):
     session.flush()
 
 
+@pytest.fixture
+def facts_outings(session, data):
+    """Outings around the summit with what the site says of its routes."""
+    s = [(data.summit, 'summit')]
+
+    def add(external_id, day, routes, **fields):
+        _outing(session, 'skitour', external_id, day, routes, s, **fields)
+
+    def topo(route_id, title, **fields):
+        return [{'id': route_id, 'title': title, **fields}]
+
+    # what a site says of its route, in c2c's vocabulary, beats the columns of
+    # the outing; the columns of an outing of several routes say nothing of one
+    facts = {
+        'elevation_max': 1176,
+        'height_diff_up': 1287,
+        'route_length': 34000,
+        'orientations': ['S'],
+        'ratings': {'global_rating': 'AD'},
+        'grades_raw': {'grade_mtb_up': 'MC+'},
+        'start': {'name': 'Villardora', 'elevation': 350},
+    }
+    add(
+        'f1',
+        date(2026, 3, 8),
+        topo('700', 'Pic Test, Facts', facts=facts),
+        elevation_max=9999,
+        height_diff_up=9999,
+    )
+    add(
+        'm1',
+        date(2026, 3, 9),
+        topo('710', 'Pic Test, Multi A') + topo('711', 'Pic Test, Multi B'),
+        elevation_max=2800,
+        height_diff_up=4250,
+        orientations=['W'],
+        ski_rating_min='4.2',
+        ski_rating_max='4.2',
+    )
+    session.flush()
+
+
 def get(client, status=200, **params):
     return client.get('/partner-routes', params=params, status=status)
 
@@ -274,6 +316,34 @@ class TestWaypoint:
         assert other['elevation_max'] is None
         assert other['ski_rating_min'] is None
         assert other['orientations'] == []
+
+    def test_the_facts_of_the_site_beat_the_columns_of_its_outings(
+        self, client, data, facts_outings
+    ):
+        item = by_id(get(client, w=data.summit))['skitour:700']
+        assert item['elevation_max'] == 1176
+        assert item['height_diff_up'] == 1287
+        assert item['orientations'] == ['S']
+        assert item['route_length'] == 34000
+        assert item['ratings'] == {'global_rating': 'AD'}
+        assert item['grades_raw'] == {'grade_mtb_up': 'MC+'}
+        assert item['start'] == {'name': 'Villardora', 'elevation': 350}
+        assert item['elevation_min'] is None
+        # no facts: empty objects, not null
+        plain = by_id(get(client, w=data.summit))['skitour:710']
+        assert (plain['ratings'], plain['grades_raw'], plain['start']) == ({}, {}, None)
+
+    def test_an_outing_of_several_routes_gives_none_of_its_columns(
+        self, client, data, facts_outings
+    ):
+        items = by_id(get(client, w=data.summit))
+        for route_id in ('skitour:710', 'skitour:711'):
+            item = items[route_id]
+            assert item['outing_count'] == 1
+            assert item['height_diff_up'] is None
+            assert item['elevation_max'] is None
+            assert item['orientations'] == []
+            assert item['ski_rating_min'] is None
 
     def test_a_link_is_built_from_the_id_when_none_is_stored(
         self, client, data, outings

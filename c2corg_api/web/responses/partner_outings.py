@@ -255,6 +255,30 @@ class PartnerRoute(ResponseModel):
     ski_rating_max: str | None = Field(
         None, description='The highest ski rating of its outings.'
     )
+    elevation_min: int | None = Field(
+        None, description='The start altitude on its site, when it also gave a top.'
+    )
+    height_diff_access: int | None = Field(
+        None, description='The height difference of the approach, on its site.'
+    )
+    mtb_height_diff_portages: int | None = Field(
+        None, description='The height difference carried or pushed (MTB), on its site.'
+    )
+    route_length: int | None = Field(None, description='The length in metres.')
+    ratings: dict[str, str] = Field(
+        None,
+        description='The ratings on the scale of a c2c route, by the name of the '
+        'c2c field (`global_rating`, `rock_free_rating`, `ice_rating`...).',
+    )
+    grades_raw: dict[str, str] = Field(
+        None,
+        description='The grades as the site writes them (`grade_hike`: `EE`): '
+        'the scales c2c does not have.',
+    )
+    start: JsonObject | None = Field(
+        None,
+        description='The start on its site: `name`, `elevation`, `lon`, `lat`.',
+    )
     waypoints: list[PartnerRouteWaypoint] = Field(
         description='The c2c waypoints its outings are linked to (all of them, '
         'not only the one asked for), the summits first, then the most '
