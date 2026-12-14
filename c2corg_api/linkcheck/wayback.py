@@ -322,7 +322,10 @@ def look_up(session, archive, check, now):
     # gets it back
     parts = urlsplit(check.url)
     page = urlunsplit(parts._replace(fragment=''))
-    capture = choose(archive, page, check, added_at(session, check.url))
+    added = added_at(session, check.url)
+    # no transaction open during the requests to the archive
+    session.commit()
+    capture = choose(archive, page, check, added)
     found, title = [], None
     if capture is not None:
         found, title = doubts(archive, page, check, *capture)
