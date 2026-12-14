@@ -13,7 +13,7 @@ into plain text: found again or not) and `cap_rates.csv`. About 2 minutes on the
 31 M characters).
 
 `bench.py` (same command line, without `--out`) measures the time and memory of each phase, and of the incremental
-cases: the figures of [docs/link-suggestions.md](../../docs/link-suggestions.md#measures-production-copy-4-vcpu-xeon-23-ghz-one-core-used).
+cases: the figures of the section "Measures" of [docs/link-suggestions.md](../../docs/link-suggestions.md).
 
 ## How it works
 
