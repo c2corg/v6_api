@@ -323,6 +323,9 @@ def look_up(session, archive, check, now):
     parts = urlsplit(check.url)
     page = urlunsplit(parts._replace(fragment=''))
     added = added_at(session, check.url)
+    # the review decided by now (taken over...): the commit below does not
+    # expire the link (expire_on_commit=False in checker._run)
+    session.refresh(check)
     # no transaction open during the requests to the archive
     session.commit()
     capture = choose(archive, page, check, added)
