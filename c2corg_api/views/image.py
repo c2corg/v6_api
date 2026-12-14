@@ -397,7 +397,8 @@ def redirect_to_image(request):
     else:
         base, ext = os.path.splitext(filename)
         if extension is None:
-            ext = '.jpg' if ext == '.svg' else ext
+            # the base thumbnails of an SVG or of an AVIF original are JPEG
+            ext = '.jpg' if ext in ('.svg', '.avif') else ext
         else:
             ext = '.' + extension
         location = f'{image_url}{base}{size}{ext}'
