@@ -16,6 +16,7 @@ from starlette.routing import Match
 from c2corg_api.views import cors_policy
 from c2corg_api.web import (
     avalanche_bulletins,
+    avalanche_regions,
     backfill_partner_outings,
     document_actions,
     document_map,
@@ -133,6 +134,7 @@ def create_fastapi_app(settings, registry=None):
     users.include(app)
     navitia.include(app)
     avalanche_bulletins.include(app)
+    avalanche_regions.include(app)
     pwned_passwords.include(app)
     partner_outings.include(app)
     # TEMPORARY (backfill of the partner outings): delete with the backfill_* files
