@@ -12,6 +12,9 @@ It writes `suggestions.csv` (one row per locale and target), `recall.csv` (the l
 into plain text: found again or not) and `cap_rates.csv`. About 2 minutes on the demo database (24 000 locales,
 31 M characters).
 
+`bench.py` (same command line, without `--out`) measures the time and memory of each phase, and of the incremental
+cases: the figures of [docs/link-suggestions.md](../../docs/link-suggestions.md#measures-production-copy-4-vcpu-xeon-23-ghz-one-core-used).
+
 ## How it works
 
 1. **Index** the titles of the waypoints and routes (every language), folded: lower case, no accent, no text in

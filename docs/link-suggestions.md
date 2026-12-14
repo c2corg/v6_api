@@ -2,8 +2,9 @@
 
 The names of waypoints and routes written in the texts of the documents but not linked, suggested to the moderators
 as `[[waypoints/ID|name]]` links. Step 1, the analysis, is the prototype of
-[scripts/link-suggestions](../scripts/link-suggestions/README.md); this page drafts step 2: computing them on the
-site and showing them to the moderators. Nothing of it is built yet.
+[scripts/link-suggestions](../scripts/link-suggestions/README.md); this page plans the rest: computing them on the
+site, showing them to the moderators, then helping in the editor ([plan](#plan)). Nothing of it is built yet. Issue:
+[c2corg/c2c_ui#5337](https://github.com/c2corg/c2c_ui/issues/5337).
 
 ## What there is to show
 
@@ -22,7 +23,7 @@ Two levels of confidence, from the precision measured by hand:
 | To check | single document of that name within 30 km; short name of an associated document | 18 600 | 42/47 |
 
 158 000 is far too many for one list worked through by hand: the design gives a one-click apply, filters to work
-by region, and leaves room for showing them in the editor to every contributor (see [Open questions](#open-questions)).
+by region, and then shows them in the editor to every contributor (see the [plan](#plan)).
 
 ## Generic words
 
@@ -56,117 +57,246 @@ that kind and are gone, as are 4 of the 53 right ones):
 In all: 8 100 suggestions in 6 300 documents. No other generic word (site, village, gare, gîte...): decided with
 the moderators.
 
-## Overview
+## Plan
+
+Three steps, each useful alone:
+
+1. **The algorithm on the site** (API): the matching as a tested package, the tables, the incremental updates, the
+   feedback loop and the quality measures.
+2. **The moderators' interface** (UI and API): a tab of the moderation tools, apply, correct, dismiss, edit inline;
+   no automatic link at first, the quality measured until it allows some.
+3. **Help in the editor** (UI, then API): the suggestions of the text being edited, for every contributor.
+
+## Step 1: the algorithm, its updates and its feedback
+
+### Overview
 
 ```
-job every 10 minutes: the texts to analyse again only (jobs/link_suggestions.py, link_suggestions.enabled)
-  + a full run weekly: the capitalization rates, a safety net, and after a change of the rules
-  -> c2corg_api/linksuggest: index of the titles, capitalization rates, matching (the prototype, with tests)
-  -> guidebook.link_suggestions (per locale) + link_suggestion_state (what was analysed)
-     + dismissed_link_suggestions (kept)
-  -> GET  /documents/link-suggestions            list, filters, counts
-     POST /documents/link-suggestions/apply      write the links: a new version by the moderator
-     POST /documents/link-suggestions/dismiss    hide one for good
-  -> UI: tab "Missing links" of /moderation (topoguide moderators)
+scheduler process (c2corg_api/scripts/jobs/scheduler.py), link_suggestions.enabled, off by default
+  every 10 min: incremental run: the locales to analyse again only
+  weekly:       full run: capitalization rates, every locale (safety net, a change of the rules)
+    -> c2corg_api/linksuggest: index of the names (kept in memory between runs), rules, matching
+    -> guidebook.link_suggestions             the open suggestions
+       guidebook.link_suggestion_decisions    what became of each one: the feedback
+       guidebook.link_suggestion_locales      what was analysed (locale versions)
+       guidebook.link_suggestion_targets      what was indexed (signature of each target)
+       guidebook.link_suggestion_cap_rates    the everyday words statistic
+       guidebook.link_suggestion_runs         a line per run: time, CPU, counts
 ```
 
-## Computing them
+### The package
 
-- **Code.** `probe.py` becomes a package `c2corg_api/linksuggest` (no change to the rules), with unit tests built
-  from the cases of the hand labels (`glacier des Diablons`, `Plan Torette`, `Aiguille du Midi`...). The probe script
-  then only calls it, to measure again after a change of the rules.
-- **Incremental.** Only the texts whose suggestions may have changed are analysed again, by a job of the
-  scheduler every 10 minutes (`link_suggestions.enabled`, off by default): a few hundred locales a day are edited, a
-  run takes the time of loading the index (about 15 s for 150 000 names) and seconds of matching. The suggestions of
-  a text depend on the text, and on the other documents: the names, places and associations of its targets. So a
-  locale is analysed again when:
-  - **it was edited**: its version differs from the one analysed (`link_suggestion_state`, below), or it is new.
-    An apply is an edit too: the next run finds the links written and drops these suggestions;
-  - **a document it could link changed**: a waypoint or route created, its title or place changed (its document or
-    locale version differs from the one indexed), merged or deleted. Every suggestion is within 30 km of its target
-    (or of a document associated with it), so only the texts of the documents within 30 km of the old and new place,
-    and of those associated with it, are concerned, plus the documents without geometry (articles, books: 4 100
-    locales). A name now shared changes the targets of the other documents of that name: their surroundings too;
-  - **an association of its document changed**: `association_log`, since the last run.
-- **Weekly full run.** All the texts (18 minutes on production): the capitalization rates are a statistic of all the
-  texts, which drifts slowly, stored for the incremental runs; it also catches what the incremental runs would miss,
-  and is the way to apply a change of the rules.
-- **Each run in one transaction**, per locale: the list never shows half of the suggestions of a text.
+`probe.py` becomes `c2corg_api/linksuggest` (rules unchanged, `generic.py` included), with unit tests from the hand
+labels (`glacier des Diablons`, `Plan Torette`, `Aiguille du Midi`, `du parking de la gare`...). The probe script then
+only calls the package, to measure precision and recall again after a change of the rules (`--dsn` of a dump).
+
+Each suggestion gets a **rule**, the group whose quality is measured: `assoc_full`, `assoc_short`,
+`assoc_route_title`, `near_full`, `near_route_title`, `far_full`, `prefixed`, `generic_parking`, `generic_hut`,
+`generic_pass`, `generic_lake`, `generic_summit`, `generic_shelter`; and a **level**, `high` or `check`.
+
+### Updates
+
+A suggestion depends on its text and on the other documents (the names, places and associations of its targets).
+Each run analyses again only:
+
+- **the edited locales**: version differs from `link_suggestion_locales`, or new. An apply is an edit too;
+- **the texts around a target whose names or place changed** (created, renamed, moved, merged, deleted: its
+  signature differs from `link_suggestion_targets`): the texts within 30 km of the old and new place, those
+  associated with it, and those without geometry, **filtered on the texts where one of its old or new names is
+  written** (a scan of the folded text, before matching);
+- **the documents whose associations changed** (`association_log` since the last run).
+
+Then, per locale, in one transaction: the new suggestions replace the old ones; a suggestion that disappeared gets
+its outcome (below).
+
+### Measures (production copy, 4 vCPU Xeon 2.3 GHz, one core used)
+
+| What | Time | Memory |
+| --- | --- | --- |
+| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB (1) |
+| Loading all the texts (495 800 locales, outings included) | 11 s | +1.4 GB |
+| Capitalization rates on them | 10 min 46 s | |
+| Matching of all 145 800 locales | 4 min 05 s | |
+| One locale | mean 1.7 ms, median 0.8 ms, p99 11 ms, max 0.45 s | |
+| 200 edited documents (261 locales), loaded and matched | 0.4 s CPU, 1.5 s | |
+| 1 000 edited documents (1 261 locales) | 2.2 s CPU, 2.5 s | |
+| A renamed or moved target, all the texts around (6 600 locales on average, 20 drawn) | 28 s CPU | |
+| The same, only the texts where one of its names is written (2 locales on average) | 2.6 s CPU (the scan) | |
+
+Edit rate, from the changes feed of production over 11 days of December 2026: 1 490 documents analysed for links
+(routes 969, waypoints 389, areas 83, books 35, articles 10), 2 190 versions: **about 130 documents a day**; the
+summer is busier (not measured). So:
+
+- **Incremental runs**: about **1 minute of CPU a day**: the edited texts, under a second; the renamed or moved
+  targets, 2.6 s each, a few tens a day at most (estimated: the feed does not tell which edits change a title or a
+  place). Each run otherwise only reads the versions to compare. The index is **kept in the memory of the scheduler
+  process** and updated with the changed targets: reloaded at each run, it would cost 11 s, 144 times a day (26 min).
+- **Weekly full run**: **about 15 minutes of CPU** (the capitalization rates 11, the matching 4), at night.
+- **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
+  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts
+  of the weekly run in batches: a few hundred MB are expected (to measure on the package). With the prototype, the
+  weekly run peaks at 3 GB.
+- **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
+- **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
+  decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
 
 ### Tables
 
-`guidebook.link_suggestions`, one row per locale and target:
+`guidebook.link_suggestions`: the open suggestions, one per locale and target (166 600 on production, generic words
+included): **40 MB** (22 MB of data, 18 MB of indexes).
 
 | Column | |
 | --- | --- |
-| `id` | serial, for apply and dismiss |
-| `document_id`, `lang`, `document_locale_id`, `locale_version` | the locale, and its version analysed |
-| `field` | the text: `description`, `remarks`... |
-| `start`, `end`, `matched` | where the name is written, as written |
-| `target_id`, `target_type` | the document to link (`w` or `r`) |
-| `mode`, `variant`, `distance_km`, `associated` | why: shown to the moderator |
-| `level` | `high` or `check` |
+| `id` | serial, for the API |
+| `document_id`, `lang`, `locale_version` | the locale and its version analysed |
+| `field`, `start_pos`, `end_pos`, `matched` | where the name is written, as written |
+| `key` | the folded name: the per-name feedback |
+| `target_id` | the document to link (its type from `documents`) |
+| `rule`, `level` | the group, `high` or `check` |
+| `associated`, `distance_km`, `capitalized` | why, shown to the moderator |
+| `created_at` | |
 
-`guidebook.link_suggestion_state`: what the last runs analysed, to find what changed since: per locale analysed
-(`document_locale_id`, `version`, even without suggestion), and per indexed target (`document_id`, its document
-version and the versions of its locales, its point). The capitalization rates in
-`guidebook.link_suggestion_cap_rates` (`key`, `rate`), from the weekly run.
+Unique on (`document_id`, `lang`, `target_id`); indexes on (`level`, `document_id`), `target_id`, `key`.
 
-`guidebook.dismissed_link_suggestions`: `document_id`, `lang`, `target_id`, `dismissed_by`, `dismissed_at`, primary
-key on the first three, as `dismissed_image_duplicates`. A dismissed pair is never suggested again, whatever the
-text becomes.
+`guidebook.link_suggestion_decisions`: what became of each suggestion, **kept forever**: the feedback and the
+quality measures. 51 MB if all the 166 600 suggestions were decided.
 
-## API
+| Column | |
+| --- | --- |
+| `id`, `document_id`, `lang`, `target_id` | |
+| `key`, `rule`, `level`, `matched`, `excerpt` | the suggestion as it was shown |
+| `outcome` | `applied`, `corrected`, `dismissed`, `linked_by_contributor`, `automatic` (later) |
+| `corrected_target_id` | `corrected`: the moderator linked another document, or another part of the text |
+| `reason` | `dismissed`: `wrong_target`, `not_a_name`, `not_useful` (optional, one click) |
+| `user_id`, `decided_at` | null user for `linked_by_contributor` |
+| `version_id` | the version written by an apply |
+| `reverted_at` | the link was removed from the text afterwards |
 
-All for the moderators (`permission_check('moderator')`), in `views/link_suggestions.py`, listed in
-`web/document_actions.py` next to `/documents/broken-links`.
+A partial unique index on (`document_id`, `lang`, `target_id`) where `outcome = 'dismissed'`: a dismissed pair is
+never suggested again, whatever the text becomes. Indexes on `key` and (`rule`, `decided_at`).
 
-- `GET /documents/link-suggestions?offset&limit&level&type&lang&area&document_id`: one entry per document, its
-  suggestions inside (title, type, langs, and per suggestion: excerpt, target with its title and type, why); the
-  total; the counts per level (the badge of the tab). `area`: the documents of that area (`area_associations`),
-  for the moderators who work on their region. Order: high level first, then the documents with the most
-  suggestions.
-- `POST /documents/link-suggestions/apply` `{ids: [...]}`: writes the links of these suggestions, grouped by
-  locale: each name becomes `[[waypoints/ID|name as written]]` (`routes/ID` for a route), then one new version per
-  document by the moderator, with the comment `Internal links added` (`update_version`, as a user's edit: the
-  history shows it, and it can be reverted). Refused, per suggestion, when the locale changed since its analysis and the
-  text at `start` is no longer `matched`: the answer says which ones.
-- `POST /documents/link-suggestions/dismiss` `{ids: [...]}`.
+The other tables, small:
 
-## UI
+- `guidebook.link_suggestion_locales` (`document_id`, `lang`, `version`, `analysed_at`): what was analysed, 145 800
+  rows, 12 MB.
+- `guidebook.link_suggestion_targets` (`document_id`, `signature`: a hash of the titles, prefixes, type and rounded
+  place): what was indexed, 108 900 rows, 8 MB.
+- `guidebook.link_suggestion_cap_rates` (`key`, `capitalized`, `total`): 48 600 rows, 5 MB.
+- `guidebook.link_suggestion_key_overrides` (`key`, `action`: `allow`, `check` or `block`, `user_id`, `set_at`): the
+  names a moderator set aside or put back, a few rows.
+- `guidebook.link_suggestion_runs` (`started_at`, `kind`, `duration`, `cpu`, `locales`, `added`, `removed`, `error`):
+  a few kB a week; the moderators' tab and the monitoring read it.
 
-A tab "Missing links" in `/moderation`, for the topoguide moderators, built as "Broken links"
-(`src/views/moderation/BrokenLinks.vue`, `ModeratorService`):
+### The feedback loop
 
-- Filters: level (high by default), document type, language, area.
-- One box per document: its title (link to the document), its langs, and one line per suggestion: the excerpt with
-  the name highlighted, the target (icon, title, link), why (`associated`, `3.2 km`, `short name`), and two buttons:
-  **Apply** and **Dismiss**. In the box: **Apply all** and **Edit** (the editor of the document).
-- After an apply, the box shows the new version (link to the diff) instead of the applied lines.
+Every decision is a row of `link_suggestion_decisions`, explicit (a moderator) or implicit (the job sees it):
 
-## Delivery
+| Outcome | How it is known |
+| --- | --- |
+| `applied` | Apply in the moderators' tab |
+| `corrected` | Apply after changing the target or the linked words |
+| `dismissed` | Dismiss, with an optional reason |
+| `linked_by_contributor` | the job: the suggestion disappeared because a link to its target is now in the text |
+| reverted | the job: a pair `applied` is found again unlinked in a later version (`reverted_at` set; not suggested again) |
 
-1. API: package, tables (alembic migration), job, `GET`, `dismiss`; the job off in production.
-2. UI: the tab, read only and dismiss; run the job once on production, the moderators try it on their region.
-3. API and UI: apply, one and all.
-4. The automatic links, once their group is validated (below).
-5. The editor (how: to be determined).
+What the job does with them, at each run:
+
+1. **Per pair** (document, language, target): `dismissed` or reverted, never suggested again.
+2. **Per name** (`key`): with 5 decisions or more on a name, more than half of them dismissed: the name goes down to
+   `check`; with 10 or more, 80 % dismissed: it is no longer suggested. Shown in the tab (list of the names set aside,
+   with their counts), and a moderator can put one back, or set one aside (`link_suggestion_key_overrides`).
+3. **Per rule**: the measures of quality below; a rule is changed by a developer, in the package, with the hand
+   labels and the probe; the weekly run applies it.
+
+Nothing learns by itself beyond 1 and 2: the rules stay readable and tested.
+
+### Quality measures
+
+Per rule and level, over the last 90 days and since the start: decided, applied unchanged, corrected, dismissed (and
+why), reverted, linked by contributors; the precision = applied / decided, with its lower bound (no error among `n`
+decisions means less than 3/`n` errors, 95 % confidence: 300 decisions without error, less than 1 %). An endpoint
+(`GET /documents/link-suggestions/stats`) and a panel of the tab show them.
+
+## Step 2: the moderators' interface
+
+A tab **"Missing links"** in `/moderation` (`src/views/moderation`, next to "Broken links" and "Duplicate images"),
+for the topoguide moderators, with its count in the badge of the moderation menu (`moderation-count` store).
+
+### Design, in steps
+
+1. **Mock-ups** with real data from the production copy (an artifact page, as the validation page): the list, a
+   document box, the inline edit; tried by two or three moderators.
+2. **Read only and dismiss**: the list and its filters; the moderators work it on their region; the first quality
+   measures (dismissed per rule).
+3. **Apply and correct**, one suggestion or all of a document.
+4. **Inline edit** of the text, for the cases a click cannot fix.
+5. **The quality panel**: the measures per rule, the names set aside.
+
+### The list
+
+- Filters: level (high by default), rule, document type, language, **area** (`area_associations`, to work on one's
+  region), "with a dismissed one" (to review the dismissals).
+- One box per document: title (link), type, languages, and one line per suggestion: the excerpt with the name
+  highlighted, the target (icon, title, link, its area), why (`associated`, `3.2 km`, `short name`, `parking`), and
+  **Apply**, **Change**, **Dismiss** (with the reason in its menu).
+- Per box: **Apply all**, **Edit inline**, **Open the editor**.
+- Order: high level first, then the documents with the most suggestions.
+
+### Everything for an inline edit
+
+A list line has what a click needs; an inline edit needs the whole text. `GET /documents/link-suggestions/{id}`
+returns, for one document: each locale's fields with their text and `version`, and the suggestions with their
+positions. The UI shows the field in a text area with the suggestions highlighted:
+
+- **Change**: another target (the search field of the site, the candidates of the same name first), or more or
+  fewer words linked (`l'Aiguille du Midi` instead of `Midi`); saved as `corrected`.
+- **Edit inline**: the moderator changes the field freely (adds a link the job missed, fixes a typo), then saves:
+  `POST /documents/link-suggestions/{id}/save` with the field, the version it started from and the suggestions
+  applied; refused if the locale changed in between (the UI reloads it).
+
+Apply and save write a new version by the moderator (`update_version`, comment `Internal links added`), visible in the
+history, revertable; the decisions are written in the same transaction.
+
+### Automatic links: later, on the measures
+
+No link is written without a moderator at first. A rule (and level) becomes a candidate for automatic links when its
+measures show, over 90 days: **300 decisions or more, by 3 moderators or more, no dismissal and no revert**
+(less than 1 % of errors, 95 % confidence). The switch is a decision of the moderators, then a setting
+(`link_suggestions.automatic_rules`): a bot account writes them, document by document, a few hundred a day, with a
+clear comment; its links are measured like the others (reverts), and the rule is switched off at the first doubt.
+`assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely first one.
+
+## Step 3: help in the editor
+
+A panel of the document editor shows the suggestions of the text being edited; a click writes the link. Not the
+moderators' list: no dismissal is stored (a contributor ignoring one is no signal), and the links written this way
+are seen by the job as `linked_by_contributor`.
+
+What can run in the browser:
+
+| Case | Data needed | Where |
+| --- | --- | --- |
+| Generic words (`du parking`: the only associated access point) | the text, its language, the associated waypoints and their types: all in the editor | **UI only**: a port of `generic.py`'s rules, short |
+| The name of an associated document | their titles in the editor; the capitalization rates missing | UI possible, with a list of everyday words; better by the API |
+| The name of a document around (10 km, 30 km) | every waypoint and route within 30 km, in every language, and the rates | **API**: `POST /documents/link-suggestions/match` (text, language, document id), the same package, the index in memory |
+
+The same rules twice (Python and TypeScript) drift apart: only the generic words, short and stable, go to the UI;
+the rest calls the API on a click ("Find the missing links") or after a pause in typing, never at each keystroke.
+First the generic words (UI only), then the endpoint.
 
 ## Decisions
 
 - **Apply from the list: yes.** A new version by the moderator, without going through the editor; the excerpt
   shows the context, a wrong one is reverted from the history.
-- **Automatic links: yes, for a group of very high certainty, validated by the moderators on a sample of 50.** The
-  candidate group: a document **directly** associated, its **full name**, written **capitalized**: 56 000
-  suggestions (routes 52 300, waypoints 3 200, books 600, articles 200). The sample to validate:
-  50 drawn at random (the document, the excerpt, the link to write, the target). Written by a bot
-  account, document by document, with a clear comment, at a few hundred a day so that the watch lists are not
-  flooded; reverted from the history like any edit.
-- **In the editor, for every contributor: yes, how to be determined.** A panel of the editor could show the
-  suggestions of the locale being edited, a click writes the link. It needs the suggestions of the locale at edit
-  time (the stored ones, at most 10 minutes old, or an endpoint that runs the matching on one text).
+- **Automatic links: not at first.** The moderators decide every suggestion; the quality is measured per rule, and
+  a rule becomes automatic only when its measures allow it ([Automatic links](#automatic-links-later-on-the-measures)).
+  The likely first one: a document **directly** associated, its **full name**, written **capitalized**: 56 000
+  suggestions (routes 52 300, waypoints 3 200, books 600, articles 200), 50/50 correct on the validation page.
+- **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): the generic words in
+  the UI only, the other names by an endpoint of the API.
 - **Only the first mention: yes.** A document named several times in a locale is linked once, at its first mention
   in the whole text (summary, description, remarks...), as is the practice on the site.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
   wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
   Result: 50/50 correct (one reviewer).
+- **Discussion:** [forum](https://forum.camptocamp.org/t/wikilinks-internes/371748).
