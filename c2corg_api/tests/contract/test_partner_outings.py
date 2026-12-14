@@ -23,6 +23,8 @@ TRACK = ('GET', '/partner-outings/{id}/track')
 ROUTES = ('GET', '/partner-routes')
 
 DAY = date(2026, 11, 22)
+# the position of the outings of the fixture (EPSG:3857)
+BBOX = '0,0,1000,1000'
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +163,22 @@ class TestPartnerOutings:
     def test_head(self, browser):
         response = browser.request('HEAD', '/partner-outings')
         assert response.status_int == 200
+
+
+class TestPartnerOutingsRelations:
+    @contract(LISTING)
+    def test_listing_for_a_route(self, browser, c2c_route):
+        # the other relations, the errors: views/test_partner_outing_relations.py
+        _summit, route = c2c_route
+        response = browser.get(
+            '/partner-outings', params={'for_route': route, 'pl': 'fr', 'bbox': BBOX}
+        )
+        check_snapshot('partner_outings_listing_for_route', response)
+        assert [(i['source'], i['relation']) for i in response.json['items']] == [
+            ('skitour', 'route'),
+            ('c2c', 'nearby'),
+        ]
+        assert response.json['items'][0]['match']['document_id'] == route
 
 
 class TestPartnerOutingsSources:

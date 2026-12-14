@@ -36,8 +36,8 @@ SITES = {
 # window a request may ask for
 DEFAULT_DAYS = 14
 MAX_SPAN_DAYS = 31
-# with `w` (the page of a waypoint shows its history): the window is still
-# DEFAULT_DAYS by default
+# with `w`, `for_route` or `for_waypoint` (the page of a waypoint shows its
+# history): the window is still DEFAULT_DAYS by default
 MAX_SPAN_DAYS_WAYPOINT = 366
 
 DEFAULT_LIMIT = 100
@@ -218,22 +218,44 @@ _PARSERS = {
 }
 
 
+# the c2c route or waypoint the outings are labelled for (`relation`): not in
+# `_PARSERS`, the parameters are only there when given (the cache keys of the
+# listings without a reference stay what they were)
+_REFERENCES = {
+    'for_route': _id('for_route'),
+    'for_waypoint': _id('for_waypoint'),
+}
+
+
 def parse_params(raw):
     """Return the normalised parameters of a listing, or raise `InvalidParam`.
 
     `raw` maps the names to the strings of the query (or None, or empty, for
     the parameters not given). The result has every one: None when a filter is
-    not given.
+    not given, but `for_route` and `for_waypoint` (not both), which are only
+    there when given.
     """
     params = {}
     for name in _PARSERS:
         value = raw.get(name)
         params[name] = _PARSERS[name](value) if value not in (None, '') else None
+    for name, parse in _REFERENCES.items():
+        value = raw.get(name)
+        if value not in (None, ''):
+            params[name] = parse(value)
+    if len(params.keys() & _REFERENCES.keys()) == 2:
+        raise InvalidParam(
+            'for_waypoint', 'for_route and for_waypoint cannot be used together'
+        )
     if params['date'] is None:
         end = today()
         params['date'] = (end - datetime.timedelta(days=DEFAULT_DAYS - 1), end)
     start, end = params['date']
-    limit = MAX_SPAN_DAYS_WAYPOINT if params['w'] else MAX_SPAN_DAYS
+    limit = (
+        MAX_SPAN_DAYS_WAYPOINT
+        if params['w'] or params.keys() & _REFERENCES.keys()
+        else MAX_SPAN_DAYS
+    )
     if (end - start).days > limit:
         raise InvalidParam('date')
     if params['limit'] is None:
@@ -260,13 +282,22 @@ def _array(values):
     return '{' + ','.join(str(v) for v in values) + '}'
 
 
-def _partner_side(params, binds):
+# The relations of a listing with a reference, in the order of `rel` (the SQL
+# column): the useful ones first. The reference is bound by `_query_page`
+# (`ref_w_ids`, `ref_r_ids`, `ref_summit_outings`, `ref_route_outings`,
+# `ref_outings`)
+RELATIONS = ('route', 'summit', 'nearby')
+
+
+def _partner_side(params, binds, relation=False):
     where = ['p.date BETWEEN :start AND :end']
+    # position, area or waypoint: with a reference, `or` its own outings
+    selection = []
     if params['a']:
         binds['a'] = _array(params['a'])
-        where.append('p.area_ids && CAST(:a AS integer[])')
+        selection.append('p.area_ids && CAST(:a AS integer[])')
     if params['bbox']:
-        where.append('p.geom && ST_MakeEnvelope(:xmin, :ymin, :xmax, :ymax, 3857)')
+        selection.append('p.geom && ST_MakeEnvelope(:xmin, :ymin, :xmax, :ymax, 3857)')
     if params['act']:
         where.append('p.activities && CAST(:act AS guidebook.activity_type[])')
     if params['trat']:
@@ -296,10 +327,29 @@ def _partner_side(params, binds):
         # the links of any role (summit, start...), see jobs/partner_waypoints.py;
         # `w_ids` has the waypoint and the ones merged into it, so the index
         # of the links by waypoint is used
-        where.append(
+        selection.append(
             'EXISTS (SELECT 1 FROM guidebook.partner_outing_waypoints pw'
             ' WHERE pw.outing_id = p.id'
             ' AND pw.document_id = ANY(CAST(:w_ids AS integer[])))'
+        )
+    if not relation:
+        where += selection
+        extra = ''
+    else:
+        # the selection, or an outing of the reference wherever it is (`id = ANY`
+        # can be combined with the bbox); without a selection, only those
+        if selection:
+            where.append(
+                '(('
+                + ' AND '.join(selection)
+                + ') OR p.id = ANY(CAST(:ref_outings AS integer[])))'
+            )
+        else:
+            where.append('p.id = ANY(CAST(:ref_outings AS integer[]))')
+        extra = (
+            ', CASE WHEN p.id = ANY(CAST(:ref_route_outings AS integer[])) THEN 0'
+            ' WHEN p.id = ANY(CAST(:ref_summit_outings AS integer[])) THEN 1'
+            ' ELSE 2 END AS rel'
         )
     return f"""
         SELECT p.source AS source, p.id AS row_id,
@@ -321,7 +371,7 @@ def _partner_side(params, binds):
                          AND t.geom IS NOT NULL
                          AND t.gpx_url = p.gpx_url) AS has_track,
                p.region AS region, p.geom AS geom,
-               p.geom_quality AS geom_quality, p.area_ids AS area_ids
+               p.geom_quality AS geom_quality, p.area_ids AS area_ids{extra}
         FROM guidebook.partner_outings p
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
 
@@ -360,7 +410,37 @@ def _resolve(session, document_ids):
     return {target: sorted(ids) for target, ids in resolved.items()}
 
 
-def _c2c_side(params, binds):
+def _c2c_routes_of_waypoints(w_ids):
+    """Return the condition: `o` is an outing of a route of the waypoints `w_ids`.
+
+    `w_ids` is the name of the bound array; the routes have it as main waypoint
+    or are associated to it.
+    """
+    return (
+        'EXISTS (SELECT 1 FROM guidebook.associations ar'
+        ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
+        " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
+        ' AND ar.child_document_id = o.document_id'
+        f' AND (r.main_waypoint_id = ANY(CAST(:{w_ids} AS integer[])) OR EXISTS ('
+        'SELECT 1 FROM guidebook.associations aw'
+        " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
+        f' AND aw.parent_document_id = ANY(CAST(:{w_ids} AS integer[]))'
+        ' AND aw.child_document_id = r.document_id)))'
+    )
+
+
+# a c2c outing of the route (`for_route`), or of a route of a waypoint of the
+# reference (an outing is never associated to a waypoint itself)
+_C2C_ROUTE = (
+    'EXISTS (SELECT 1 FROM guidebook.associations ar'
+    " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
+    ' AND ar.child_document_id = o.document_id'
+    ' AND ar.parent_document_id = ANY(CAST(:ref_r_ids AS integer[])))'
+)
+_C2C_SUMMIT = _c2c_routes_of_waypoints('ref_w_ids')
+
+
+def _c2c_side(params, binds, relation=False):
     where = ['d.redirects_to IS NULL', "d.quality <> 'empty'"]
     where.append('o.date_end BETWEEN :start AND :end')
     if params['a']:
@@ -384,17 +464,7 @@ def _c2c_side(params, binds):
     if params['w']:
         # the outings of the routes of the waypoint: its main waypoint, or an
         # association of the waypoint to the route
-        where.append(
-            'EXISTS (SELECT 1 FROM guidebook.associations ar'
-            ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
-            " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
-            ' AND ar.child_document_id = o.document_id'
-            ' AND (r.main_waypoint_id = ANY(CAST(:w_ids AS integer[])) OR EXISTS ('
-            'SELECT 1 FROM guidebook.associations aw'
-            " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
-            ' AND aw.parent_document_id = ANY(CAST(:w_ids AS integer[]))'
-            ' AND aw.child_document_id = r.document_id)))'
-        )
+        where.append(_c2c_routes_of_waypoints('w_ids'))
     binds['steep_ski'] = _array(STEEP_SKI_RATINGS)
     binds['steep_global'] = _array(STEEP_GLOBAL_RATINGS)
     steep = (
@@ -404,6 +474,12 @@ def _c2c_side(params, binds):
     )
     if params['steep'] is not None:
         where.append(steep if params['steep'] else f'NOT {steep}')
+    extra = ''
+    if relation:
+        extra = (
+            f', CASE WHEN {_C2C_ROUTE} THEN 0 WHEN {_C2C_SUMMIT} THEN 1 ELSE 2'
+            ' END AS rel'
+        )
     # the c2c outings have no url (the UI routes to the outing); their title,
     # author and areas are read for the page only
     return f"""
@@ -426,7 +502,7 @@ def _c2c_side(params, binds):
                false AS has_track,
                NULL::text AS region, g.geom AS geom,
                CASE WHEN g.geom IS NOT NULL THEN 'start' ELSE 'none' END
-                   AS geom_quality, NULL::integer[] AS area_ids
+                   AS geom_quality, NULL::integer[] AS area_ids{extra}
         FROM guidebook.outings o
         JOIN guidebook.documents d ON d.document_id = o.document_id
         LEFT JOIN guidebook.documents_geometries g
@@ -434,7 +510,7 @@ def _c2c_side(params, binds):
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
 
 
-def _union(params, binds):
+def _union(params, binds, relation=False):
     start, end = params['date']
     binds.update(start=start, end=end)
     if params['bbox']:
@@ -444,21 +520,104 @@ def _union(params, binds):
     sources = params['sources']
     sides = []
     if sources is None or any(s != C2C for s in sources):
-        sides.append(_partner_side(params, binds))
-    if sources is None or C2C in sources:
-        sides.append(_c2c_side(params, binds))
+        sides.append(_partner_side(params, binds, relation))
+    # with a reference and no selection only the partner outings of the
+    # reference are listed: the c2c outings are selected by the selection alone
+    selected = params['a'] or params['bbox'] or params['w']
+    if (sources is None or C2C in sources) and (selected or not relation):
+        sides.append(_c2c_side(params, binds, relation))
     return ' UNION ALL '.join(f'({side})' for side in sides)
 
 
 _ORDER = 'date DESC, source, row_id'
+# with a reference: the relation first, so that the outings of the route or the
+# summit are on the first pages, whatever their date
+_RELATION_ORDER = f'rel, {_ORDER}'
+
+# the partner outings of the date range that are linked to the waypoints, in one
+# of the roles `:roles`: the index of the links by waypoint, then the primary
+# key of the outings
+_LINKED_OUTINGS_SQL = """
+    SELECT DISTINCT pw.outing_id
+    FROM guidebook.partner_outing_waypoints pw
+    JOIN guidebook.partner_outings p ON p.id = pw.outing_id
+    WHERE pw.document_id = ANY(CAST(:w_ids AS integer[]))
+      AND pw.role = ANY(CAST(:roles AS text[]))
+      AND p.date BETWEEN :start AND :end"""
 
 
-def _query_page(session, params):
+def _route_outings_query(matches):
+    """Return `(sql, binds)` for the outings that name one of the partner routes.
+
+    `matches` are `(source, route id)` pairs (at most `MAX_MATCHED_ROUTES`): the
+    date range, then `source = ... AND routes @> '[{"id": ...}]'` for each.
+    """
+    binds = {}
+    alternatives = []
+    for n, (source, route_id) in enumerate(sorted(matches)):
+        binds[f'src{n}'] = source
+        binds[f'route{n}'] = json.dumps([{'id': route_id}])
+        alternatives.append(
+            f'(p.source = :src{n} AND p.routes @> CAST(:route{n} AS jsonb))'
+        )
+    sql = f"""
+        SELECT p.id
+        FROM guidebook.partner_outings p
+        WHERE p.date BETWEEN :start AND :end
+          AND ({' OR '.join(alternatives)})"""  # nosec B608 (constant SQL)
+    return sql, binds
+
+
+def _reference_outings(session, params, reference):
+    """Return `(summit outing ids, route outing ids)` of the partner outings.
+
+    Those of the date range linked to the waypoints of the reference (any role
+    for a waypoint, a `summit` for a route: see docs/partner-outings.md) and
+    those that name a partner route that is the route. The other filters apply
+    to the listing, not here.
+    """
+    start, end = params['date']
+    linked, named = [], []
+    if reference.waypoint_ids:
+        roles = WAYPOINT_ROLES if reference.kind == 'waypoint' else ('summit',)
+        linked = session.execute(
+            text(_LINKED_OUTINGS_SQL),
+            {
+                'w_ids': _array(reference.waypoint_ids),
+                'roles': _array(roles),
+                'start': start,
+                'end': end,
+            },
+        ).scalars()
+        linked = sorted(linked)
+    if reference.matches:
+        sql, binds = _route_outings_query(reference.matches)
+        named = sorted(
+            session.execute(text(sql), {**binds, 'start': start, 'end': end}).scalars()
+        )
+    return linked, named
+
+
+def _query_page(session, params, reference=None):
     binds = {}
     if params['w']:
         resolved = _resolve(session, [params['w']])
         binds['w_ids'] = _array(sorted(i for ids in resolved.values() for i in ids))
-    union = _union(params, binds)
+    order = _ORDER
+    if reference is not None:
+        linked, named = _reference_outings(session, params, reference)
+        binds.update(
+            ref_w_ids=_array(reference.waypoint_ids),
+            ref_r_ids=_array(reference.route_ids),
+            ref_summit_outings=_array(linked),
+            ref_route_outings=_array(named),
+            ref_outings=_array(sorted({*linked, *named})),
+        )
+        order = _RELATION_ORDER
+    union = _union(params, binds, reference is not None)
+    if not union:
+        # a reference, no selection, and only c2c asked for
+        return 0, []
     total = session.execute(
         text(f'SELECT count(*) FROM ({union}) u'),  # nosec B608 (constant SQL)
         binds,
@@ -468,9 +627,9 @@ def _query_page(session, params):
         text(
             f"""
             SELECT page.*, ST_AsGeoJSON(page.geom, 1, 0) AS geojson
-            FROM (SELECT * FROM ({union}) u ORDER BY {_ORDER}
+            FROM (SELECT * FROM ({union}) u ORDER BY {order}
                   LIMIT :limit OFFSET :offset) page
-            ORDER BY {_ORDER}"""  # nosec B608 (constant SQL, values bound)
+            ORDER BY {order}"""  # nosec B608 (constant SQL, values bound)
         ),
         binds,
     ).mappings()
@@ -723,6 +882,26 @@ def _partner_author(name):
     return {'name': name} if name else None
 
 
+def _relate(item, row, reference):
+    """Add the `relation` of an item to the reference, and its `match` for a route."""
+    relation = RELATIONS[row['rel']]
+    item['relation'] = relation
+    if relation == 'route' and row['source'] != C2C:
+        scores = [
+            reference.matches[row['source'], str(r['id'])]
+            for r in row['partner_routes'] or []
+            if isinstance(r, dict)
+            and r.get('id')
+            and (row['source'], str(r['id'])) in reference.matches
+        ]
+        if scores:
+            item['match'] = {
+                'document_id': reference.route_id,
+                'title': reference.route_title,
+                'score': max(scores),
+            }
+
+
 def _item(row, locales, authors, areas, titles, c2c_routes, waypoints):
     """Return an item of the answer, shaped as a c2c outing.
 
@@ -825,8 +1004,24 @@ def read_sources(session):
     return result
 
 
+def _reference(session, params):
+    """Return the `Reference` of `for_route`/`for_waypoint`, or None."""
+    if params.get('for_route') is None and params.get('for_waypoint') is None:
+        return None
+    # not at the top of the module: views.partner_routes imports this one
+    from c2corg_api.views.partner_routes import resolve_reference
+
+    return resolve_reference(session, params)
+
+
 def _list(session, params):
-    total, rows = _query_page(session, params)
+    reference = _reference(session, params)
+    if reference is None and not params['w']:
+        # the 366 days were for a reference that exists
+        start, end = params['date']
+        if (end - start).days > MAX_SPAN_DAYS:
+            raise InvalidParam('date')
+    total, rows = _query_page(session, params, reference)
     pl = params['pl']
     c2c_ids = [r['document_id'] for r in rows if r['source'] == C2C]
     locales = _best_locales(session, c2c_ids, pl)
@@ -839,12 +1034,15 @@ def _list(session, params):
     waypoints = _partner_waypoints(
         session, [r['row_id'] for r in rows if r['source'] != C2C]
     )
+    items = [
+        _item(row, locales, authors, areas, titles, routes, waypoints) for row in rows
+    ]
+    if reference is not None:
+        for item, row in zip(items, rows, strict=True):
+            _relate(item, row, reference)
     return {
         'total': total,
-        'items': [
-            _item(row, locales, authors, areas, titles, routes, waypoints)
-            for row in rows
-        ],
+        'items': items,
         # the health of the sources, the status of the listing at a glance
         'sources': [
             {
