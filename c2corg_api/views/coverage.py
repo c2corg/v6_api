@@ -4,6 +4,7 @@ import json
 import logging
 import math
 
+from pydantic import BaseModel, Field
 from shapely.errors import ShapelyError
 from shapely.geometry import shape
 from sqlalchemy import func
@@ -11,6 +12,7 @@ from sqlalchemy import func
 from c2corg_api.models import DBSession
 from c2corg_api.models.coverage import NavitiaCoverage
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.navitia import Coverages
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +50,21 @@ def validate_geom_detail(request, **kwargs):
         request.errors.add('body', 'geom_detail', 'invalid geom_detail')
 
 
-@write(validators=[validate_geom_detail], json=False)
+class PolygonCoverage(BaseModel):
+    """A geometry, to find the coverages it intersects."""
+
+    # The body of POST /getpolygoncoverage: no geom_detail string, 422;
+    # validate_geom_detail then checks it is a GeoJSON geometry (400). Other
+    # keys are ignored.
+    geom_detail: str = Field(
+        description='A GeoJSON geometry (e.g. the polygon of an isochrone), as '
+        'a string, in longitude and latitude (EPSG:4326). Not a GeoJSON '
+        'geometry: 400.',
+        examples=['{"type": "Point", "coordinates": [6, 45]}'],
+    )
+
+
+@write(validators=[validate_geom_detail], json=False, body=PolygonCoverage)
 def coverage_of_a_polygon(request):
     """Return the coverages for a geom_detail polygon.
 
@@ -56,6 +72,10 @@ def coverage_of_a_polygon(request):
     (geom_detail has to be EPSG 4326 since isochrone is 4326).
     """
     return get_coverages(request.validated['polygon'])
+
+
+# the answer, for the OpenAPI document (web.responses)
+coverage_of_a_polygon.response_schema = Coverages
 
 
 def get_coverage(lon, lat):

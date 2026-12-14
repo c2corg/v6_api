@@ -1,4 +1,4 @@
-"""The map overlays of outings and routes: their density and their tracks."""
+"""The map overlays of outings and routes, and the peaks of a panorama."""
 # The routes call the functions of views/document_map.py through
 # web.handlers, as the other read routes do. The search filters of the
 # documents listing (act, date, r, w, a, ...) are read from the query by the
@@ -15,6 +15,7 @@ from c2corg_api.views.document_map import (
     read_outings_tracks,
     read_routes_heatmap,
     read_routes_tracks,
+    read_waypoints_peaks,
     validate_ids,
     validate_recent,
     validate_tracks_overlay_enabled,
@@ -23,16 +24,22 @@ from c2corg_api.views.validation import (
     validate_bbox,
     validate_preferred_lang_param,
 )
+from c2corg_api.web import examples
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read
 from c2corg_api.web.params import Lang, described
+from c2corg_api.web.responses.maps import Heatmap, MapTracks, Peaks
 from c2corg_api.web.search_parameters import search_filter_parameters
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 # checked by the validators of views/validation.py
 Bbox = Annotated[
     described({'type': 'string'}),
-    Query(description='The box: `xmin,ymin,xmax,ymax`, in EPSG:3857.'),
+    Query(
+        description='The box: `xmin,ymin,xmax,ymax`, in EPSG:3857.',
+        openapi_examples=examples.query_examples('bbox'),
+    ),
 ]
 PreferredLang = Annotated[
     Lang | None,
@@ -40,6 +47,7 @@ PreferredLang = Annotated[
         alias='pl',
         description='The locale of each document in this language if it exists, '
         'else in the best other one.',
+        openapi_examples=examples.query_examples('pl'),
     ),
 ]
 
@@ -58,6 +66,7 @@ FILTERS = 'The search filters of the documents listing apply as well.'
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
+    include_peaks(app)
     methods = ['GET', 'HEAD']
     for prefix, doc_type, heatmap, tracks in (
         ('outings', OUTING_TYPE, outings_heatmap, outings_tracks),
@@ -71,10 +80,10 @@ def include(app):
             heatmap,
             methods=methods,
             operation_id=heatmap.__name__,
-            summary=f'The density of the {prefix} in a box.',
+            summary=f'Get the density of the {prefix} in a box',
             description='Buckets `{x, y, count}` (EPSG:3857) of a grid whose '
             f'cells depend on the size of the box, for a heatmap. {FILTERS}',
-            tags=[prefix],
+            tags=[tags.MAP_LAYERS],
             openapi_extra={'parameters': parameters},
         )
         app.add_api_route(
@@ -82,14 +91,44 @@ def include(app):
             tracks,
             methods=methods,
             operation_id=tracks.__name__,
-            summary=f'The tracks of the {prefix} in a box.',
+            summary=f'Get the tracks of the {prefix} in a box',
             description='The tracks (GeoJSON) of the documents crossing the box. '
             'With too many of them (100 by default) the answer is empty and '
             f'`truncated` is set. {FILTERS} `ids` restricts the answer to some '
             'documents.',
-            tags=[prefix],
+            tags=[tags.MAP_LAYERS],
             openapi_extra={'parameters': parameters},
         )
+
+
+def include_peaks(app):
+    """Add the route of the peaks of a panorama."""
+    # described in the OpenAPI document (see web.openapi)
+    waypoints_peaks.described = True
+    app.add_api_route(
+        '/waypoints/map/peaks',
+        waypoints_peaks,
+        methods=['GET', 'HEAD'],
+        operation_id='waypoints_peaks',
+        summary='Get the summits and passes in a box, for a panorama',
+        description='The summits and the passes in a box, for the names of a '
+        'panorama. Each peak is `[document_id, waypoint_type, elevation, lon, lat, '
+        'title]` (EPSG:4326, the title in the language of `pl` if it exists). Above '
+        '10000 peaks the answer is cut and `truncated` is set.',
+        tags=[tags.MAP_LAYERS],
+    )
+
+
+def waypoints_peaks(
+    request: Request, user: User, bbox: Bbox = None, lang: PreferredLang = None
+):
+    """Return the summits and the passes of a box."""
+    return serve_read(
+        request,
+        user,
+        [validate_bbox, validate_preferred_lang_param],
+        read_waypoints_peaks,
+    )
 
 
 def outings_heatmap(request: Request, user: User, bbox: Bbox = None):
@@ -154,3 +193,9 @@ def routes_tracks(
         ],
         read_routes_tracks,
     )
+
+
+# the answers, for the OpenAPI document (web.responses)
+outings_heatmap.response_schema = routes_heatmap.response_schema = Heatmap
+outings_tracks.response_schema = routes_tracks.response_schema = MapTracks
+waypoints_peaks.response_schema = Peaks

@@ -94,6 +94,11 @@ class AvalancheBulletinRegion(Base):
         BigInteger,
         ForeignKey(schema + '.avalanche_bulletins.id', ondelete='SET NULL'),
     )
+    # the validity of the bulletin this day is from (store._save_region); null
+    # for the rows a pruned bulletin left without one to backfill from (never
+    # written by store.save: only a migration backfill can leave them so)
+    valid_start = Column(DateTime(timezone=True))
+    valid_end = Column(DateTime(timezone=True))
     max_rating = Column(SmallInteger)
     # below and above elevation_bound (meters or 'treeline') when the
     # ratings have one bound, both the rating of the day without; null with

@@ -35,37 +35,68 @@ def _external(session, document_id):
     [
         (
             '[a blog](http://blog.example.com/topo?a=1&b=2#x)',
-            ['http://blog.example.com/topo?a=1&b=2#x'],
+            {'http://blog.example.com/topo?a=1&b=2#x': 'a blog'},
         ),
-        ('<https://example.org/page>', ['https://example.org/page']),
-        # raw HTML links too, each URL once, in order
+        # the address alone: no label
+        ('<https://example.org/page>', {'https://example.org/page': None}),
         (
-            '<a href="https://b.example/">b</a> [a](https://a.example/) [b](https://b.example/)',
-            ['https://b.example/', 'https://a.example/'],
+            '[https://example.org/a](https://example.org/a)',
+            {'https://example.org/a': None},
+        ),
+        # raw HTML links too, each URL once, in order, its first label
+        (
+            '<a href="https://b.example/">b</a> [a](https://a.example/) [c](https://b.example/)',
+            {'https://b.example/': 'b', 'https://a.example/': 'a'},
+        ),
+        # the label of a link written alone first, then with a label
+        (
+            'https://b.example/ [b](https://b.example/)',
+            {'https://b.example/': 'b'},
+        ),
+        # the text of the label, spaces collapsed; an image alone: ''
+        (
+            '[Topo  **guide** &amp; map](https://t.example/) '
+            '[![](https://i.example/a.png)](https://i.example/)',
+            {'https://t.example/': 'Topo guide & map', 'https://i.example/': ''},
         ),
         # the other URLs of the site are external links, its documents are not
         (
             '[f](https://forum.camptocamp.org/t/10) '
             '[d](https://www.camptocamp.org/routes/6/fr/slug) '
             '[l](https://www.camptocamp.org/routes#a=1)',
-            [
-                'https://forum.camptocamp.org/t/10',
-                'https://www.camptocamp.org/routes#a=1',
-            ],
+            {
+                'https://forum.camptocamp.org/t/10': 'f',
+                'https://www.camptocamp.org/routes#a=1': 'l',
+            },
         ),
-        # not links: a bare URL, mail, code, a scheme the cleaner drops
+        # addresses written alone are links, www. to https://
         (
-            'https://example.com/bare [m](mailto:a@example.com) '
+            'See https://example.com/bare. and www.example.org/topo',
+            {
+                'https://example.com/bare': None,
+                'https://www.example.org/topo': None,
+            },
+        ),
+        # not links: mail, code, a scheme the cleaner drops
+        (
+            '[m](mailto:a@example.com) '
             '`[c](https://example.com/code)` '
             '<a href="javascript:alert(1)">j</a> [[routes/3|r]]',
-            [],
+            {},
         ),
         # too long to be tracked
-        ('[x](https://example.com/' + 'a' * 2000 + ')', []),
+        ('[x](https://example.com/' + 'a' * 2000 + ')', {}),
     ],
 )
 def test_text_urls(text, urls):
     assert get_text_references(text)[2] == urls
+
+
+def test_label_cut():
+    label = 'x' * 400
+    assert get_text_references(f'[{label}](https://example.com/)')[2] == {
+        'https://example.com/': 'x' * 300
+    }
 
 
 @pytest.mark.parametrize(

@@ -202,6 +202,13 @@ for _table in (Document.__table__, ArchiveDocument.__table__):
         postgresql_where=text('redirects_to IS NOT NULL'),
     )
 
+# The archives of a document, looked up when it is deleted or merged: their
+# unique index starts with `version`, of no use for this.
+Index(
+    'ix_guidebook_documents_archives_document_id',
+    ArchiveDocument.__table__.c.document_id,
+)
+
 
 # Locales for documents
 class _DocumentLocaleMixin:
@@ -396,8 +403,12 @@ class ArchiveDocumentGeometry(Base, _DocumentGeometryMixin):
     __tablename__ = 'documents_geometries_archives'
 
     id = Column(Integer, primary_key=True)
+    # looked up when a document is deleted: the unique index starts with version
     document_id = Column(
-        Integer, ForeignKey(schema + '.documents.document_id'), nullable=False
+        Integer,
+        ForeignKey(schema + '.documents.document_id'),
+        nullable=False,
+        index=True,
     )
 
     __table_args__ = (

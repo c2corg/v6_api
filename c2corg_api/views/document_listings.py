@@ -48,7 +48,7 @@ def get_documents(documents_config, meta_params, search_documents):
         base_query = base_query.order_by(documents_config.clazz.document_id.desc())
 
     document_ids, total = search_documents(base_query, base_total_query)
-    cache_keys = get_cache_keys(document_ids, lang, documents_config.document_type)
+    cache_keys = get_cache_keys(document_ids, lang, documents_config.cache_key_type)
 
     def get_documents_from_cache_keys(*cache_keys):
         """Load the documents for the cache keys that are not cached yet.
@@ -150,20 +150,29 @@ def _get_documents_from_ids(document_ids, base_query, documents_config, lang):
     documents = [document_index.get(id) for id in document_ids]
 
     return [
-        _with_license(
-            to_json_dict(
-                doc,
-                documents_config.schema
-                if not documents_config.adapt_schema
-                else documents_config.adapt_schema(documents_config.schema, doc),
-                with_special_geometry_attrs=True,
+        _adapt_json(
+            _with_license(
+                to_json_dict(
+                    doc,
+                    documents_config.schema
+                    if not documents_config.adapt_schema
+                    else documents_config.adapt_schema(documents_config.schema, doc),
+                    with_special_geometry_attrs=True,
+                ),
+                documents_config.document_type,
             ),
-            documents_config.document_type,
+            documents_config,
         )
         if doc
         else None
         for doc in documents
     ]
+
+
+def _adapt_json(doc_dict, documents_config):
+    if documents_config.adapt_json:
+        documents_config.adapt_json(doc_dict)
+    return doc_dict
 
 
 def _with_license(doc_dict, document_type):

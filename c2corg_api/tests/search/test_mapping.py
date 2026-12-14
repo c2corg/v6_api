@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 from c2corg_api.models.area import Area
 from c2corg_api.models.article import Article
 from c2corg_api.models.book import Book
@@ -7,6 +11,7 @@ from c2corg_api.models.route import Route
 from c2corg_api.models.topo_map import TopoMap
 from c2corg_api.models.user_profile import UserProfile
 from c2corg_api.models.waypoint import Waypoint
+from c2corg_api.scripts.initializees import ES_MAPPINGS_DIR
 from c2corg_api.search.mapping_types import QueryableMixin
 from c2corg_api.search.mappings.area_mapping import SearchArea
 from c2corg_api.search.mappings.article_mapping import SearchArticle
@@ -17,6 +22,7 @@ from c2corg_api.search.mappings.route_mapping import SearchRoute
 from c2corg_api.search.mappings.topo_map_mapping import SearchTopoMap
 from c2corg_api.search.mappings.user_mapping import SearchUser
 from c2corg_api.search.mappings.waypoint_mapping import SearchWaypoint
+from c2corg_api.search.mappings.xreport_mapping import SearchXreport
 
 
 def test_waypoint_mapping():
@@ -139,3 +145,34 @@ def _test_mapping(search_model, model):
     assert queryable_fields['l']._enum
     assert 'a' in queryable_fields
     assert queryable_fields['a']._is_id
+
+
+@pytest.mark.parametrize(
+    'search_model, mapping_file',
+    [
+        (SearchArea, 'a'),
+        (SearchArticle, 'c'),
+        (SearchBook, 'b'),
+        (SearchImage, 'i'),
+        (SearchOuting, 'o'),
+        (SearchRoute, 'r'),
+        (SearchTopoMap, 'm'),
+        (SearchUser, 'u'),
+        (SearchWaypoint, 'w'),
+        (SearchXreport, 'x'),
+    ],
+)
+def test_queryable_enum_fields_are_keywords(search_model, mapping_file):
+    """The enum filters are exact `term` queries, so the indexed values must
+    not be analyzed: with a `text` field `NE` is stored as `ne` and a filter
+    on `NE` (the orientations) never matches.
+    """
+    path = ES_MAPPINGS_DIR / f'{mapping_file}.json'
+    properties = json.loads(path.read_text())['properties']
+
+    for field_name, field in search_model.queryable_fields.items():
+        if not hasattr(field, '_enum') or getattr(field, '_enum_range', False):
+            continue
+        assert properties[field._name]['type'] == 'keyword', (
+            f'{field._name} (filter `{field_name}`) must be a keyword in {path.name}'
+        )

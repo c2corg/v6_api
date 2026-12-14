@@ -126,6 +126,7 @@ def test_duplicate_images(client, docs, copies):  # noqa: F811
     assert images[0]['image_type'] == 'personal'
     assert images[0]['title'] == 'personal'
     assert images[0]['author']['forum_username'] == 'contributor'
+    assert images[0]['author']['moderator'] is False
     assert images[0]['created_at'] is not None
     assert images[0]['file_size'] == 1234567
     assert images[0]['date_time'] == TAKEN.isoformat()

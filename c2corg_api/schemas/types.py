@@ -137,6 +137,22 @@ def email_check(value):
     return None if _EMAIL.match(value) else 'Invalid email address'
 
 
+# A scheme at the start of a URL, once removed what browsers ignore in it:
+# spaces and control characters (tabs and line breaks anywhere).
+_SCHEME = re.compile(r'^([a-zA-Z][a-zA-Z0-9+.-]*):')
+_IGNORED_IN_URL = re.compile(r'[\x00-\x20\x7f]')
+
+
+def url_check(value):
+    """Refuse a scheme other than http and https (javascript:, data:...)."""
+    # Clients show the field as a link: a value without scheme (a domain, an
+    # email address, a text) is kept, the clients link the http(s) ones only.
+    match = _SCHEME.match(_IGNORED_IN_URL.sub('', value))
+    if match and match.group(1).lower() not in ('http', 'https'):
+        return 'Only http and https URLs'
+    return None
+
+
 def function_check(function, message='Invalid value'):
     """Check like `colander.Function`: `function` returns a truthy value."""
 

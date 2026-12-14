@@ -29,7 +29,6 @@ from c2corg_api.views.image_embeds import (
     LIMIT_DEFAULT,
     LIMIT_MAX,
     document_locales,
-    document_titles,
     entries,
     restorable_documents,
     title_fields,
@@ -91,14 +90,15 @@ def linking_documents(target_ids, target_type, excluded_document_id=None):
         .group_by(DocumentLink.target_id, DocumentLink.document_id, Document.type)
         .order_by(DocumentLink.target_id, DocumentLink.document_id.desc())
     ).all()
-    titles = document_titles({row[1] for row in rows})
+    # the prefix of a route: the title of its main waypoint
+    titles = document_locales({row[1] for row in rows})
     result = {}
     for target_id, document_id, document_type, langs in rows:
         result.setdefault(target_id, []).append(
             {
                 'document_id': document_id,
                 'document_type': document_type,
-                'title': titles.get(document_id),
+                **title_fields(titles, document_id),
                 'langs': langs,
             }
         )

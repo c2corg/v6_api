@@ -15,6 +15,7 @@ from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.xreport import Xreport, XreportLocale
 from c2corg_api.tests import (
     assert_error,
+    assert_errors_contain,
     assert_not_notified_es,
     assert_notified_es,
     auth_headers,
@@ -286,6 +287,59 @@ def test_add_association_uo_no_rights(client, user_ids, docs):
         body['errors'],
         'associations.outings',
         f'no rights to modify associations with outing {docs.outing.document_id}',
+    )
+
+
+@pytest.mark.parametrize(
+    ('username', 'status'), [('contributor', 400), ('moderator', 200)]
+)
+def test_add_association_both_protected(client, session, docs, username, status):
+    docs.waypoint1.protected = True
+    docs.waypoint2.protected = True
+    session.flush()
+    request_body = {
+        'parent_document_id': docs.waypoint1.document_id,
+        'child_document_id': docs.waypoint2.document_id,
+    }
+    body = send_json(
+        client,
+        'post',
+        PREFIX,
+        request_body,
+        headers=auth_headers(username=username),
+        status=status,
+    )
+
+    association = session.get(
+        Association, (docs.waypoint1.document_id, docs.waypoint2.document_id)
+    )
+    if status == 400:
+        assert_errors_contain(
+            body.json,
+            'association',
+            'no rights to associate the protected documents '
+            f'{docs.waypoint1.document_id} and {docs.waypoint2.document_id}',
+        )
+        assert association is None
+    else:
+        assert association is not None
+
+
+def test_add_association_one_protected(client, session, docs):
+    """A protected document is associated from a document the user may edit."""
+    docs.waypoint1.protected = True
+    session.flush()
+    request_body = {
+        'parent_document_id': docs.waypoint1.document_id,
+        'child_document_id': docs.waypoint2.document_id,
+    }
+    send_json(
+        client,
+        'post',
+        PREFIX,
+        request_body,
+        headers=auth_headers(username='contributor'),
+        status=200,
     )
 
 
@@ -1028,9 +1082,11 @@ def _link(client, parent_id, child_id, status=200, username='moderator'):
     )
 
 
-def _unlink(client, parent_id, child_id, status=200, username='moderator'):
+def _unlink(
+    client, parent_id, child_id, status=200, username='moderator', allow_orphan=False
+):
     return client.delete_json(
-        PREFIX,
+        f'{PREFIX}?allow_orphan=true' if allow_orphan else PREFIX,
         {'parent_document_id': parent_id, 'child_document_id': child_id},
         headers=auth_headers(username=username),
         status=status,
@@ -1049,7 +1105,7 @@ def test_delete_association_last_collaborative_document_of_image(client, docs):
     waypoint_id = docs.waypoint1.document_id
     _link(client, route_id, image_id)
 
-    # an orphan image is lost: not even a moderator leaves it alone
+    # an orphan image is lost: not even a moderator leaves it alone, unless asking
     response = _unlink(client, route_id, image_id, status=400)
     assert_error(response.json['errors'], 'Bad Request', LAST_DOCUMENT_OF_IMAGE)
 
@@ -1079,6 +1135,34 @@ def test_delete_association_last_outing_or_personal_document_of_image(client, do
     _unlink(client, outing_id, image_id)
     response = _unlink(client, article_id, image_id, status=400)
     assert_error(response.json['errors'], 'Bad Request', LAST_DOCUMENT_OF_IMAGE)
+
+
+def test_delete_association_last_document_of_image_allow_orphan(client, docs):
+    image_id = docs.image1.document_id
+    outing_id = docs.outing.document_id
+    _link(client, outing_id, image_id)
+
+    # a contributor can not leave the image orphan, even when asking
+    response = _unlink(client, outing_id, image_id, 400, 'contributor', True)
+    assert_error(response.json['errors'], 'Bad Request', LAST_DOCUMENT_OF_IMAGE)
+
+    # a moderator who asks can: the image goes to the orphan images tab
+    _unlink(client, outing_id, image_id, allow_orphan=True)
+    image = client.get(f'/images/{image_id}', status=200).json
+    assert image['associations']['outings'] == []
+
+
+def test_delete_association_allow_orphan_keeps_other_checks(client, docs):
+    # the last route of the outing still can not be unlinked
+    _link(client, docs.route1.document_id, docs.outing.document_id)
+    response = _unlink(
+        client, docs.route1.document_id, docs.outing.document_id, 400, allow_orphan=True
+    )
+    assert_error(
+        response.json['errors'],
+        'Bad Request',
+        'as the last route of the outing, this route can not be disassociated',
+    )
 
 
 def test_delete_association_image_of_image(client, session, user_ids, docs):

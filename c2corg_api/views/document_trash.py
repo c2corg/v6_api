@@ -77,6 +77,7 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.forum import hide_topics
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses.moderation import Restored
 
 # the version of the snapshot format
 FORMAT = 1
@@ -794,12 +795,18 @@ def _users(ids):
     ids = {user_id for user_id in ids if user_id is not None}
     if not ids:
         return {}
-    rows = DBSession.query(User.id, User.name, User.forum_username).filter(
-        User.id.in_(ids)
-    )
+    rows = DBSession.query(
+        User.id, User.name, User.forum_username, User.moderator
+    ).filter(User.id.in_(ids))
+    # moderator: the broom shown by the UI next to the name
     return {
-        user_id: {'user_id': user_id, 'name': name, 'forum_username': forum_username}
-        for user_id, name, forum_username in rows
+        user_id: {
+            'user_id': user_id,
+            'name': name,
+            'forum_username': forum_username,
+            'moderator': moderator,
+        }
+        for user_id, name, forum_username, moderator in rows
     }
 
 
@@ -808,7 +815,8 @@ def _user(users, user_id):
         return None
     # a user removed since: only the id
     return users.get(
-        user_id, {'user_id': user_id, 'name': None, 'forum_username': None}
+        user_id,
+        {'user_id': user_id, 'name': None, 'forum_username': None, 'moderator': False},
     )
 
 
@@ -1061,3 +1069,7 @@ def _replace_user(tables, user_id, target_user_id):
                     and row[f'{side}_document_id'] == user_id
                 ):
                     row[f'{side}_document_id'] = target_user_id
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+restore_deleted_document.response_schema = Restored

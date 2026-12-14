@@ -4,19 +4,26 @@ import pytest
 
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
-from c2corg_api.search import elasticsearch_config, search_documents
+from c2corg_api.search import index_name, search_documents
 from c2corg_api.tests import (
     assert_body_equal,
     assert_errors_contain,
     errors_of,
     extract_nonce,
     get_json_with_contributor,
+    get_json_with_token,
     post_json_with_contributor,
+    post_json_with_token,
     send_json,
     sync_es_queue,
 )
 from c2corg_api.tests.views import scenarios
-from c2corg_api.tests.views.test_user import PREFIX, forum_username_tests
+from c2corg_api.tests.views.test_user import (
+    PREFIX,
+    forum_username_tests,
+    login,
+    user_locks,  # noqa: F401 (a fixture)
+)
 
 pytestmark = pytest.mark.usefixtures('discourse')
 
@@ -77,7 +84,8 @@ def test_update_account_email_discourse_up(
     assert user.email_to_validate == new_email
     assert user.email != new_email
 
-    _send_email.assert_called_once()
+    # the confirmation to the new address, the notice to the current one
+    assert _send_email.call_count == 2
 
     # Simulate confirmation email validation
     nonce = extract_nonce(_send_email, 'validate_change_email')
@@ -109,14 +117,14 @@ def test_update_account_name_discourse_up(
     # check that the search index is updated with the new name
     sync_es_queue(session, queue_config)
     search_doc = search_documents[USERPROFILE_TYPE].get(
-        id=user_id, index=elasticsearch_config['index']
+        id=user_id, index=index_name(USERPROFILE_TYPE)
     )
 
     # and check that the cache version of the user profile was updated
     # (from 2: creating the profile version of the test data bumped it)
     scenarios.check_cache_version(session, user_id, 3)
 
-    assert search_doc['doc_type'] is not None
+    assert search_doc['c2corg_doc_type'] is not None
     assert search_doc['title_en'] == 'changed contributor'
 
 
@@ -219,6 +227,130 @@ def test_update_account_newpassword_success(client, session, user_ids, passwords
     assert initial_encoded_password != user.password
 
 
+def _two_sessions(client, settings, passwords):
+    """Log the contributor in twice; return the two tokens."""
+    return [
+        login(client, settings, passwords, 'contributor').json['token']
+        for _ in range(2)
+    ]
+
+
+def test_password_change_ends_the_other_sessions(
+    client, settings, user_ids, passwords, discourse
+):
+    token, other_token = _two_sessions(client, settings, passwords)
+
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    post_json_with_token(client, '/users/account', token, data)
+
+    get_json_with_token(client, '/users/account', token, status=200)
+    get_json_with_token(client, '/users/account', other_token, status=401)
+    discourse.client.logout.assert_called_once_with(user_ids['contributor'])
+
+
+def test_password_change_with_the_forum_down(client, settings, passwords, discourse):
+    discourse.down()
+    token, other_token = _two_sessions(client, settings, passwords)
+
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    post_json_with_token(client, '/users/account', token, data)
+
+    get_json_with_token(client, '/users/account', other_token, status=401)
+
+
+def test_password_change_locks_the_user(
+    client,
+    settings,
+    passwords,
+    discourse,
+    user_locks,  # noqa: F811
+):
+    # the revocation waits for a renewal running at the same time
+    token, _ = _two_sessions(client, settings, passwords)
+    user_locks.clear()
+
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    post_json_with_token(client, '/users/account', token, data)
+    assert len(user_locks) == 1
+
+
+def test_other_changes_keep_the_sessions(client, settings, passwords, discourse):
+    token, other_token = _two_sessions(client, settings, passwords)
+
+    data = {'currentpassword': passwords['contributor'], 'name': 'Contributor 2'}
+    post_json_with_token(client, '/users/account', token, data)
+
+    get_json_with_token(client, '/users/account', other_token, status=200)
+    discourse.client.logout.assert_not_called()
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_email_change_ends_the_other_sessions(
+    _send_email, client, settings, user_ids, passwords, discourse
+):
+    token, other_token = _two_sessions(client, settings, passwords)
+    data = {
+        'currentpassword': passwords['contributor'],
+        'email': 'superemail@localhost.localhost',
+    }
+    post_json_with_token(client, '/users/account', token, data)
+    # only the confirmation ends the sessions
+    get_json_with_token(client, '/users/account', other_token, status=200)
+
+    nonce = extract_nonce(_send_email, 'validate_change_email')
+    post_json_with_token(client, f'/users/validate_change_email/{nonce}', token)
+
+    get_json_with_token(client, '/users/account', token, status=200)
+    get_json_with_token(client, '/users/account', other_token, status=401)
+    discourse.client.logout.assert_called_once_with(user_ids['contributor'])
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_email_change_confirmed_logged_out_ends_all_sessions(
+    _send_email, client, settings, passwords, discourse
+):
+    token, other_token = _two_sessions(client, settings, passwords)
+    data = {
+        'currentpassword': passwords['contributor'],
+        'email': 'superemail@localhost.localhost',
+    }
+    post_json_with_token(client, '/users/account', token, data)
+
+    nonce = extract_nonce(_send_email, 'validate_change_email')
+    send_json(client, 'post', f'/users/validate_change_email/{nonce}', {})
+
+    get_json_with_token(client, '/users/account', token, status=401)
+    get_json_with_token(client, '/users/account', other_token, status=401)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_email_change_confirmed_by_another_user_keeps_no_session(
+    _send_email, client, settings, passwords, tokens, discourse
+):
+    token, other_token = _two_sessions(client, settings, passwords)
+    data = {
+        'currentpassword': passwords['contributor'],
+        'email': 'superemail@localhost.localhost',
+    }
+    post_json_with_token(client, '/users/account', token, data)
+
+    nonce = extract_nonce(_send_email, 'validate_change_email')
+    url = f'/users/validate_change_email/{nonce}'
+    post_json_with_token(client, url, tokens['moderator'])
+
+    get_json_with_token(client, '/users/account', token, status=401)
+    get_json_with_token(client, '/users/account', tokens['moderator'], status=200)
+
+
 def test_update_preferred_lang(client, session, user_ids):
     user_id = user_ids['contributor']
     user = session.get(User, user_id)
@@ -231,3 +363,64 @@ def test_update_preferred_lang(client, session, user_ids):
     session.expunge(user)
     user = session.get(User, user_id)
     assert user.lang == 'en'
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_email_change_tells_the_current_address(
+    _send_email, client, session, user_ids, passwords
+):
+    data = {'currentpassword': passwords['contributor'], 'email': 'new@example.org'}
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    confirmation, notice = _send_email.call_args_list
+    assert confirmation.args[0] == 'new@example.org'
+    assert notice.args[0] == 'contributor@camptocamp.org'
+    body = notice.kwargs['body']
+    assert 'n***@example.org' in body
+    assert 'new@example.org' not in body
+    assert 'http://localhost:6553/auth' in body
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_change_tells_the_user(_send_email, client, passwords):
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    _send_email.assert_called_once()
+    notice = _send_email.call_args
+    assert notice.args[0] == 'contributor@camptocamp.org'
+    assert '"contributor"' in notice.kwargs['body']
+    assert 'http://localhost:6553/auth' in notice.kwargs['body']
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_name_change_sends_no_notice(_send_email, client, passwords):
+    data = {'currentpassword': passwords['contributor'], 'name': 'Other name'}
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    _send_email.assert_not_called()
+
+
+@patch(
+    'c2corg_api.emails.email_service.EmailService._send_email',
+    side_effect=OSError('smtp down'),
+)
+def test_password_change_without_the_notice(
+    _send_email, client, session, user_ids, passwords
+):
+    user = session.get(User, user_ids['contributor'])
+    initial_encoded_password = user.password
+    data = {
+        'currentpassword': passwords['contributor'],
+        'newpassword': 'New$Password1',  # nosec - test fixture
+    }
+    # the notice is lost, the change stays
+    post_json_with_contributor(client, '/users/account', data, status=200)
+
+    session.expunge(user)
+    assert session.get(User, user_ids['contributor']).password != (
+        initial_encoded_password
+    )

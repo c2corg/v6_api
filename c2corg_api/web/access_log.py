@@ -4,10 +4,22 @@
 # the fields come apart too, for the JSON logs, with the duration.
 
 import logging
+import re
 import time
 from datetime import UTC, datetime
 
 log = logging.getLogger('c2corg_api.access')
+
+# the paths of the links of the emails carry a code that grants access: only
+# its purpose is logged (ASVS V7.1.1)
+_EMAIL_CODE = re.compile(
+    r'^(/users/validate_(?:register_email|new_password|change_email)/)([a-z]+_)?[^/?]*'
+)
+
+
+def _masked(path):
+    """Return the path without the code of an email link."""
+    return _EMAIL_CODE.sub(r'\1\2***', path)
 
 
 class AccessLogMiddleware:
@@ -45,6 +57,7 @@ def _log(scope, response, duration):
     client = scope.get('client')
     client_addr = client[0] if client else '-'
     path = (scope.get('raw_path') or scope['path'].encode()).decode('latin-1')
+    path = _masked(path)
     query = scope.get('query_string', b'').decode('latin-1')
     target = f'{path}?{query}' if query else path
     request_line = f'{scope["method"]} {target} HTTP/{scope.get("http_version", "1.1")}'

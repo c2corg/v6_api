@@ -1,8 +1,13 @@
+import re
+
+from pydantic import ConfigDict, Field, StrictBool, create_model
+
 from c2corg_api import DBSession
 from c2corg_api.models.common.attributes import mailinglists as valid_mailinglists
 from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.user import User
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses import Empty
 
 
 def validate_mailinglist_statuses(request, **kwargs):
@@ -22,8 +27,36 @@ def validate_mailinglist_statuses(request, **kwargs):
     request.validated['mailinglists'] = mailinglists
 
 
+# The body of POST /users/mailinglists: an unknown list, or a status that is
+# not a boolean, 422. A list left out is unchanged.
+MailinglistStatuses = create_model(
+    'MailinglistStatuses',
+    __config__=ConfigDict(
+        extra='forbid',
+        json_schema_extra={
+            'description': 'The lists to subscribe to (`true`) or to '
+            'unsubscribe from (`false`); the lists left out are unchanged. An '
+            'unknown list, or a status that is not a boolean: 422.',
+            'examples': [{'avalanche': True, 'lawinen': False}],
+        },
+    ),
+    **{
+        # the names of the lists are no Python names: as aliases; a factory,
+        # so that no default is shown (leaving a list out changes nothing)
+        re.sub(r'\W', '_', name): (
+            StrictBool,
+            Field(default_factory=lambda: None, alias=name, title=name),
+        )
+        for name in valid_mailinglists
+    },
+)
+
+
 @write(
-    validators=[validate_mailinglist_statuses], permission='authenticated', json=True
+    validators=[validate_mailinglist_statuses],
+    permission='authenticated',
+    json=True,
+    body=MailinglistStatuses,
 )
 def update_mailinglists(request):
     """Update mailinglist subscription statuses.
@@ -86,3 +119,7 @@ def read_mailinglists(request):
     subscribed_mailinglists = [list[0] for list in res]
 
     return {ml: ml in subscribed_mailinglists for ml in valid_mailinglists}
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+update_mailinglists.response_schema = Empty

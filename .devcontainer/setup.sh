@@ -4,7 +4,7 @@ set -e
 echo "==> Installing Python dependencies..."
 uv sync --frozen
 
-echo "==> Installing the git pre-commit hook (ruff)..."
+echo "==> Installing the git hooks (ruff, commit authors, branch names)..."
 uv run --frozen pre-commit install
 
 echo "==> Generating config files from templates..."

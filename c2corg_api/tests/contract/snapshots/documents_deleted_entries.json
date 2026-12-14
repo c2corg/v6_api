@@ -1,0 +1,65 @@
+{
+  "body": {
+    "documents": [
+      {
+        "author": {
+          "forum_username": "str",
+          "moderator": "bool",
+          "name": "str",
+          "user_id": "int"
+        },
+        "counts": {
+          "associations_moved": "int",
+          "associations_removed": "int",
+          "favourites_moved": "int",
+          "favourites_removed": "int",
+          "files": "int",
+          "redirected": "int",
+          "routes": "int"
+        },
+        "created_at": "str",
+        "deleted_at": "str",
+        "deleted_by": {
+          "forum_username": "str",
+          "moderator": "bool",
+          "name": "str",
+          "user_id": "int"
+        },
+        "deleted_images": "int",
+        "document_id": "int",
+        "document_type": "str",
+        "earlier_merges": [],
+        "expires_at": "str",
+        "fields": {
+          "activities": [
+            "str"
+          ],
+          "date": "null",
+          "date_end": "str",
+          "date_start": "str",
+          "event_activity": "str",
+          "event_type": "str"
+        },
+        "id": "int",
+        "kind": "str",
+        "lang": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "restored_at": "null",
+        "target_document_id": "int",
+        "target_title": "str",
+        "title": "str"
+      }
+    ],
+    "total": "int"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

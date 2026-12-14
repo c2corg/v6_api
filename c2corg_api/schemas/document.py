@@ -1,5 +1,7 @@
 """Schemas shared by all document types: locales, geometry, associations."""
 
+from pydantic import model_validator
+
 from c2corg_api.models.common.attributes import quality_types
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.schemas.base import ModelSchema, Schema
@@ -13,6 +15,16 @@ class LocaleSchema(Schema):
     title: Str(150)
     description: Str() = None
     summary: Str() = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def _strip_title(cls, data):
+        """Remove the spaces around the title."""
+        # A trailing space gave a trailing dash in the UI slug of the document.
+        # Runs before `Schema._missing_values`: a blank title is missing.
+        if isinstance(data, dict) and isinstance(data.get('title'), str):
+            data = {**data, 'title': data['title'].strip()}
+        return data
 
 
 class AssociatedDocument(Schema):

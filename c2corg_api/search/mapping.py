@@ -1,17 +1,19 @@
 import json
 
-from elasticsearch_dsl import DocType, GeoPoint, Long, MetaField, String
+from elasticsearch.dsl import Document as EsDocument
+from elasticsearch.dsl import GeoPoint, Long, Text
 
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.common.sortable_search_attributes import sortable_quality_types
 from c2corg_api.models.document import Document
+from c2corg_api.search.context import get_context
 from c2corg_api.search.mapping_types import Enum, QEnumArray, QEnumRange, QLong
 
 
 class BaseMeta:
-    # disable the '_all' field, see
-    # https://www.elastic.co/guide/en/elasticsearch/reference/current/mapping-all-field.html
-    all = MetaField(enabled=False)
+    # the '_all' field no longer exists since ElasticSearch 6, there is nothing
+    # to disable
+    pass
 
 
 # for the title fields a simpler analyzer is used.
@@ -20,27 +22,50 @@ class BaseMeta:
 # https://github.com/komoot/photon/blob/master/es/index_settings.json
 def default_title_field(lang: None):
     if lang is None:
-        return String(
-            index='not_analyzed',
-            similarity='c2corgsimilarity',
+        return Text(
+            index=False,
             fields={
-                'ngram': String(analyzer='index_ngram', search_analyzer='search_ngram'),
-                'raw': String(analyzer='index_raw', search_analyzer='search_raw'),
+                'ngram': Text(analyzer='index_ngram', search_analyzer='search_ngram'),
+                'raw': Text(analyzer='index_raw', search_analyzer='search_raw'),
             },
         )
     else:
-        return String(
-            index='not_analyzed',
-            similarity='c2corgsimilarity',
+        return Text(
+            index=False,
             fields={
-                'ngram': String(analyzer='index_ngram', search_analyzer='search_ngram'),
-                'raw': String(analyzer='index_raw', search_analyzer='search_raw'),
-                'contentheavy': String(analyzer=f'{lang}_heavy'),
+                'ngram': Text(analyzer='index_ngram', search_analyzer='search_ngram'),
+                'raw': Text(analyzer='index_raw', search_analyzer='search_raw'),
+                'contentheavy': Text(
+                    analyzer=f'{lang}_heavy', search_analyzer=f'{lang}_heavy_search'
+                ),
             },
         )
 
 
-class SearchDocument(DocType):
+# the language analyzers of the full text fields (`content_<lang>`)
+LANG_ANALYZERS = {
+    'fr': 'french',
+    'it': 'italian',
+    'de': 'german',
+    'en': 'english',
+    'es': 'spanish',
+    'ca': 'catalan',
+    'eu': 'basque',
+    'sl': 'slovene',
+    'zh': 'chinois',
+}
+
+
+def context_field():
+    """Return the field of what a document is about besides its title.
+
+    Whole words (the raw analyzers, no ngram) and no norms: the length of the
+    text does not matter. See search/context.py.
+    """
+    return Text(analyzer='index_raw', search_analyzer='search_raw', norms=False)
+
+
+class SearchDocument(EsDocument):
     """The base ElasticSearch mapping for documents.
 
     Each document type has its own specific mapping.
@@ -61,7 +86,9 @@ class SearchDocument(DocType):
         pass
 
     id = Long()
-    doc_type = Enum()
+    # not named doc_type: that is no longer a reserved name, but the type of the
+    # document is stored in a regular field since indices have a single type
+    c2corg_doc_type = Enum()
     quality = QEnumRange(
         'qa', model_field=Document.quality, enum_mapper=sortable_quality_types
     )
@@ -73,55 +100,54 @@ class SearchDocument(DocType):
 
     # fr
     title_fr = default_title_field('french')
-    summary_fr = String(analyzer='index_french', search_analyzer='search_french')
-    description_fr = String(analyzer='index_french', search_analyzer='search_french')
+    summary_fr = Text(analyzer='index_french', search_analyzer='search_french')
+    description_fr = Text(analyzer='index_french', search_analyzer='search_french')
 
     # it
     title_it = default_title_field('italian')
-    summary_it = String(analyzer='index_italian', search_analyzer='search_italian')
-    description_it = String(analyzer='index_italian', search_analyzer='search_italian')
+    summary_it = Text(analyzer='index_italian', search_analyzer='search_italian')
+    description_it = Text(analyzer='index_italian', search_analyzer='search_italian')
 
     # de
     title_de = default_title_field('german')
-    summary_de = String(analyzer='index_german', search_analyzer='search_german')
-    description_de = String(analyzer='index_german', search_analyzer='search_german')
+    summary_de = Text(analyzer='index_german', search_analyzer='search_german')
+    description_de = Text(analyzer='index_german', search_analyzer='search_german')
 
     # en
     title_en = default_title_field('english')
-    summary_en = String(analyzer='index_english', search_analyzer='search_english')
-    description_en = String(analyzer='index_english', search_analyzer='search_english')
+    summary_en = Text(analyzer='index_english', search_analyzer='search_english')
+    description_en = Text(analyzer='index_english', search_analyzer='search_english')
 
     # es
     title_es = default_title_field('spanish')
-    summary_es = String(analyzer='index_spanish', search_analyzer='search_spanish')
-    description_es = String(analyzer='index_spanish', search_analyzer='search_spanish')
+    summary_es = Text(analyzer='index_spanish', search_analyzer='search_spanish')
+    description_es = Text(analyzer='index_spanish', search_analyzer='search_spanish')
 
     # ca
     title_ca = default_title_field('catalan')
-    summary_ca = String(analyzer='index_catalan', search_analyzer='search_catalan')
-    description_ca = String(analyzer='index_catalan', search_analyzer='search_catalan')
+    summary_ca = Text(analyzer='index_catalan', search_analyzer='search_catalan')
+    description_ca = Text(analyzer='index_catalan', search_analyzer='search_catalan')
 
     # eu
     title_eu = default_title_field('basque')
-    summary_eu = String(analyzer='index_basque', search_analyzer='search_basque')
-    description_eu = String(analyzer='index_basque', search_analyzer='search_basque')
+    summary_eu = Text(analyzer='index_basque', search_analyzer='search_basque')
+    description_eu = Text(analyzer='index_basque', search_analyzer='search_basque')
 
     # sl
     title_sl = default_title_field('slovene')
-    summary_sl = String(analyzer='index_slovene', search_analyzer='search_slovene')
-    description_sl = String(analyzer='index_slovene', search_analyzer='search_slovene')
+    summary_sl = Text(analyzer='index_slovene', search_analyzer='search_slovene')
+    description_sl = Text(analyzer='index_slovene', search_analyzer='search_slovene')
 
     # zh
     title_zh = default_title_field('chinois')
-    summary_zh = String(analyzer='index_chinois', search_analyzer='search_chinois')
-    description_zh = String(analyzer='index_chinois', search_analyzer='search_chinois')
+    summary_zh = Text(analyzer='index_chinois', search_analyzer='search_chinois')
+    description_zh = Text(analyzer='index_chinois', search_analyzer='search_chinois')
 
     @staticmethod
     def to_search_document(document, index, include_areas=True):
         search_document = {
             '_index': index,
             '_id': document.document_id,
-            '_type': document.type,
             'id': document.document_id,
         }
 
@@ -130,19 +156,21 @@ class SearchDocument(DocType):
             search_document['_op_type'] = 'delete'
         else:
             search_document['_op_type'] = 'index'
-            search_document['doc_type'] = document.type
+            search_document['c2corg_doc_type'] = document.type
 
             available_locales = []
             for locale in document.locales:
                 available_locales.append(locale.lang)
                 search_document['title_' + locale.lang] = locale.title
-                # FIXME currently the full-text search only searches the title,
-                # so summary and description are not indexed
-                # search_document['summary_' + locale.lang] = \
-                #     strip_bbcodes(locale.summary)
-                # search_document['description_' + locale.lang] = \
-                #     strip_bbcodes(locale.description)
             search_document['available_locales'] = available_locales
+
+            # not `summary_<lang>` and `description_<lang>` (see the mapping): the
+            # articles have their text in `content_<lang>` (SearchArticle)
+            context, context_kind = get_context(document)
+            if context:
+                search_document['context'] = context
+            if context_kind:
+                search_document['context_kind'] = context_kind
 
             if document.quality:
                 search_document['quality'] = sortable_quality_types[document.quality]
@@ -285,10 +313,29 @@ analysis_settings = {
         # filters for the basque analyzers
         'basque_stop': {'type': 'stop', 'stopwords': '_basque_'},
         'basque_stemmer': {'type': 'stemmer', 'language': 'basque'},
+        # the synonyms of the search analyzers, see search/synonyms.py. Updateable:
+        # the rules can change without a reindex (only in search analyzers)
+        'abbreviations': {
+            'type': 'synonym_graph',
+            'synonyms_set': 'c2corg-abbreviations',
+            'updateable': True,
+        },
+        'raw_synonyms': {
+            'type': 'synonym_graph',
+            'synonyms_set': 'c2corg-raw-synonyms',
+            'updateable': True,
+        },
     },
     'similarity': {'c2corgsimilarity': {'type': 'BM25'}},
     'char_filter': {
-        'punctuationgreedy': {'type': 'pattern_replace', 'pattern': '[\\.,]'}
+        'punctuationgreedy': {'type': 'pattern_replace', 'pattern': '[\\.,]'},
+        # what `word_delimiter` splits at the index time: "MontBlanc". The search
+        # analyzers cannot use it before the synonyms (see below)
+        'camel_case': {
+            'type': 'pattern_replace',
+            'pattern': '(\\p{Ll})(\\p{Lu})',
+            'replacement': '$1 $2',
+        },
     },
     'analyzer': {
         'index_ngram': {
@@ -311,9 +358,20 @@ analysis_settings = {
             'filter': ['word_delimiter', 'lowercase', 'asciifolding', 'unique'],
             'tokenizer': 'standard',
         },
+        # The search analyzer expands the synonyms. ElasticSearch refuses
+        # `word_delimiter` and `unique` before a synonym filter (they cannot parse
+        # the rules), so the splitting is done after it, by the graph version
+        # of `word_delimiter` (the same splits), and `camel_case` does the one that
+        # needs the case before `lowercase`.
         'search_raw': {
-            'char_filter': ['punctuationgreedy'],
-            'filter': ['word_delimiter', 'lowercase', 'asciifolding', 'unique'],
+            'char_filter': ['punctuationgreedy', 'camel_case'],
+            'filter': [
+                'lowercase',
+                'asciifolding',
+                'raw_synonyms',
+                'word_delimiter_graph',
+                'unique',
+            ],
             'tokenizer': 'standard',
         },
         'index_english': {
@@ -521,3 +579,30 @@ analysis_settings = {
         },
     },
 }
+
+
+def _heavy_search_filters(filters):
+    """Return the filters of a `<lang>_heavy` analyzer, with the abbreviations.
+
+    They go right before the stemmer, which must see the expansion ("saint" is
+    stemmed like the one of the titles), once the words are lowercase. Without such
+    a stemmer: at the end.
+    """
+    filters = list(filters)
+    for index, name in enumerate(filters):
+        if name.endswith('_stemmer') and 'lowercase' in filters[:index]:
+            return [*filters[:index], 'abbreviations', *filters[index:]]
+    return [*filters, 'abbreviations']
+
+
+# the analyzer of the queries on the `contentheavy` fields
+analysis_settings['analyzer'].update(
+    {
+        f'{name}_search': {
+            **analyzer,
+            'filter': _heavy_search_filters(analyzer['filter']),
+        }
+        for name, analyzer in list(analysis_settings['analyzer'].items())
+        if name.endswith('_heavy')
+    }
+)

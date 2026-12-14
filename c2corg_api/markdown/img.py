@@ -31,43 +31,62 @@ def get_image_url(base_url, filename, size):
     return base_url + base + size + ext
 
 
-def make_image_url_resolver(base_url, filenames):
-    """Return a `(document_id, size) -> url or None` for `parse_code()`."""
+class _ImageUrlResolver:
+    """A `(document_id, size) -> url or None`, picklable (child processes)."""
 
-    # filenames maps image document ids (int) to filenames
-    def resolve(document_id, size):
-        filename = filenames.get(int(document_id))
+    def __init__(self, base_url, filenames):
+        """Keep the URL of the media server and the filenames of the images."""
+        self.base_url = base_url
+        # filenames maps image document ids (int) to filenames
+        self.filenames = filenames
+
+    def __call__(self, document_id, size):
+        """Return the URL of an image, or None."""
+        filename = self.filenames.get(int(document_id))
         if not filename:
             return None
-        return get_image_url(base_url, filename, size)
-
-    return resolve
+        return get_image_url(self.base_url, filename, size)
 
 
-def make_image_size_resolver(sizes):
-    """Return a `document_id -> (width, height) or None` for `parse_code()`."""
+class _ImageSizeResolver:
+    """A `document_id -> (width, height) or None`, picklable."""
 
-    # sizes maps image document ids (int) to the (width, height) of the
-    # original image, either of them possibly None
-    def resolve(document_id):
-        width, height = sizes.get(int(document_id), (None, None))
+    def __init__(self, sizes):
+        """Keep the sizes of the originals of the images."""
+        # sizes maps image document ids (int) to the (width, height) of the
+        # original image, either of them possibly None
+        self.sizes = sizes
+
+    def __call__(self, document_id):
+        """Return the size of the original of an image, or None."""
+        width, height = self.sizes.get(int(document_id), (None, None))
         if not width or not height:
             return None
         return width, height
 
-    return resolve
+
+def make_image_url_resolver(base_url, filenames):
+    """Return a `(document_id, size) -> url or None` for `parse_code()`."""
+    return _ImageUrlResolver(base_url, filenames)
+
+
+def make_image_size_resolver(sizes):
+    """Return a `document_id -> (width, height) or None` for `parse_code()`."""
+    return _ImageSizeResolver(sizes)
 
 
 class C2CImageExtension(Extension):
     def __init__(self, *args, **kwargs):
         """Take optional `*_secret_attribute` keyword arguments."""
-        # names of the attributes holding the direct image URL and the size
-        # of the original, renamed to c2c:url, c2c:width and c2c:height after
-        # sanitizing (see c2corg_api.markdown.parse_code)
+        # names of the attributes holding the direct image URL, the size of
+        # the original and the URL of the API proxy, renamed to c2c:url,
+        # c2c:width, c2c:height and c2c:url-proxy after sanitizing (see
+        # c2corg_api.markdown.parse_code)
         self._secret_attributes = {
             'url': kwargs.pop('url_secret_attribute', 'c2c:url'),
             'width': kwargs.pop('width_secret_attribute', 'c2c:width'),
             'height': kwargs.pop('height_secret_attribute', 'c2c:height'),
+            'url-proxy': kwargs.pop('url_proxy_secret_attribute', 'c2c:url-proxy'),
         }
         super().__init__(*args, **kwargs)
 
@@ -136,7 +155,7 @@ class C2CImageBlock(BlockProcessor):
             img_url += '?size=' + img_size
 
         img.set('alt', (caption or img_id).replace('\n', ' '))
-        img.set('c2c:url-proxy', img_url)
+        img.set(self._secret_attributes['url-proxy'], img_url)
 
         # direct URL to the media server, when the image is known. Clients
         # should prefer it to c2c:url-proxy, which costs one API request.

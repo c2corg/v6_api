@@ -9,7 +9,7 @@ from c2corg_api.schemas.document import (
     DocumentSchema,
     document_children,
 )
-from c2corg_api.schemas.types import OneOf, Seq, SmallInt, Str
+from c2corg_api.schemas.types import OneOf, Seq, SmallInt, Str, url_check
 
 
 class BookSchema(DocumentSchema):
@@ -17,7 +17,7 @@ class BookSchema(DocumentSchema):
     author: Str(100) = None
     editor: Str(100) = None
     activities: Seq(OneOf(a.activities)) = None
-    url: Str(255) = None
+    url: Str(255, checks=(url_check,)) = None
     isbn: Str(17) = None
     book_types: Seq(OneOf(a.book_types)) = None
     nb_pages: SmallInt = None

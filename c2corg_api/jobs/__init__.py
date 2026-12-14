@@ -11,6 +11,7 @@ from c2corg_api.harvest.runner import enabled_harvesters, harvest_tick
 from c2corg_api.jobs import harvest_partner_outings as partner_outings
 from c2corg_api.jobs.harvest import compact_avalanche_bulletins, prune_harvest
 from c2corg_api.jobs.link_checker import check_links, link_checker_enabled
+from c2corg_api.jobs.participant_notifications import notify_added_participants
 from c2corg_api.jobs.process_removals import process_removals, removals_auto
 from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
@@ -24,7 +25,11 @@ def exception_listener(event):
 
 
 def configure_scheduler_from_config(settings):
-    scheduler = BackgroundScheduler()
+    # a job starting late (a busy process or VM) still runs, once, instead of
+    # being dropped after the 1 s of grace APScheduler gives by default
+    scheduler = BackgroundScheduler(
+        job_defaults={'misfire_grace_time': 60, 'coalesce': True}
+    )
     scheduler.start()
 
     # run `purge_account` job at 0:00
@@ -45,6 +50,21 @@ def configure_scheduler_from_config(settings):
         name='Purge expired tokens',
         trigger='cron',
         minute=30,
+        kwargs={'settings': settings},
+    )
+
+    # tell the users added to an outing or an xreport (an email, the comments
+    # to watch)
+    # every 30 seconds: 1 to 1.5 minutes after the association
+    # (PARTICIPANT_NOTIFICATION_DELAY)
+    scheduler.add_job(
+        notify_added_participants,
+        id='notify_added_participants',
+        name='Tell the users added to an outing or an xreport',
+        trigger='interval',
+        seconds=30,
+        max_instances=1,
+        coalesce=True,
         kwargs={'settings': settings},
     )
 
@@ -141,6 +161,12 @@ def configure_scheduler_from_config(settings):
         trigger='date',
         kwargs={'settings': settings},
     )
+
+    # TEMPORARY: the backfill of the partner outings, when
+    # PARTNERS_BACKFILL_SOURCES is set (delete with the backfill_* files)
+    from c2corg_api.jobs.backfill_partner_outings import register_backfill_job
+
+    register_backfill_job(scheduler, settings)
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)
 

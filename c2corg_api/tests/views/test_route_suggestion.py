@@ -3,14 +3,16 @@ from dataclasses import dataclass
 
 import pytest
 from pyproj import Transformer
+from sqlalchemy import text
 
+from c2corg_api.models import DBSession
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.outing import OUTING_TYPE, Outing
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
 from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.tests import encode_polyline
-from c2corg_api.views.route_suggestion import decode_polyline
+from c2corg_api.views.route_suggestion import decode_polyline, suggested_route_ids
 
 TO_3857 = Transformer.from_crs('EPSG:4326', 'EPSG:3857', always_xy=True)
 
@@ -157,6 +159,12 @@ def test_activities(client, docs):
     assert suggested_ids(client, act='hiking') == [docs.beside.document_id]
     assert len(suggested_ids(client, act='hiking,skitouring')) == 4
     assert suggested_ids(client, act='paragliding') == []
+
+
+def test_without_jit(docs):
+    # compiling the query costs more than running it (#2635)
+    assert suggested_route_ids(TRACK, None, 10)[0] == docs.on_track.document_id
+    assert DBSession.execute(text('SHOW jit')).scalar() == 'off'
 
 
 def test_no_route_near(client, docs):

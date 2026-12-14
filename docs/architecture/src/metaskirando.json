@@ -446,7 +446,7 @@
       "type": "database",
       "label": "partner_outings",
       "sublabel": "texts never served · kept forever",
-      "explanation": "One row per (source, external_id), upserted. texts (narrative, conditions...) are stored for later uses and never returned by the API. Kept forever unless partners.retention_days is set.",
+      "explanation": "One row per (source, external_id), upserted. texts (narrative, conditions...) are stored for later uses and never returned by the API. routes (JSONB) keeps the partner routes each outing names, from which GET /partner-routes derives its answer at request time (no routes table); partner_outing_waypoints links an outing to the c2c waypoints it goes through (summit, start, ...). Kept forever unless partners.retention_days is set.",
       "sources": [
         {
           "path": "c2corg_api/models/partner_outing.py",
@@ -499,7 +499,7 @@
       "type": "backend",
       "label": "harvest_tracks",
       "sublabel": "2nd phase · ≤3 files, 10 s",
-      "explanation": "After an ok or degraded run of a source that declares TRACK_LICENCE (gulliver.it, CC BY-NC-ND): the newest outings with a gpx_url and no track, with a transport and budget of their own. Failures never change the source status.",
+      "explanation": "After an ok or degraded run of a source that declares TRACK_LICENCE (gulliver.it and skitour.fr, CC BY-NC-ND): the newest outings with a gpx_url and no track, with a transport and budget of their own. Failures never change the source status.",
       "sources": [
         {
           "path": "c2corg_api/jobs/partner_tracks.py",
@@ -529,8 +529,8 @@
     {
       "id": "p_gpx",
       "type": "external",
-      "label": "gulliver.it GPX files",
-      "sublabel": "public https .gpx on gulliver.it",
+      "label": "GPX files",
+      "sublabel": "gulliver.it · skitour.fr · .gpx",
       "sources": [
         {
           "path": "c2corg_api/partners/sources/gulliver.py",
@@ -610,7 +610,7 @@
       "type": "backend",
       "label": "GET /partner-outings",
       "sublabel": "UNION ALL c2c · Redis 120 s",
-      "explanation": "Partner rows (selected columns: never texts) and the c2c outings of the same window in one UNION ALL, so order, paging and total are those of the union; at most 31 days, 14 by default.",
+      "explanation": "Partner rows (selected columns: never texts) and the c2c outings of the same window in one UNION ALL, so order, paging and total are those of the union. The default window is 14 days; the date span of a listing is 31 days at most, and up to 366 days with w (a c2c waypoint).",
       "sources": [
         {
           "path": "c2corg_api/web/partner_outings.py",

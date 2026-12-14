@@ -19,7 +19,6 @@ from c2corg_api.models.document_history import HistoryMetaData
 from c2corg_api.models.favourite import Favourite, FavouriteFolder, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, FilterArea, FollowedUser
 from c2corg_api.models.mailinglist import Mailinglist
-from c2corg_api.models.sso import SsoExternalId
 from c2corg_api.models.token import Token
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import (
@@ -328,7 +327,6 @@ def _unregister_from_mailinglists(user_id):
 
 
 def _remove_user_account(user_id):
-    DBSession.query(SsoExternalId).filter(SsoExternalId.user_id == user_id).delete()
     DBSession.query(Token).filter(Token.userid == user_id).delete()
     DBSession.query(User).filter(User.id == user_id).delete()
     # Delete profile document and its archives

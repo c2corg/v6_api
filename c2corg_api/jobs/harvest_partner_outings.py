@@ -30,7 +30,13 @@ from sqlalchemy.orm import Session
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.jobs.partner_locations import resolve_locations
-from c2corg_api.jobs.partner_tracks import harvest_tracks, track_transport
+from c2corg_api.jobs.partner_tracks import (
+    clear_stale_tracks,
+    harvest_tracks,
+    has_tracks,
+    track_transport,
+)
+from c2corg_api.jobs.partner_waypoints import link_waypoints
 from c2corg_api.models import DBSession, schema
 from c2corg_api.models.partner_outing import (
     PartnerLookup,
@@ -164,6 +170,23 @@ class DbLookupCache:
         )
 
 
+def _route_entries(outing):
+    """Return the `routes` JSON of an outing: `{id, title}`, + `url` if not buildable.
+
+    The page of a route is built from its id by the adapter (`route_url`, also
+    called by the API): only a source that cannot (gulliver.it, a gipfelbuch
+    route keyed by its names) has the link stored with the entry.
+    """
+    build = getattr(REGISTRY.get(outing.source), 'route_url', lambda _id: None)
+    entries = []
+    for route in outing.routes:
+        entry = {'id': route.external_id, 'title': route.title}
+        if route.url and build(route.external_id) is None:
+            entry['url'] = route.url
+        entries.append(entry)
+    return entries
+
+
 def _outing_values(outing, now, area_ids=None):
     if outing.lon is not None and outing.lat is not None:
         geom = func.ST_Transform(
@@ -194,6 +217,9 @@ def _outing_values(outing, now, area_ids=None):
         'snow': dict(outing.snow) if outing.snow else None,
         'gpx_url': outing.gpx_url,
         'texts': dict(outing.texts) if outing.texts else None,
+        # None (not read this run) is SQL NULL (not the JSON null a None would
+        # be), and the upsert keeps the stored routes
+        'routes': null() if outing.routes is None else _route_entries(outing),
         'geom': geom,
         'geom_quality': outing.geom_quality,
         # recomputed by assign_areas from the point, unless given (the outings
@@ -228,6 +254,11 @@ def upsert_outings(session, outings, now, area_ids=None):
             for column in PartnerOuting.__table__.columns
             if column.name not in keep
         }
+        # an outing that did not read its routes this run keeps the stored ones
+        # (`[]`, read and none, does overwrite)
+        update['routes'] = func.coalesce(
+            statement.excluded.routes, PartnerOuting.__table__.c.routes
+        )
         statement = statement.on_conflict_do_update(
             constraint='uq_partner_outings_source_external_id', set_=update
         ).returning(PartnerOuting.id)
@@ -490,7 +521,10 @@ def _fixture_shift(name, transport, now):
 
 
 def _store(session, result, shift, now, settings, skipped, lookups):
-    """Locate the outings without coordinates, upsert them, assign their areas."""
+    """Locate the outings without coordinates, upsert them, assign their areas.
+
+    Then link them to the c2c waypoints (same transaction, after the upsert).
+    """
     outings = result.outings
     if shift:
         outings = [dataclasses.replace(o, date=o.date + shift) for o in outings]
@@ -507,6 +541,7 @@ def _store(session, result, shift, now, settings, skipped, lookups):
         log.info('Partner outings located from their hints: %s', dict(located))
     ids = upsert_outings(session, kept, now, area_ids)
     assign_areas(session, ids)
+    link_waypoints(session, lookups, kept)
     return len(ids)
 
 
@@ -600,6 +635,10 @@ class PartnerHarvester(Harvester):
             )
             transport = track_transport(self.adapter_cls, self.settings, directory)
             if transport is None:
+                # the phase is off: what an outing no longer links to goes anyway
+                if has_tracks(self.adapter_cls):
+                    clear_stale_tracks(session, self.adapter_cls.name)
+                    session.commit()
                 return None
             return harvest_tracks(
                 session, self.adapter_cls, transport, now, self.settings

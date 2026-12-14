@@ -379,7 +379,7 @@
   {
    "id": "legacy",
    "type": "external",
-   "label": "Legacy prod backup VM",
+   "label": "Production backup VM",
    "sublabel": "daily pg dump",
    "pos": [
     1010,

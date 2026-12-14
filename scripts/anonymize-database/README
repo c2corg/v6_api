@@ -1,9 +1,25 @@
-To create an anonymized database dump, untar a dump from the backups in the
-current directory, following the naming convention: c2corg.YYYY-MM-DD.dump.
-Then run:
-  docker-compose build
-  docker-compose up
-wait until the scripts finish running, then hit CTRL-C and cleanup with:
-  docker-compose down
-The generated anonymised dump can be found in the current directory, named:
-c2corg-anonymized.dump
+Creates an anonymized dump of the production database: the dump is restored in a throwaway
+PostgreSQL 18 + PostGIS container (same base image as production), the personal data is removed
+by anonymize-data.sql, and a new dump is written.
+
+Put a dump from the backups in the current directory (custom format, as made by pg_dump -Fc,
+named c2corg.YYYY-MM-DD.dump; only one such file). Then run:
+  docker compose build
+  docker compose up
+The restore and the anonymization run when the container starts for the first time. Wait until
+the logs show "init process complete" and "ready to accept connections", then hit CTRL-C and
+clean up with:
+  docker compose down
+The anonymized dump is written in the current directory, named c2corg-anonymized.dump.
+
+The dump is written by the postgres user of the container (uid 999): on Linux, the current
+directory must be writable by it (e.g. chmod o+w .). If anything fails (a missing role, an
+error in anonymize-data.sql, a full disk), the container stops and c2corg-anonymized.dump is not
+written (a failed dump can leave c2corg-anonymized.dump.partial, to delete): only use the output
+once the logs show "init process complete". Run
+docker compose down before trying again, the scripts only run on an empty database.
+
+The roles which own objects in production (www-data, tracking, sympa) are created by
+create-roles-and-database.sh: add a role there if the restore stops on a missing one.
+
+The production dump contains personal data: it must not leave the machine, nor be committed.

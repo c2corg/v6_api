@@ -127,3 +127,33 @@ def get_titles(locale_model, document_ids):
         .filter(locale_model.document_id.in_(document_ids))
         .all()
     )
+
+
+def get_peaks(waypoint_model, waypoint_types, bbox_3857, limit):
+    """Return up to `limit + 1` waypoints of these types whose point is in the bbox.
+
+    The rows are `(document_id, waypoint_type, elevation, lon, lat)`, the
+    position in EPSG:4326, read with the GIST index of the points: what a
+    panorama names (the summits and the passes), not the documents. Callers
+    should treat a result of length `limit + 1` as "too many results for this
+    bbox".
+    """
+    point_4326 = func.ST_Transform(DocumentGeometry.geom, 4326)
+    return (
+        DBSession.query(
+            waypoint_model.document_id,
+            waypoint_model.waypoint_type,
+            waypoint_model.elevation,
+            func.ST_X(point_4326).label('lon'),
+            func.ST_Y(point_4326).label('lat'),
+        )
+        .join(
+            DocumentGeometry, DocumentGeometry.document_id == waypoint_model.document_id
+        )
+        .filter(waypoint_model.redirects_to.is_(None))
+        .filter(waypoint_model.waypoint_type.in_(waypoint_types))
+        .filter(DocumentGeometry.geom.isnot(None))
+        .filter(DocumentGeometry.geom.op('&&')(_envelope(bbox_3857)))
+        .limit(limit + 1)
+        .all()
+    )

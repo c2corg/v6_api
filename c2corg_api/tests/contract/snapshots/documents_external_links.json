@@ -1,9 +1,11 @@
 {
   "body": {
+    "archived_links": "int",
     "counts": {
       "blocked": "int",
       "dead": "int",
       "failing": "int",
+      "gone": "int",
       "moved": "int",
       "offsite": "int",
       "ok": "int",
@@ -11,7 +13,9 @@
       "suspect": "int",
       "unchecked": "int"
     },
+    "hand_checks": "int",
     "links": [],
+    "new_links": "int",
     "total": "int"
   },
   "headers": {

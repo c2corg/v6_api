@@ -43,6 +43,7 @@ class FakeDiscourse:
         )
         mock.redirect = MagicMock(side_effect=Exception)
         mock.sso_sync = MagicMock(side_effect=Exception)
+        mock.logout = MagicMock(side_effect=Exception)
         self.use(mock)
 
     def restore(self):

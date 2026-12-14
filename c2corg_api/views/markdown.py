@@ -3,14 +3,24 @@ from datetime import UTC, datetime
 
 from sqlalchemy import inspect, select
 
+from c2corg_api.httpexceptions import HTTPBadRequest
 from c2corg_api.linkcheck.rel import credited_urls, text_urls
-from c2corg_api.markdown import get_text_references, get_url_host, parse_code
+from c2corg_api.markdown import (
+    MAX_MARKDOWN_LENGTH,
+    MAX_TRACKED_URL_LENGTH,
+    better_label,
+    get_text_references,
+    get_url_host,
+    parse_code,
+)
 from c2corg_api.markdown.img import (
     IMG_ID_RE,
     make_image_size_resolver,
     make_image_url_resolver,
 )
 from c2corg_api.models import DBSession
+from c2corg_api.models.common.document_types import BOOK_TYPE, WAYPOINT_TYPE
+from c2corg_api.models.common.fields_waypoint import fields_waypoint
 from c2corg_api.models.document import Document
 from c2corg_api.models.document_link import LINK_TYPE_NAMES, DocumentLink
 from c2corg_api.models.external_link import ExternalLink
@@ -30,7 +40,7 @@ NOT_MARKDOWN_PROPERTY = {
 
 # a text that may show images or have links: parsed to know (a loose
 # pattern; the parser finds the links, see markdown.get_text_references)
-_REFERENCES_HINT_RE = re.compile(r'\[img=|\[\[|https?://', re.IGNORECASE)
+_REFERENCES_HINT_RE = re.compile(r'\[img=|\[\[|https?://|www\.', re.IGNORECASE)
 
 # loose pattern of the ids of the [[type/id|label]] links, before parsing
 WIKILINK_ID_RE = re.compile(r'\[\[[a-z]+/(\d+)')
@@ -46,6 +56,25 @@ def configure_image_url(settings):
     """Link the images of the cooked HTML to the image server, if configured."""
     global _image_url
     _image_url = settings.get('image_url') or None
+
+
+def too_long_texts(data):
+    """Return the keys of the texts of `data` longer than the parser takes."""
+    return [
+        key
+        for key, value in data.items()
+        if isinstance(value, str) and len(value) > MAX_MARKDOWN_LENGTH
+    ]
+
+
+def check_text_lengths(document):
+    """Refuse a document (dict) with a text of a locale too long to parse."""
+    for locale in document.get('locales') or ():
+        keys = too_long_texts(locale)
+        if keys:
+            raise HTTPBadRequest(
+                f'locales.{keys[0]}: longer than {MAX_MARKDOWN_LENGTH} characters'
+            )
 
 
 def cook(data):
@@ -131,25 +160,33 @@ def get_locale_image_ids(locale):
     return get_locale_references(locale)[0]
 
 
+def markdown_keys(locale):
+    """Return the names of the texts of a locale (model) that cook() cooks."""
+    return [
+        attribute.key
+        for attribute in inspect(locale).mapper.column_attrs
+        if attribute.key not in NOT_MARKDOWN_PROPERTY and attribute.key != 'type'
+    ]
+
+
 def get_locale_references(locale):
     """Return the images shown and the links of a locale: (ids, links, urls)."""
     # the texts cook() cooks: the string columns of the locale, but the ones
     # that are not markdown and the polymorphic type. The links are
     # (type as written, id, written as a URL), see get_text_references, the
-    # urls the links to other sites.
+    # urls the links to other sites, with their label: {url: label}, the
+    # first label of the texts (None: the URL alone everywhere).
     image_ids = set()
     links = {}
-    urls = set()
-    for attribute in inspect(locale).mapper.column_attrs:
-        key = attribute.key
+    urls = {}
+    for key in markdown_keys(locale):
         value = getattr(locale, key)
-        if key in NOT_MARKDOWN_PROPERTY or key == 'type':
-            continue
         # no image tag nor link: skip the parser, the costly part
         if isinstance(value, str) and _REFERENCES_HINT_RE.search(value):
             ids, text_links, text_urls = get_text_references(value)
             image_ids.update(ids)
-            urls.update(text_urls)
+            for url, label in text_urls.items():
+                urls[url] = better_label(urls.get(url), label)
             for target_type, target_id, is_url in text_links:
                 # a link written both ways counts as [[type/id|label]]
                 link = (target_id, target_type)
@@ -162,8 +199,12 @@ def get_locale_references(locale):
     )
 
 
-def update_text_references(locales):
+def update_text_references(locales, user_id=None, record_new=True):
     """Store the images shown and the links of these locales."""
+    # The links to other sites keep when and by whom they were added to a
+    # text; a link new to it is added now by `user_id` (the author of the
+    # version), or with no date when not `record_new` (a restore, a rebuild:
+    # not added by anyone now).
     locales = list(locales)
     if not locales:
         return
@@ -171,6 +212,18 @@ def update_text_references(locales):
     embeds = ImageEmbed.__table__
     links = DocumentLink.__table__
     external_links = ExternalLink.__table__
+    added = {
+        (row.document_locale_id, row.url): (row.added_at, row.added_by)
+        for row in DBSession.execute(
+            select(
+                external_links.c.document_locale_id,
+                external_links.c.url,
+                external_links.c.added_at,
+                external_links.c.added_by,
+            ).where(external_links.c.document_locale_id.in_(ids))
+        )
+    }
+    now = datetime.now(UTC) if record_new else None
     for table in (embeds, links, external_links):
         DBSession.execute(table.delete().where(table.c.document_locale_id.in_(ids)))
     embed_rows = []
@@ -193,9 +246,20 @@ def update_text_references(locales):
             }
             for (target_id, target_type), is_url in sorted(locale_links.items())
         ]
-        external_rows += [
-            {**common, 'url': url, 'host': get_url_host(url)} for url in sorted(urls)
-        ]
+        for url in sorted(urls):
+            added_at, added_by = added.get(
+                (locale.id, url), (now, user_id if record_new else None)
+            )
+            external_rows.append(
+                {
+                    **common,
+                    'url': url,
+                    'host': get_url_host(url),
+                    'label': urls[url],
+                    'added_at': added_at,
+                    'added_by': added_by,
+                }
+            )
     for table, rows in (
         (embeds, embed_rows),
         (links, link_rows),
@@ -203,3 +267,100 @@ def update_text_references(locales):
     ):
         if rows:
             DBSession.execute(table.insert(), rows)
+
+
+# the fields holding the address of another site, by type of document: the
+# site of a hut, of a climbing gym, of a book...
+FIELD_LINKS = {WAYPOINT_TYPE: ('url',), BOOK_TYPE: ('url',)}
+
+
+# a bare domain, maybe with a path: the UI links it to https:// (DocumentField)
+_BARE_DOMAIN_RE = re.compile(r'^[a-z0-9-]+(\.[a-z0-9-]+)+(/\S*)?$', re.IGNORECASE)
+
+
+def field_url(value):
+    """Return the link of an address field, as the UI makes it, or None."""
+    # http(s) as written, a bare domain with https:// (as the UI), not too
+    # long; else (an email address, a text) no link
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    if _BARE_DOMAIN_RE.match(url):
+        url = 'https://' + url
+    elif not re.match(r'https?://\S+$', url, re.IGNORECASE):
+        return None
+    if len(url.encode()) > MAX_TRACKED_URL_LENGTH or not get_url_host(url):
+        return None
+    return url
+
+
+def _shows_field(document, field):
+    """Tell whether a document shows a field: a waypoint, by its type."""
+    # a summit may hold an old `url`, its page does not show it
+    if document.type != WAYPOINT_TYPE:
+        return True
+    settings = fields_waypoint.get(document.waypoint_type) or {}
+    return field in settings.get('fields', ())
+
+
+def update_field_links(documents, user_id=None, record_new=True):
+    """Store the links of the address fields of these documents (FIELD_LINKS)."""
+    # As the links of the texts (update_text_references): an address kept
+    # keeps when and by whom it was set; a new one is set now by `user_id`, or
+    # with no date when not `record_new` (a restore, a rebuild).
+    documents = [d for d in documents if FIELD_LINKS.get(d.type)]
+    if not documents:
+        return
+    ids = [document.document_id for document in documents]
+    table = ExternalLink.__table__
+    kept = {
+        (row.document_id, row.field): (row.url, row.added_at, row.added_by)
+        for row in DBSession.execute(
+            select(
+                table.c.document_id,
+                table.c.field,
+                table.c.url,
+                table.c.added_at,
+                table.c.added_by,
+            ).where(table.c.document_id.in_(ids), table.c.field.isnot(None))
+        )
+    }
+    DBSession.execute(
+        table.delete().where(table.c.document_id.in_(ids), table.c.field.isnot(None))
+    )
+    now = datetime.now(UTC) if record_new else None
+    rows = []
+    for document in documents:
+        for field in FIELD_LINKS[document.type]:
+            if not _shows_field(document, field):
+                continue
+            url = field_url(getattr(document, field, None))
+            if url is None:
+                continue
+            old_url, added_at, added_by = kept.get(
+                (document.document_id, field), (None, None, None)
+            )
+            if old_url != url:
+                added_at, added_by = now, user_id if record_new else None
+            rows.append(
+                {
+                    'document_id': document.document_id,
+                    'field': field,
+                    'url': url,
+                    'host': get_url_host(url),
+                    'added_at': added_at,
+                    'added_by': added_by,
+                }
+            )
+    if rows:
+        DBSession.execute(table.insert(), rows)
+
+
+def credited_fields(data, document_type):
+    """Return {`field`_credited: bool} for the address fields of a document."""
+    # True: its link gets no rel="nofollow ugc" (see linkcheck.rel)
+    fields = FIELD_LINKS.get(document_type, ())
+    urls = {field: field_url(data.get(field)) for field in fields}
+    known = {url for url in urls.values() if url}
+    credited = credited_urls(DBSession, known, datetime.now(UTC)) if known else set()
+    return {f'{field}_credited': urls[field] in credited for field in fields}

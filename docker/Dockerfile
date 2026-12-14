@@ -24,14 +24,23 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_LINK_MODE=copy \
     PATH=/opt/venv/bin:$PATH
 
+# the commit (also the cache key), then git describe --tags --always and the
+# committer date (ISO 8601) of the commit, shown by /health (see common.ini.in)
 ARG VERSION
-ENV version=$VERSION
+ARG GIT_DESCRIBE=""
+ARG COMMIT_DATE=""
+ENV version=$VERSION \
+    git_describe=$GIT_DESCRIBE \
+    commit_date=$COMMIT_DATE
 
 WORKDIR /var/www/
 
 ADD project.tar .
+# the code stays root's: www-data (docker/scripts/entrypoint.sh) only reads
+# it; it writes the control socket of Gunicorn only ($HOME/.gunicorn)
 RUN chown -R root:root /var/www \
- && uv sync --frozen --no-dev --no-editable
+ && uv sync --frozen --no-dev --no-editable \
+ && install -d -o www-data -g www-data /var/www/.gunicorn
 
 EXPOSE 8080
 ENTRYPOINT ["./docker/scripts/entrypoint.sh"]

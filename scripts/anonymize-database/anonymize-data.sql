@@ -33,8 +33,19 @@ update users.user set username = 'tmpanon' || id, forum_username = 'tmpanon' || 
 -- password = c2c
 update users.user set username = 'user' || id, forum_username = 'user' || id, email = 'user' || id || '@example.com', email_validated = true, email_to_validate = null, moderator = false, validation_nonce = null, validation_nonce_expire = null, password = '$2b$12$JPOxvA1AUc4LRUE6OJMlLeFoKoTYjfGpnBsC4tSE7VhAh3e/AmeGi', last_modified = now(), lang = 'en', feed_filter_activities = '{}', feed_followed_only = false,  blocked = false, feed_filter_langs = '{}', name = case when is_profile_public and name ~ '^[^[:space:]@]+$' then name else 'User ' || id end, tos_validated = now(), ratelimit_remaining = null, ratelimit_reset = null, ratelimit_last_blocked_window = null, ratelimit_times = 0;
 
+-- What the UI keeps for each user on all their devices (closed banners...): cleared. A dump made before the
+-- migration 2026-12 has no such column.
+do $$
+begin
+  if exists (select 1 from information_schema.columns where table_schema = 'users' and table_name = 'user' and column_name = 'ui_preferences') then
+    update users.user set ui_preferences = '{}';
+  end if;
+end $$;
+
 -- Remove all authentication data
-truncate users.token, users.sso_external_id, users.sso_key;
+truncate users.token;
+-- the partner SSO tables, dropped by the migration 2026-12 (a dump made before it has them)
+drop table if exists users.sso_external_id, users.sso_key;
 
 -- Remove all snow reports subscriptions
 truncate sympa.subscriber_table;

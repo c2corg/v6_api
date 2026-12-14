@@ -7,13 +7,15 @@
 # Elasticsearch only has the point of a route, so this runs in PostGIS, which
 # has the route tracks and the waypoints.
 #
-# Production runs PostGIS 2.3: no ST_LineInterpolatePoints (2.5), hence
-# ST_LineInterpolatePoint and generate_series. Measuring the route track
+# The route tracks are sampled with ST_LineInterpolatePoint and
+# generate_series (the start of the track included). Measuring the route track
 # inside a buffer of the outing track ranked as well but took 1 to 2 s (p90):
 # with the samples, the whole query takes 6 ms (median), 12 ms (p90).
 #
-# With PostgreSQL 11+, JIT compiling this query costs more than running it
-# (~150 ms): see #2635.
+# JIT is off for this query (#2635). Its estimated cost is close to
+# jit_above_cost (100,000: 92,000 to 97,000 on the 2018 dump, more on prod),
+# and compiling it costs far more than running it: 4 ms without JIT, 22 ms with
+# JIT, 250 ms with JIT inlining and optimization (cost over 500,000).
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -128,6 +130,8 @@ def suggest_routes(request):
 def suggested_route_ids(points, activities, limit):
     """Return the ids of the routes near a track of (lon, lat), best first."""
     wkt = 'LINESTRING({})'.format(', '.join(f'{lon!r} {lat!r}' for lon, lat in points))
+    # until the end of the request's transaction: see the top of this module
+    DBSession.execute(text('SET LOCAL jit = off'))
     rows = DBSession.execute(
         SUGGESTION_QUERY,
         {

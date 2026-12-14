@@ -9,7 +9,7 @@ import pytest
 from c2corg_api.partners import contract, htmlparse
 from c2corg_api.partners.adapter import ParseError, SourceBlocked, SourceDown
 from c2corg_api.partners.lookups import MemoryLookupCache
-from c2corg_api.partners.model import FetchContext, HarvestedOuting
+from c2corg_api.partners.model import FetchContext, HarvestedOuting, HarvestedRoute
 from c2corg_api.partners.sources import REGISTRY, bivouak
 from c2corg_api.partners.sources.bivouak import BivouakAdapter
 from c2corg_api.partners.transport import FixtureTransport, HttpResponse
@@ -221,6 +221,13 @@ def test_located_ski_outing():
         geom_quality='summit',
         summit_name='Vallée Blanche',
         country='FR',
+        # the topo of the breadcrumb (its page is built from its id)
+        routes=(
+            HarvestedRoute(
+                external_id='73',
+                title="Vallée Blanche - Depuis l'Aiguille du Midi.",
+            ),
+        ),
     )
 
 
@@ -276,6 +283,26 @@ def test_cached_lookups_are_never_asked_again(monkeypatch):
     assert asked >= located
 
 
+def test_a_detail_cached_before_the_topos_has_unknown_routes():
+    """No `topo` key: routes None (kept), not () (none); the rest is still used."""
+    lookups = MemoryLookupCache()
+    lookups.put(
+        'sortie:30061',
+        {'lat': 45.873075, 'lng': 6.896746, 'summit': 'Vallée Blanche', 'massif': 'MB'},
+    )
+    # a page read with no topo says so: the outing has none
+    lookups.put('sortie:30886', {**bivouak._extract_detail(None)})
+    outings = by_id(run(lookups=lookups)[0])
+    legacy = outings['30061']
+    assert legacy.routes is None
+    assert (legacy.lat, legacy.region, legacy.summit_name) == (
+        45.873075,
+        'MB',
+        'Vallée Blanche',
+    )
+    assert outings['30886'].routes == ()
+
+
 def test_the_cap_applies_per_run(monkeypatch):
     monkeypatch.setattr(bivouak, 'MAX_DETAIL_FETCHES', 3)
     result, spy, _ = run()
@@ -294,6 +321,7 @@ def test_detail_without_a_map_is_not_located_but_is_cached():
         'lng': None,
         'summit': None,
         'massif': None,
+        'topo': None,
     }
 
 
@@ -876,6 +904,7 @@ def test_extract_detail():
         'lng': 6.5,
         'summit': 'Un Sommet',
         'massif': 'Mont-Blanc',
+        'topo': None,
     }
     assert bivouak._extract_detail('<p>nothing</p>')['lat'] is None
     assert (
@@ -891,3 +920,49 @@ def test_extract_detail():
         is None
     )
     assert bivouak._extract_detail(None)['lat'] is None
+
+
+def test_routes_of_the_fixtures():
+    outings = by_id(run()[0])
+    routes = {i: [r.external_id for r in o.routes or ()] for i, o in outings.items()}
+    assert {i: r for i, r in routes.items() if r} == {
+        '30061': ['73'],
+        '30885': ['4653'],
+        '30888': ['6834'],  # no map: no position
+    }
+    assert outings['30888'].routes[0].url is None
+    # an outing whose detail page was not read (over the lookup cap) says nothing
+    # of its routes (None: the stored ones are kept); one that was read without a
+    # topo has none (())
+    assert {i for i, o in outings.items() if o.routes is None} == {'30871', '30884'}
+    assert outings['30886'].routes == ()
+
+
+def test_route_url_is_built_from_the_id():
+    # no request: the slug of the page is ignored by the site
+    assert (
+        BivouakAdapter.route_url('73') == 'https://www.bivouak.net/topos/topo-73.html'
+    )
+
+
+def test_extract_detail_topo():
+    detail = bivouak._extract_detail(
+        '<ol class="bk-crumbs"><li><a href="../topos/sommet-71-x.html">Un Sommet</a>'
+        '</li><li><a href="../topos/topo-73-un-sommet-par-ici-sport-1.html">'
+        'Par ici.</a></li></ol>'
+    )
+    assert detail['topo'] == {'id': '73', 'title': 'Par ici.'}
+    assert bivouak._route(detail).title == 'Un Sommet - Par ici.'
+    # a link without an id, or without a text, is no topo; the details cached
+    # before the topos were read have no `topo`
+    for crumb in (
+        '<a href="../topos/topo-x.html">Par ici</a>',
+        '<a href="../topos/topo-73-x.html"> </a>',
+    ):
+        assert (
+            bivouak._extract_detail(f'<ol class="bk-crumbs"><li>{crumb}</li></ol>')[
+                'topo'
+            ]
+            is None
+        )
+    assert bivouak._route({'lat': 45.5, 'lng': 6.5, 'summit': 'S'}) is None

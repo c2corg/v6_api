@@ -91,6 +91,9 @@ class C2CTocTreeprocessor(TocTreeprocessor):
         for el in doc.iter():
             if 'id' in el.attrib:
                 used_ids.add(el.attrib['id'])
+        # the suffixes already taken per id: many headers with the same title
+        # would otherwise try _1, _2... again for each one
+        id_counters = {}
 
         toc_tokens = []
         for el in doc.iter():
@@ -102,7 +105,7 @@ class C2CTocTreeprocessor(TocTreeprocessor):
                 if 'id' not in el.attrib:
                     innertext = unescape(stashed_html_to_text(text, self.md))
                     el.attrib['id'] = unique(
-                        self.slugify(innertext, self.sep), used_ids
+                        self.slugify(innertext, self.sep), used_ids, id_counters
                     )
 
                 if (

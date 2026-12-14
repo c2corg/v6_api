@@ -10,6 +10,7 @@ from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int, OneOf
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses import Empty
 
 log = logging.getLogger(__name__)
 
@@ -123,3 +124,8 @@ def unmask_version(request):
     update_cache_version_direct(request.validated['document_id'])
 
     return {}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+mask_version.response_schema = Empty
+unmask_version.response_schema = Empty

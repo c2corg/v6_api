@@ -10,7 +10,7 @@ from c2corg_api.schemas.document import (
     document_children,
     geometry_schema,
 )
-from c2corg_api.schemas.types import Bool, Map, OneOf, Seq, SmallInt, Str
+from c2corg_api.schemas.types import Bool, Map, OneOf, Seq, SmallInt, Str, url_check
 
 WaypointGeometrySchema = geometry_schema(['POINT'])
 
@@ -50,7 +50,7 @@ class WaypointSchema(DocumentSchema):
     rock_types: Seq(OneOf(a.rock_types)) = None
     orientations: Seq(OneOf(a.orientation_types)) = None
     best_periods: Seq(OneOf(a.months)) = None
-    url: Str(255) = None
+    url: Str(255, checks=(url_check,)) = None
     maps_info: Str(300) = None
     phone: Str(50) = None
     lift_access: Bool = None

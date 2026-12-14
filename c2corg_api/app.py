@@ -13,8 +13,10 @@ from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 
+from c2corg_api.views import cors_policy
 from c2corg_api.web import (
     avalanche_bulletins,
+    backfill_partner_outings,
     document_actions,
     document_map,
     documents,
@@ -27,6 +29,7 @@ from c2corg_api.web import (
     openapi,
     params,
     partner_outings,
+    pwned_passwords,
     route_suggestions,
     search,
     sitemaps,
@@ -130,10 +133,15 @@ def create_fastapi_app(settings, registry=None):
     users.include(app)
     navitia.include(app)
     avalanche_bulletins.include(app)
+    pwned_passwords.include(app)
     partner_outings.include(app)
+    # TEMPORARY (backfill of the partner outings): delete with the backfill_* files
+    backfill_partner_outings.include(app)
     user_actions.include(app)
     favourites.include(app)
     document_actions.include(app)
+    # reset, not keep: the origin of the docs of a previous app
+    cors_policy['docs_origins'] = ()
     if openapi.enabled(settings):
         openapi.include(app)
     return app

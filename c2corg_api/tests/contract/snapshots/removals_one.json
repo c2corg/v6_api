@@ -1,0 +1,76 @@
+{
+  "body": {
+    "removals": [
+      {
+        "can": {
+          "cancel": "bool",
+          "unvalidate": [
+            "str"
+          ],
+          "update": "bool",
+          "validate": []
+        },
+        "cancelled_at": "null",
+        "cancelled_by": "null",
+        "created_at": "str",
+        "done_at": "null",
+        "executable_after": "str",
+        "forum_id": "int",
+        "forum_url": "str",
+        "forum_validated_at": "str",
+        "forum_validated_by": {
+          "id": "int",
+          "name": "str"
+        },
+        "history": [
+          {
+            "action": "str",
+            "at": "str",
+            "by": {
+              "id": "int",
+              "name": "str"
+            },
+            "forum_url": {
+              "any_of": [
+                "\"null\"",
+                "\"str\""
+              ]
+            },
+            "side": "str"
+          }
+        ],
+        "id": "int",
+        "ready_at": "str",
+        "reason": "str",
+        "requested_by": {
+          "id": "int",
+          "name": "str"
+        },
+        "status": "str",
+        "target_forum_id": "int",
+        "target_user_id": "int",
+        "topoguide_validated_at": "str",
+        "topoguide_validated_by": {
+          "id": "int",
+          "name": "str"
+        },
+        "user_forum_username": "str",
+        "user_id": "int",
+        "user_name": "str",
+        "user_request_date": "str"
+      }
+    ],
+    "roles": {
+      "forum": "bool",
+      "topoguide": "bool"
+    },
+    "total": "int"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Cache-Control": "max-age=0, must-revalidate, no-cache, no-store",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}
