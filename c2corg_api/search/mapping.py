@@ -8,7 +8,6 @@ from c2corg_api.models.common.sortable_search_attributes import sortable_quality
 from c2corg_api.models.document import Document
 from c2corg_api.search.context import get_context
 from c2corg_api.search.mapping_types import Enum, QEnumArray, QEnumRange, QLong
-from c2corg_api.search.synonyms import ABBREVIATIONS, ORIENTATIONS
 
 
 class BaseMeta:
@@ -314,11 +313,17 @@ analysis_settings = {
         # filters for the basque analyzers
         'basque_stop': {'type': 'stop', 'stopwords': '_basque_'},
         'basque_stemmer': {'type': 'stemmer', 'language': 'basque'},
-        # the synonyms of the search analyzers, see search/synonyms.py
-        'abbreviations': {'type': 'synonym_graph', 'synonyms': ABBREVIATIONS},
+        # the synonyms of the search analyzers, see search/synonyms.py. Updateable:
+        # the rules can change without a reindex (only in search analyzers)
+        'abbreviations': {
+            'type': 'synonym_graph',
+            'synonyms_set': 'c2corg-abbreviations',
+            'updateable': True,
+        },
         'raw_synonyms': {
             'type': 'synonym_graph',
-            'synonyms': ABBREVIATIONS + ORIENTATIONS,
+            'synonyms_set': 'c2corg-raw-synonyms',
+            'updateable': True,
         },
     },
     'similarity': {'c2corgsimilarity': {'type': 'BM25'}},

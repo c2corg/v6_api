@@ -5,7 +5,7 @@ import pytest
 from c2corg_api.scripts.initializees import ES_MAPPINGS_DIR
 from c2corg_api.search import elasticsearch_config, index_name
 from c2corg_api.search.mapping import analysis_settings
-from c2corg_api.search.synonyms import ABBREVIATIONS, ORIENTATIONS
+from c2corg_api.search.synonyms import SYNONYM_SETS, put_synonym_sets
 
 
 def test_settings_file_is_the_analysis_settings():
@@ -14,10 +14,10 @@ def test_settings_file_is_the_analysis_settings():
     assert json.loads(path.read_text(encoding='utf-8'))['analysis'] == analysis_settings
 
 
-def test_synonyms_rules():
-    assert analysis_settings['filter']['abbreviations']['synonyms'] == ABBREVIATIONS
-    raw = analysis_settings['filter']['raw_synonyms']['synonyms']
-    assert raw == ABBREVIATIONS + ORIENTATIONS
+def test_synonym_sets_are_those_of_the_analyzers():
+    filters = analysis_settings['filter'].values()
+    names = {f['synonyms_set'] for f in filters if 'synonyms_set' in f}
+    assert names == set(SYNONYM_SETS)
 
 
 def _tokens(analyzer, text):
@@ -63,3 +63,18 @@ def test_search_analyzers(analyzer, text, expected, absent):
     tokens = _tokens(analyzer, text)
     assert expected <= tokens
     assert not absent & tokens
+
+
+@pytest.mark.usefixtures('session')
+def test_a_change_of_the_rules_needs_no_reindex():
+    client = elasticsearch_config['client']
+    # written when the indices were created
+    assert put_synonym_sets(client) == []
+    try:
+        client.synonyms.put_synonym(
+            id='c2corg-raw-synonyms', synonyms_set=[{'id': '0', 'synonyms': 'zz, pic'}]
+        )
+        assert 'pic' in _tokens('search_raw', 'zz')
+    finally:
+        assert put_synonym_sets(client) == ['c2corg-raw-synonyms']
+    assert 'pic' not in _tokens('search_raw', 'zz')

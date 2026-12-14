@@ -15,6 +15,7 @@ from c2corg_api.search import (
     search_documents,
 )
 from c2corg_api.search.index_meta import ES_MAPPING_VERSION, MAPPING_VERSION_KEY
+from c2corg_api.search.synonyms import put_synonym_sets
 
 # the settings (analyzers) and the mapping of each document type, applied to
 # the index of the document type
@@ -85,6 +86,8 @@ def create_type_index(client, name, doc_type, extra_settings=None):
         **_load(doc_type),
         '_meta': {MAPPING_VERSION_KEY: ES_MAPPING_VERSION},
     }
+    # the analyzers name synonym sets: an index created without them cannot open
+    put_synonym_sets(client)
     client.indices.create(index=name, settings=settings, mappings=mappings)
 
 

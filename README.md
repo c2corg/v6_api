@@ -224,7 +224,8 @@ app container: commit from the dev container (VS Code does), or install `pre-com
   - the titles of every language, in three fields (`raw` whole words, `ngram` prefixes, `contentheavy` stemmed). The
     analyzers of the queries expand the synonyms of `c2corg_api/search/synonyms.py` (`st`/`saint`, `mt`/`mont`,
     `aig`/`aiguille`...; the orientations `n`/`nord`/`north`... in the `raw` fields only), the index keeps the
-    titles as written;
+    titles as written. The rules are Elasticsearch synonym sets: once changed, `update_es_synonyms production.ini`
+    applies them to the live indices, without a reindex;
   - `context` and `context_kind` of the waypoints, routes, outings, books and maps (`c2corg_api/search/context.py`):
     the titles of their areas, the words of their type and activities (`KIND_WORDS`, in fr, en, it, de, es), the
     author, editor and ISBN of the books, the code and editor of the maps. They are searched only when the strict

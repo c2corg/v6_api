@@ -3,9 +3,13 @@
 Applied at search time only: the index keeps the words as the titles write them,
 the query is expanded ("st jean" also looks for "saint jean", and the other way
 round). One rule is a list of equivalent words, a multi-word one is a phrase.
-They live in the analysis settings of the indices (es_mappings/settings.json), a
-test keeps both in step.
+They live in Elasticsearch as synonym sets (`SYNONYM_SETS`), that the filters of
+the search analyzers name (es_mappings/settings.json): the sets are written before
+an index is created, and `update_es_synonyms` writes a change of the rules to the
+live indices, without a reindex.
 """
+
+from elasticsearch import NotFoundError
 
 # the abbreviations of the titles, searched in the whole-word title fields (not the
 # ngram one: "saint" would be a prefix of "st", and find "Stelvio")
@@ -36,3 +40,38 @@ ORIENTATIONS = [
         ('ouest, west', 'w, o'),
     )
 ]
+
+# the synonym sets of the cluster, by the name the filters of the analyzers give them
+SYNONYM_SETS = {
+    'c2corg-abbreviations': ABBREVIATIONS,
+    'c2corg-raw-synonyms': ABBREVIATIONS + ORIENTATIONS,
+}
+
+
+def _rules(client, name):
+    try:
+        response = client.synonyms.get_synonym(id=name, size=10000)
+    except NotFoundError:
+        return None
+    # in the order of their ids, which keep the order of the rules
+    return [rule['synonyms'] for rule in response['synonyms_set']]
+
+
+def put_synonym_sets(client):
+    """Write the synonym sets to Elasticsearch, return the names of the changed ones.
+
+    A set that changes reloads the analyzers of the indices that use it: the
+    searches use the new rules at once. An unchanged set is not written.
+    """
+    changed = []
+    for name, rules in SYNONYM_SETS.items():
+        if _rules(client, name) != rules:
+            client.synonyms.put_synonym(
+                id=name,
+                synonyms_set=[
+                    {'id': f'{number:04d}', 'synonyms': rule}
+                    for number, rule in enumerate(rules)
+                ],
+            )
+            changed.append(name)
+    return changed
