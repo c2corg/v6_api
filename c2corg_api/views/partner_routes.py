@@ -108,6 +108,18 @@ ROUTE_SQL = f"""
     JOIN guidebook.documents d ON d.document_id = t.document_id
     WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
 
+# the waypoint `w`, as the one it was merged into, when shown (`for_waypoint`)
+WAYPOINT_SQL = f"""
+    WITH target AS (
+        SELECT COALESCE(
+            (SELECT m.redirects_to FROM guidebook.documents m
+             WHERE m.document_id = :w), :w) AS document_id)
+    SELECT t.document_id
+    FROM target t
+    JOIN guidebook.waypoints w ON w.document_id = t.document_id
+    JOIN guidebook.documents d ON d.document_id = t.document_id
+    WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
+
 # the waypoints of a route: its main waypoint, and the ones associated to it
 ROUTE_WAYPOINTS_SQL = """
     SELECT r.main_waypoint_id AS document_id FROM guidebook.routes r
@@ -407,6 +419,40 @@ def _candidate_routes(session, resolved, targets):
     return routes
 
 
+def analyse(session, params, resolved, extra_titles=()):
+    """Return `([(group, match)], links, titles)` of the waypoints `resolved`.
+
+    The partner routes of the outings linked to the waypoints (`resolved` is
+    `_resolve`'s answer), each with the c2c route it is, or None. `links` are the
+    waypoints of the outings and `titles` their locales (and those of the
+    documents `extra_titles`). Nothing when no outing names a route.
+    """
+    w_ids = sorted({i for ids in resolved.values() for i in ids})
+    groups = _groups(_outing_routes(session, params, w_ids))
+    if not groups:
+        return [], {}, {}
+    links = _links(session, {i for g in groups for i in g.outing_ids})
+    queried = set(resolved)
+    linked = {document_id for pairs in links.values() for document_id, _role in pairs}
+    titles = _locale_titles(session, linked | set(extra_titles))
+
+    # the competing routes: those of the queried waypoints and of the summits
+    summit_targets = {t for g in groups for t in _summits(g, links)}
+    candidates = _candidate_routes(
+        session,
+        {**_resolve(session, summit_targets), **resolved},
+        queried | summit_targets,
+    )
+    return (
+        [
+            (group, _match(group, links, titles, candidates, queried))
+            for group in groups
+        ],
+        links,
+        titles,
+    )
+
+
 def _list(session, params):
     r = params['r']
     if r is not None:
@@ -417,25 +463,11 @@ def _list(session, params):
     empty = {'total': 0, 'items': []}
     if not resolved:
         return empty
-    w_ids = sorted({i for ids in resolved.values() for i in ids})
-    groups = _groups(_outing_routes(session, params, w_ids))
-    if not groups:
+    analysed, links, titles = analyse(session, params, resolved)
+    if not analysed:
         return empty
-    links = _links(session, {i for g in groups for i in g.outing_ids})
-    queried = set(resolved)
-    linked = {document_id for pairs in links.values() for document_id, _role in pairs}
-    titles = _locale_titles(session, linked)
-
-    # the competing routes: those of the queried waypoints and of the summits
-    summit_targets = {t for g in groups for t in _summits(g, links)}
-    candidates = _candidate_routes(
-        session,
-        {**_resolve(session, summit_targets), **resolved},
-        queried | summit_targets,
-    )
     items = []
-    for group in groups:
-        match = _match(group, links, titles, candidates, queried)
+    for group, match in analysed:
         if r is not None and not params['all']:
             # the routes of the route: those whose best match it is
             if match is None or match['document_id'] != route_id:
@@ -496,3 +528,86 @@ def list_partner_routes(session, params):
         lambda: _list(session, params),
         expiration_time=CACHE_EXPIRATION,
     )
+
+
+# the reference of the outings: `for_route` or `for_waypoint` of GET /partner-outings
+
+
+# the most partner routes of a route that the listing of the outings looks for
+# (the most outings first): the matches are few, this bounds the SQL
+MAX_MATCHED_ROUTES = 50
+
+
+@dataclass
+class Reference:
+    """The c2c route or waypoint `for_route`/`for_waypoint` of the outings is.
+
+    `waypoint_ids`: its waypoints (a route's main and associated ones) and the
+    ids merged into them. A route has `route_id`, `route_ids` (with the merged
+    ones) and `matches`, `{(source, route id): score}` of its partner routes.
+    """
+
+    kind: str  # 'route' or 'waypoint'
+    waypoint_ids: list = field(default_factory=list)
+    route_id: int | None = None
+    route_ids: list = field(default_factory=list)
+    route_title: str | None = None
+    matches: dict = field(default_factory=dict)
+
+
+def routes_matching(session, route_id, resolved):
+    """Return `({(source, route id): score}, titles)` of the partner routes of a route.
+
+    As `GET /partner-routes?r=<route_id>` without a filter (`analyse`): every
+    stored outing linked to the waypoints `resolved` counts, so what is a route
+    of the route does not depend on the window. `titles` has its locales.
+    """
+    no_filter = {'date': None, 'act': None, 'sources': None}
+    analysed, _links_, titles = analyse(
+        session, no_filter, resolved, extra_titles=[route_id]
+    )
+    found = [
+        (group, match)
+        for group, match in analysed
+        if match is not None and match['document_id'] == route_id
+    ]
+    # the routes with the most outings, when there are more than the listing reads
+    found.sort(
+        key=lambda item: (-len(item[0].outing_ids), item[0].source, item[0].route_id)
+    )
+    matches = {
+        (group.source, group.route_id): match['score']
+        for group, match in found[:MAX_MATCHED_ROUTES]
+    }
+    return matches, titles
+
+
+def resolve_reference(session, params):
+    """Return the `Reference` of `for_route` or `for_waypoint`, or None.
+
+    None when none is asked or the document is unknown (empty, another type):
+    the listing then answers as without. A merged document answers as its target.
+    """
+    if params.get('for_route') is not None:
+        route_id, asked = _route_waypoints(session, params['for_route'])
+        if route_id is None:
+            return None
+        resolved = _resolve(session, [*asked, route_id])
+        route_ids = resolved.pop(route_id, [route_id])
+        reference = Reference('route', route_id=route_id, route_ids=route_ids)
+        if resolved:
+            matches, titles = routes_matching(session, route_id, resolved)
+            reference.matches = matches
+            reference.route_title = _best_title(titles.get(route_id), params['pl'])
+    elif params.get('for_waypoint') is not None:
+        target = session.execute(
+            text(WAYPOINT_SQL), {'w': params['for_waypoint']}
+        ).scalar()
+        if target is None:
+            return None
+        resolved = _resolve(session, [target])
+        reference = Reference('waypoint')
+    else:
+        return None
+    reference.waypoint_ids = sorted({i for ids in resolved.values() for i in ids})
+    return reference

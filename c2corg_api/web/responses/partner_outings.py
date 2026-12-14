@@ -67,6 +67,14 @@ class PartnerRouteRef(ResponseModel):
     title: str
 
 
+class PartnerMatch(Inline):
+    """The c2c route a partner route is (`match` of a partner route and of an outing)."""
+
+    document_id: int
+    title: str | None = Field(None, description='The title of the c2c route, in `pl`.')
+    score: float = Field(description='The similarity of the titles, 0.5 to 1.')
+
+
 class PartnerOuting(ResponseModel):
     model_config = ConfigDict(
         json_schema_extra={
@@ -140,6 +148,23 @@ class PartnerOuting(ResponseModel):
         'its title, truncated to 500 characters on a word boundary then `…`; '
         '`null` when empty, and for a partner outing.',
     )
+    relation: Literal['route', 'summit', 'nearby'] = Field(
+        None,
+        description='Only with `for_route` or `for_waypoint` (and a known '
+        'document): how the outing relates to it, the first that applies. '
+        '`route`: a partner route of the outing is the route (`match`), or the '
+        'c2c outing is associated to it; `summit`: the outing goes through a '
+        'waypoint of the reference (a partner outing is linked to it, in any '
+        'role for `for_waypoint`, as a summit for `for_route`; a c2c outing is '
+        'associated to a route of it); `nearby`: the others, selected by '
+        '`bbox`, `a`, `w`.',
+    )
+    match: PartnerMatch = Field(
+        None,
+        description='Only for a partner outing of relation `route`: the c2c '
+        'route it is (always the route of `for_route`), the best `score` if it '
+        'names several partner routes that are.',
+    )
 
 
 SourceStatus = Literal[
@@ -181,10 +206,7 @@ class PartnerRouteWaypoint(Inline):
     )
 
 
-class PartnerRouteMatch(Inline):
-    document_id: int
-    title: str | None = Field(None, description='The title of the c2c route, in `pl`.')
-    score: float = Field(description='The similarity of the titles, 0.5 to 1.')
+class PartnerRouteMatch(PartnerMatch):
     method: Literal['name']
 
 
