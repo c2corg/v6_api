@@ -1,5 +1,9 @@
 from c2corg_api.search.mapping_types import meta_param_keys
-from c2corg_api.search.search_filters import build_query
+from c2corg_api.search.search_filters import (
+    build_query,
+    build_relaxed_query,
+    text_search_level,
+)
 
 
 def get_search_documents(url_params, meta_params, doc_type):
@@ -22,7 +26,7 @@ def search(url_params, meta_params, doc_type):
     Builds a query from the URL parameters and return a tuple
     (document_ids, total) received from ElasticSearch.
     """
-    query = build_query(url_params, meta_params, doc_type)
+    query = build_relaxed_query(url_params, meta_params, doc_type)
 
     # only request the document ids from ES
     response = query.execute()
@@ -32,36 +36,33 @@ def search(url_params, meta_params, doc_type):
     return document_ids, total
 
 
-def search_with_ids(url_params, meta_params, doc_type, id_chunk=None):
+def search_with_ids(url_params, meta_params, doc_type, id_chunk=None, level=None):
     """Search with the URL parameters and ids, return (document_ids, total).
 
     Builds a query from the URL parameters and a list of ids
     and return a tuple (document_ids, total) received from ElasticSearch.
+    `level` is the relaxation of the text search, decided once for all the
+    chunks (see `get_all_filtered_docs`); None decides it here.
     """
-    query = build_query(url_params, meta_params, doc_type)
-    search_dict = query.to_dict()
+    if level is None:
+        level = text_search_level(url_params, doc_type)
+    query = build_query(url_params, meta_params, doc_type, level)
 
-    # Inject a terms filter for the chunk of IDs if provided
     if id_chunk:
-        id_chunk_str = [str(document_id) for document_id in id_chunk]
-        terms_filter = {'terms': {'_id': id_chunk_str}}
-        if 'bool' not in search_dict.get('query', {}):
-            search_dict['query'] = {'bool': {'filter': []}}
-        elif 'filter' not in search_dict['query']['bool']:
-            search_dict['query']['bool']['filter'] = []
-
-        search_dict['query']['bool']['filter'].append(terms_filter)
-
-        search_dict['from'] = 0
-        search_dict['size'] = len(id_chunk)
-
-    query.update_from_dict(search_dict)
+        # `filter`, not a patch of the query dict: the query of a waypoint
+        # search is a function score, it has no `bool` to add the ids to
+        query = _in_ids(query, id_chunk).extra(from_=0, size=len(id_chunk))
 
     response = query.execute()
     document_ids = [int(doc.meta.id) for doc in response]
     total = response.hits.total.value
 
     return document_ids, total
+
+
+def _in_ids(search, ids):
+    """Restrict a search to the documents of the ids."""
+    return search.filter('terms', _id=[str(document_id) for document_id in ids])
 
 
 def get_filtered_docs_page(params, meta_params, ids, doc_type):
@@ -71,8 +72,7 @@ def get_filtered_docs_page(params, meta_params, ids, doc_type):
     offset = meta_params.get('offset') or 0
     limit = meta_params.get('limit')
     # one query: ElasticSearch filters, sorts and pages the documents
-    query = build_query(params, meta_params, doc_type)
-    query = query.filter('terms', _id=[str(doc_id) for doc_id in ids])
+    query = _in_ids(build_relaxed_query(params, meta_params, doc_type), ids)
     if offset + limit <= ES_MAX_RESULT_WINDOW:
         response = query.execute()
         return [int(doc.meta.id) for doc in response], response.hits.total.value
@@ -93,6 +93,8 @@ def get_all_filtered_docs(params, meta_params, ids, doc_type):
     """Get all docs ids, taking into account ES filter in params."""
     filtered_doc_ids = []
     total_hits = 0
+    # asked once, not for every chunk
+    level = text_search_level(params, doc_type)
 
     # use elastic search to apply filters
     # to documents of type ids
@@ -103,7 +105,7 @@ def get_all_filtered_docs(params, meta_params, ids, doc_type):
         start=1,
     ):
         doc_ids, hits = search_with_ids(
-            params, meta_params, doc_type=doc_type, id_chunk=id_chunk
+            params, meta_params, doc_type=doc_type, id_chunk=id_chunk, level=level
         )
         filtered_doc_ids.extend(doc_ids)
         total_hits += hits

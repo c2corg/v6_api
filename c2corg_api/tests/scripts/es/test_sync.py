@@ -6,9 +6,11 @@ import pytest
 from sqlalchemy import event
 
 from c2corg_api.models import es_sync
+from c2corg_api.models.area import Area
+from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
-from c2corg_api.models.document import DocumentGeometry
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.es_sync import ESDeletedDocument, ESDeletedLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.route import Route, RouteLocale
@@ -22,13 +24,17 @@ from c2corg_api.scripts.es.sync import (
     get_changed_documents_for_associations,
     get_changed_outings_oc,
     get_changed_routes_and_outings_wr,
+    get_changed_routes_ro,
     get_changed_users,
     get_deleted_locale_documents,
     get_documents,
     get_documents_per_type,
+    get_outing_counts,
+    popularity,
     sync_deleted_documents,
     sync_documents,
     sync_es,
+    to_search_documents,
 )
 from c2corg_api.search import sync_status
 from c2corg_api.tests import global_userids
@@ -181,7 +187,8 @@ def test_get_changed_documents_for_associations(session, docs):
     last_update = sync_status.get_last_update()
 
     changed_documents = get_changed_documents_for_associations(session, last_update)
-    # W1 -> R1 and W2 -> W1 give R1 and O1 each, R1 -> O1 and U -> O1 give O1
+    # W1 -> R1 and W2 -> W1 give R1 and O1 each, R1 -> O1 and U -> O1 give O1, and
+    # R1 -> O1 gives R1 (its popularity counts its outings)
     assert sorted(changed_documents) == sorted(
         [
             (docs.route1.document_id, 'r'),
@@ -189,6 +196,7 @@ def test_get_changed_documents_for_associations(session, docs):
             (docs.route1.document_id, 'r'),
             (docs.outing1.document_id, 'o'),
             (docs.outing1.document_id, 'o'),
+            (docs.route1.document_id, 'r'),
         ]
     )
 
@@ -290,13 +298,13 @@ def test_get_documents_per_type():
     assert docs_per_type == {'r': {1, 3, 4}, 'w': {2}}
 
 
-def test_create_search_documents(docs):
+def test_create_search_documents(session, docs):
     search_documents = []
     batch_mock = _create_mock_match(search_documents)(None, 1000)
 
     docs.route1.geometry = DocumentGeometry()
     docs.route1.geometry.lon_lat = '{"type": "Point", "coordinates": [6, 46]}'
-    create_search_documents('r', [docs.route1], batch_mock)
+    create_search_documents(session, 'r', [docs.route1], batch_mock)
     doc = search_documents[0]
 
     assert doc['_op_type'] == 'index'
@@ -313,7 +321,7 @@ def test_create_search_documents_user_profile(session):
     document_id = global_userids['contributor']
     user_profile = session.get(UserProfile, document_id)
 
-    create_search_documents('u', [user_profile], batch_mock)
+    create_search_documents(session, 'u', [user_profile], batch_mock)
     doc = search_documents[0]
 
     assert doc['_op_type'] == 'index'
@@ -464,6 +472,182 @@ def test_create_search_documents_outing_articles(session, docs):
 
     search_documents = []
     batch_mock = _create_mock_match(search_documents)(None, 1000)
-    create_search_documents('o', [docs.outing1], batch_mock)
+    create_search_documents(session, 'o', [docs.outing1], batch_mock)
 
     assert search_documents[0]['articles'] == [article.document_id]
+
+
+# the popularity: the outings of the routes and the waypoints
+
+
+def _add_outings(session, user_ids, route, count):
+    outings = [
+        Outing(
+            activities=['hiking'],
+            date_start=datetime.date(2016, 1, 1),
+            date_end=datetime.date(2016, 1, 1),
+            locales=[OutingLocale(lang='fr', title='Sortie')],
+        )
+        for _ in range(count)
+    ]
+    session.add_all(outings)
+    session.flush()
+    associations = [Association.create(route, outing) for outing in outings]
+    session.add_all(associations)
+    session.flush()
+    return outings
+
+
+@pytest.mark.parametrize(
+    ('outings', 'expected'),
+    [(0, 1), (9, 1.02), (99, 1.04), (999, 1.05), (9999, 1.05), (10**7, 1.05)],
+)
+def test_popularity(outings, expected):
+    assert popularity(outings) == pytest.approx(expected)
+
+
+def test_outing_counts(session, user_ids, docs):
+    # the outing of the fixture, and two more ones for the route
+    _add_outings(session, user_ids, docs.route1, 2)
+
+    assert get_outing_counts(session, 'r', [docs.route1.document_id]) == {
+        docs.route1.document_id: 3
+    }
+    # the waypoint of the route, not its parent, nor the others
+    waypoint_ids = [docs.waypoint1.document_id, docs.waypoint2.document_id]
+    assert get_outing_counts(session, 'w', waypoint_ids) == {
+        docs.waypoint1.document_id: 3
+    }
+    assert get_outing_counts(session, 'o', [docs.outing1.document_id]) == {}
+    assert get_outing_counts(session, 'r', []) == {}
+
+
+def test_outings_of_two_routes_of_a_waypoint_are_counted_once(session, user_ids, docs):
+    other_route = Route(
+        activities=['hiking'],
+        locales=[RouteLocale(lang='fr', title='Autre', title_prefix='Mont Granier')],
+    )
+    session.add(other_route)
+    session.flush()
+    session.add(Association.create(docs.waypoint1, other_route))
+    # the outing of the fixture is also an outing of the second route
+    session.add(Association.create(other_route, docs.outing1))
+    session.flush()
+
+    assert get_outing_counts(session, 'w', [docs.waypoint1.document_id]) == {
+        docs.waypoint1.document_id: 1
+    }
+
+
+def test_create_search_documents_popularity(session, user_ids, docs):
+    _add_outings(session, user_ids, docs.route1, 8)
+    search_documents = []
+    batch_mock = _create_mock_match(search_documents)(None, 1000)
+
+    create_search_documents(session, 'r', [docs.route1], batch_mock)
+    create_search_documents(session, 'w', [docs.waypoint1, docs.waypoint3], batch_mock)
+    create_search_documents(session, 'o', [docs.outing1], batch_mock)
+
+    route, waypoint, redirect, outing = search_documents
+    # 9 outings
+    assert route['popularity'] == pytest.approx(1.02)
+    assert waypoint['popularity'] == pytest.approx(1.02)
+    # a redirection is deleted from the index, the outings have none
+    assert redirect['_op_type'] == 'delete'
+    assert 'popularity' not in redirect
+    assert 'popularity' not in outing
+
+
+def test_popularity_is_counted_by_batch_of_documents(session, docs):
+    documents = [docs.waypoint1, docs.waypoint2] * 3
+
+    with patch(
+        'c2corg_api.scripts.es.sync.get_outing_counts', return_value={}
+    ) as counts:
+        list(to_search_documents(session, 'w', documents, 'index', batch_size=4))
+
+    # 6 documents in batches of 4: two queries, not six
+    assert counts.call_count == 2
+    assert [len(call.args[2]) for call in counts.call_args_list] == [4, 2]
+
+
+def test_get_changed_routes_ro(session, user_ids, docs):
+    last_update = sync_status.get_last_update()
+
+    # the association of the fixture: the route has a new outing
+    assert get_changed_routes_ro(session, last_update) == [
+        (docs.route1.document_id, 'r')
+    ]
+    assert get_changed_routes_ro(session, last_update + datetime.timedelta(0, 1)) == []
+    # the route is part of the changed documents of the associations
+    changed = get_changed_documents_for_associations(session, last_update)
+    assert (docs.route1.document_id, 'r') in changed
+
+
+# what the documents are about: the titles of their areas, loaded by batch
+
+
+def _area(title_fr, title_en):
+    return Area(
+        area_type='range',
+        locales=[
+            DocumentLocale(lang='fr', title=title_fr),
+            DocumentLocale(lang='en', title=title_en),
+        ],
+    )
+
+
+def test_create_search_documents_context(session, docs):
+    vanoise, savoie = _area('Vanoise', 'Vanoise'), _area('Savoie', 'Savoy')
+    session.add_all([vanoise, savoie])
+    session.flush()
+    session.add_all(
+        AreaAssociation(document_id=docs.route1.document_id, area_id=area.document_id)
+        for area in (vanoise, savoie)
+    )
+    session.flush()
+    session.expire_all()
+
+    search_documents = []
+    batch_mock = _create_mock_match(search_documents)(None, 1000)
+    route = get_documents(session, 'r', 1000, {docs.route1.document_id})
+    create_search_documents(session, 'r', route, batch_mock)
+
+    doc = search_documents[0]
+    assert set(doc['context'].split()) == {'Vanoise', 'Savoie', 'Savoy'}
+    assert 'ski' in doc['context_kind'].split()
+    assert set(doc['areas']) == {vanoise.document_id, savoie.document_id}
+
+
+def test_area_titles_are_not_loaded_one_document_at_a_time(session, docs):
+    areas = [_area('Vanoise', 'Vanoise'), _area('Savoie', 'Savoy')]
+    session.add_all(areas)
+    session.flush()
+    waypoints = [docs.waypoint1, docs.waypoint2]
+    session.add_all(
+        AreaAssociation(document_id=waypoint.document_id, area_id=area.document_id)
+        for waypoint in waypoints
+        for area in areas
+    )
+    session.flush()
+
+    def statements(ids):
+        session.expire_all()
+        queries = []
+
+        def count(conn, cursor, statement, *args):
+            queries.append(statement)
+
+        event.listen(session.get_bind(), 'before_cursor_execute', count)
+        try:
+            for document in get_documents(session, 'w', 1000, ids):
+                _ = [
+                    locale.title for area in document._areas for locale in area.locales
+                ]
+        finally:
+            event.remove(session.get_bind(), 'before_cursor_execute', count)
+        return len(queries)
+
+    one = statements({docs.waypoint1.document_id})
+    two = statements({docs.waypoint1.document_id, docs.waypoint2.document_id})
+    assert one == two

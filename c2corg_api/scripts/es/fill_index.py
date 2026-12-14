@@ -90,12 +90,14 @@ def fill_index(session, batch_size=1000, index_names=None, mark_updated=True):
     with batch:
         for doc_type in document_types:
             logging.info(f'Importing document type {doc_type}')
-            to_search_document = search_documents[doc_type].to_search_document
 
-            for doc in sync.get_documents(
+            documents = sync.get_documents(
                 session, doc_type, batch_size, ignore_redirects=True
+            )
+            for search_document in sync.to_search_documents(
+                session, doc_type, documents, index_names[doc_type], batch_size
             ):
-                batch.add(to_search_document(doc, index_names[doc_type]))
+                batch.add(search_document)
 
                 count += 1
                 counts[doc_type] += 1
