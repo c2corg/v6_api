@@ -376,8 +376,10 @@ def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None, archive_lookups=0):
     """Sync the URLs, check the due ones; return the number of requests made."""
     # archive_lookups: links whose archived copy is looked up then (wayback)
     # One run at a time (an advisory lock held by a connection of its own);
-    # each URL checked is committed at once.
-    with bind.connect() as lock:
+    # each URL checked is committed at once. The lock belongs to the session
+    # of the connection, not to a transaction: in autocommit, the connection
+    # does not stay "idle in transaction" the whole run.
+    with bind.connect().execution_options(isolation_level='AUTOCOMMIT') as lock:
         if not lock.execute(
             text('select pg_try_advisory_lock(:key)'), {'key': _LOCK_KEY}
         ).scalar():
@@ -387,11 +389,12 @@ def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None, archive_lookups=0):
             return _run(bind, requests_per_run, now, archive_lookups)
         finally:
             lock.execute(text('select pg_advisory_unlock(:key)'), {'key': _LOCK_KEY})
-            lock.commit()
 
 
 def _run(bind, requests_per_run, now, archive_lookups=0):
-    with Session(bind) as session:
+    # the objects stay loaded at commit: the commit before the requests of a
+    # URL (see run_in) leaves no transaction open while they go on
+    with Session(bind, expire_on_commit=False) as session:
         return run_in(session, requests_per_run, now, archive_lookups)
 
 
@@ -410,7 +413,11 @@ def run_in(session, requests_per_run, now=None, archive_lookups=0):
             break
         url, host = check.url, check.host
         try:
+            # as decided by now (a moderator's review), then no transaction
+            # open during the requests to the site (seconds, a whole run in all)
+            session.refresh(check)
             host_row = session.get(LinkHost, host)
+            session.commit()
             requests += check_link(session, check, host_row, now or datetime.now(UTC))
             session.commit()
         except Exception:
