@@ -538,8 +538,12 @@ def get_documents(
     if document_ids:
         # the documents changed since the last sync: query only those
         return chunked_query(base_query, Document.document_id, document_ids, batch_size)
-    # all the documents (fill_index)
-    return windowed_query(base_query, Document.document_id, batch_size)
+    # all the documents (fill_index): the windows cover only the documents of the
+    # type (else every type would walk the windows of the whole documents table)
+    window_where = [Document.type == doc_type]
+    if ignore_redirects:
+        window_where.append(Document.redirects_to.is_(None))
+    return windowed_query(base_query, Document.document_id, batch_size, window_where)
 
 
 # The popularity of a waypoint and a route, a factor of the score of a text search

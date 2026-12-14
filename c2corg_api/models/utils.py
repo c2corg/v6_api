@@ -122,7 +122,7 @@ def _force_2d_coords(coords):
     return [[coord[0], coord[1]] for coord in coords]
 
 
-def windowed_query(q, column, windowsize):
+def windowed_query(q, column, windowsize, where=None):
     """Break a Query into windows on a given column.
 
     "Break a Query into windows on a given column.
@@ -132,8 +132,12 @@ def windowed_query(q, column, windowsize):
 
     If the query does not use eager loading `yield_per` can be used instead for
     native streaming.
+
+    `where` is an optional list of conditions on the table of `column`: the
+    windows then cover only the matching rows (they should be the rows read by
+    the query, else the windows are mostly empty).
     """
-    for whereclause in column_windows(q.session, column, windowsize):
+    for whereclause in column_windows(q.session, column, windowsize, where):
         for row in q.filter(whereclause).order_by(column):
             yield row
 
@@ -148,7 +152,7 @@ def chunked_query(q, column, values, chunksize):
         yield from q.filter(column.in_(chunk)).order_by(column)
 
 
-def column_windows(session, column, windowsize):
+def column_windows(session, column, windowsize, where=None):
     """Return WHERE clauses that break a column into windows.
 
     Return a series of WHERE clauses against
@@ -160,9 +164,8 @@ def column_windows(session, column, windowsize):
     Requires a database that supports window functions,
     i.e. Postgresql, SQL Server, Oracle.
 
-    Enhance this yourself !  Add a "where" argument
-    so that windows of just a subset of rows can
-    be computed.
+    `where` is an optional list of conditions: the windows are computed on the
+    matching rows only.
 
     Source: https://bitbucket.org/zzzeek/sqlalchemy/wiki/UsageRecipes/WindowedRangeQuery
     """
@@ -176,7 +179,10 @@ def column_windows(session, column, windowsize):
     subq = session.query(
         column.label('_window_col'),
         func.row_number().over(order_by=column).label('rownum'),
-    ).subquery()
+    )
+    for condition in where or []:
+        subq = subq.filter(condition)
+    subq = subq.subquery()
     q = session.query(subq.c._window_col)
     if windowsize > 1:
         q = q.filter(subq.c.rownum % windowsize == 1)

@@ -292,6 +292,29 @@ def test_get_documents_all(session, docs):
     assert docs.waypoint3.document_id not in found_ids
 
 
+def test_get_documents_all_windows_cover_only_the_type(db_connection, session, docs):
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(db_connection, 'before_cursor_execute', record)
+    try:
+        found = list(get_documents(session, 'w', 1, ignore_redirects=True))
+    finally:
+        event.remove(db_connection, 'before_cursor_execute', record)
+
+    # one window per waypoint (not redirected) rather than per document
+    waypoints = [
+        s for s in statements if s.startswith('SELECT guidebook.waypoints.document_id')
+    ]
+    assert len(waypoints) == len(found)
+    windows = [s for s in statements if 'row_number' in s]
+    assert len(windows) == 1
+    assert 'guidebook.documents.type' in windows[0]
+    assert 'redirects_to IS NULL' in windows[0]
+
+
 def test_get_documents_per_type():
     changed_documents = [(1, 'r'), (2, 'w'), (3, 'r'), (4, 'r'), (4, 'r')]
     docs_per_type = get_documents_per_type(changed_documents)
