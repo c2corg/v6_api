@@ -34,6 +34,8 @@ def main(argv=sys.argv):
         help='outings per transaction (default: %(default)s)',
     )
     args, rest = parser.parse_known_args(argv[1:])
+    if args.batch < 1:
+        parser.error('--batch must be greater than zero')
     setup_logging(args.config_uri)
     settings = get_appsettings(args.config_uri, options=parse_vars(rest))
     DBSession.configure(bind=engine_from_config(settings, 'sqlalchemy.'))

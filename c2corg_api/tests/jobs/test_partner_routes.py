@@ -395,6 +395,23 @@ def test_the_links_of_the_outings_follow_them(db, world):
     assert links_of(db) == {('summit', world['other']): ('outing', 1)}
 
 
+def test_the_links_of_a_route_an_outing_no_longer_names_are_dropped(db, world):
+    def trip(external_id, routes, date):
+        return outing(
+            external_id,
+            summit_name='Pic Test',
+            elevation_max=2500,
+            routes=routes,
+            date=date,
+        )
+
+    store(db, trip('1', (route(),), TODAY))
+    assert links_of(db) == {('summit', world['summit']): ('outing', 1)}
+    # the outing is read again, and names no route: the route loses its link
+    store(db, trip('1', (), TODAY), now=NOW + DAY)
+    assert links_of(db) == {}
+
+
 def test_a_place_of_the_site_stays_over_the_same_link_of_the_outings(db, world):
     facts = {'summits': [{'name': 'Pic Test', 'elevation': 2500}]}
     store(

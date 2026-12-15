@@ -257,8 +257,9 @@ def _fact_place(place):
         result['elevation'] = elevation
     lon, lat = place.get('lon'), place.get('lat')
     if isinstance(lon, int | float) and isinstance(lat, int | float):
+        lon, lat = round(lon, 5), round(lat, 5)
         if valid_lonlat(lon, lat):
-            result['lon'], result['lat'] = round(lon, 5), round(lat, 5)
+            result['lon'], result['lat'] = lon, lat
     return result or None
 
 

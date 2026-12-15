@@ -22,7 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
-from sqlalchemy import delete, func, null, select
+from sqlalchemy import delete, func, null, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -30,7 +30,13 @@ from sqlalchemy.orm import Session
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.jobs.partner_locations import assign_areas, resolve_locations
-from c2corg_api.jobs.partner_routes import refresh_routes, store_routes, stored_url
+from c2corg_api.jobs.partner_routes import (
+    rederive_outing_links,
+    refresh_routes,
+    route_ids_by_key,
+    store_routes,
+    stored_url,
+)
 from c2corg_api.jobs.partner_tracks import (
     clear_stale_tracks,
     harvest_tracks,
@@ -498,6 +504,22 @@ def _fixture_shift(name, transport, now):
     return shift
 
 
+def _stored_route_keys(session, outings):
+    """Return the `(source, external_id)` of the routes the stored `outings` name.
+
+    Only for the outings that read their routes now: the others keep theirs.
+    """
+    keys = [(o.source, o.external_id) for o in outings if o.routes is not None]
+    if not keys:
+        return set()
+    rows = session.execute(
+        select(PartnerOuting.source, PartnerOuting.routes).where(
+            tuple_(PartnerOuting.source, PartnerOuting.external_id).in_(keys)
+        )
+    )
+    return {(source, route['id']) for source, routes in rows for route in routes or ()}
+
+
 def _store(session, result, shift, now, settings, skipped, lookups):
     """Locate the outings without coordinates, upsert them, assign their areas.
 
@@ -518,10 +540,16 @@ def _store(session, result, shift, now, settings, skipped, lookups):
     kept, area_ids, located = resolve_locations(session, lookups, kept)
     if located:
         log.info('Partner outings located from their hints: %s', dict(located))
+    previous = _stored_route_keys(session, kept)
     ids = upsert_outings(session, kept, now, area_ids)
     assign_areas(session, ids)
     link_waypoints(session, lookups, kept)
     store_routes(session, lookups, kept, now)
+    # the routes an outing no longer names: their outing links are stale
+    named = {(o.source, r.external_id) for o in kept for r in o.routes or ()}
+    removed = route_ids_by_key(session, previous - named)
+    if removed:
+        rederive_outing_links(session, removed)
     return len(ids)
 
 

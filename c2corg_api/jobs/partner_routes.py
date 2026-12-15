@@ -52,7 +52,18 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from sqlalchemy import and_, case, delete, func, literal_column, null, or_, select, text
+from sqlalchemy import (
+    and_,
+    case,
+    delete,
+    func,
+    literal_column,
+    null,
+    or_,
+    select,
+    text,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import insert
 
 from c2corg_api.jobs.partner_locations import assign_areas
@@ -410,6 +421,18 @@ def rederive_outing_links(session, route_ids, chunk=LINK_CHUNK):
         ids = route_ids[start : start + chunk]
         clear_outing_links(session, ids)
         derive_outing_links(session, ids)
+
+
+def route_ids_by_key(session, keys):
+    """Return the ids of the stored routes `(source, external_id)` in `keys`."""
+    keys = list(keys)
+    if not keys:
+        return []
+    return session.scalars(
+        select(PartnerRoute.id).where(
+            tuple_(PartnerRoute.source, PartnerRoute.external_id).in_(keys)
+        )
+    ).all()
 
 
 def refresh_routes(session):
