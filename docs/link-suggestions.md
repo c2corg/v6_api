@@ -473,12 +473,22 @@ clear comment; its links are measured like the others (reverts), and the rule is
 `assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely first one. The bot uses
 the apply endpoint's code (its checks, comment and decisions), not a route of its own.
 
-### Questions for the mock-ups
+### The mock-up
 
-- One box per locale (as the list returns them) or per document (the languages side by side)?
-- Apply all: the `high` lines only, or all with the `check` ones ticked off?
+A clickable mock-up (a private claude.ai page, shared with the moderators who try it): 57 texts with 211 suggestions
+drawn from the production run, in every action, rule, document type and several languages, with the areas of the
+site. Apply, Apply all, Correct, Dismiss and the inline edit work on a copy of the texts, and show the versions they
+would write with their comments; each moderator's clicks and answers are saved, and a quality panel counts them per
+rule. Its data comes from the production copy (`guidebook.link_suggestions`, the texts) and the areas from the API.
+
+Decided: **one box per document locale** (as the list returns them); the comment gives **the counts only**.
+
+Asked in the mock-up:
+
+- Apply all: the `high` lines only, all with the `check` ones unticked first, or none?
 - Is the area filter enough to share the work, or should a moderator "take" an area?
-- The comment: the counts only, or the names linked too (`Liens internes ajoutés : Refuge du Carro, ...`)?
+- Are the excerpts long enough to decide?
+- Duplicates and retargets in the same list, apart, or later?
 
 ## Step 3: help in the editor
 
@@ -553,7 +563,7 @@ The tab of the moderators serves both: their decisions are the measures.
   changes want a filter on them (the comment is recognizable)?
 - **Who else, later.** The tab is for the moderators; the "contributeurs réguliers" could help with the 158 000.
 - **Organizing the work.** Region by region with the area filter; no count in the pill of the menu (166 000 means
-  nothing). Whether a moderator should "take" an area: see [the mock-ups](#questions-for-the-mock-ups).
+  nothing). Whether a moderator should "take" an area: see [the mock-up](#the-mock-up).
 - **Telling the contributors**, before the links appear in their documents (forum, news).
 - **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the weekly run
   (about 15 minutes): to confirm with those who run the servers before the job is switched on. `association_log` is
