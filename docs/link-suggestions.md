@@ -311,11 +311,12 @@ Every decision is a row of `link_suggestion_decisions`, explicit (a moderator) o
 | `corrected` | Apply after changing the target or the linked words |
 | `dismissed` | Dismiss, with an optional reason |
 | `linked_by_contributor` | the job: the suggestion disappeared because a link to its target is now in the text |
-| reverted | the job: a pair `applied` is found again unlinked in a later version (`reverted_at` set; not suggested again) |
+| reverted | the job: a pair `applied` is found again unlinked in a later version (`reverted_at` set; not suggested again); a `corrected` one when the document suggested comes back and the one linked instead is no more linked |
 
 What the job does with them, at each run:
 
-1. **Per pair** (document, language, target): `dismissed` or reverted, never suggested again.
+1. **Per pair** (document, language, target): `dismissed` or reverted, never suggested again; `corrected` to another
+   document: the one suggested is not suggested again in that text.
 2. **Per name** (`key`): with 5 decisions or more on a name, more than half of them dismissed: the name goes down to
    `check`; with 10 or more, 80 % dismissed: it is no longer suggested. Shown in the tab (list of the names set aside,
    with their counts), and a moderator can put one back, or set one aside (`link_suggestion_key_overrides`).

@@ -13,6 +13,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, tuple_
+from sqlalchemy.orm.exc import StaleDataError
 
 from c2corg_api.httpexceptions import HTTPConflict
 from c2corg_api.linksuggest import load
@@ -542,6 +543,13 @@ def _validate_apply(request, **kwargs):
                 request.errors.add(
                     'body', 'items', f'{item["id"]}: no target to remove'
                 )
+            if (
+                suggestion.action == 'retarget'
+                and item['target_id'] == suggestion.current_target_id
+            ):
+                request.errors.add(
+                    'body', 'items', f'{item["id"]}: already linked to it'
+                )
             target = DBSession.get(Document, item['target_id'])
             if target is None or target.redirects_to or target.type not in TARGET_TYPES:
                 request.errors.add(
@@ -685,7 +693,11 @@ def apply_link_suggestions(request):
         n = len(suggestion.mentions or [0]) if suggestion.action == 'remove' else 1
         counts[suggestion.action] = counts.get(suggestion.action, 0) + n
     user_id = request.authenticated_userid
-    DBSession.flush()
+    try:
+        DBSession.flush()
+    except StaleDataError as e:
+        # a contributor saved the text since it was read
+        raise HTTPConflict('the text changed: reload it') from e
     update_types, changed_langs = document.get_update_type(old_versions)
     version_from = _last_version(document.document_id, lang)
     text_comment = comment(lang, counts)
@@ -742,9 +754,18 @@ def apply_link_suggestions(request):
             for a, b, _ in field_edits
         ):
             continue  # its words changed: stale until the next run
+
+        def touched(f, a, b):
+            return any(c < b and a < e for c, e, _ in edits.get(f, []))
+
+        if suggestion.action == 'remove' and any(
+            touched(*m) for m in suggestion.mentions
+        ):
+            continue  # one of the links to remove changed: stale
         shift = sum(d for _, b, d in field_edits if b <= suggestion.start_pos)
         suggestion.start_pos += shift
         suggestion.end_pos += shift
+        # the other mentions of a name, but those now in a link written
         suggestion.mentions = [
             [
                 f,
@@ -752,6 +773,7 @@ def apply_link_suggestions(request):
                 b + sum(d for _, e, d in edits.get(f, []) if e <= a),
             ]
             for f, a, b in suggestion.mentions
+            if not touched(f, a, b)
         ]
         suggestion.locale_version = locale.version
     update_feed_document_update(document, user_id, update_types)

@@ -134,6 +134,27 @@ class Feedback:
     excluded: set = field(default_factory=set)
     # the same pairs, applied by a moderator, still linked: {pair: decision id}
     applied: dict = field(default_factory=dict)
+    # the pairs a moderator corrected (linked to another document instead):
+    # {pair suggested: pair linked}
+    corrections: dict = field(default_factory=dict)
+
+
+def excluded_pairs(doc_id, lang, action, target, corrected, outcome, reverted_at):
+    """Return the pairs a decision keeps from being suggested again.
+
+    Dismissed: its pair. Corrected to another document: the one suggested (not
+    that one here), and the one linked once reverted. Reverted: its pair.
+    """
+    if outcome == DISMISSED:
+        return {(doc_id, lang, action, target)}
+    if outcome == CORRECTED and corrected is not None:
+        pairs = {(doc_id, lang, action, target)}
+        if reverted_at is not None:
+            pairs.add((doc_id, lang, action, corrected))
+        return pairs
+    if reverted_at is not None:
+        return {(doc_id, lang, action, target)}
+    return set()
 
 
 @dataclass
@@ -178,14 +199,16 @@ def read_feedback(session):
         )
     )
     for id_, doc_id, lang, action, target, corrected, outcome, reverted_at in rows:
+        decision = (doc_id, lang, action, target, corrected, outcome, reverted_at)
+        feedback.excluded |= excluded_pairs(*decision)
+        if outcome not in (APPLIED, CORRECTED) or reverted_at is not None:
+            continue
         pair = (doc_id, lang, action, target)
         if outcome == CORRECTED and corrected is not None:
             # linked to another document: reverted when that link goes
+            feedback.corrections[pair] = (doc_id, lang, action, corrected)
             pair = (doc_id, lang, action, corrected)
-        if outcome == DISMISSED or reverted_at is not None:
-            feedback.excluded.add(pair)
-        elif outcome in (APPLIED, CORRECTED):
-            feedback.applied[pair] = id_
+        feedback.applied[pair] = id_
     return feedback
 
 
@@ -228,10 +251,20 @@ def analyse(state, feedback, locales):
             key_levels=feedback.key_levels,
             doc_type=doc_type,
         )
+        linked = set()
+        for t in ordered.values():
+            linked |= linked_targets(t)
         rows, reverted = [], []
         seen = set()
         for s in suggestions:
             pair = (doc_id, lang, s.action, s.target_id)
+            instead = feedback.corrections.get(pair)
+            if instead in feedback.applied and instead[3] not in linked:
+                # suggested again as before its correction, the document linked
+                # instead no more: the correction reverted (its words may not
+                # name that document)
+                reverted.append(feedback.applied.pop(instead))
+                feedback.excluded.add(instead)
             if pair in feedback.excluded or pair in seen:
                 continue
             seen.add(pair)
@@ -241,9 +274,6 @@ def analyse(state, feedback, locales):
                 feedback.excluded.add(pair)
                 continue
             rows.append(_row(doc_id, lang, version, s))
-        linked = set()
-        for t in ordered.values():
-            linked |= linked_targets(t)
         yield doc_id, lang, version, rows, linked, reverted
 
 
@@ -351,14 +381,22 @@ def _decided_since(session, keys, rows):
     if not rows:
         return rows
     d = _TABLES['decisions'].c
-    excluded = set(
-        session.execute(
-            select(d.document_id, d.lang, d.action, d.target_id).where(
-                tuple_(d.document_id, d.lang).in_(keys),
-                (d.outcome == DISMISSED) | d.reverted_at.is_not(None),
-            )
-        ).all()
-    )
+    excluded = set()
+    for decision in session.execute(
+        select(
+            d.document_id,
+            d.lang,
+            d.action,
+            d.target_id,
+            d.corrected_target_id,
+            d.outcome,
+            d.reverted_at,
+        ).where(
+            tuple_(d.document_id, d.lang).in_(keys),
+            (d.outcome.in_([DISMISSED, CORRECTED])) | d.reverted_at.is_not(None),
+        )
+    ):
+        excluded |= excluded_pairs(*decision)
     o = _TABLES['overrides'].c
     overrides = dict(
         session.execute(
@@ -536,7 +574,10 @@ def search_words(*targets):
         for title in target.titles.values():
             folded = [fold_word(w) for w in WORD_RE.findall(title)]
             # the other spellings the index matches (a compound in two words)
-            spellings = [folded] + [k.split() for k in key_variants(name_key(title))]
+            key = name_key(title)
+            # the name the index matches (without a qualifier in brackets), and
+            # its other spellings (a compound in two words)
+            spellings = [folded, key.split()] + [k.split() for k in key_variants(key)]
             for spelling in spellings:
                 long = [w for w in spelling if len(w) >= SEARCH_MIN_CHARS]
                 if long:
@@ -610,7 +651,9 @@ def changed_targets(session, state, edited, stored=None):
         }
         old = {i: index.targets.get(i) for i in candidates}
         before = signatures(index, candidates)
-        load.refresh_documents(session, index, candidates)
+        # read once: compared with what the index had (another read could see a
+        # later move, then compared with itself at the next run)
+        load.refresh_documents(session, index, edited)
         load.refresh_targets(session, index, candidates)
         current = signatures(index, candidates)
         changed = {i for i in candidates if current.get(i) != before.get(i)}
@@ -635,10 +678,9 @@ def incremental_run(session, state, now=None):
     now = now or datetime.now(UTC)
     since = state.since - SINCE_MARGIN
     edited = edited_since(session, since)
-    # first the targets edited: their signatures before (a move included)
+    # the documents edited read again (their places and associations), the
+    # signatures of the targets among them compared with those before
     around, changed = changed_targets(session, state, edited)
-    # the associations and places of the documents edited
-    load.refresh_documents(session, state.index, edited)
     # the targets changed while no process ran (seen at the start)
     changed = {**state.pending_signatures, **changed}
     documents = {

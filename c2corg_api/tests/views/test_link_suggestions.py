@@ -317,6 +317,59 @@ def test_apply_a_suggestion_replaced_meanwhile(client, session, data):  # noqa: 
     assert route_text(session, data) == (version, text)
 
 
+def test_apply_drops_the_mentions_linked(client, session, data):  # noqa: F811
+    edit_route(
+        session,
+        data,
+        'Monter au Refuge du Carro puis gagner la Pointe de la Galise. '
+        'Dormir au Refuge du Carro.',
+    )
+    stored_now = suggested(session, data)
+    carro = stored_now[('add', data['carro'])]
+    galise = stored_now[('add', data['galise'])]
+    assert len(carro.mentions) == 1
+    version, text = route_text(session, data)
+    second = text.rindex('Refuge du Carro')
+
+    # Galise linked on the second mention of Carro (a correction)
+    body = apply(
+        client,
+        data,
+        version,
+        [
+            {
+                'id': galise.id,
+                'field': 'description',
+                'start': second,
+                'end': second + len('Refuge du Carro'),
+            }
+        ],
+    ).json
+
+    left = next(s for s in body['suggestions'] if s['id'] == carro.id)
+    assert left['mentions'] == [] and left['stale'] is False
+
+
+def test_apply_concurrent_edit(client, session, data):  # noqa: F811
+    from sqlalchemy.orm.exc import StaleDataError
+
+    carro = suggested(session, data)[('add', data['carro'])]
+    version, text = route_text(session, data)
+    flush = views.DBSession.flush
+    calls = []
+
+    def saved_meanwhile(*args, **kwargs):
+        # a contributor saved the text after it was read
+        calls.append(1)
+        if len(calls) == 1:
+            raise StaleDataError('locale version')
+        return flush(*args, **kwargs)
+
+    with patch.object(views.DBSession, 'flush', saved_meanwhile):
+        apply(client, data, version, [{'id': carro.id}], status=409)
+    assert route_text(session, data) == (version, text)
+
+
 def test_apply_refused(client, session, data):  # noqa: F811
     stored_now = suggested(session, data)
     carro = stored_now[('add', data['carro'])]
@@ -354,6 +407,20 @@ def test_apply_refused(client, session, data):  # noqa: F811
         headers=auth_headers(username='contributor'),
         status=403,
     )
+
+
+def test_apply_retarget_to_the_document_linked(client, session, data):  # noqa: F811
+    # a link to Galise, its words naming Carro
+    retarget = suggested(session, data)[('add', data['carro'])]
+    retarget.action, retarget.current_target_id = 'retarget', data['galise']
+    session.commit()
+    version, text = route_text(session, data)
+
+    # the link as it is: nothing to write
+    item = {'id': retarget.id, 'target_id': data['galise']}
+    body = apply(client, data, version, [item], status=400).json
+    assert 'already linked to it' in body['errors'][0]['description']
+    assert route_text(session, data) == (version, text)
 
 
 def test_name(client, session, data):  # noqa: F811

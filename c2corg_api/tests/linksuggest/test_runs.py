@@ -14,6 +14,7 @@ from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale, UpdateType
 from c2corg_api.models.link_suggestion import (
     APPLIED,
+    CORRECTED,
     DISMISSED,
     FULL,
     INCREMENTAL,
@@ -231,6 +232,47 @@ def test_applied_then_unlinked_is_reverted(session, data):
     assert applied.reverted_at == T1
 
 
+def correction(data, reverted_at=None):
+    """Galise suggested, Carro linked instead on the same words."""
+    return LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['galise'],
+        corrected_target_id=data['carro'],
+        key='pointe de la galise',
+        rule='assoc_full',
+        level='high',
+        matched='Pointe de la Galise',
+        outcome=CORRECTED,
+        reverted_at=reverted_at,
+    )
+
+
+def test_corrected_then_undone_is_reverted(session, data):
+    """The words of a correction may not name the document linked instead."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    corrected = correction(data)
+    session.add(corrected)
+    session.commit()
+    edit_route(
+        session, data, f'Gagner la [[waypoints/{data["carro"]}|Pointe de la Galise]].'
+    )
+    runs.incremental_run(session, state, T1)
+    session.refresh(corrected)
+    assert corrected.reverted_at is None
+
+    # undone from the history: the words again, no link
+    edit_route(session, data, 'Gagner la Pointe de la Galise.')
+    runs.incremental_run(session, state, T1 + timedelta(minutes=10))
+
+    session.refresh(corrected)
+    assert corrected.reverted_at == T1 + timedelta(minutes=10)
+    # not this one here, a moderator said
+    assert ('add', data['galise']) not in suggestions(session, data['route'])
+
+
 def test_feedback_per_name(session, data):
     def decision(doc_id, target_id, outcome):
         return LinkSuggestionDecision(
@@ -311,6 +353,54 @@ def test_moved_target_found_in_the_texts(session, data, monkeypatch):
 def test_search_words_of_the_spellings_matched():
     target = SimpleNamespace(titles={'de': 'Riedbergerhorn'})
     assert runs.search_words(target) == {'riedbergerhorn', 'riedberger'}
+
+
+def test_search_words_of_the_name_without_its_qualifier():
+    target = SimpleNamespace(titles={'fr': 'Aiguille Percée (Tarentaise)'})
+    assert runs.search_words(target) >= {'aiguille', 'tarentaise'}
+
+
+def test_documents_edited_read_once(session, data, monkeypatch):
+    """A second read could see a move the signatures were not compared with."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    reads = []
+    refresh = runs.load.refresh_documents
+    monkeypatch.setattr(
+        runs.load,
+        'refresh_documents',
+        lambda conn, index, ids: reads.append(set(ids)) or refresh(conn, index, ids),
+    )
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: {data['far'], data['route']})
+    runs.incremental_run(session, state, T1)
+    assert reads == [{data['far'], data['route']}]
+
+
+def test_correction_written_during_a_run(session, data):
+    """The decisions read again under the lock: the same pairs as the feedback."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    analysed = list(
+        runs.analyse(
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    session.add(correction(data, reverted_at=T0))
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    # neither the one suggested before (not that one here) nor the one linked
+    # instead (its link undone)
+    found = suggestions(session, data['route'])
+    assert ('add', data['galise']) not in found
+    assert ('add', data['carro']) not in found
+    assert runs.read_feedback(session).excluded >= {
+        (data['route'], 'fr', 'add', data['galise']),
+        (data['route'], 'fr', 'add', data['carro']),
+    }
 
 
 def test_decisions_written_during_a_run(session, data):
