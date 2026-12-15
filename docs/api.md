@@ -1,7 +1,8 @@
 # The guide to the API
 
-The rules every route of the API follows: base URL, authentication, rate limiting, refused requests, timeouts,
-errors, editing documents, languages, pagination, caching, CORS, search filters and stability.
+The rules every route of the API follows: base URL, identifying the client (`User-Agent`), authentication, rate
+limiting, refused requests, timeouts, errors, editing documents, languages, pagination, caching, CORS (and how a web
+site asks to be allowed), search filters and stability.
 
 **Read it in [`c2corg_api/web/api_guide.md`](../c2corg_api/web/api_guide.md)**, or at the top of the API
 documentation: [Swagger UI](https://api.camptocamp.org/docs), [ReDoc](https://api.camptocamp.org/redoc).
