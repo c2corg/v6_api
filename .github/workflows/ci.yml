@@ -182,6 +182,8 @@ jobs:
       # to deploy to Pages, with the OIDC token deploy-pages verifies
       pages: write
       id-token: write
+      # to see the artifact of the site listed before deploying it
+      actions: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -199,13 +201,35 @@ jobs:
         with:
           name: openapi.json
           path: docs
+      # One artifact per attempt: a job re-run finds the artifact of the
+      # failed attempt in the run too, and deploy-pages refuses two of a name.
       - name: Upload the site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs
+          name: github-pages-${{ github.run_attempt }}
+      # The list of the artifacts of the run lags behind the upload: asked at
+      # once, deploy-pages sometimes does not find it ("No artifacts named
+      # github-pages were found"). Wait until it is listed (2 minutes at most).
+      - name: Wait for the artifact to be listed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT: github-pages-${{ github.run_attempt }}
+        run: |
+          for _ in $(seq 60); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT" --jq .total_count)
+            if [ "$count" -ge 1 ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the artifact $ARTIFACT is still not listed" >&2
+          exit 1
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   test:
     name: test
