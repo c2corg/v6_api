@@ -1,0 +1,312 @@
+"""The suggestions of a locale (linksuggest.analyse), on a small index."""
+
+import pytest
+
+from c2corg_api.linksuggest.analyse import (
+    ADD,
+    BLOCK,
+    CHECK,
+    HIGH,
+    REMOVE,
+    RETARGET,
+    analyse_locale,
+    context,
+)
+from c2corg_api.linksuggest.index import Index, Target, target_keys
+
+# a place around 46°N in Web Mercator (metres): 1 km is about 1 440 m
+X, Y = 700_000, 5_780_000
+KM = 1440
+
+
+def at(km_east):
+    return (X + km_east * KM, Y)
+
+
+def make_index(targets, documents=()):
+    """Build an index.
+
+    targets: {id: (Target, point, [associated])};
+    documents: {id: (type, point, [associated])}.
+    """
+    # the documents first: setting a document replaces its associations
+    index = Index()
+    for doc_id, (doc_type, point, associated) in dict(documents).items():
+        index.set_document(doc_id, doc_type, point, associated)
+    for doc_id, (target, point, associated) in targets.items():
+        index.update_target(doc_id, target)
+        index.set_document(doc_id, target.doc_type, point, associated)
+    return index
+
+
+def summit(title, **titles):
+    return Target('w', {'fr': title, **titles}, waypoint_type='summit')
+
+
+def waypoint(title, waypoint_type):
+    return Target('w', {'fr': title}, waypoint_type=waypoint_type)
+
+
+def adds(suggestions):
+    return [
+        (s.target_id, s.matched, s.rule, s.level)
+        for s in suggestions
+        if s.action == ADD
+    ]
+
+
+def suggest(index, text, doc_id=1, lang='fr', cap_rates=None, **kwargs):
+    return analyse_locale(
+        index, cap_rates or {}, doc_id, lang, {'description': text}, **kwargs
+    )
+
+
+def route_index(*targets, near=(), far=()):
+    """A route (1) associated with waypoints (10, 11...), others near or far."""
+    entries = {}
+    for i, target in enumerate(targets):
+        entries[10 + i] = (target, at(1), [1])
+    for i, target in enumerate(near):
+        entries[20 + i] = (target, at(5), [])
+    for i, target in enumerate(far):
+        entries[30 + i] = (target[0], at(target[1]), [])
+    return make_index(entries, {1: ('r', at(0), [])})
+
+
+def test_associated_full_name():
+    index = route_index(summit('Aiguille du Midi'))
+    result = suggest(index, "Monter à l'Aiguille du Midi par l'arête.")
+    assert adds(result) == [(10, 'Aiguille du Midi', 'assoc_full', HIGH)]
+
+
+def test_already_linked():
+    index = route_index(summit('Aiguille du Midi'))
+    text = "Monter à l'[[waypoints/10|Aiguille]] puis à l'Aiguille du Midi."
+    assert adds(suggest(index, text)) == []
+
+
+def test_near_and_far():
+    index = route_index(
+        near=[summit('Pointe Isabella')], far=[(summit('Dent Favre'), 20)]
+    )
+    result = suggest(index, 'Vue sur la Pointe Isabella et la Dent Favre.')
+    assert adds(result) == [
+        (20, 'Pointe Isabella', 'near_full', HIGH),
+        (30, 'Dent Favre', 'far_full', CHECK),
+    ]
+
+
+def test_far_only_when_single_and_within_30_km():
+    index = route_index(far=[(summit('Dent Favre'), 20), (summit('Dent Favre'), 25)])
+    assert adds(suggest(index, 'Vue sur la Dent Favre.')) == []
+    index = route_index(far=[(summit('Dent Favre'), 40)])
+    assert adds(suggest(index, 'Vue sur la Dent Favre.')) == []
+
+
+def test_name_after_the_noun_of_another_feature():
+    # "glacier des Diablons" names the glacier, not the summit
+    index = route_index(summit('Diablons'))
+    assert adds(suggest(index, 'Traverser le glacier des Diablons.')) == []
+    assert adds(suggest(index, 'Monter aux Diablons.'))
+
+
+def test_part_of_a_longer_name():
+    index = route_index(waypoint('Torette', 'pass'))
+    assert adds(suggest(index, 'Passer au Plan Torette, puis monter.')) == []
+
+
+def test_title_in_another_language():
+    # the cable car is "Aiguille du Midi" only in English: a French text names the
+    # summit
+    cable_car = Target(
+        'w',
+        {'fr': "Téléphérique de l'Aiguille du Midi", 'en': 'Aiguille du Midi'},
+        waypoint_type='access',
+    )
+    index = route_index(near=[cable_car, summit('Aiguille du Midi')])
+    assert adds(suggest(index, "Vue sur l'Aiguille du Midi.")) == [
+        (21, 'Aiguille du Midi', 'near_full', HIGH)
+    ]
+
+
+def test_everyday_words():
+    index = route_index(summit('Grand Plan'))
+    text = 'Traverser le grand plan herbeux.'
+    assert adds(suggest(index, text, cap_rates={'grand plan': 0.1})) == []
+    assert adds(suggest(index, text, cap_rates={'grand plan': 0.9}))
+
+
+def test_short_name_of_an_associated_waypoint_only():
+    index = route_index(summit('Pointe de la Galise'))
+    assert adds(suggest(index, 'Monter à la Galise.')) == [
+        (10, 'Galise', 'assoc_short', CHECK)
+    ]
+    index = route_index(near=[summit('Pointe de la Galise')])
+    assert adds(suggest(index, 'Monter à la Galise.')) == []
+
+
+def test_route_titles():
+    index = route_index(
+        Target('r', {'fr': 'Couloir du Gardien'}, {'fr': 'Aiguille Verte'}),
+        Target('r', {'fr': 'Face N'}, {'fr': 'Mont Blanc'}),
+    )
+    text = 'Descendre par le Couloir du Gardien, ou par la Face N.'
+    assert adds(suggest(index, text)) == [
+        (10, 'Couloir du Gardien', 'assoc_route_title', HIGH)
+    ]
+    # "Face N" alone is no name, "Mont Blanc Face N" is
+    assert set(target_keys(index.targets[11])) == {'mont blanc face n'}
+
+
+def test_one_link_per_document_not_in_headings_nor_summary():
+    index = route_index(summit('Aiguille du Midi'))
+    fields = {
+        'summary': "Belle course à l'Aiguille du Midi.",
+        'description': "## Aiguille du Midi\nDepuis l'Aiguille du Midi, descendre. "
+        "Revenir à l'Aiguille du Midi.",
+    }
+    (s,) = analyse_locale(index, {}, 1, 'fr', fields)
+    assert (s.field, fields['description'][s.start : s.end]) == (
+        'description',
+        'Aiguille du Midi',
+    )
+    assert s.start > fields['description'].index('\n')
+    assert len(s.mentions) == 3
+    # only in the summary: there
+    (s,) = analyse_locale(index, {}, 1, 'fr', {'summary': fields['summary']})
+    assert s.field == 'summary'
+
+
+def test_feedback_per_name():
+    index = route_index(summit('Aiguille du Midi'))
+    text = "Monter à l'Aiguille du Midi."
+    assert adds(suggest(index, text, key_levels={'aiguille du midi': BLOCK})) == []
+    assert adds(suggest(index, text, key_levels={'aiguille du midi': CHECK})) == [
+        (10, 'Aiguille du Midi', 'assoc_full', CHECK)
+    ]
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('Du parking, suivre le sentier.', 'parking'),
+        ('Se garer. Depuis le parking, monter.', 'parking'),
+        ('Du parking de la gare, monter.', None),
+        ('Du parking supérieur, monter.', None),
+    ],
+)
+def test_generic_word(text, expected):
+    index = route_index(waypoint('Les Bossons', 'access'))
+    result = [s for s in suggest(index, text) if s.rule.startswith('generic')]
+    if expected is None:
+        assert result == []
+    else:
+        (s,) = result
+        assert (s.target_id, s.matched, s.rule, s.level) == (
+            10,
+            expected,
+            'generic_parking',
+            HIGH,
+        )
+
+
+def test_generic_word_follows_the_level_of_its_name():
+    index = route_index(waypoint('Les Bossons', 'access'))
+    text = 'Du parking, monter.'
+    key = next(s.key for s in suggest(index, text) if s.rule == 'generic_parking')
+    blocked = suggest(index, text, key_levels={key: BLOCK})
+    assert [s for s in blocked if s.rule.startswith('generic')] == []
+    checked = suggest(index, text, key_levels={key: CHECK})
+    assert [s.level for s in checked if s.rule.startswith('generic')] == [CHECK]
+
+
+def test_generic_word_needs_a_single_waypoint_of_its_kind():
+    index = route_index(
+        waypoint('Les Bossons', 'access'), waypoint('Le Tour', 'access')
+    )
+    assert [
+        s for s in suggest(index, 'Du parking, monter.') if s.rule.startswith('generic')
+    ] == []
+
+
+def test_generic_word_another_place_named_before():
+    index = route_index(waypoint('Lac Blanc', 'lake'))
+    text = "Passer le lac de Ciomfu. Traverser l'exutoire du lac."
+    assert [s for s in suggest(index, text) if s.rule.startswith('generic')] == []
+
+
+def test_generic_summit_not_in_routes():
+    index = route_index(summit('Le Buet'))
+    assert [
+        s
+        for s in suggest(index, 'Du sommet, descendre.')
+        if s.rule.startswith('generic')
+    ] == []
+    index = make_index({10: (summit('Le Buet'), at(1), [1])}, {1: ('c', None, [])})
+    assert [s.rule for s in suggest(index, 'Du sommet, descendre.')] == [
+        'generic_summit'
+    ]
+
+
+def test_duplicate_links_in_plain_text():
+    index = route_index(summit('Aiguille du Midi'))
+    text = (
+        "Monter à l'[[waypoints/10|Aiguille du Midi]]. Plus loin, "
+        "redescendre de l'[[waypoints/10|Aiguille du Midi]]."
+    )
+    (s,) = [s for s in suggest(index, text) if s.action == REMOVE]
+    assert (s.target_id, s.rule, s.level) == (10, 'duplicate', HIGH)
+    assert s.start == text.rindex('[[')
+    assert s.mentions == [['description', s.start, s.end]]
+
+
+def test_duplicate_links_in_tables_and_lists_stay():
+    index = route_index(summit('Aiguille du Midi'))
+    text = (
+        '| [[waypoints/10|Aiguille du Midi]] | 3842 |\n'
+        '| [[waypoints/10|Aiguille du Midi]] | 3842 |\n'
+        '- [[waypoints/10|Aiguille du Midi]]\n'
+    )
+    assert [s for s in suggest(index, text) if s.action == REMOVE] == []
+
+
+def test_retarget():
+    index = make_index(
+        {
+            10: (
+                Target('r', {'fr': 'Versant W'}, {'fr': 'Col des Écrins'}),
+                at(1),
+                [1],
+            ),
+            11: (waypoint('Col des Écrins', 'pass'), at(1), [1]),
+        },
+        {1: ('r', at(0), [])},
+    )
+    text = 'Par le [[routes/10|Versant W]], puis le [[routes/10|Col des Écrins]].'
+    (s,) = [s for s in suggest(index, text) if s.action == RETARGET]
+    assert (s.target_id, s.current_target_id, s.matched) == (11, 10, 'Col des Écrins')
+    assert [s for s in suggest(index, text) if s.action == REMOVE] == []
+
+
+@pytest.mark.parametrize(
+    ('line', 'kind'),
+    [
+        ('## Descente', 'heading'),
+        ('L#1 | 5c | dalle', 'pitch'),
+        ('| a | b |', 'table'),
+        ('- un point', 'list'),
+        ('1. un point', 'list'),
+        ('Un texte.', 'text'),
+    ],
+)
+def test_context(line, kind):
+    assert context(f'avant\n{line}\naprès', len('avant\n') + 2) == kind
+
+
+def test_update_target():
+    index = route_index(summit('Aiguille du Midi'))
+    index.update_target(10, summit('Mont Blanc du Tacul'))
+    assert 'aiguille du midi' not in index.index
+    assert 'mont blanc du tacul' in index.index
+    index.update_target(10, None)
+    assert not index.index

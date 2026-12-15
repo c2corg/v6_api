@@ -232,6 +232,7 @@ class TestOpenApiDocument:
 SUMMARY_MAX_LENGTH = 60
 SUMMARY_VERBS = {
     'Add',
+    'Apply',
     'Associate',
     'Block',
     'Cancel',

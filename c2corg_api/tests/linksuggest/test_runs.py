@@ -1,0 +1,473 @@
+"""The runs of the job on the test database: full, incremental, feedback."""
+
+import re
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from c2corg_api.jobs import link_suggestions as job
+from c2corg_api.linksuggest import runs
+from c2corg_api.models import DBSession
+from c2corg_api.models.article import Article
+from c2corg_api.models.association import Association
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale, UpdateType
+from c2corg_api.models.link_suggestion import (
+    APPLIED,
+    CORRECTED,
+    DISMISSED,
+    FULL,
+    INCREMENTAL,
+    LINKED_BY_CONTRIBUTOR,
+    LinkSuggestion,
+    LinkSuggestionDecision,
+    LinkSuggestionKeyOverride,
+    LinkSuggestionLocale,
+    LinkSuggestionRun,
+    LinkSuggestionTarget,
+)
+from c2corg_api.models.route import Route, RouteLocale
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
+from c2corg_api.views.document import create_new_version, update_version
+
+T0 = datetime.now(UTC) - timedelta(hours=1)
+T1 = datetime.now(UTC) + timedelta(minutes=1)
+
+# far from the other test documents (Web Mercator, metres)
+X, Y = 780000, 5730000
+
+
+@pytest.fixture
+def session(db_connection):
+    """DBSession, bound to the test's transaction (its commits: savepoints)."""
+    return DBSession
+
+
+def point(dx_km=0):
+    return DocumentGeometry(geom=f'SRID=3857;POINT({X + dx_km * 1000} {Y})')
+
+
+def waypoint(session, user_id, title, waypoint_type, dx_km):
+    wp = Waypoint(
+        waypoint_type=waypoint_type,
+        elevation=2000,
+        geometry=point(dx_km),
+        locales=[WaypointLocale(lang='fr', title=title)],
+    )
+    session.add(wp)
+    session.flush()
+    create_new_version(wp, user_id)
+    return wp
+
+
+@pytest.fixture
+def data(session, user_ids):
+    user_id = user_ids['contributor']
+    galise = waypoint(session, user_id, 'Pointe de la Galise', 'summit', 0)
+    carro = waypoint(session, user_id, 'Refuge du Carro', 'hut', 2)
+    far = waypoint(session, user_id, 'Aiguille Percée', 'summit', 100)
+    route = Route(
+        activities=['skitouring'],
+        main_waypoint_id=galise.document_id,
+        geometry=point(1),
+        locales=[
+            RouteLocale(
+                lang='fr',
+                title='Face N',
+                title_prefix='Pointe de la Galise',
+                description=(
+                    'Monter au Refuge du Carro puis gagner la Pointe de la '
+                    "Galise. Rien à voir avec l'Aiguille Percée."
+                ),
+            )
+        ],
+    )
+    session.add(route)
+    session.flush()
+    create_new_version(route, user_id)
+    for wp in (galise, carro):
+        session.add(
+            Association(
+                parent_document_id=wp.document_id,
+                parent_document_type='w',
+                child_document_id=route.document_id,
+                child_document_type='r',
+            )
+        )
+    personal = Article(
+        categories=['mountain_environment'],
+        activities=['skitouring'],
+        article_type='personal',
+        locales=[
+            DocumentLocale(
+                lang='fr', title='Mon week-end', description='Au Refuge du Carro.'
+            )
+        ],
+    )
+    session.add(personal)
+    session.flush()
+    create_new_version(personal, user_id)
+    session.flush()
+    return {
+        'galise': galise.document_id,
+        'carro': carro.document_id,
+        'far': far.document_id,
+        'route': route.document_id,
+        'personal': personal.document_id,
+        'user_id': user_id,
+    }
+
+
+def suggestions(session, doc_id):
+    return {
+        (s.action, s.target_id): s
+        for s in session.execute(
+            select(LinkSuggestion).where(LinkSuggestion.document_id == doc_id)
+        ).scalars()
+    }
+
+
+def decisions(session, doc_id):
+    return session.execute(
+        select(LinkSuggestionDecision.target_id, LinkSuggestionDecision.outcome).where(
+            LinkSuggestionDecision.document_id == doc_id
+        )
+    ).all()
+
+
+def edit_route(session, data, description):
+    route = session.get(Route, data['route'])
+    locale = route.locales[0]
+    locale.description = description
+    update_version(route, data['user_id'], 'text', [UpdateType.LANG], ['fr'])
+    session.flush()
+    return locale.version
+
+
+def test_full_run(session, data):
+    state = runs.State()
+    counts = runs.full_run(session, state, T0)
+
+    found = suggestions(session, data['route'])
+    assert set(found) == {('add', data['carro']), ('add', data['galise'])}
+    carro = found[('add', data['carro'])]
+    assert carro.matched == 'Refuge du Carro'
+    assert carro.rule == 'assoc_full'
+    assert carro.level == 'high'
+    assert carro.associated
+    # not the personal article
+    assert suggestions(session, data['personal']) == {}
+    assert session.get(LinkSuggestionLocale, (data['personal'], 'fr')) is None
+    assert session.get(LinkSuggestionLocale, (data['route'], 'fr')) is not None
+    assert session.get(LinkSuggestionTarget, data['far']) is not None
+    assert counts.locales >= 1
+    assert counts.added >= 2
+    assert state.since == T0
+
+
+def test_incremental_linked_by_contributor(session, data):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    version = edit_route(
+        session,
+        data,
+        f'Monter au [[waypoints/{data["carro"]}|Refuge du Carro]] puis gagner '
+        'la Pointe de la Galise.',
+    )
+
+    runs.incremental_run(session, state, T1)
+
+    found = suggestions(session, data['route'])
+    assert set(found) == {('add', data['galise'])}
+    assert found[('add', data['galise'])].locale_version == version
+    assert decisions(session, data['route']) == [(data['carro'], LINKED_BY_CONTRIBUTOR)]
+
+
+def test_dismissed_not_suggested_again(session, data):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    session.add(
+        LinkSuggestionDecision(
+            document_id=data['route'],
+            lang='fr',
+            action='add',
+            target_id=data['galise'],
+            key='pointe de la galise',
+            rule='assoc_full',
+            level='high',
+            matched='Pointe de la Galise',
+            outcome=DISMISSED,
+        )
+    )
+    session.commit()
+
+    runs.incremental_run(session, state, T1)
+
+    assert set(suggestions(session, data['route'])) == {('add', data['carro'])}
+
+
+def test_applied_then_unlinked_is_reverted(session, data):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    applied = LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['carro'],
+        key='refuge du carro',
+        rule='assoc_full',
+        level='high',
+        matched='Refuge du Carro',
+        outcome=APPLIED,
+    )
+    session.add(applied)
+    session.commit()
+    # the text still names it without a link: the link was removed
+    edit_route(session, data, 'Monter au Refuge du Carro, puis la Pointe de la Galise.')
+
+    runs.incremental_run(session, state, T1)
+
+    assert set(suggestions(session, data['route'])) == {('add', data['galise'])}
+    session.refresh(applied)
+    assert applied.reverted_at == T1
+
+
+def correction(data, reverted_at=None):
+    """Galise suggested, Carro linked instead on the same words."""
+    return LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['galise'],
+        corrected_target_id=data['carro'],
+        key='pointe de la galise',
+        rule='assoc_full',
+        level='high',
+        matched='Pointe de la Galise',
+        outcome=CORRECTED,
+        reverted_at=reverted_at,
+    )
+
+
+def test_corrected_then_undone_is_reverted(session, data):
+    """The words of a correction may not name the document linked instead."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    corrected = correction(data)
+    session.add(corrected)
+    session.commit()
+    edit_route(
+        session, data, f'Gagner la [[waypoints/{data["carro"]}|Pointe de la Galise]].'
+    )
+    runs.incremental_run(session, state, T1)
+    session.refresh(corrected)
+    assert corrected.reverted_at is None
+
+    # undone from the history: the words again, no link
+    edit_route(session, data, 'Gagner la Pointe de la Galise.')
+    runs.incremental_run(session, state, T1 + timedelta(minutes=10))
+
+    session.refresh(corrected)
+    assert corrected.reverted_at == T1 + timedelta(minutes=10)
+    # not this one here, a moderator said
+    assert ('add', data['galise']) not in suggestions(session, data['route'])
+
+
+def test_feedback_per_name(session, data):
+    def decision(doc_id, target_id, outcome):
+        return LinkSuggestionDecision(
+            document_id=doc_id,
+            lang='fr',
+            action='add',
+            target_id=target_id,
+            key='refuge du carro',
+            rule='assoc_full',
+            level='high',
+            matched='Refuge du Carro',
+            outcome=outcome,
+        )
+
+    # the name dismissed in other documents (distinct pairs)
+    pairs = [
+        (data['far'], data['galise']),
+        (data['far'], data['carro']),
+        (data['personal'], data['galise']),
+        (data['personal'], data['carro']),
+    ]
+    for doc_id, target_id in pairs:
+        session.add(decision(doc_id, target_id, DISMISSED))
+    session.flush()
+    # 4 decisions: too few to tell
+    assert runs.read_feedback(session).key_levels == {}
+    session.add(decision(data['galise'], data['carro'], APPLIED))
+    session.add(decision(data['carro'], data['galise'], APPLIED))
+    session.flush()
+    # 6 decisions, 4 dismissed: down to check
+    assert runs.read_feedback(session).key_levels == {'refuge du carro': 'check'}
+
+    runs.full_run(session, runs.State(), T0)
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'check'
+
+
+def test_new_target_found_in_the_texts(session, data):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    edit_route(
+        session,
+        data,
+        'Monter au Refuge du Carro puis gagner la Pointe de la Galise par le '
+        'Col de la Lose.',
+    )
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert len(suggestions(session, data['route'])) == 2
+
+    col = waypoint(session, data['user_id'], 'Col de la Lose', 'pass', 1)
+    session.flush()
+    assert runs.documents_naming(session, {'lose'}) >= {data['route']}
+
+    runs.incremental_run(session, state, T1)
+
+    found = suggestions(session, data['route'])
+    assert ('add', col.document_id) in found
+    assert found[('add', col.document_id)].rule == 'near_full'
+    assert session.get(LinkSuggestionTarget, col.document_id) is not None
+
+
+def test_moved_target_found_in_the_texts(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    assert ('add', data['far']) not in suggestions(session, data['route'])
+
+    # moved near the route: no edit of the route, its text names the waypoint
+    far = session.get(Waypoint, data['far'])
+    far.geometry.geom = f'SRID=3857;POINT({X + 1000} {Y})'
+    update_version(far, data['user_id'], 'moved', [UpdateType.GEOM], [])
+    session.flush()
+    # the waypoint the one document edited since (the route is not)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: {data['far']})
+    runs.incremental_run(session, state, T1)
+
+    assert ('add', data['far']) in suggestions(session, data['route'])
+
+
+def test_search_words_of_the_spellings_matched():
+    target = SimpleNamespace(titles={'de': 'Riedbergerhorn'})
+    assert runs.search_words(target) == {'riedbergerhorn', 'riedberger'}
+
+
+def test_search_words_of_the_name_without_its_qualifier():
+    target = SimpleNamespace(titles={'fr': 'Aiguille Percée (Tarentaise)'})
+    assert runs.search_words(target) >= {'aiguille', 'tarentaise'}
+
+
+def test_documents_edited_read_once(session, data, monkeypatch):
+    """A second read could see a move the signatures were not compared with."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    reads = []
+    refresh = runs.load.refresh_documents
+    monkeypatch.setattr(
+        runs.load,
+        'refresh_documents',
+        lambda conn, index, ids: reads.append(set(ids)) or refresh(conn, index, ids),
+    )
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: {data['far'], data['route']})
+    runs.incremental_run(session, state, T1)
+    assert reads == [{data['far'], data['route']}]
+
+
+def test_correction_written_during_a_run(session, data):
+    """The decisions read again under the lock: the same pairs as the feedback."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    analysed = list(
+        runs.analyse(
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    session.add(correction(data, reverted_at=T0))
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    # neither the one suggested before (not that one here) nor the one linked
+    # instead (its link undone)
+    found = suggestions(session, data['route'])
+    assert ('add', data['galise']) not in found
+    assert ('add', data['carro']) not in found
+    assert runs.read_feedback(session).excluded >= {
+        (data['route'], 'fr', 'add', data['galise']),
+        (data['route'], 'fr', 'add', data['carro']),
+    }
+
+
+def test_decisions_written_during_a_run(session, data):
+    """A run does not write back what a moderator set aside since it read them."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    feedback = runs.read_feedback(session)
+    analysed = list(
+        runs.analyse(
+            state, feedback, runs.load.read_locales(session, ids={data['route']})
+        )
+    )
+    # meanwhile: a pair dismissed, a name set aside
+    session.add(
+        LinkSuggestionDecision(
+            document_id=data['route'],
+            lang='fr',
+            action='add',
+            target_id=data['galise'],
+            key='pointe de la galise',
+            rule='assoc_full',
+            level='high',
+            matched='Pointe de la Galise',
+            outcome=DISMISSED,
+        )
+    )
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='block'))
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    assert suggestions(session, data['route']) == {}
+
+
+def test_pattern_ignores_accents():
+    assert runs._pattern('percee') == 'p[eèéêë]r[cç][eèéêë][eèéêë]'
+
+
+def test_pattern_matches_the_letters_folded_in_two():
+    assert re.fullmatch(runs._pattern('coeur'), 'Cœur', re.IGNORECASE)
+    assert re.fullmatch(runs._pattern('coeur'), 'coeur', re.IGNORECASE)
+    assert re.fullmatch(runs._pattern('strasse'), 'Straße', re.IGNORECASE)
+    assert re.fullmatch(runs._pattern('percee'), 'Percée', re.IGNORECASE)
+
+
+def test_documents_naming_a_ligature(session, data):
+    edit_route(session, data, 'Monter au Lac du Cœur.')
+    assert runs.documents_naming(session, {'coeur'}) >= {data['route']}
+
+
+def test_run_kinds(session, data, monkeypatch):
+    state = runs.State()
+    assert runs.run(session, state, T0) == FULL
+    assert runs.run(session, state, T1) == INCREMENTAL
+    # a new process: the index loaded again, the targets compared
+    assert runs.run(session, runs.State(), T1 + timedelta(minutes=10)) == INCREMENTAL
+    kinds = session.execute(
+        select(LinkSuggestionRun.kind, LinkSuggestionRun.error).order_by(
+            LinkSuggestionRun.started_at
+        )
+    ).all()
+    assert kinds[-3:] == [(FULL, None), (INCREMENTAL, None), (INCREMENTAL, None)]
+    # a week later: the full run again
+    assert runs.run(session, state, T0 + timedelta(days=7)) == FULL
+
+
+def test_job_setting():
+    assert not job.link_suggestions_enabled({})
+    assert job.link_suggestions_enabled({'link_suggestions.enabled': 'true'})
