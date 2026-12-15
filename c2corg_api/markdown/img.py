@@ -26,7 +26,9 @@ def get_image_url(base_url, filename, size):
     if not size:
         return base_url + filename
     base, ext = os.path.splitext(filename)
-    if ext == '.svg':
+    # the thumbnails of an SVG, and of a photo stored as AVIF by the image
+    # service (c2corg/c2c_images#1264), are JPEG
+    if ext in ('.svg', '.avif'):
         ext = '.jpg'
     return base_url + base + size + ext
 

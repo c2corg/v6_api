@@ -1362,6 +1362,7 @@ class ProxyDocs:
 
     image: Image
     image2: Image
+    image3: Image
 
 
 @pytest.fixture
@@ -1380,8 +1381,15 @@ def proxy_docs(session) -> ProxyDocs:
         image_type='collaborative',
     )
     session.add(image2)
+    image3 = Image(
+        filename='image.avif',
+        activities=['paragliding'],
+        height=1500,
+        image_type='collaborative',
+    )
+    session.add(image3)
     session.flush()
-    return ProxyDocs(image=image, image2=image2)
+    return ProxyDocs(image=image, image2=image2, image3=image3)
 
 
 @pytest.mark.usefixtures('proxy_docs')
@@ -1419,6 +1427,27 @@ def test_svg_with_size(client, proxy_docs):
         f'/images/proxy/{proxy_docs.image2.document_id}?size=BI', status=302
     )
     assert 'imageBI.jpg' in resp.headers['Location']
+
+
+def test_avif_original_without_size(client, proxy_docs):
+    resp = client.get(f'/images/proxy/{proxy_docs.image3.document_id}', status=302)
+    assert 'image.avif' in resp.headers['Location']
+
+
+def test_avif_original_with_size(client, proxy_docs):
+    # the base thumbnails of an AVIF original are JPEG
+    resp = client.get(
+        f'/images/proxy/{proxy_docs.image3.document_id}?size=BI', status=302
+    )
+    assert 'imageBI.jpg' in resp.headers['Location']
+
+
+def test_avif_original_with_avif_thumbnail(client, proxy_docs):
+    resp = client.get(
+        f'/images/proxy/{proxy_docs.image3.document_id}?size=BI&extension=avif',
+        status=302,
+    )
+    assert 'imageBI.avif' in resp.headers['Location']
 
 
 def test_bad_extension(client, proxy_docs):
