@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from c2corg_api.jobs.partner_routes import replay_batch
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
@@ -10,6 +11,7 @@ from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import (
     PartnerOuting,
     PartnerOutingWaypoint,
+    PartnerRoute,
     PartnerSource,
     PartnerTrack,
 )
@@ -131,6 +133,18 @@ def rows(session, user_ids, monkeypatch):
             cursor={'secret': 'x'},  # nosec B105 (a fake cursor)
         )
     )
+    session.flush()
+    # the route the outing names, as the harvest stores it, with the facts its
+    # site gives
+    replay_batch(session, datetime(2026, 11, 24, 10, 15, tzinfo=UTC), limit=10**6)
+    route = session.query(PartnerRoute).one()
+    route.facts = {
+        'elevation_max': 3464,
+        'height_diff_up': 1100,
+        'ski_rating': '3.2',
+        'orientations': ['N'],
+        'start': {'name': 'Parking', 'elevation': 2200},
+    }
     session.flush()
 
 

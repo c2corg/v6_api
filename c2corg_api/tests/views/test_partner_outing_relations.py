@@ -351,6 +351,95 @@ class TestForRoute:
         assert capped['skitour:r101'] == 'summit'
 
 
+class TestRoutesOfTheAnswer:
+    """`routes`: the partner routes the outings of the page name, as cards."""
+
+    @staticmethod
+    def cards(response):
+        return {route['id']: route for route in response.json['routes']}
+
+    def test_one_card_per_partner_route_the_outings_name(self, client, data):
+        response = listing(client, for_route=data.face_nord)
+        cards = self.cards(response)
+        # the outings of the page name these routes; the bivouak topo of the same
+        # id is not named by any of them
+        assert sorted(cards) == [
+            'skitour:100',
+            'skitour:200',
+            'skitour:300',
+            'skitour:777',
+        ]
+        # a card is what GET /partner-routes serves: all the outings of the route
+        assert cards['skitour:100']['outing_count'] == 4
+        assert cards['skitour:100']['last_outing_date'] == '2026-11-20'
+        assert cards['skitour:100']['match']['document_id'] == data.face_nord
+        assert cards['skitour:300']['match']['document_id'] == data.tunnel
+        assert cards['skitour:200']['match'] is None
+        # the route of an item is the card of its first `routes` entry
+        for item in response.json['items']:
+            for ref in item['routes']:
+                if item['source'] != 'c2c':
+                    assert ref['id'] in cards
+        # the links of the route: its outings agree on the summit
+        assert cards['skitour:100']['waypoints'] == [
+            {
+                'document_id': data.summit,
+                'title': 'Pic Test',
+                'role': 'summit',
+                'method': 'outing',
+                'score': 3,
+            }
+        ]
+        assert cards['skitour:777']['waypoints'] == []
+
+    def test_the_cards_agree_with_the_relation_of_the_outings(self, client, data):
+        response = listing(client, for_route=data.face_nord)
+        cards = self.cards(response)
+        matched = {id_ for id_, card in cards.items() if card['match']}
+        for item in response.json['items']:
+            if item['source'] == 'c2c' or item['relation'] != 'route':
+                continue
+            # an outing of relation `route` names a card that is the route
+            assert any(
+                cards[ref['id']]['match']['document_id'] == data.face_nord
+                for ref in item['routes']
+                if ref['id'] in matched
+            )
+
+    def test_the_title_of_a_match_follows_pl(self, client, session, data):
+        session.add(
+            RouteLocale(
+                document_id=data.face_nord,
+                lang='en',
+                title='North face',
+                title_prefix='Test Peak',
+            )
+        )
+        session.flush()
+        response = listing(client, for_route=data.face_nord, pl='en')
+        assert self.cards(response)['skitour:100']['match']['title'] == 'North face'
+
+    def test_a_waypoint_has_the_cards_too(self, client, data):
+        response = listing(client, for_waypoint=data.summit)
+        assert sorted(self.cards(response)) == [
+            'skitour:100',
+            'skitour:200',
+            'skitour:300',
+            'skitour:777',
+        ]
+
+    def test_only_the_routes_of_the_page(self, client, data):
+        first = listing(client, for_route=data.face_nord, limit=1)
+        # the first item is a c2c outing: no partner route
+        assert first.json['routes'] == []
+        page = listing(client, for_route=data.face_nord, limit=2)
+        assert sorted(self.cards(page)) == ['skitour:100']
+
+    def test_none_without_a_reference_or_with_an_unknown_one(self, client, data):
+        assert 'routes' not in listing(client).json
+        assert 'routes' not in listing(client, for_route=data.face_nord + 10**6).json
+
+
 class TestForWaypoint:
     def test_relations_in_that_order(self, client, data):
         # every role counts (the start `s-start`), no `route`, no `match`; the
@@ -520,9 +609,11 @@ class TestCost:
         for_route = self.count(db_connection, call(for_route=data.face_nord))
         # a waypoint: it (1), the merges (1), its linked outings (1); a route: it,
         # its waypoints and the merges (3), the matching (at most 5), the linked
-        # outings and those of its partner routes (2)
-        assert 0 < for_waypoint - plain <= 3
-        assert 0 < for_route - plain <= 10
+        # outings and those of its partner routes (2). Then the routes the outings
+        # name: them, their waypoints and the titles of these, the merges and the
+        # c2c routes of their summits, the areas (at most 6)
+        assert 0 < for_waypoint - plain <= 3 + 6
+        assert 0 < for_route - plain <= 10 + 6
         # many more outings: no query per outing
         for n in range(30):
             _partner_outing(

@@ -5,46 +5,48 @@
         "activities": [
           "str"
         ],
+        "areas": [],
         "credit": {
           "site": "str",
           "site_url": "str"
         },
+        "document_id": "null",
         "elevation_max": "int",
-        "elevation_min": "null",
         "first_outing_date": "str",
         "geometry": {
           "geom": "str",
           "quality": "str"
         },
-        "grades_raw": {},
-        "height_diff_access": "null",
-        "height_diff_up": "null",
+        "height_diff_up": "int",
         "id": "str",
+        "lang": "str",
         "last_outing_date": "str",
+        "licence": "null",
         "match": {
           "document_id": "int",
           "method": "str",
           "score": "float",
           "title": "str"
         },
-        "mtb_height_diff_portages": "null",
         "orientations": [
           "str"
         ],
         "outing_count": "int",
-        "ratings": {},
-        "route_length": "null",
-        "ski_rating_max": "str",
-        "ski_rating_min": "str",
+        "ski_rating": "str",
         "source": "str",
-        "start": "null",
+        "start": {
+          "elevation": "int",
+          "name": "str"
+        },
         "title": "str",
+        "type": "str",
         "url": "str",
         "waypoints": [
           {
             "document_id": "int",
-            "outing_count": "int",
+            "method": "str",
             "role": "str",
+            "score": "float",
             "title": "str"
           }
         ]

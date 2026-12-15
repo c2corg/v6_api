@@ -22,14 +22,15 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
-from sqlalchemy import delete, func, null, select, text, tuple_
+from sqlalchemy import delete, func, null, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
-from c2corg_api.jobs.partner_locations import resolve_locations
+from c2corg_api.jobs.partner_locations import assign_areas, resolve_locations
+from c2corg_api.jobs.partner_routes import store_routes, stored_url
 from c2corg_api.jobs.partner_tracks import (
     clear_stale_tracks,
     harvest_tracks,
@@ -37,7 +38,7 @@ from c2corg_api.jobs.partner_tracks import (
     track_transport,
 )
 from c2corg_api.jobs.partner_waypoints import link_waypoints
-from c2corg_api.models import DBSession, schema
+from c2corg_api.models import DBSession
 from c2corg_api.models.partner_outing import (
     PartnerLookup,
     PartnerOuting,
@@ -173,65 +174,17 @@ class DbLookupCache:
 def _route_entries(outing):
     """Return the `routes` JSON of an outing: `{id, title}`, + `url` if not buildable.
 
-    The page of a route is built from its id by the adapter (`route_url`, also
-    called by the API): only a source that cannot (gulliver.it, a gipfelbuch
-    route keyed by its names) has the link stored with the entry.
+    The outing only names its routes: their data is in `partner_routes`
+    (jobs/partner_routes.py).
     """
-    build = getattr(REGISTRY.get(outing.source), 'route_url', lambda _id: None)
     entries = []
     for route in outing.routes:
         entry = {'id': route.external_id, 'title': route.title}
-        if route.url and build(route.external_id) is None:
-            entry['url'] = route.url
-        if route.facts:
-            entry['facts'] = dict(route.facts)
+        url = stored_url(outing.source, route)
+        if url:
+            entry['url'] = url
         entries.append(entry)
     return entries
-
-
-def _keep_stored_facts(session, outings):
-    """Give the entries read without `facts` the ones the outing already stores.
-
-    The facts of a route come from its own page, read under a budget and cached,
-    not at every read of an outing: a run that could not read it (budget spent,
-    site failing) must not erase what an earlier run stored. An entry with
-    facts replaces the stored one. Returns the outings, some of them replaced.
-    """
-    pending = {
-        (o.source, o.external_id): o
-        for o in outings
-        if o.routes and any(r.facts is None for r in o.routes)
-    }
-    if not pending:
-        return outings
-    rows = session.execute(
-        select(
-            PartnerOuting.source, PartnerOuting.external_id, PartnerOuting.routes
-        ).where(
-            tuple_(PartnerOuting.source, PartnerOuting.external_id).in_(list(pending)),
-            PartnerOuting.routes.is_not(None),
-        )
-    )
-    stored = {}
-    for source, external_id, routes in rows:
-        if isinstance(routes, list):
-            stored[(source, external_id)] = {
-                e['id']: e['facts']
-                for e in routes
-                if isinstance(e, dict) and e.get('facts') and e.get('id')
-            }
-    replaced = {}
-    for key, outing in pending.items():
-        known = stored.get(key)
-        if known:
-            routes = tuple(
-                r
-                if r.facts is not None or r.external_id not in known
-                else dataclasses.replace(r, facts=known[r.external_id])
-                for r in outing.routes
-            )
-            replaced[key] = dataclasses.replace(outing, routes=routes)
-    return [replaced.get((o.source, o.external_id), o) for o in outings]
 
 
 def _outing_values(outing, now, area_ids=None):
@@ -287,7 +240,7 @@ def upsert_outings(session, outings, now, area_ids=None):
     area_ids = area_ids or {}
     # one statement cannot update a row twice: the last occurrence wins
     unique = {(o.source, o.external_id): o for o in outings}
-    outings = _keep_stored_facts(session, list(unique.values()))
+    outings = list(unique.values())
     ids = []
     for start in range(0, len(outings), BATCH_SIZE):
         rows = [
@@ -311,30 +264,6 @@ def upsert_outings(session, outings, now, area_ids=None):
         ).returning(PartnerOuting.id)
         ids.extend(session.execute(statement).scalars().all())
     return ids
-
-
-def assign_areas(session, ids=None):
-    """Set `area_ids` to the areas containing the point of the outings.
-
-    All the outings when `ids` is None. Redirected areas are ignored. The
-    outings placed at the centroid of their region keep the areas of the
-    region (`partner_locations`): the centroid is not where they are. Does not
-    commit.
-    """
-    # ST_Intersects: the predicate of area_association.update_areas_for_document
-    sql = f"""
-        UPDATE {schema}.partner_outings p SET area_ids = COALESCE((
-            SELECT array_agg(g.document_id ORDER BY g.document_id)
-            FROM {schema}.documents_geometries g
-            JOIN {schema}.areas a ON a.document_id = g.document_id
-            JOIN {schema}.documents d
-              ON d.document_id = a.document_id AND d.redirects_to IS NULL
-            WHERE ST_Intersects(g.geom_detail, p.geom)), '{{}}')
-        WHERE p.geom IS NOT NULL AND p.geom_quality <> 'area_centroid'"""  # nosec B608 (constant SQL)
-    if ids is None:
-        session.execute(text(sql))
-    elif ids:
-        session.execute(text(sql + ' AND p.id = ANY(:ids)'), {'ids': list(ids)})
 
 
 def purge_partner_outings(session, now, retention_days):
@@ -570,7 +499,8 @@ def _fixture_shift(name, transport, now):
 def _store(session, result, shift, now, settings, skipped, lookups):
     """Locate the outings without coordinates, upsert them, assign their areas.
 
-    Then link them to the c2c waypoints (same transaction, after the upsert).
+    Then link them to the c2c waypoints, and store their routes and the waypoints
+    of these (same transaction, after the upsert).
     """
     outings = result.outings
     if shift:
@@ -589,6 +519,7 @@ def _store(session, result, shift, now, settings, skipped, lookups):
     ids = upsert_outings(session, kept, now, area_ids)
     assign_areas(session, ids)
     link_waypoints(session, lookups, kept)
+    store_routes(session, lookups, kept, now)
     return len(ids)
 
 
