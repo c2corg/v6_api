@@ -8,14 +8,16 @@ from typing import Annotated
 from fastapi import Path, Query, Response
 
 from c2corg_api.httpexceptions import HTTPNotFound
-from c2corg_api.views.partner_outings import (
+from c2corg_api.views.partner_common import (
     DEFAULT_DAYS,
     DEFAULT_LIMIT,
     MAX_LIMIT,
     MAX_SPAN_DAYS,
     MAX_SPAN_DAYS_WAYPOINT,
-    TRACK_CACHE_SECONDS,
     InvalidParam,
+)
+from c2corg_api.views.partner_outings import (
+    TRACK_CACHE_SECONDS,
     list_partner_outings,
     list_sources,
     parse_params,
