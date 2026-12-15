@@ -31,6 +31,24 @@ are in the [OpenAPI document](https://api.camptocamp.org/openapi.json), browsed 
   some images are copyrighted. `license.attribution_url` is the history page of the document, which lists its
   authors: link it where you reuse the content.
 
+## Identify your client (`User-Agent`)
+
+Bots, scripts, crawlers, mobile applications, servers and any other program calling the API must send a
+`User-Agent` of their own, as the HTTP standard recommends
+([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#name-user-agent)): the name and version of the application and a
+way to reach its authors (a URL or an email address). For example:
+
+```http
+User-Agent: my-topo-app/2.1 (+https://example.org/my-topo-app; contact@example.org)
+```
+
+- Do not send the default `User-Agent` of your HTTP library (`python-requests/…`, `curl/…`, `okhttp/…`…), nor copy
+  the one of a browser: a desktop browser `User-Agent` sent without the headers a real browser sends is refused
+  (`403`, see Refused requests below), and anonymous clients are the first ones to be limited or blocked.
+- A named client can be told about a problem rather than blocked, and the known partner tools get a rate limit of
+  their own (see Rate limiting below).
+- Code that runs in a browser cannot set `User-Agent`: the browser sends its own (see CORS below).
+
 ## Authentication
 
 Reading is open to all: no account is needed, except for a few routes (the list of the profiles, the user's own
@@ -104,7 +122,7 @@ counted.
 
 - On `429`, wait `Retry-After` seconds before retrying, and slow down.
 - Cache what you read (see Caching below), and send a `User-Agent` that names your application and how to
-  reach you.
+  reach you (see Identify your client above).
 - For heavy automated editing, ask the association for a robot account.
 
 ## Refused requests
@@ -112,7 +130,7 @@ counted.
 The proxy answers some requests `403`, with an HTML page rather than JSON: requests from some cloud provider ranges,
 some bots, scanner paths (`/wp-…`, `/.git`, `/.env`, `*.php`…), and fake browsers. A desktop Chrome `User-Agent`
 sent without the `sec-ch-ua` and `sec-fetch-mode` headers a real browser sends is refused: a script should send its
-own `User-Agent`, not a browser's. `robots.txt` is served by the proxy.
+own `User-Agent`, not a browser's (see Identify your client above). `robots.txt` is served by the proxy.
 
 ## Timeouts and limits
 
@@ -212,10 +230,18 @@ answers `400` (`invalid limit`): keep it within the maximum.
 
 The API, not the proxy, answers CORS, for the origins of its settings only (the camptocamp.org interface): there is
 no `*`. A request sent with an `Origin` header that is not allowed is refused (`400`, `Origin … not allowed`), on any
-route. Servers and scripts, which send no `Origin`, are not concerned. A web application on another site that needs
-to call the API from the browser must ask to be allowed. Only the proxy's own `429` and `503` answers carry
-`Access-Control-Allow-Origin: *`. A browser client can read `Content-Type`, and `Retry-After` on the answers that
-carry it (`Access-Control-Expose-Headers`).
+route.
+
+- **Servers, scripts and native applications**, which send no `Origin`, are not concerned: they can call the API
+  directly (with their own `User-Agent`, see above).
+- **A web site that calls the API from its visitors' browsers** (JavaScript `fetch`, `XMLHttpRequest`, a map
+  library loading the API…) is blocked by default: the browser sends the page's `Origin`, and the API refuses it.
+  To be allowed, ask for an exception: open an issue on [c2corg/v6_api](https://github.com/c2corg/v6_api/issues)
+  giving the exact origin(s) (`https://www.example.org`, scheme and host, with the port if not the default one),
+  what the site does with the API, and how to reach you. Until it is granted, or instead of it, call the API from
+  your own server and serve the result to your pages.
+- Only the proxy's own `429` and `503` answers carry `Access-Control-Allow-Origin: *`. A browser client can read
+  `Content-Type`, and `Retry-After` on the answers that carry it (`Access-Control-Expose-Headers`).
 
 ## Search filters
 
