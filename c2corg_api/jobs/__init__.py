@@ -11,6 +11,7 @@ from c2corg_api.harvest.runner import enabled_harvesters, harvest_tick
 from c2corg_api.jobs import harvest_partner_outings as partner_outings
 from c2corg_api.jobs.harvest import compact_avalanche_bulletins, prune_harvest
 from c2corg_api.jobs.link_checker import check_links, link_checker_enabled
+from c2corg_api.jobs.link_suggestions import link_suggestions_enabled, suggest_links
 from c2corg_api.jobs.participant_notifications import notify_added_participants
 from c2corg_api.jobs.process_removals import process_removals, removals_auto
 from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
@@ -132,6 +133,22 @@ def configure_scheduler_from_config(settings):
             check_links,
             id='check_links',
             name='Check the links to other sites',
+            trigger='interval',
+            minutes=10,
+            max_instances=1,
+            coalesce=True,
+            kwargs={'settings': settings},
+        )
+
+    # keep the suggestions of internal links up to date every 10 minutes, once
+    # switched on (link_suggestions.enabled): a full run when a week old (15
+    # min on production), else the documents edited since; a run still going
+    # on makes the next wait
+    if link_suggestions_enabled(settings):
+        scheduler.add_job(
+            suggest_links,
+            id='suggest_links',
+            name='Update the suggestions of internal links',
             trigger='interval',
             minutes=10,
             max_instances=1,

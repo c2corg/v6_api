@@ -147,6 +147,10 @@ link_checker.requests_per_run = {link_checker_requests_per_run}
 # requests each, 5 s apart (0: none)
 link_checker.archive_lookups_per_run = {link_checker_archive_lookups_per_run}
 
+# the scheduler keeps the suggestions of internal links up to date
+# (c2corg_api.linksuggest): a full run weekly, the edits every 10 min
+link_suggestions.enabled = {link_suggestions_enabled}
+
 ui.url = {ui_url}
 
 # Space separated list of origins allowed to make cross-origin (CORS)
