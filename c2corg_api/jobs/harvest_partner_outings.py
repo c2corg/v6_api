@@ -22,14 +22,21 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, quote_plus
 
-from sqlalchemy import delete, func, null, select, text
+from sqlalchemy import delete, func, null, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
-from c2corg_api.jobs.partner_locations import resolve_locations
+from c2corg_api.jobs.partner_locations import assign_areas, resolve_locations
+from c2corg_api.jobs.partner_routes import (
+    rederive_outing_links,
+    refresh_routes,
+    route_ids_by_key,
+    store_routes,
+    stored_url,
+)
 from c2corg_api.jobs.partner_tracks import (
     clear_stale_tracks,
     harvest_tracks,
@@ -37,7 +44,7 @@ from c2corg_api.jobs.partner_tracks import (
     track_transport,
 )
 from c2corg_api.jobs.partner_waypoints import link_waypoints
-from c2corg_api.models import DBSession, schema
+from c2corg_api.models import DBSession
 from c2corg_api.models.partner_outing import (
     PartnerLookup,
     PartnerOuting,
@@ -173,16 +180,15 @@ class DbLookupCache:
 def _route_entries(outing):
     """Return the `routes` JSON of an outing: `{id, title}`, + `url` if not buildable.
 
-    The page of a route is built from its id by the adapter (`route_url`, also
-    called by the API): only a source that cannot (gulliver.it, a gipfelbuch
-    route keyed by its names) has the link stored with the entry.
+    The outing only names its routes: their data is in `partner_routes`
+    (jobs/partner_routes.py).
     """
-    build = getattr(REGISTRY.get(outing.source), 'route_url', lambda _id: None)
     entries = []
     for route in outing.routes:
         entry = {'id': route.external_id, 'title': route.title}
-        if route.url and build(route.external_id) is None:
-            entry['url'] = route.url
+        url = stored_url(outing.source, route)
+        if url:
+            entry['url'] = url
         entries.append(entry)
     return entries
 
@@ -266,35 +272,12 @@ def upsert_outings(session, outings, now, area_ids=None):
     return ids
 
 
-def assign_areas(session, ids=None):
-    """Set `area_ids` to the areas containing the point of the outings.
-
-    All the outings when `ids` is None. Redirected areas are ignored. The
-    outings placed at the centroid of their region keep the areas of the
-    region (`partner_locations`): the centroid is not where they are. Does not
-    commit.
-    """
-    # ST_Intersects: the predicate of area_association.update_areas_for_document
-    sql = f"""
-        UPDATE {schema}.partner_outings p SET area_ids = COALESCE((
-            SELECT array_agg(g.document_id ORDER BY g.document_id)
-            FROM {schema}.documents_geometries g
-            JOIN {schema}.areas a ON a.document_id = g.document_id
-            JOIN {schema}.documents d
-              ON d.document_id = a.document_id AND d.redirects_to IS NULL
-            WHERE ST_Intersects(g.geom_detail, p.geom)), '{{}}')
-        WHERE p.geom IS NOT NULL AND p.geom_quality <> 'area_centroid'"""  # nosec B608 (constant SQL)
-    if ids is None:
-        session.execute(text(sql))
-    elif ids:
-        session.execute(text(sql + ' AND p.id = ANY(:ids)'), {'ids': list(ids)})
-
-
 def purge_partner_outings(session, now, retention_days):
     """Delete the outings older than the retention, and return their number.
 
     `retention_days` None: no retention, nothing deleted. The areas get
-    edited: the areas of the remaining outings are recomputed. Does not commit.
+    edited: the areas of the remaining outings are recomputed, and what the
+    routes derive from their outings (areas, waypoints). Does not commit.
     """
     if retention_days is None:
         return 0
@@ -303,6 +286,7 @@ def purge_partner_outings(session, now, retention_days):
         delete(PartnerOuting).where(PartnerOuting.date < limit)
     ).rowcount
     assign_areas(session)
+    refresh_routes(session)
     log.info('Deleted %d partner outings older than %s', deleted, limit)
     return deleted
 
@@ -520,10 +504,27 @@ def _fixture_shift(name, transport, now):
     return shift
 
 
+def _stored_route_keys(session, outings):
+    """Return the `(source, external_id)` of the routes the stored `outings` name.
+
+    Only for the outings that read their routes now: the others keep theirs.
+    """
+    keys = [(o.source, o.external_id) for o in outings if o.routes is not None]
+    if not keys:
+        return set()
+    rows = session.execute(
+        select(PartnerOuting.source, PartnerOuting.routes).where(
+            tuple_(PartnerOuting.source, PartnerOuting.external_id).in_(keys)
+        )
+    )
+    return {(source, route['id']) for source, routes in rows for route in routes or ()}
+
+
 def _store(session, result, shift, now, settings, skipped, lookups):
     """Locate the outings without coordinates, upsert them, assign their areas.
 
-    Then link them to the c2c waypoints (same transaction, after the upsert).
+    Then link them to the c2c waypoints, and store their routes and the waypoints
+    of these (same transaction, after the upsert).
     """
     outings = result.outings
     if shift:
@@ -539,9 +540,16 @@ def _store(session, result, shift, now, settings, skipped, lookups):
     kept, area_ids, located = resolve_locations(session, lookups, kept)
     if located:
         log.info('Partner outings located from their hints: %s', dict(located))
+    previous = _stored_route_keys(session, kept)
     ids = upsert_outings(session, kept, now, area_ids)
     assign_areas(session, ids)
     link_waypoints(session, lookups, kept)
+    store_routes(session, lookups, kept, now)
+    # the routes an outing no longer names: their outing links are stale
+    named = {(o.source, r.external_id) for o in kept for r in o.routes or ()}
+    removed = route_ids_by_key(session, previous - named)
+    if removed:
+        rederive_outing_links(session, removed)
     return len(ids)
 
 

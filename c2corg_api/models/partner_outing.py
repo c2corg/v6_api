@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    PrimaryKeyConstraint,
     SmallInteger,
     String,
     UniqueConstraint,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import declared_attr
 
 from c2corg_api.models import Base, enums, schema
 from c2corg_api.models.utils import ArrayOfEnum
@@ -52,6 +54,8 @@ WAYPOINT_ROLES = ('summit', 'start', 'end', 'hut')
 # how a link was found: by hand, by the name (and altitude) of the summit, by
 # the position only, or by both (see jobs/partner_waypoints.py)
 WAYPOINT_METHODS = ('manual', 'name', 'geom', 'name_geom')
+# a route has one more: the link is the one of the outings that followed it alone
+ROUTE_WAYPOINT_METHODS = (*WAYPOINT_METHODS, 'outing')
 
 
 def _in_list(column, values):
@@ -78,6 +82,13 @@ class PartnerOuting(Base):
         Index('partner_outings_date_idx', text('date DESC')),
         Index('partner_outings_geom_idx', 'geom', postgresql_using='gist'),
         Index('partner_outings_area_ids_idx', 'area_ids', postgresql_using='gin'),
+        # the outings of a partner route: `routes @> '[{"id": ...}]'`
+        Index(
+            'partner_outings_routes_idx',
+            'routes',
+            postgresql_using='gin',
+            postgresql_ops={'routes': 'jsonb_path_ops'},
+        ),
         {'schema': schema},
     )
 
@@ -120,7 +131,8 @@ class PartnerOuting(Base):
     # [{"id": "<the id of the route on the site, or a key made of its names>",
     # "title": "...", "url": "..."}] (see HarvestedRoute). NULL: not known (the
     # run did not read them: the stored value is kept); [] : read, none. The
-    # route data lives here, on each outing: a route has no row of its own.
+    # outing only names its routes: their data is in `partner_routes`, by
+    # `(source, id)`.
     routes = Column(JSONB)
     geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
     geom_quality = Column(
@@ -141,46 +153,150 @@ class PartnerOuting(Base):
     )
 
 
-class PartnerOutingWaypoint(Base):
-    """A c2c waypoint a partner outing passes by: its summit, its start.
+class _WaypointLink:
+    """The columns of a link to a c2c waypoint (the tables are `partner_*_waypoints`).
 
-    Found by the job (jobs/partner_waypoints.py) from the places the partner
-    gives, or from the hints of the outing: the links of an outing are replaced
-    each time the outing is read with its places, except the `manual` ones,
-    which nothing touches. `position`: the order among the places of the same
-    role (skitour.fr lists several summits). `score`: the distance in metres
-    (`geom`, `name_geom`), none for a name alone.
+    Found by the jobs (jobs/partner_waypoints.py), who replace the links of an
+    owner each time they read its places, except the `manual` ones, which nothing
+    touches. `position`: the order among the places of the same role (skitour.fr
+    lists several summits). `score`: the distance in metres (`geom`,
+    `name_geom`), none for a name alone.
     """
 
-    __tablename__ = 'partner_outing_waypoints'
-    __table_args__ = (
-        CheckConstraint(
-            _in_list('role', WAYPOINT_ROLES), name='partner_outing_waypoints_role_check'
-        ),
-        CheckConstraint(
-            _in_list('method', WAYPOINT_METHODS),
-            name='partner_outing_waypoints_method_check',
-        ),
-        Index('partner_outing_waypoints_document_id_idx', 'document_id'),
-        {'schema': schema},
-    )
+    @declared_attr
+    def document_id(self):
+        return Column(
+            Integer,
+            ForeignKey(f'{schema}.documents.document_id', ondelete='CASCADE'),
+            nullable=False,
+        )
 
-    outing_id = Column(
-        Integer,
-        ForeignKey(f'{schema}.partner_outings.id', ondelete='CASCADE'),
-        primary_key=True,
-    )
-    document_id = Column(
-        Integer,
-        ForeignKey(f'{schema}.documents.document_id', ondelete='CASCADE'),
-        primary_key=True,
-    )
-    role = Column(String(16), primary_key=True)
+    role = Column(String(16), nullable=False)
     position = Column(SmallInteger, nullable=False, default=0, server_default=text('0'))
     method = Column(String(16), nullable=False)
     score = Column(REAL)
     matched_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+def _link_constraints(table, owner, methods):
+    return (
+        PrimaryKeyConstraint(owner, 'document_id', 'role'),
+        CheckConstraint(_in_list('role', WAYPOINT_ROLES), name=f'{table}_role_check'),
+        CheckConstraint(_in_list('method', methods), name=f'{table}_method_check'),
+        Index(f'{table}_document_id_idx', 'document_id'),
+        {'schema': schema},
+    )
+
+
+class PartnerOutingWaypoint(_WaypointLink, Base):
+    """A c2c waypoint a partner outing passes by: its summit, its start."""
+
+    __tablename__ = 'partner_outing_waypoints'
+    __table_args__ = _link_constraints(__tablename__, 'outing_id', WAYPOINT_METHODS)
+
+    outing_id = Column(
+        Integer,
+        ForeignKey(f'{schema}.partner_outings.id', ondelete='CASCADE'),
+        nullable=False,
+    )
+
+
+class PartnerRoute(Base):
+    """A route of a partner site (a skitour.fr topo, a gulliver.it itinerary...).
+
+    One row per `(source, external_id)`, the id the outings name it by
+    (`partner_outings.routes[].id`): written by the harvest in the transaction of
+    the outings (jobs/partner_routes.py), for the sources that give a route its
+    own identity. Not a document: no history, no locale. The row is meant to be
+    shown as a c2c route: `facts` is keyed by the names of the columns of
+    `models.route.Route`, and `partner_route_waypoints` is its associations.
+    The outings of the route are those that name it: its counts and dates are
+    derived, never stored.
+    """
+
+    __tablename__ = 'partner_routes'
+    __table_args__ = (
+        UniqueConstraint(
+            'source', 'external_id', name='uq_partner_routes_source_external_id'
+        ),
+        CheckConstraint(
+            _in_list('geom_quality', GEOM_QUALITIES),
+            name='partner_routes_geom_quality_check',
+        ),
+        {'schema': schema},
+    )
+
+    id = Column(Integer, primary_key=True)
+    source = Column(String(32), nullable=False)
+    # the id of the site, or a key made of the names (`name:...`, gipfelbuch.ch)
+    external_id = Column(String(128), nullable=False)
+    # the title of the most recent outing that named the route, and its date
+    # (an older outing, backfilled later, does not replace it)
+    title = Column(String(300), nullable=False)
+    title_date = Column(Date, nullable=False)
+    lang = Column(String(2))
+    # only for a source whose adapter cannot build it from the id
+    url = Column(String(500))
+    # the union of the activities of its outings
+    activities = Column(
+        ArrayOfEnum(enums.activity_type),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'"),
+    )
+    # What the site says of the route, by the name of the c2c field
+    # (`elevation_max`, `height_diff_up`, `orientations`, `ski_rating`,
+    # `global_rating`...: partners.normalise.route_facts), plus `ski_rating_min`,
+    # `grades_raw` (the scales c2c does not have), `start` and `summits`. A new
+    # reading replaces the keys it has and keeps the others.
+    facts = Column(JSONB)
+    # What the outings that followed the route alone say (their altitude, height
+    # difference, orientations, ski rating), for the sites without a route page;
+    # the newest outing leads (`outing_facts_date`). Served under `facts`.
+    outing_facts = Column(JSONB)
+    outing_facts_date = Column(Date)
+    # the licence of the facts the site gives ('CC BY-SA 4.0' for a topo guide)
+    licence = Column(String(32))
+    # where the route is: its start when the site gives it, else the point of
+    # its newest outing (`summit`, `start`, `route`)
+    geom = Column(Geometry(geometry_type='POINT', srid=3857, spatial_index=False))
+    geom_quality = Column(
+        String(16), nullable=False, default='none', server_default='none'
+    )
+    # the date of the outing the point comes from (an older one, backfilled later,
+    # does not replace it)
+    geom_date = Column(Date)
+    # the areas (all types) containing geom
+    area_ids = Column(
+        ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'")
+    )
+    first_seen_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    facts_fetched_at = Column(DateTime(timezone=True))
+
+
+class PartnerRouteWaypoint(_WaypointLink, Base):
+    """A c2c waypoint a partner route leads to: its summits, its start.
+
+    From the places the site gives of the route (`facts.start`, `facts.summits`),
+    and from the links of the outings that followed the route alone (`outing`).
+    """
+
+    __tablename__ = 'partner_route_waypoints'
+    __table_args__ = _link_constraints(
+        __tablename__, 'route_id', ROUTE_WAYPOINT_METHODS
+    )
+
+    route_id = Column(
+        Integer,
+        ForeignKey(f'{schema}.partner_routes.id', ondelete='CASCADE'),
+        nullable=False,
     )
 
 

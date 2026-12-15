@@ -45,21 +45,24 @@ class HarvestedRoute:
     """The route (itinerary, "topo") an outing followed, as its partner names it.
 
     Only for the sites that give a route its own identity: a skitour.fr topo, a
-    gulliver.it itinerary, a bivouak.net topo, a gipfelbuch.ch route. It is not
-    stored apart: it is the shape of an entry of `partner_outings.routes`
-    (`{id, title}`, and `url` where the adapter cannot build it), each
-    outing keeping its own copy (the clients read the most recent outing of a
-    route id for the up-to-date data). `external_id` identifies the route within
-    the source: the id of the site, or (when the site gives it none where we
-    read it) a key made of its names (`name:...`, see the adapter).
+    gulliver.it itinerary, a bivouak.net topo, a gipfelbuch.ch route. The outing
+    names it (an entry `{id, title, url?}` of `partner_outings.routes`) and the
+    job stores it as a row of `partner_routes` (jobs/partner_routes.py), which
+    the API serves as a route. `external_id` identifies the route within the
+    source: the id of the site, or (when the site gives it none where we read
+    it) a key made of its names (`name:...`, see the adapter).
     """
 
     external_id: str  # <= 128 chars
     title: str  # plain text, <= 300 chars
     # The route page on the partner site, only for a source whose
-    # `route_url(external_id)` cannot build it (the job stores it with the
-    # outing then, and drops it otherwise).
+    # `route_url(external_id)` cannot build it (the job stores it then, and
+    # drops it otherwise).
     url: str | None = None
+    # What the partner says of the route itself, in c2c's vocabulary (a flat dict
+    # keyed by the c2c route fields: see `normalise.route_facts`); None when the
+    # adapter did not read the route page, in which case the stored facts stay.
+    facts: Mapping[str, Any] | None = None
 
 
 PlaceRole = Literal['summit', 'start', 'end', 'hut']

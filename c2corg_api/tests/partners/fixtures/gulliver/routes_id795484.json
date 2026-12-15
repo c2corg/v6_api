@@ -1,0 +1,41 @@
+{
+ "795484": {
+  "title": "Pista Ciclabile dei Fiori Imperia-Ospedaletti",
+  "region": {
+   "name": "Liguria"
+  },
+  "district": "IM",
+  "meta": {
+   "data": {
+    "drop": {
+     "value": "30"
+    },
+    "alt_start": {
+     "value": "10"
+    },
+    "alt_top": {
+     "value": "5"
+    },
+    "len_km": {
+     "value": "45"
+    },
+    "exposure": {
+     "value": "Sud"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 43.8897316,
+      "lng": 8.0393482
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Imperia"
+    }
+   }
+  }
+ }
+}

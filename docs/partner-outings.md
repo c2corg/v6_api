@@ -10,7 +10,8 @@ and `GET /partner-outings` merges those rows with the c2c outings of the same pe
 ```
 harvest_tick (c2corg_api/harvest) -> PartnerHarvester partners.<name> (jobs/harvest_partner_outings.py)
   -> adapter (c2corg_api/partners/sources/<name>.py, pure) -> run_source: upsert, areas, health
-  -> guidebook.partner_outings / partner_sources / partner_lookups (+ harvest_sources: schedule, errors)
+  -> guidebook.partner_outings / partner_routes / partner_*_waypoints / partner_sources / partner_lookups
+     (+ harvest_sources: schedule, errors; routes: jobs/partner_routes.py)
   -> GET /partner-outings, GET /partner-outings/sources (views/partner_outings.py), GET /partner-routes
      (views/partner_routes.py, partners/route_matching.py), GET /health (harvest)
 ```
@@ -49,7 +50,7 @@ budget makes the run `down`). Every request carries our User-Agent.
 
 | Source | Interface | Requests of a run | Delay, budget | Position |
 | --- | --- | --- | --- | --- |
-| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings | 1.1 s, 10 | coordinates in the answer; all the summits and the start as places ([waypoints](#waypoints-of-the-outings)) |
+| skitour.fr | JSON API `https://skitour.fr/api/sorties` (`c=1&l=200&j=<days>&p=<page>`, never `g=1`: it keeps only the outings that have a GPX), header `cle: $SKITOUR_API_KEY` | pages of 200 outings, + 1 page of `/api/topos` (100 topos, cached as `topo:<id>`, cycling: the facts of the routes) | 1.1 s, 10 | coordinates in the answer; all the summits and the start as places ([waypoints](#waypoints-of-the-outings)) |
 | gulliver.it | WordPress REST JSON `wp-json/gulliver/`: `mobile/commentglobal?page=1..5`, `mobile/comments?id=` (≤ 15), `mobile/routes?id=` (≤ 24 new, cached); the HTML fragment `front_page/comments?sorting=id` for the reports the paging misses | 5 + 1 + 15 + 24 at most | 2 s, 45 | start point of the route; Cloudflare challenge from datacenter addresses (`blocked`) |
 | gulliver.it and skitour.fr GPX | public `https://` `.gpx` files (`gpx_url`; skitour.fr: `/sorties/gpx/<id>.gpx`, no key needed), second phase `jobs/partner_tracks.py` | `partners.tracks_per_run` (3) | `partners.tracks_interval_seconds` (10 s at least) | the track, in `partner_tracks` |
 | bivouak.net | RSS feed `rss/outings/outings.rss` (change detector), then HTML scraping: `topos/liste_des_sorties.php?id_sport=1\|2\|8\|4\|16` (only the sports new in the feed, all every 3 h), then `sortie-<id>-*.html` detail pages (≤ 10 new, cached) | 1 when nothing is new; 1 + 5 + 10 at most | 10 s (`robots.txt`), 16 | `data-lat`/`data-lng` of the detail page, else hints |
@@ -155,16 +156,22 @@ titles of the demo (production has about 25 times more: about 1.5 s, only on run
 ## Partner routes
 
 When a site gives the route of a report an identity of its own, the adapter adds it to the outing
-(`HarvestedOuting.routes`, `partners/model.py` `HarvestedRoute`: `external_id`, `title`, and a `url` only for a source
-that cannot build it), and the job stores it **on the outing**, in `guidebook.partner_outings.routes` (JSONB): a list in
-the order followed, the main route first (a skitour.fr outing can link several topos).
+(`HarvestedOuting.routes`, `partners/model.py` `HarvestedRoute`: `external_id`, `title`, a `url` only for a source that
+cannot build it, and the `facts` of the site, below). The job stores it twice, in the transaction of the outings:
 
-```json
-[{"id": "565", "title": "Roc Rouge, De St François Longchamp"},
- {"id": "10191", "title": "Cialma", "url": "https://www.gulliver.it/itinerari/cialma/"}]
-```
+- **on the outing**, in `guidebook.partner_outings.routes` (JSONB): the routes the outing names, in the order followed,
+  the main route first (a skitour.fr outing can link several topos). Only `{id, title}` and a `url`: the outing names its
+  routes, it does not describe them;
 
-| Source | Route | Route `id` | Link of the route: built from the `id` (`route_url`) or stored with the entry |
+  ```json
+  [{"id": "565", "title": "Roc Rouge, De St François Longchamp"},
+   {"id": "10191", "title": "Cialma", "url": "https://www.gulliver.it/itinerari/cialma/"}]
+  ```
+
+- **in `guidebook.partner_routes`** (`PartnerRoute`, `jobs/partner_routes.py`), one row per `(source, id)`: the route
+  itself, shaped as a c2c route so that the UI shows it with the components it has for those.
+
+| Source | Route | Route `id` | Link of the route: built from the `id` (`route_url`) or stored with the row |
 | --- | --- | --- | --- |
 | skitour.fr | the topos linked to the outing (`topos[]` of `/api/sorties?c=1`) | topo id | built: `https://skitour.fr/topos/<id>` |
 | bivouak.net | the topo of the breadcrumb of the detail page | topo id | built: `https://www.bivouak.net/topos/topo-<id>.html` (the site ignores the slug) |
@@ -179,35 +186,93 @@ outing names none (an author removed the topo): stored as `[]`, which overwrites
 read for its routes, and what the sites with no route concept (skitourenportal.eu, on-ice.it) leave: not stored.
 skitour.fr, whose listing is read every run, and gipfelbuch.ch (the route is under the summit of the listing) return
 `()` when there is none; bivouak.net returns `None` when the page that gives the route was not read, or was cached
-before the topos were read (no `topo` key).
+before the topos were read (no `topo` key). The row of a route is never deleted with the outings that named it
+(`last_seen_at` lets the API hide it later).
 
 A bivouak.net detail page is cached per outing (`sortie:<id>` in `partner_lookups`, one request for good, empty answers
 too): a topo an author adds to a report after its page was read is only seen when that cache entry expires
 (`partners.lookup_retention_days`, 30 days by default), the outing keeping the routes it has meanwhile.
 
-`GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides (`id` is
-`<source>:<route id>`, `c2c:<id>` for the routes a c2c outing is associated with, `url` null): the stored `url`, else
-the one the adapter builds from the id (`route_url`: no request), else null. A route is no document, only the copy each
-outing keeps of it: `GET /partner-routes` ([below](#get-partner-routes)) derives the routes of a c2c waypoint or route
-from those copies, with no route table and no stored match.
+**The row** (`partner_routes`). A run reads many outings of a route; the newest outing that has each datum gives it, and
+every datum is dated, so an older outing (backfilled later, replayed by the fill) never replaces a newer one. The merge
+with the stored row is done by the upsert itself, in SQL (`jobs/partner_routes.py` `sightings`, `route_row`, `_merge`):
+two runs meeting on a new route cannot overwrite each other.
 
-A `partner_routes` table can later be built from `SELECT DISTINCT` on the `routes` of the outings (the endpoint keeps
-its shape) if a route ever needs data of its own: a catalogue by area, a manual match.
+| Column | What it holds |
+| --- | --- |
+| `source`, `external_id` | the key, the id the outings name the route by |
+| `title`, `title_date`, `lang` | the title of the newest outing that named it, and its date: an older outing, backfilled later, does not replace it |
+| `url` | only when the adapter cannot build it (`stored_url`) |
+| `activities` | the union of the activities of its outings |
+| `facts` | JSONB, what the site says, [below](#facts-of-a-route) |
+| `outing_facts`, `outing_facts_date` | JSONB, what the outings that followed the route alone say, and the date of the newest of them; served under `facts` |
+| `licence` | the licence of the facts the site publishes (`ROUTE_LICENCE` of the adapter: `CC BY-SA 4.0` for the topos of skitour.fr, null otherwise): not of `outing_facts` |
+| `geom`, `geom_quality`, `geom_date` | the start the site gives (`start`), else the point of its newest outing that has one (`summit`, `route`, `start`; the points the job guessed are not where a route is), and the date of that outing. The start of the site is never replaced by a summit |
+| `area_ids` | the areas of `geom` (as the outings') |
+| `first_seen_at`, `last_seen_at`, `facts_fetched_at` | when the route was first and last read (`last_seen_at` never goes back), and when the site last gave facts |
+
+What is **not** stored, but derived: its outings (those that name it, `routes @> [{"id": ...}]`, by the GIN index
+`partner_outings_routes_idx`): the count and the dates; and the c2c route it is (`match`, below). No index on `geom` nor
+`area_ids`: nothing filters on them (add one with the endpoint that does).
+
+`GET /partner-outings` gives each item `routes: [{id, source, url, title}]` for both sides (`id` is
+`<source>:<route id>`, `c2c:<id>` for the routes a c2c outing is associated with, `url` null): the title and link the
+outing kept. The route itself is `routes` of the answer with `for_route` or `for_waypoint`
+([below](#the-outings-of-a-route-or-a-waypoint-for_route-for_waypoint)) and `GET /partner-routes`.
+
+**The migration does not fill the table** (the API is deployed alone: `alembic upgrade head` runs while the previous
+version still serves). After it, run once `make fill-partner-routes` (`scripts/jobs/fill_partner_routes.py`, in the app
+container; `--batch` sets the outings per transaction): it replays the stored outings through the code of the harvest
+(`fill_routes`: the routes and their areas a batch at a time, then the links of their outings once for all of them), safe
+to run again and while the harvest runs. Until then `GET /partner-routes` and the `routes` of the answers are empty. The facts of the sites arrive as
+the next runs read them.
+
+### Facts of a route
+
+`partner_routes.facts` holds what is known of **the route itself** (not of the day), keyed by the **names of the c2c route
+fields** (`models/route.py`), their values checked against c2c's scales and bounds on the way in
+(`partners/normalise.py` `route_facts`, `ROUTE_FACT_FIELDS`):
+
+| Key | Note |
+| --- | --- |
+| `elevation_min`, `elevation_max`, `height_diff_up`, `height_diff_access`, `mtb_height_diff_portages`, `route_length` (m) | `elevation_min` is the start altitude when the site gives a top too |
+| `orientations` | |
+| `ski_rating` | c2c has one: the **hardest** passage. `ski_rating_min` (the easiest, a range for a Blachère grade) has no c2c field |
+| `global_rating`, `engagement_rating`, `rock_free_rating`, `rock_required_rating`, `ice_rating`, `mixed_rating`, `hiking_rating`, `snowshoe_rating`, `via_ferrata_rating`, `mtb_up_rating`, `mtb_down_rating`, `ski_exposition` | only a grade written on c2c's scale |
+| `grades_raw` | the grades of a scale c2c does not have, as written (`{"grade_mtb_up": "MC+"}`: at most 8, 32 characters); not a c2c field |
+| `start`, `summits` | `{name, elevation, lon, lat}`: what the site gives; they link the route to the waypoints ([below](#waypoints-of-the-routes)); `summits` is not served |
+
+Where they come from, over each other:
+
+1. **what the site says of the route** (`HarvestedRoute.facts`): gulliver.it (its route page, read for the outing) and
+   skitour.fr (the listing of the topos, one page of 100 a run, so every topo is read again every few hundred runs; a
+   topo not cached yet has no facts until a later read of the outing; a failing page never fails the run; the start of a
+   topo is its `depart`, its `expo` 1 to 4 is `ski_exposition` `E1` to `E4`, its alpine grade is `global_rating` when it
+   is c2c's (`PD-`), else `grades_raw.difficulte`). The topos have no summits in the listing, so skitour.fr routes have a
+   `start` and no `summits` yet;
+2. **what the outings that followed the route alone say**, for the sites with no route page (bivouak.net, gipfelbuch.ch)
+   and for what the site does not say: `elevation_max`, `height_diff_up`, `orientations`, `ski_rating` (the highest of the
+   outing) and `ski_rating_min`, per fact the newest outing that has it. An outing of several routes says nothing of one of
+   them (the height difference is that of the day, not of each topo).
+
+The two are stored apart (`facts`, `outing_facts`) and served as one, the site's over the outings': a fact the site does
+not give is the newest outing's, and keeps following the outings. A new reading of the site replaces the keys it has and
+keeps the others (a fact a site stopped giving stays); a read without facts (budget spent, site failing) changes nothing.
+The newest outing that followed the route alone leads `outing_facts`, the older ones fill in what it lacks.
 
 ### GET /partner-routes
 
 The partner routes of **a c2c waypoint or a c2c route**: what the page of a waypoint or of a route needs to say "also on
-skitour.fr: Roc Rouge, De St François Longchamp, 23 outings, the last on 2026-03-05". It is **derived at read time**,
-nothing is stored for it:
+skitour.fr: Roc Rouge, De St François Longchamp, 23 outings, the last on 2026-03-05". It reads the stored routes:
 
 1. The waypoints asked for are resolved through the merges (as the `w` of `GET /partner-outings`): `w=<id>`, or for
    `r=<route id>` (a merged route answers as the one it was merged into) its main waypoint and the waypoints associated
    to it. A waypoint merged into another since (`redirects_to`) and the ones merged into it answer to each other.
-2. The partner outings **linked** to those waypoints (`partner_outing_waypoints`, any role: see
-   [Waypoints of the outings](#waypoints-of-the-outings)) are read with their `routes` (`jsonb_array_elements`; an
-   outing with `routes` NULL, JSON null or `[]` contributes nothing), filtered by `act`, `sources` and `date`.
-3. They are **grouped by (source, route id)**. This is the partner route.
-4. Each group is **matched** to the c2c routes of the same waypoints (below).
+2. The partner routes **linked** to those waypoints (`partner_route_waypoints`, any role: see
+   [Waypoints of the routes](#waypoints-of-the-routes)) are read, with the count and the dates of the outings that name
+   them (`partner_outings.routes`). `act` keeps the routes of those activities, `sources` those sites, `date` the
+   outings in the window (a route no outing of the window names is left out; the counts are those of the window).
+3. Each route is **matched** to the c2c routes of the same waypoints (below).
 
 Parameters: `w` or `r` (one is required, not both), `all`, `act`, `sources`, `date`, `pl`, `limit`, `offset`, described
 in `/openapi`. Two differ from the listing: `r=<route id>` keeps only the partner routes whose best match is that route
@@ -219,11 +284,13 @@ The answer is `{total, items}`, the items ordered by `last_outing_date` (newest 
 `id`. Validation, `Cache-Control: public, max-age=120`, the Redis cache (120 s, own key) and the 400 envelope are those
 of `GET /partner-outings`; an unknown waypoint or route gives `{"total": 0, "items": []}`.
 
-The items (fields in `/openapi`) are the group of outings of one partner route: the counts and dates are those of the
-outings **linked to the waypoints asked for** (and in `date`, `act`); `title` and `url` (the stored one, else built by
-the adapter) come from the most recent outing that has one, `elevation_max` is the highest, `height_diff_up` and
-`orientations` come from the most recent outing that has them, and `waypoints` lists every c2c waypoint the group
-links to (merged ones followed), the summits first. `match` is `{document_id, title, score, method: "name"}` or `null`.
+An item is shaped as an item of a list of c2c routes where the fields are the same (fields in `/openapi`): `type` `r`,
+`document_id` **null** (a partner route is no document: `id`, `<source>:<id on the site>`, identifies it, so the UI types
+`document_id` as a number or null for its links), `title`, `lang`, `activities`, **the facts flat under their c2c names**
+(`elevation_max`, `height_diff_up`, `orientations`, `ski_rating`, `global_rating`..., only those the route has; plus
+`ski_rating_min`, `grades_raw`, `start`), `geometry` (`geom` GeoJSON, EPSG:3857, and its `quality`), `areas`, `url` (the
+stored one, else built by the adapter), `credit`, `licence`, `outing_count`, `first_outing_date`, `last_outing_date`,
+`waypoints` (below) and `match`: `{document_id, title, score, method: "name"}` or `null`.
 
 **The match** (`partners/route_matching.py`, pure). The competing c2c routes of a partner route are those of the
 waypoints asked for and of the summits its outings link to, not redirected nor of `quality` `empty` (as the c2c side of
@@ -256,10 +323,82 @@ waypoints asked for and of the summits its outings link to, not redirected nor o
   as like the title, give `null`: nothing is claimed that the rules did not settle, as a wrong route next to the
   conditions of a ski tour is worse than none. The other route counts even under 0.5.
 
-**Cost.** At most 10 queries per answer, none per item: the outings are found by the index of the links by waypoint,
-then by primary key, and the work is proportional to the outings linked to the waypoints. The match is computed at every
-answer, not cached apart from the answer itself (2 minutes). There is no index on `routes` (no scan of
-`partner_outings` needs one; a route-first catalogue by area or bounding box would).
+**Cost.** At most 8 queries per answer, none per item: the routes of the waypoints by the index of the links by waypoint,
+their outings (count and dates) by the GIN index of `partner_outings.routes`, then their links, the titles of those
+waypoints, the merges and the c2c routes of their summits (with the titles of the matches), the areas. The match is
+computed at every answer, not cached apart from the answer itself (2 minutes).
+
+### The outings of a route or a waypoint: `for_route`, `for_waypoint`
+
+The page of a c2c route or of a c2c waypoint shows "nearby outings, including other sites" with **one call** of
+`GET /partner-outings`, built from the geometry of the document (`bbox`, `a`). Two optional parameters, **mutually
+exclusive** (both: 400, `for_route and for_waypoint cannot be used together`; a value that is no id: 400
+`invalid for_route`), add the relation of each outing to the document: `for_route` (a c2c route id) or `for_waypoint`
+(a c2c waypoint id). A merged document answers as the one it was merged into, and what is associated or linked to either
+id counts.
+
+An **unknown** id (no such document, another type, empty) is no reference: the answer is the one without the parameter
+(no `relation`), and the span of `date` is that of a listing without (31 days, 400 `invalid date` beyond, unless `w` is
+given): the 366 days are for a reference that exists. **Without** the parameters nothing changes: same SQL, answers and
+cache keys.
+
+**Relations.** Every item gets `relation`: `route`, `summit` or `nearby`, the first that applies:
+
+| Item | `route` | `summit` | `nearby` |
+| --- | --- | --- | --- |
+| partner outing | one of its `routes[].id` is a partner route that **is** the route (below), `for_route` only; the item has `match: {document_id, title, score}` (the c2c route, `title` in `pl`, the best score if several of its routes match) | it is linked (`partner_outing_waypoints`, merged waypoints followed) to a waypoint of the reference: in **any role** for `for_waypoint`, only **as a `summit`** for `for_route` (the waypoints associated to a route include its parkings and huts, which outings that never went to the route start from) | the others the listing selects |
+| c2c outing | it is associated to the route, `for_route` only (the associations of a merged route count); no `match` | it is associated to a route whose main waypoint is a waypoint of the reference or that is associated to one (as `w`; an outing is never associated to a waypoint itself) | the others the listing selects |
+
+The waypoints of the reference are, for `for_waypoint`, the waypoint and the ids merged into it, and for `for_route`
+the main waypoint of the route and the waypoints associated to it (as `GET /partner-routes?r=`). A partner route **is**
+the route when `GET /partner-routes?r=<route>` gives it: same matcher, thresholds and tie rule
+([The match](#get-partner-routes)), with every stored route linked to those waypoints taken into account whatever the
+`date`, `act` and `sources` of the listing, so that what the route is does not change with the window. For
+`for_waypoint` there is no `route` relation and the matcher does not run.
+
+**Selection.** The answer is the union of:
+
+1. what the listing selects without a reference: `bbox`, `a`, `w` (not applied to what follows),
+2. the **partner outings linked to a waypoint of the reference** (as above), and
+3. for `for_route`, the **partner outings that name a partner route that is the route** (the containment of
+   `[{"id": ...}]` in `partner_outings.routes`, same source), linked to a waypoint or not.
+
+Parts 2 and 3 are returned **wherever they are**: a long route can leave the radius of the page. The other filters
+(`date`, `act`, `trat`, `steep`, `sources`) apply to the three parts; c2c outings are only selected by part 1 (a c2c
+outing of the route far from the `bbox` is not added). **Without `bbox`, `a` and `w`** the answer is only parts 2 and 3
+(no c2c outing), not the whole date range. The default window stays 14 days.
+
+**Order and paging.** The relation first (`route`, `summit`, `nearby`), then the usual order (`date` desc, `source`,
+id), **before** `limit` and `offset`: the outings of the route and of the summit are on the first pages whatever their
+date, and `total` counts the union.
+
+**The routes of the answer.** With `for_route` or `for_waypoint` (a known document) the answer also has `routes`: **one
+item per partner route named by the partner outings of the page**, as `GET /partner-routes` serves them (without a
+`date` window: the route as a whole), so that the UI shows the route cards and attaches each outing to its card by
+`routes[0].id`, in **one request**. The cards and the `route` relation agree by construction: they read the same rows
+and the same matcher. `routes` is `[]` when no outing of the page names a partner route, and absent without a reference.
+
+**Cost.** A fixed number of extra queries, whatever the page size and the number of outings (a test checks that it
+does not grow):
+
+- `for_waypoint`: **+3** (the waypoint, the merges, the linked outings of the date range by
+  `partner_outing_waypoints_document_id_idx`); `for_route`: **at most +10** (the route, its waypoints and the merges: 3;
+  the matching, as `GET /partner-routes?r=` without a filter: at most 5; the linked outings and those of the matched
+  partner routes: 2); then **at most +6** for the routes of the answer (as `GET /partner-routes`).
+- The matching of `relation` runs on the distinct partner routes **linked to the waypoints of the reference**; the cards
+  are matched on their own summits too, so that a card has the same `match` as in `GET /partner-routes`.
+- The matching is **not cached** (the cache key of the answer holds `bbox`, `limit`, `offset`..., so two pages miss
+  separately) and reads every route linked to the waypoints whatever the date: caching it by route id is the follow-up.
+- The outings of the matched routes are found by `source = ... AND routes @> '[{"id": ...}]'` after the date range (at
+  most 366 days of `partner_outings_date_idx`), for at most `MAX_MATCHED_ROUTES` = 50 partner routes, the ones with the
+  most outings (the others are not labelled `route`). The GIN index `partner_outings_routes_idx` (`jsonb_path_ops`)
+  serves the containment; no test asserts a plan, which depends on the statistics of the table.
+- The relation is computed by the query, as the order depends on it before the page is cut: `rel, date DESC, ...`
+  **removes the top-N shortcut of the date index** (the selection is computed, then sorted), bounded by the selection
+  and the 366 days. The id arrays are inlined for each use: tens of KB for a huge summit.
+
+**For the UI**: one call with the `bbox` (or `a`) of the page plus `for_route` or `for_waypoint` (see
+[c2corg/c2c_ui#5550](https://github.com/c2corg/c2c_ui/issues/5550)); items without `relation` count as `nearby`.
 
 ## Waypoints of the outings
 
@@ -314,6 +453,34 @@ summits share one scan (`partner_locations._candidates`).
 The places are not stored (`summit_name` is not either), so the outings are linked as the runs read them; the older
 ones are linked by the [backfill](#backfill-temporary), or when a run reads them again.
 
+## Waypoints of the routes
+
+`guidebook.partner_route_waypoints` (`PartnerRouteWaypoint`) links a partner route to the c2c waypoints it leads to, as
+`partner_outing_waypoints` does for the outings: `(route_id, document_id, role)` is the key, with a `position`, the
+`method` and a `score`; both foreign keys cascade. The roles and the matching rules are those of
+[the outings](#waypoints-of-the-outings), and one more method, `outing`. `GET /partner-routes` finds the routes of a
+waypoint by these links (`w`, `r`, any role) and gives each route `waypoints: [{document_id, title, role, method,
+score}]`, the summits first, then by position (a merged waypoint served as the one it was merged into, once per role,
+by the surest method).
+
+Two producers (`jobs/partner_routes.py` `link_route_waypoints`), in the transaction of the outings:
+
+- **the places the site gives of the route** (`facts.start`, `facts.summits`): found as the places of an outing are
+  (`partner_waypoints.resolve_links`: a `start` is the nearest `access` waypoint within 300 m, `geom`; a `summit` is
+  matched by its name, altitude and point: `name`, `geom`, `name_geom`; same lookup cache). Replaced each time the route is
+  read with facts: a place the site no longer gives loses its link; a read without facts changes nothing;
+- **the outings that followed the route alone** (`outing`): the links of those outings (`partner_outing_waypoints`)
+  are the route's, derived in SQL for the routes of each run (and for all of them when the outings are purged, which
+  removes what only a purged outing gave), `position` the lowest and `score` the **number of outings
+  that agree**. An outing of **several routes** gives none: it does not say which of its topos reaches which of its
+  summits, and a wrong summit would give the matcher the wrong competing routes (a wrong route next to the conditions of
+  a ski tour is worse than none). The price: a topo only ever named by outings of several topos has no `outing` link; its
+  own places (the `start` of a skitour.fr topo) still link it.
+
+A link of the first kind wins over the same waypoint and role found by the second. The `manual` links are never replaced
+nor deleted (the hook for a future moderation surface). A route is linked as soon as one of its outings is stored; the
+routes the outings named before the table are linked by `make fill-partner-routes`.
+
 ## Backfill (temporary)
 
 The older outings are imported by `jobs/backfill_partner_outings.py`
@@ -323,6 +490,9 @@ backfilled outing has what a harvested one has: its `routes`, its `partner_outin
 `partner_lookups`) and its `gpx_url`. Then the GPX files of the source (skitour.fr, gulliver.it) are read, newest
 outings first, `PARTNERS_BACKFILL_TRACKS` at a time (100), 2 s apart: the harvest's tracks phase (3 files a run) could
 not catch up. bivouak reads a detail page per card (its topo is only there): 2 pages and 60 detail pages a step.
+The routes of a backfilled outing get their [facts](#facts-of-a-route) the same way as a harvested one: gulliver.it reads
+its route pages in the step (30 a step), and a skitour.fr step also reads one page of the topos into the lookup cache
+(an outing whose topo is not cached yet has no facts until the harvest or a later step reads it again).
 
 **Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
 environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
@@ -569,7 +739,7 @@ Runs the adapter live (nothing is written) and prints the differences between
 the shapes of the answers and the `shape.json` of the fixtures, one line per
 path: `+ path: type` added, `- path` removed, `~ path: old -> new` retyped.
 Only what the adapter reads can make it fail: each adapter declares
-`REQUIRED_PATHS` (every path it reads, also the allow-list of the recorder) (endpoint -> JSON paths, `[]` for list items, for example
+`REQUIRED_PATHS` (every path it reads, also the allow-list of the recorder; `OPTIONAL_PATHS`, same shape, for what only some answers have, e.g. the grades of a route by activity: never "missing", only a type change fails) (endpoint -> JSON paths, `[]` for list items, for example
 `sorties: [].sommets[].latlon`). Fields the adapter does not read are ignored on both sides (the
 same allow-list trims the live answers), so a new field of the site is not
 reported: the adapter does not use it. A required path under an empty list of the sample is
@@ -676,7 +846,15 @@ The trip reports ("gite") of the WordPress API of the site (`/wp-json/gulliver/`
   with the top altitude of the route when it has one ([Outings without coordinates](#outings-without-coordinates)).
   Outings harvested before keep their links until the report is read again.
 - **Routes.** `mobile/routes?id=` (heavy: about 600 KB with the media) gives the title, region, start point
-  (`geom_quality = 'start'`), top altitude, height difference, exposure and grade. At most 24 new routes a run, those of
+  (`geom_quality = 'start'`) and `place_start`, and `meta.data`, whose fields depend on the activity: altitudes
+  (`alt_start`, `alt_top`, `alt` for a crag, a via ferrata, an ice fall; 0 is "unknown"), `drop`, `drop_approach`,
+  `drop_carry`, `len_km` / `len_m`, `exposure` and the grades (`grade_skimo`, `grade_skisteep`, `grade_hike`,
+  `grade_snowshoe`, `grade_mtb_up/down/single`, `grade_mountain`, `grade_climb_min/max/req`, `grade_ferrata`,
+  `grade_iceclimb`, `grade_iceclimb_mixte`, `grade_engage`). They become the [facts](#facts-of-a-route) of the route
+  (`gulliver.route_facts`): the mountain, climbing, ferrata, ice, mixed and engagement grades are c2c's scales, the
+  hiking (CAI `T/E/EE`), snowshoe and MTB (`MC+/BC/S0`) ones stay in `grades_raw`; a route that is not a ski one gives its
+  outing that grade as `rating_raw` (`MC+/BC/S0`). A cached route of an older version (`v` < 2, no facts) is read again
+  while the budget allows, and used as it is until then. At most 24 new routes a run, those of
   the ski reports first; each kept in `partner_lookups` (`route:<id>`, the extracted fields only; an unknown id, which
   answers an empty skeleton, as `{"empty": true}`). A report whose route is not known yet keeps the title of the route
   summary of `comments?id=` or of its link, and is completed by a later run.

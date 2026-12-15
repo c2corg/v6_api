@@ -1,0 +1,44 @@
+{
+ "468311": {
+  "title": "Traya (Pointe de) &#8211; Pilier des Italiens",
+  "region": {
+   "name": "Provence-Alpes-Côte d'Azur (FR)"
+  },
+  "district": "Alpes-Maritimes",
+  "meta": {
+   "data": {
+    "alt": {
+     "value": "1100"
+    },
+    "drop_approach": {
+     "value": "150"
+    },
+    "len_m": {
+     "value": "200"
+    },
+    "exposure": {
+     "value": "Sud"
+    },
+    "grade_climb_max": {
+     "value": "6a"
+    },
+    "grade_climb_req": {
+     "value": "5c"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 44.02809469,
+      "lng": 7.564246465
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Berghe "
+    }
+   }
+  }
+ }
+}
