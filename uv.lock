@@ -175,6 +175,7 @@ dependencies = [
     { name = "markdown" },
     { name = "nh3" },
     { name = "psycopg2-binary" },
+    { name = "pyavacore" },
     { name = "pydantic" },
     { name = "pydiscourse" },
     { name = "pyjwt" },
@@ -224,6 +225,7 @@ requires-dist = [
     { name = "markdown", specifier = "==3.11.3" },
     { name = "nh3", specifier = "==0.3.8" },
     { name = "psycopg2-binary", specifier = "==2.9.13" },
+    { name = "pyavacore", url = "https://gitlab.com/albina-euregio/pyAvaCore/-/archive/753b5cb0201326cd9e4e9186bd5c0748e23d591e/pyAvaCore-753b5cb0201326cd9e4e9186bd5c0748e23d591e.tar.gz" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pydiscourse", specifier = "==1.7.0" },
     { name = "pyjwt", specifier = "==2.15.1" },
@@ -1164,6 +1166,12 @@ sdist = { url = "https://files.pythonhosted.org/packages/da/9f/abfd2959e9261dd52
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6d/18/83376915176eb058cb86470eb7396388a13350b09a8f233a79303bbcbc5b/pure_eval-0.2.4-py3-none-any.whl", hash = "sha256:96cae060a313cfaad51bb761278bfb0e62dc0248d9315a81173752dc546cd37a", size = 11893, upload-time = "2026-09-10T21:41:21.532Z" },
 ]
+
+[[package]]
+name = "pyavacore"
+version = "0.1.0"
+source = { url = "https://gitlab.com/albina-euregio/pyAvaCore/-/archive/753b5cb0201326cd9e4e9186bd5c0748e23d591e/pyAvaCore-753b5cb0201326cd9e4e9186bd5c0748e23d591e.tar.gz" }
+sdist = { hash = "sha256:c19e34c5046dd90f23b18ee56128033495eda7a10540cdae6de524ff1e25f966" }
 
 [[package]]
 name = "pydantic"

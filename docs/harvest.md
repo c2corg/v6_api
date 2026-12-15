@@ -13,9 +13,12 @@ The code is in two parts:
   again), `runner.py` (the tick, the claims, the errors, the health status).
 - `c2corg_api/avalanche_bulletins/`: the avalanche harvesters (`harvesters.py`), the requests and parsing shared with
   the on-demand fetch (`meteofrance.py`, `caaml.py`), the storage (`store.py`, `weather.py`) and the read path
-  (`regions.py`, `cache.py`, routes in `c2corg_api/web/avalanche_bulletins.py`).
+  (`regions.py`, `cache.py`, routes in `c2corg_api/web/avalanche_bulletins.py`). `region_polygons.py` harvests the
+  EAWS micro-region *polygons* (a different table, `avalanche_regions`: see "Avalanche regions" below), not the
+  bulletins.
 
-The tables are created by the migration `5e3c1a7b9d42` (`alembic_migration/versions/`). See the
+The tables are created by the migration `5e3c1a7b9d42` (`alembic_migration/versions/`; `avalanche_regions`:
+`b3f0c6a2d7e1`). See the
 [background jobs diagram](https://c2corg.github.io/v6_api/architecture/batch.html) (the scheduler, the harvest tick, the
 harvesters and where a new one plugs in) and the
 [backend diagram](https://c2corg.github.io/v6_api/architecture/backend.html).
@@ -82,7 +85,9 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
   harvester: `true` or `false`, empty (the default) to follow `harvest.enabled`. The most specific switch set wins:
   for `partners.skitour`, `harvest.partners.skitour.enabled`, else `harvest.partners.enabled` (a group), else
   `harvest.enabled`. `config/env.default` sets `harvest.partners.enabled` to `true` (`false` in `env.test`): the
-  partner sources run whatever `harvest.enabled`, unless switched off. Set them in an env file
+  partner sources run whatever `harvest.enabled`, unless switched off. `harvest.avalanche.regions.enabled`
+  (`harvest_regions_enabled`, #2684) is on the same footing: `true` by default (`env.default`), since serving the
+  micro-region polygons does not need a bulletin harvester switched on. Set them in an env file
   (`config/env.local`, or the one given with `make CONFIG=... load-env`), then `make load-env`.
 - With no harvester switched on, the scheduler registers none of the harvest jobs (tick, pruning, compaction).
 - Without `METEOFRANCE_API_KEY`, the Météo-France harvester lists no source: its sources get disabled.
@@ -149,7 +154,63 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   new snow by day). The latest publication wins, a forecast hour becoming an observed one; a correction at the same
   publication time too; the other languages, the same, write nothing. `weather.weather()` reads it (no route yet).
 
+## Avalanche regions
+
+The EAWS micro-region **polygons** (gitlab.com/eaws/eaws-regions, `public/micro-regions`), not the bulletins: a
+different table (`avalanche_regions`), a different harvester (`avalanche.regions`,
+`avalanche_bulletins/region_polygons.py`), and a different route (`GET /avalanche-regions`). Decision (#2684, #2685):
+the API serves these polygons, not `@eaws/pmtiles` (used by the UI for the bulletins, c2corg/c2c_ui#5171): answering
+"which avalanche region is a route/outing in" needs PostGIS, server-side.
+
+- **Table**: `region_id`, `start_date`/`end_date` (half-open, `start_date <= day < end_date`, `end_date` null: still
+  current; 166 EAWS features have no `start_date`, defaulted to `1900-01-01`), `names` (`{lang: name}`), `country`
+  (the id prefix), `source` (the EAWS file, e.g. `ES-CT`: **never** derived from the id prefix — `ES-CT-L-04` is
+  ICGC's, not Lauegi's `ES-CT-L`, which only publishes `L-01..03`), `geom` and `geom_simplified`
+  (`geometry(MultiPolygon, 3857)`, the SRID of `documents_geometries`, GiST-indexed), `updated_at`. PK
+  `(region_id, start_date)`: a region re-cut between seasons keeps its former polygon, a past day needs it.
+- **Harvester** (`avalanche.regions`, its own switch, see "Switching it on"): weekly (`Policy(default_every=10080)`,
+  no season, no window: a region is re-cut a few times a year at most), `keep_payloads_days = 0` (the files are a few
+  MB, not worth keeping). One source per EAWS country file (all of them except `IT-MeteoMont`, whose regions mostly
+  overlap AINEVA's: a documented gap, not a harvested one), plus one per language of `micro-regions_names`: the two
+  kinds of sources are fetched and stored independently, so a names file harvested before or after the polygons of
+  its regions converges either way (the `UPDATE` of `_store_names` merges into whatever rows already exist). A
+  country file groups its features by `(id, start_date, end_date)` and unions the duplicates (`ST_Union`, a few ids
+  of some files are split in several features of the same validity) before storing, `ST_MakeValid` fixes the few
+  invalid polygons, and `geom_simplified` is `ST_CoverageSimplify` per file (PostGIS >= 3.4: the regions of a file
+  tile each other, so simplifying them together avoids the slivers of a per-polygon simplify) when
+  `ST_CoverageInvalidEdges` finds the coverage valid, else `ST_SimplifyPreserveTopology` (same tolerance, `0.0005°`).
+  The upsert never deletes a row.
+- **Route**: `GET /avalanche-regions?date=&bbox=&simplified=&lang=` answers the regions valid on `date` (default
+  today CET) as a GeoJSON `FeatureCollection` (`ST_Transform` to WGS84, coordinates rounded to 5 decimals); `bbox`
+  (WGS84) filters by bounding box (`&&`, GiST); `properties.provider` is `null` for now (the coverage/provider
+  registry is #2683/#2684 PR 3b); `properties.name` in the language asked, else English, else the region id. Redis
+  (`cache_avalanche_regions`), keyed by `(date, bbox, simplified, lang, version)` (`region_polygons.version`: the
+  rows and the last `updated_at` of the period and box asked), with an `ETag` of the same key: kept an hour, a
+  browser revalidates with `If-None-Match` after that.
+- **#2685** ("which avalanche region is this route/outing in"): `region_polygons.regions_for_geometry(session,
+  geometry, day)` answers the region ids a geometry intersects on a day (`ST_Intersects`), `geometry` being anything
+  PostGIS accepts where a geometry column is expected — a WKBElement, or a column/subquery expression in the same
+  SRID (3857) as `documents_geometries.geom`/`geom_detail`. Example, the regions of a route's `geom_detail`:
+
+  ```python
+  from sqlalchemy import select
+  from c2corg_api.avalanche_bulletins.region_polygons import regions_for_geometry
+  from c2corg_api.models.document import DocumentGeometry
+
+  geom_detail = (
+      select(DocumentGeometry.geom_detail)
+      .where(DocumentGeometry.document_id == route_id)
+      .scalar_subquery()
+  )
+  region_ids = regions_for_geometry(session, geom_detail, date.today())
+  ```
+
+  Not plugged into the route/outing answers yet (no field added to them by this PR): #2685 will call it when a
+  route or outing is read or written, most likely storing the result (a day it was computed changes with the
+  regions, not with the route) rather than joining at every read.
+
 ## Read path and caching
+
 
 | Route | Reads |
 | --- | --- |
@@ -183,6 +244,74 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   the weather of SLF), and a region holds its sub-regions the same way (`store.region_keys`: `CH-4` holds
   `CH-4231`).
 - The language asked, else English, else the one published, by provider.
+
+## Avalanche services
+
+`c2corg_api.avalanche_bulletins.caaml.SERVICES` (the native CAAML v6 ones, read by `caaml.py`) and the regions each
+service covers (`region_registry.regions_of`/`service_for_region`) are **derived**, not hand-written:
+
+- `eaws_metadata.py` reads `avacore/pyAvaCore.py.json`, a package data file shipped by the `pyavacore` dependency
+  (itself a pinned copy of eaws-regions' `outline_properties/index.json`): one entry by EAWS id, each with the `aws`
+  (services) publishing for it. A **native CAAML v6** service is picked by its `aws` **name** (ids repeat across
+  entries: `IT-21`, `IT-23`... each list several `aws`), never by id, and only if its `api` URL contains `CAAMLv6`
+  and it declares `api:lang` (else it is "not sane": `IT-25-SO-LI`'s only CAAMLv6-looking `aws` has none, dead on
+  every language anyway). `LANG_OVERRIDES`/`_NATIVE_CAAML_OVERRIDE`/`_CUSTOM_KIND`/`_DEAD_AWS` hold the few verified
+  exceptions to this metadata (Aragon's real languages, SLF not spelling "CAAMLv6", Météo-France staying on its own
+  mapper, IT-25-SO-LI's dead entry); they are not meant to grow without a live check first (see below).
+- `region_registry.py` reads `eaws_regions/*.json`, a pinned, trimmed copy of eaws-regions'
+  `public/micro-regions_properties/*.json` (id and `end_date` only): the **explicit** region ids of each service,
+  since a micro-region id does not always nest under the service id looking like its prefix (`ES-CT-L-04` is
+  ICGC's, `ES-CT`, not Lauegi's, `ES-CT-L`). A region not listed itself but holding listed ones (`CH-11` holds
+  `CH-1112`, `CH-1113`) resolves to their service through `store.region_keys`, the same "holds" relationship the
+  read path already uses, never through a prefix match on the service id.
+
+### Adding a non-EAWS service (avalanche.ca, avalanche.org, NZ, Japan...)
+
+The registry is open past the EAWS/pyAvaCore metadata: add an entry to `eaws_metadata.EXTRA_SERVICES`, merged after
+the derived ones (overriding the same id if it collides). Give it directly, never assuming an EAWS id pattern or
+tile:
+
+```python
+EXTRA_SERVICES = {
+    'CA-BC': {
+        'name': 'Avalanche Canada',
+        'kind': KIND_CAAML6,  # or KIND_PYAVACORE (PR 2), or KIND_CUSTOM (its own mapper)
+        'urls': {
+            'en': 'https://www.avalanche.ca',
+            'api': 'https://api.avalanche.ca/forecasts/{lang}/{region}.json',
+            'api:lang': ['en', 'fr'],
+        },
+        'regions': ('CA-BC-01', 'CA-BC-02'),  # its own ids, not nested under any EAWS file
+    },
+}
+```
+
+`kind: caaml6` is read by `caaml.py` like any derived service (same `url_for`/`lang_for`); `pyavacore` and `custom`
+are for the harvester of PR 2 and an own mapper (as `meteofrance.py`) respectively, not implemented by this module.
+
+### Bumping `pyavacore`
+
+Pin a new commit archive in `pyproject.toml` (`uv lock -P pyavacore` after changing the URL, hash-locked, no git
+needed in `docker/Dockerfile`), then re-run the derivation (`eaws_metadata.native_services()`) and **probe every
+declared language of every derived service live** (a plain `GET`, 200 kept, 404 dropped via `LANG_OVERRIDES` or
+`_DEAD_AWS`, anything else investigated) before trusting the new metadata: upstream services have shipped wrong
+`api:lang` lists before (Aragon).
+
+### Updating the region files
+
+Fetch the tag/commit to use from <https://github.com/eaws-regions/eaws-regions>, then for each
+`micro-regions_properties/<id>_micro-regions.json`, write `c2corg_api/avalanche_bulletins/eaws_regions/<id>_micro-
+regions.json` keeping only `id` and (when present) `end_date`:
+
+```python
+import json
+
+src = json.load(open('micro-regions_properties/CH_micro-regions.json'))
+dst = [{'id': e['id'], **({'end_date': e['end_date']} if e.get('end_date') else {})} for e in src]
+json.dump(dst, open('c2corg_api/avalanche_bulletins/eaws_regions/CH_micro-regions.json', 'w'))
+```
+
+Use the same tag/commit as the pmtiles the UI self-hosts, so the region ids line up.
 
 ## Adding a harvester
 

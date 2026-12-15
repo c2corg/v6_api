@@ -1,15 +1,16 @@
 """The avalanche bulletins published as CAAML v6 by the EAWS services."""
 # Their latest file, read as is (c2corg/v6_api#2683): no converter. The URLs,
-# names and languages come from the EAWS metadata (eaws-regions,
-# outline_properties). A file holds the bulletins of all the regions of its
-# service (Euregio's, of the three regions of Euregio).
+# names and languages come from the EAWS metadata (eaws_metadata.py, a copy
+# of eaws-regions' outline_properties, shipped by the pyavacore package). A
+# file holds the bulletins of all the regions of its service (Euregio's, of
+# the three regions of Euregio).
 
 import json
 from dataclasses import dataclass
 
 import requests
 
-from c2corg_api.avalanche_bulletins import weather
+from c2corg_api.avalanche_bulletins import eaws_metadata, region_registry, weather
 from c2corg_api.avalanche_bulletins.cache import (
     TIMEOUT,
     USER_AGENT,
@@ -17,14 +18,6 @@ from c2corg_api.avalanche_bulletins.cache import (
     cached,
     main_date,
 )
-
-ALBINA = 'https://static.avalanche.report/bulletins/latest/{region}_{lang}_CAAMLv6.json'
-LAWINEN_WARNUNG = (
-    'https://static.lawinen-warnung.eu/bulletins/latest/{region}_{lang}_CAAMLv6.json'
-)
-AINEVA = 'https://bollettini.aineva.it/albina_files/latest/{region}_{lang}_CAAMLv6.json'
-ALBINA_LANGS = ('en', 'de', 'it', 'fr', 'es', 'ca', 'oc')
-AINEVA_LANGS = ('en', 'de', 'it', 'fr')
 
 
 @dataclass(frozen=True)
@@ -44,96 +37,18 @@ class Service:
         return 'en' if 'en' in self.langs else self.langs[0]
 
 
-# by EAWS region id: the regions of each service start with it (CH-4231)
+# by EAWS region id (CH, AT-07...): derived from the EAWS metadata, native
+# CAAML v6 services only (eaws_metadata.KIND_CAAML6)
 SERVICES = {
-    'CH': Service(
-        'https://aws.slf.ch/api/bulletin/caaml/{lang}/json',
-        'SLF',
-        'https://www.slf.ch',
-        ('en', 'de', 'it', 'fr'),
-    ),
-    'AT-02': Service(
-        ALBINA, 'LWD Kärnten', 'https://lawinenwarndienst.ktn.gv.at', ALBINA_LANGS
-    ),
-    'AT-03': Service(
-        LAWINEN_WARNUNG,
-        'LWD Niederösterreich',
-        'https://www.lawinenwarndienst-niederoesterreich.at',
-        ('en', 'de'),
-    ),
-    'AT-04': Service(
-        LAWINEN_WARNUNG,
-        'LWD Oberösterreich',
-        'https://oberoesterreich.avalanche-warnings.eu',
-        ('en', 'de'),
-    ),
-    'AT-05': Service(
-        LAWINEN_WARNUNG, 'LWD Salzburg', 'https://lawine.salzburg.at', ('en', 'de')
-    ),
-    'AT-06': Service(
-        LAWINEN_WARNUNG,
-        'LWD Steiermark',
-        'https://www.lawine-steiermark.at',
-        ('en', 'de', 'it'),
-    ),
-    'AT-07': Service(ALBINA, 'LWD Tirol', 'https://avalanche.report', ALBINA_LANGS),
-    'AT-08': Service(
-        LAWINEN_WARNUNG, 'LWD Vorarlberg', 'https://warnung.vorarlberg.at', ('en', 'de')
-    ),
-    'DE-BY': Service(
-        LAWINEN_WARNUNG,
-        'LWD Bayern',
-        'https://lawinenwarndienst.bayern.de',
-        ('en', 'de'),
-    ),
-    'ES-CT-L': Service(
-        'https://static.lauegi.report/albina_files/latest/{region}_{lang}_CAAMLv6.json',
-        "Centre de Lauegi d'Aran",
-        'https://lauegi.report',
-        ALBINA_LANGS,
-    ),
-    'IT-21': Service(
-        AINEVA, 'AINEVA Piemonte', 'https://bollettini.aineva.it', AINEVA_LANGS
-    ),
-    'IT-23': Service(
-        AINEVA, "AINEVA Valle d'Aosta", 'https://bollettini.aineva.it', AINEVA_LANGS
-    ),
-    'IT-25': Service(
-        AINEVA, 'AINEVA Lombardia', 'https://bollettini.aineva.it', AINEVA_LANGS
-    ),
-    'IT-32-BZ': Service(
-        ALBINA, 'Lawinenwarndienst Südtirol', 'https://avalanche.report', ALBINA_LANGS
-    ),
-    'IT-32-TN': Service(
-        ALBINA, 'Meteotrentino', 'https://avalanche.report', ALBINA_LANGS
-    ),
-    'IT-34': Service(
-        AINEVA, 'AINEVA Veneto', 'https://bollettini.aineva.it', AINEVA_LANGS
-    ),
-    'IT-36': Service(
-        AINEVA,
-        'AINEVA Friuli Venezia Giulia',
-        'https://bollettini.aineva.it',
-        AINEVA_LANGS,
-    ),
-    'IT-57': Service(
-        AINEVA, 'AINEVA Marche', 'https://bollettini.aineva.it', AINEVA_LANGS
-    ),
-    'SI': Service(
-        LAWINEN_WARNUNG,
-        'ARSO',
-        'https://meteo.arso.gov.si/met/en/weather/bulletin/mountain/avalanche/bulletin/',
-        ('en', 'de', 'it'),
-    ),
+    id_: Service(s.url, s.name, s.website, s.langs)
+    for id_, s in eaws_metadata.native_services().items()
 }
 
 
 def service_of(region_id):
     """Return the id of the service of a region (CH-4231: CH), None if unknown."""
-    matches = [
-        id for id in SERVICES if region_id == id or region_id.startswith(f'{id}-')
-    ]
-    return max(matches, key=len) if matches else None
+    service_id = region_registry.service_for_region(region_id)
+    return service_id if service_id in SERVICES else None
 
 
 def bulletins(service_id, lang):

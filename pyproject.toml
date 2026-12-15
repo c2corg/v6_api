@@ -49,6 +49,10 @@ dependencies = [
     "defusedxml==0.7.1",
     "tldextract==5.4.0",
     "beautifulsoup4==4.15.0",
+    # the EAWS services metadata (c2corg_api.avalanche_bulletins.caaml):
+    # pinned to a commit archive (no git in docker/Dockerfile), bump with
+    # `uv lock -P pyavacore` after changing the URL below (see docs/harvest.md)
+    "pyavacore @ https://gitlab.com/albina-euregio/pyAvaCore/-/archive/753b5cb0201326cd9e4e9186bd5c0748e23d591e/pyAvaCore-753b5cb0201326cd9e4e9186bd5c0748e23d591e.tar.gz",
 ]
 
 [dependency-groups]
@@ -93,6 +97,8 @@ include = ["c2corg_api*"]
 # the guide to the API, the description of its OpenAPI document (web.openapi)
 [tool.setuptools.package-data]
 "c2corg_api.web" = ["api_guide.md"]
+# the pinned eaws-regions micro-regions_properties copy (region_registry.py)
+"c2corg_api.avalanche_bulletins.eaws_regions" = ["*.json"]
 
 [tool.uv]
 # openapi-spec-validator's dependencies, held to a release older than two

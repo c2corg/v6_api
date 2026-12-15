@@ -109,6 +109,9 @@ harvest.enabled = {harvest_enabled}
 # for one harvester, else (empty) as harvest.enabled
 harvest.avalanche.meteofrance.enabled = {harvest_meteofrance_enabled}
 harvest.avalanche.caaml.enabled = {harvest_caaml_enabled}
+# on by default (env.default), whatever harvest.enabled, like the partner
+# outings below: the EAWS micro-region polygons (#2684)
+harvest.avalanche.regions.enabled = {harvest_regions_enabled}
 
 # partner outings harvester (see jobs/harvest_partner_outings.py): the
 # harvesters `partners.<source>` of c2corg_api.harvest. On or off as switched
