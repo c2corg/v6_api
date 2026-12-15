@@ -249,9 +249,14 @@ class PartnerRoute(Base):
     # What the site says of the route, by the name of the c2c field
     # (`elevation_max`, `height_diff_up`, `orientations`, `ski_rating`,
     # `global_rating`...: partners.normalise.route_facts), plus `ski_rating_min`,
-    # `grades_raw` (the scales c2c does not have), `start` and `summits`. Where
-    # the site gives nothing, those of the outing that followed the route alone.
+    # `grades_raw` (the scales c2c does not have), `start` and `summits`. A new
+    # reading replaces the keys it has and keeps the others.
     facts = Column(JSONB)
+    # What the outings that followed the route alone say (their altitude, height
+    # difference, orientations, ski rating), for the sites without a route page;
+    # the newest outing leads (`outing_facts_date`). Served under `facts`.
+    outing_facts = Column(JSONB)
+    outing_facts_date = Column(Date)
     # the licence of the facts the site gives ('CC BY-SA 4.0' for a topo guide)
     licence = Column(String(32))
     # where the route is: its start when the site gives it, else the point of
@@ -260,6 +265,9 @@ class PartnerRoute(Base):
     geom_quality = Column(
         String(16), nullable=False, default='none', server_default='none'
     )
+    # the date of the outing the point comes from (an older one, backfilled later,
+    # does not replace it)
+    geom_date = Column(Date)
     # the areas (all types) containing geom
     area_ids = Column(
         ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'")
