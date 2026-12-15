@@ -640,8 +640,13 @@ def check_versions(document, document_in):
 
 
 # TODO: remove doc_type, it's in documents_config
-def collection_get(request, doc_type, documents_config):
-    """Return a page of the documents of a type, searched or from the database."""
+def collection_get(request, doc_type, documents_config, listing_filter=None):
+    """Return a page of the documents of a type, searched or from the database.
+
+    `listing_filter`: for the listing without search parameters only (not
+    the search), a `(name, condition)` on its documents, see
+    `search_documents_paginated`.
+    """
     validated = request.validated
     meta_params = {
         'offset': validated.get('offset', 0),
@@ -662,19 +667,35 @@ def collection_get(request, doc_type, documents_config):
         )
     else:
         # if no search parameters, directly load documents from the db
-        search_documents = partial(search_documents_paginated, meta_params, doc_type)
+        search_documents = partial(
+            search_documents_paginated,
+            meta_params,
+            doc_type,
+            listing_filter=listing_filter,
+        )
 
     return get_documents(documents_config, meta_params, search_documents)
 
 
-def search_documents_paginated(meta_params, doc_type, base_query, base_total_query):
-    """Return a batch of document ids with the given `offset` and `limit`."""
+def search_documents_paginated(
+    meta_params, doc_type, base_query, base_total_query, listing_filter=None
+):
+    """Return a batch of document ids with the given `offset` and `limit`.
+
+    `listing_filter`: a `(name, condition)` the documents must meet; the name
+    tells the cached total of the filtered listing from the others.
+    """
     # The total of a listing without search parameters only depends on the
     # document type. Counting reads the whole table (about 1 s for the
     # images, asked by every home page), so it is cached for a few minutes:
     # a slightly stale total only changes the number of pages.
     offset = meta_params['offset']
     limit = meta_params['limit']
+    filter_name = 'all'
+    if listing_filter is not None:
+        filter_name, condition = listing_filter
+        base_query = base_query.filter(condition)
+        base_total_query = base_total_query.filter(condition)
     documents = (
         base_query.options(
             load_only(Document.document_id, Document.type, Document.version)
@@ -685,7 +706,7 @@ def search_documents_paginated(meta_params, doc_type, base_query, base_total_que
     )
     total = get_or_create(
         cache_listing_total,
-        f'{doc_type}-{caching.CACHE_VERSION}',
+        f'{doc_type}-{filter_name}-{caching.CACHE_VERSION}',
         base_total_query.count,
         expiration_time=LISTING_TOTAL_EXPIRATION,
     )

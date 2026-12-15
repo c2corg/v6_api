@@ -3,7 +3,8 @@ from elasticsearch.dsl import Boolean, Date, Integer, Long, Text
 # this module contains classes to mark the fields of a mapping that can be
 # used in a search.
 
-meta_param_keys = ('pl', 'limit', 'offset')
+# `home`: of the listing of the images without search, see views.image
+meta_param_keys = ('pl', 'limit', 'offset', 'home')
 
 # the filter of the routes having an access waypoint near a public transport
 # stop (`rtp=true`): not a field of the index, see search_filters

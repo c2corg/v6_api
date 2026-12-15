@@ -324,6 +324,44 @@ class TestImageRest:
             4,
         )
 
+    def test_get_collection_home(self, client, session, docs, user_ids):
+        # an image of a user profile is not in the gallery of the home page
+        scenarios.add_association(
+            session,
+            Association(
+                parent_document_id=user_ids['contributor'],
+                parent_document_type=USERPROFILE_TYPE,
+                child_document_id=docs.image3.document_id,
+                child_document_type=IMAGE_TYPE,
+            ),
+            user_ids['contributor'],
+        )
+        session.flush()
+
+        scenarios.assert_results_equal(
+            scenarios.get_collection(
+                client, session, IMAGES, {'offset': 0, 'limit': 2, 'home': 'true'}
+            ),
+            [docs.image4.document_id, docs.image2.document_id],
+            3,
+        )
+
+        # but it is in the other listings
+        scenarios.assert_results_equal(
+            scenarios.get_collection(
+                client, session, IMAGES, {'offset': 0, 'limit': 2}
+            ),
+            [docs.image4.document_id, docs.image3.document_id],
+            4,
+        )
+        scenarios.assert_results_equal(
+            scenarios.get_collection(
+                client, session, IMAGES, {'offset': 0, 'limit': 2, 'home': 'false'}
+            ),
+            [docs.image4.document_id, docs.image3.document_id],
+            4,
+        )
+
     def test_get_collection_lang(self, client):
         scenarios.get_collection_lang(client, IMAGES)
 
