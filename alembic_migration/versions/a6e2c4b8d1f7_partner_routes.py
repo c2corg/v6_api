@@ -11,13 +11,13 @@ summits, its start), as `partner_outing_waypoints` does for the outings.
 Expand only: new tables and an index, nothing the previous version uses is
 touched. The index on `partner_outings.routes` is built CONCURRENTLY, outside the
 migration transaction, so the harvest keeps writing meanwhile (a build that
-fails leaves an invalid index: it is dropped and built again). The rows are written by the harvest from now on; the routes the outings
-already name are filled once by `scripts/jobs/fill_partner_routes.py`, which is
-not run here (the API is deployed alone, `alembic upgrade head` runs while the
-previous version still serves).
-
-The revisions of an earlier catalogue of partner routes (`d7a3c9e1f5b2`,
-`e5b1d4a8c7f3`, `a3c7e1b9d5f2`) were never released: their ids are not reused.
+fails leaves an invalid index: it is dropped and built again). The rows are
+written by the harvest from now on; the routes the outings already name are
+filled once by `scripts/jobs/fill_partner_routes.py`, which is not run here (the
+API is deployed alone, `alembic upgrade head` runs while the previous version
+still serves). The revisions of an earlier catalogue of partner routes
+(`d7a3c9e1f5b2`, `e5b1d4a8c7f3`, `a3c7e1b9d5f2`) were never released: their ids
+are not reused.
 
 Revision ID: a6e2c4b8d1f7
 Revises: b3f0c6a2d7e1

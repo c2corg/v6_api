@@ -266,25 +266,6 @@ def _partner_side(params, binds, relation=False):
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
 
 
-def _c2c_routes_of_waypoints(w_ids):
-    """Return the condition: `o` is an outing of a route of the waypoints `w_ids`.
-
-    `w_ids` is the name of the bound array; the routes have it as main waypoint
-    or are associated to it.
-    """
-    return (
-        'EXISTS (SELECT 1 FROM guidebook.associations ar'
-        ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
-        " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
-        ' AND ar.child_document_id = o.document_id'
-        f' AND (r.main_waypoint_id = ANY(CAST(:{w_ids} AS integer[])) OR EXISTS ('
-        'SELECT 1 FROM guidebook.associations aw'
-        " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
-        f' AND aw.parent_document_id = ANY(CAST(:{w_ids} AS integer[]))'
-        ' AND aw.child_document_id = r.document_id)))'
-    )
-
-
 # a c2c outing of the route (`for_route`), or of a route of a waypoint of the
 # reference (an outing is never associated to a waypoint itself)
 _C2C_ROUTE = (
@@ -293,6 +274,31 @@ _C2C_ROUTE = (
     ' AND ar.child_document_id = o.document_id'
     ' AND ar.parent_document_id = ANY(CAST(:ref_r_ids AS integer[])))'
 )
+
+# the routes of the waypoints `:WAYPOINTS` (the bind of the array), see
+# `_c2c_routes_of_waypoints`
+_ROUTES_OF_WAYPOINTS = (
+    'EXISTS (SELECT 1 FROM guidebook.associations ar'
+    ' JOIN guidebook.routes r ON r.document_id = ar.parent_document_id'
+    " WHERE ar.parent_document_type = 'r' AND ar.child_document_type = 'o'"
+    ' AND ar.child_document_id = o.document_id'
+    ' AND (r.main_waypoint_id = ANY(CAST(:WAYPOINTS AS integer[])) OR EXISTS ('
+    'SELECT 1 FROM guidebook.associations aw'
+    " WHERE aw.parent_document_type = 'w' AND aw.child_document_type = 'r'"
+    ' AND aw.parent_document_id = ANY(CAST(:WAYPOINTS AS integer[]))'
+    ' AND aw.child_document_id = r.document_id)))'
+)
+
+
+def _c2c_routes_of_waypoints(bind):
+    """Return the condition: `o` is an outing of a route of the waypoints `:bind`.
+
+    `bind` is the name of the bound array; the routes have it as main waypoint or
+    are associated to it.
+    """
+    return _ROUTES_OF_WAYPOINTS.replace(':WAYPOINTS', f':{bind}')
+
+
 _C2C_SUMMIT = _c2c_routes_of_waypoints('ref_w_ids')
 
 
