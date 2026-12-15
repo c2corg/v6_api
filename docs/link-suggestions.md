@@ -472,8 +472,8 @@ No link is written without a moderator at first. The switch comes once the moder
 without risk, and it can be undone at once.
 
 **When a rule can be switched on.** A rule (and level) qualifies when its measures show, over 90 days: **300
-decisions or more, by 3 moderators or more, no dismissal and no revert** (less than 1 % of errors, 95 %
-confidence). Only the decisions made on the **current version of the rules** count: the package gets a
+decisions or more, by 3 moderators or more, no correction, no dismissal and no revert** (less than 1 % of errors,
+95 % confidence; `automatic_ready` of the stats). Only the decisions made on the **current version of the rules** count: the package gets a
 `rules_version` constant, written on each suggestion and each decision, so a rule changed since keeps no old
 decisions in its measures. `assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely
 first one.
