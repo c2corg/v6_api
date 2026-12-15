@@ -461,20 +461,54 @@ A view of the tab, from `GET /documents/link-suggestions/stats` (90 days; since 
 
 - **Per rule and level**: open, applied, corrected, dismissed by reason, reverted, linked by contributors, the
   precision and its lower bound (95 %), the moderators who decided; **ready for automatic links** when the rule
-  meets the threshold ([Automatic links](#automatic-links-later-on-the-measures)).
+  meets the threshold, and its switch ([Automatic links](#automatic-links-later-on-the-measures)).
 - **The names**: those set aside or lowered by the feedback, with their counts, and the moderators' overrides;
   buttons Allow, Check, Set aside, Back to the decisions (`POST /documents/link-suggestions/name`).
 - **The runs**: the last ones, their time, duration, counts; a failed run in red with its error.
 
 ### Automatic links: later, on the measures
 
-No link is written without a moderator at first. A rule (and level) becomes a candidate for automatic links when its
-measures show, over 90 days: **300 decisions or more, by 3 moderators or more, no dismissal and no revert**
-(less than 1 % of errors, 95 % confidence). The switch is a decision of the moderators, then a setting
-(`link_suggestions.automatic_rules`): a bot account writes them, document by document, a few hundred a day, with a
-clear comment; its links are measured like the others (reverts), and the rule is switched off at the first doubt.
-`assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely first one. The bot uses
-the apply endpoint's code (its checks, comment and decisions), not a route of its own.
+No link is written without a moderator at first. The switch comes once the moderators' decisions show a rule is
+without risk, and it can be undone at once.
+
+**When a rule can be switched on.** A rule (and level) qualifies when its measures show, over 90 days: **300
+decisions or more, by 3 moderators or more, no dismissal and no revert** (less than 1 % of errors, 95 %
+confidence). Only the decisions made on the **current version of the rules** count: the package gets a
+`rules_version` constant, written on each suggestion and each decision, so a rule changed since keeps no old
+decisions in its measures. `assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely
+first one.
+
+**Who switches.** A toggle per rule in the [quality panel](#quality-panel), not a setting that needs a deployment:
+
+- switching on is offered only when the rule meets the threshold on the current `rules_version`, and the decision is
+  announced and agreed on the [forum](https://forum.camptocamp.org/t/wikilinks-internes/371748) first;
+- any moderator can switch it off, at any time;
+- a setting of the server (`link_suggestions.automatic`, off by default) stays as the switch for all of them.
+
+**What it writes.**
+
+- A **bot account** (e.g. "Liens internes") is the author: the history and the recent changes show it, and it can be
+  filtered out of them.
+- The same code as the apply endpoint (its checks, one version per locale, the comment in the language of the
+  locale), the decisions recorded with outcome `automatic`.
+- `add` suggestions of level `high` only: no removal and no retarget.
+- It leaves out a text changed since its analysis, a document edited in the last 24 hours (someone may be editing
+  it), and the protected documents.
+- A limit per day.
+
+**Starting.**
+
+- Before: a forum and news post to tell the contributors ([Open questions](#open-questions)).
+- First week: about 50 links a day, listed in an **Automatic links** view of the tab, where the moderators check a
+  sample, as on the validation page.
+- Then a few hundred a day: the 56 000 links of `assoc_full` take about 6 months at 300 a day, 2 months at 1 000. The
+  pace is what the recent changes can take.
+
+**Stopping at the first doubt.** The job already finds the reverts:
+
+- an automatic rule whose links are reverted over a threshold (e.g. 3 of its last 200) is switched off by the job
+  itself, and the tab says why;
+- a moderator dismissing a suggestion of an automatic rule in the list counts the same.
 
 ### The mock-up
 
