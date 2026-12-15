@@ -1,12 +1,17 @@
-"""Study the links already written: the same document linked several times, and which mention gets the link.
+"""Study the links already written.
 
-1. Duplicate links: per locale, the documents linked more than once (any type of document,
-   wikilinks `[[type/id|label]]`), where (same field or not) and how far apart.
-2. The mention linked: for each waypoint or route linked in a text where its name is also
-   written elsewhere as plain text, is the link on the first mention, and what tells the
-   linked mention from the others (field, heading, list, variant of the name...).
+The same document linked several times, and which mention gets the link.
 
-    python scripts/link-suggestions/mentions.py --dsn ... --cap-rates /tmp/ls/cap_rates.csv --out /tmp/mentions
+1. Duplicate links: per locale, the documents linked more than once (any type
+   of document, wikilinks `[[type/id|label]]`), where (same field or not) and
+   how far apart.
+2. The mention linked: for each waypoint or route linked in a text where its
+   name is also written elsewhere as plain text, is the link on the first
+   mention, and what tells the linked mention from the others (field, heading,
+   list, variant of the name...).
+
+    python scripts/link-suggestions/mentions.py --dsn ... \
+        --cap-rates /tmp/ls/cap_rates.csv --out /tmp/mentions
 
 Writes duplicates.csv and mentions.csv (one row per mention of a linked document).
 """
@@ -36,8 +41,9 @@ def line_of(text, pos):
 
 
 def context(text, pos):
-    """Return the kind of line a position is in: heading, list, pitch (L#), table, or text."""
-    line = line_of(text, pos).lstrip()
+    """Return the kind of line of a position: heading, list, pitch, table or text."""
+    # the | of the links are not columns
+    line = re.sub(r'\[\[[^\]]*\]\]', 'x', line_of(text, pos)).lstrip()
     if line.startswith('#'):
         return 'heading'
     if line.startswith(('L#', 'R#')):
@@ -62,7 +68,7 @@ def main():
         '--dsn', default='postgresql://postgres:test@localhost:5432/c2corg'
     )
     parser.add_argument('--cap-rates', required=True)
-    parser.add_argument('--out', default='/tmp/mentions')
+    parser.add_argument('--out', default='/tmp/mentions')  # nosec B108: a study script
     args = parser.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

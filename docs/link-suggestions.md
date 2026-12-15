@@ -70,10 +70,13 @@ mistakes:
 
 | Kind | Cases | Links too many | Documents | What to do |
 | --- | ---: | ---: | ---: | --- |
-| In tables, pitches (`L#`), lists: each row read alone (a table of the routes of a sector, the pitch crossing a route) | 1 670 | 2 160 | 960 | nothing: not reported |
-| Same words, same field, plain text (median 460 characters apart) | 890 | 1 080 | 530 | **remove** the links after the one kept |
-| Same words, in different fields (description and remarks...) | 250 | 400 | 200 | **remove**, as above (one link per document) |
+| In pitch lines (`L#`), lists, tables: each row read alone (the routes of a sector, the pitch crossing a route) | 1 370 | 1 950 | 830 | nothing: not reported |
+| Same words, same field, plain text (median 700 characters apart) | 1 120 | 1 300 | 610 | **remove** the links after the one kept |
+| Same words, in different fields (description and remarks...) | 330 | 390 | 240 | **remove**, as above (one link per document) |
 | Different words (`Moskito`, `Moskitos`; `Refuge de Vens`, `Refuge de Rabuons`) | 1 000 | 1 330 | 650 | **check**: a variant of the name, or a wrong link |
+
+Tables are rare (25 route and waypoint descriptions have one): a line with two links, whose `|` look like columns, is
+not one. A first count took them for tables; the numbers above are corrected.
 
 Among the different words to a waypoint or route, 51 of 790 are the name of another document associated or within
 10 km: probably a wrong link (`Versant W` and `Col des Écrins`, both to the route, the second meant the col). Those
@@ -92,9 +95,8 @@ words (3 250 cases), the link is on the first mention in 72 % of them. The share
 
 | Mention | Linked |
 | --- | ---: |
-| In a table | 78 % |
 | In a pitch line (`L#`) | 62 % |
-| In plain text or a list | 56 % |
+| In plain text or a list | 58 % |
 | In a heading | **28 %** |
 | In the summary | 53 % (description 58 %) |
 | In parentheses | 45 % (58 % outside) |
