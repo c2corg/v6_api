@@ -126,7 +126,8 @@ TAGS = [
     {
         'name': LINK_AND_IMAGE_CHECKS,
         'description': 'For the moderators: the broken or suspicious links '
-        'of the texts, and the orphan, broken or duplicate images.',
+        'of the texts, the internal links to add, and the orphan, broken or '
+        'duplicate images.',
     },
     {
         'name': SERVICE,

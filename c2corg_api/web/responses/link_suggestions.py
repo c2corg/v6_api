@@ -1,0 +1,155 @@
+"""The answers of the internal link suggestion routes (views.link_suggestions)."""
+
+import datetime
+from typing import Literal
+
+from pydantic import Field
+
+from c2corg_api.web.responses import Inline, JsonObject, ResponseModel
+
+Level = Literal['high', 'check']
+Action = Literal['add', 'remove', 'retarget']
+NameAction = Literal['block', 'check', 'allow']
+
+
+class SuggestedDocument(Inline):
+    """A document of a suggestion, with its title."""
+
+    document_id: int
+    document_type: str | None = Field(description='The document type, e.g. `w`.')
+    title: str | None = Field(
+        description='The title, in the first of the default languages it has.'
+    )
+    title_prefix: str | None = Field(
+        description='The title of the main waypoint of a route, null for the '
+        'other types.'
+    )
+
+
+class Suggestion(Inline):
+    """A link to add, remove or retarget in a text."""
+
+    id: int
+    action: Action = Field(
+        description='add: a name without a link; remove: a document linked '
+        'again (the link after the one kept); retarget: a link whose words name '
+        'another document.'
+    )
+    field: str = Field(description='The field of the locale, e.g. `description`.')
+    start: int = Field(description='The offset of the name, or of the link.')
+    end: int
+    matched: str = Field(description='The words, as written.')
+    key: str = Field(description='The name, folded: what the feedback is about.')
+    rule: str = Field(description='The group whose quality is measured.')
+    level: Level = Field(description='high: reliable; check: to look at.')
+    associated: bool = Field(description='The target is associated with it.')
+    distance_km: float | None = None
+    capitalized: bool
+    mentions: list[list[str | int]] = Field(
+        description='add: the other mentions of the name, where the link may '
+        'go; remove: all the links to remove. [field, start, end]'
+    )
+    target: SuggestedDocument = Field(
+        description='The document to link (add, retarget), or linked twice.'
+    )
+    current_target: SuggestedDocument | None = Field(
+        description='retarget: the document linked now.'
+    )
+    stale: bool = Field(
+        description='The text changed since the analysis: the positions may be '
+        'wrong until the next run.'
+    )
+    excerpt: str | None = Field(None, description='The text around (the list).')
+
+
+class SuggestedLocale(Inline):
+    """The suggestions of a text (a locale)."""
+
+    document: SuggestedDocument
+    lang: str
+    version: int | None = Field(description='The version of the locale now.')
+    suggestions: list[Suggestion]
+
+
+class LinkSuggestions(ResponseModel):
+    total: int = Field(description='The texts with suggestions (the filters).')
+    counts: dict[Level, int] = Field(description='The suggestions, by level.')
+    locales: list[SuggestedLocale] = Field(
+        description='The texts with the most suggestions first.'
+    )
+
+
+class DocumentLocaleSuggestions(Inline):
+    """The texts of a locale and their suggestions, to edit them inline."""
+
+    lang: str
+    version: int | None
+    fields: JsonObject = Field(description='{field: text}, in the page order.')
+    suggestions: list[Suggestion]
+
+
+class DocumentLinkSuggestions(ResponseModel):
+    document: SuggestedDocument
+    locales: list[DocumentLocaleSuggestions]
+
+
+class LinkSuggestionDismissed(ResponseModel):
+    id: int
+    outcome: Literal['dismissed']
+
+
+class LinkSuggestionName(ResponseModel):
+    key: str
+    action: NameAction | None = Field(
+        description='How the name is suggested: set aside, to check, allowed; '
+        'null: as the decisions say.'
+    )
+
+
+class RuleMeasures(Inline):
+    """The measures of a rule: its open suggestions and the decisions."""
+
+    rule: str
+    open: dict[Level, int]
+    decisions: dict[str, int] = Field(
+        description='By outcome: applied, corrected, dismissed, '
+        'linked_by_contributor, automatic.'
+    )
+    reverted: int = Field(description='Applied, then the link removed.')
+    moderators: int = Field(description='The moderators who decided.')
+    automatic_ready: bool = Field(
+        description='Enough decisions by enough moderators, none dismissed, '
+        'corrected nor reverted: may be applied automatically.'
+    )
+
+
+class NameMeasures(Inline):
+    """A name dismissed, and how it is suggested."""
+
+    key: str
+    decisions: int
+    dismissed: int
+    level: Literal['block', 'check'] | None = Field(
+        description='As the decisions say: set aside, or to check.'
+    )
+    override: NameAction | None = Field(description="A moderator's choice.")
+
+
+class RunMeasures(Inline):
+    """A run of the job."""
+
+    kind: Literal['full', 'incremental']
+    started_at: datetime.datetime
+    duration: float | None = Field(description='Seconds.')
+    cpu: float | None = Field(description='Seconds of CPU.')
+    locales: int | None
+    added: int | None = Field(description='The suggestions written.')
+    removed: int | None = Field(description='The suggestions replaced.')
+    error: str | None
+
+
+class LinkSuggestionStats(ResponseModel):
+    days: int = Field(description='The period of the decisions measured.')
+    rules: list[RuleMeasures]
+    names: list[NameMeasures] = Field(description='The most dismissed first.')
+    runs: list[RunMeasures] = Field(description='The last ones first.')

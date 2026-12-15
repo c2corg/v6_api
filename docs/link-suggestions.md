@@ -168,6 +168,26 @@ scheduler process (c2corg_api/scripts/jobs/scheduler.py), link_suggestions.enabl
        guidebook.link_suggestion_runs         a line per run: time, CPU, counts
 ```
 
+### Status
+
+Done on the branch `feat/link-suggestions` (switched off by default, `link_suggestions.enabled`):
+
+- the package `c2corg_api/linksuggest` (`names`, `index`, `matching`, `analyse`, `load`, `runs`) and its tests;
+- the tables and their migration;
+- the job (`c2corg_api/jobs/link_suggestions.py`): on the demo database, a full run takes 76 s (21 355 locales,
+  23 141 suggestions), an incremental run without edits 0.4 s;
+- the moderators' routes, tag "Link and image checks":
+
+| Route | What |
+| --- | --- |
+| `GET /documents/link-suggestions` | The suggestions by text, the most first; filters `level`, `rule`, `action`, `doc_type`, `lang` |
+| `GET /documents/link-suggestions/{id}` | Those of a document, with its texts and versions (to edit inline) |
+| `POST /documents/link-suggestions/dismiss` | Dismiss one (`id`, optional `reason`): the pair is not suggested again |
+| `POST /documents/link-suggestions/name` | Set aside (`block`), lower (`check`), allow (`allow`) a name, or back to the decisions (`null`) |
+| `GET /documents/link-suggestions/stats` | Per rule: open suggestions, decisions by outcome, reverts, moderators, `automatic_ready`; the names dismissed; the last runs |
+
+Apply (a new version with the link, the comment in the locale's language) comes with step 2, with the editor.
+
 ### The package
 
 `probe.py` becomes `c2corg_api/linksuggest` (rules unchanged, `generic.py` included), with unit tests from the hand
@@ -181,97 +201,19 @@ Each suggestion gets a **rule**, the group whose quality is measured: `assoc_ful
 ### Updates
 
 A suggestion depends on its text and on the other documents (the names, places and associations of its targets).
-Each run analyses again only:
+Each incremental run (`c2corg_api/linksuggest/runs.py`) analyses again only:
 
-- **the edited locales**: version differs from `link_suggestion_locales`, or new. An apply is an edit too;
-- **the texts around a target whose names or place changed** (created, renamed, moved, merged, deleted: its
-  signature differs from `link_suggestion_targets`): the texts within 30 km of the old and new place, those
-  associated with it, and those without geometry, **filtered on the texts where one of its old or new names is
-  written** (a scan of the folded text, before matching);
-- **the documents whose associations changed** (`association_log` since the last run).
+- **the documents edited or (un)associated** since the last run (`documents_versions` and `association_log`, with 2
+  minutes of margin), all their locales, and the documents associated with them (an association changes both ends).
+  An apply is an edit too;
+- **the texts around a target created, renamed or moved** (its signature differs: type, titles, prefixes, place to
+  100 m): the texts where the longest word of one of its old or new titles is written (a regular expression on the
+  text fields, any accent), those with a suggestion about it, and the documents associated with it.
 
-Then, per locale, in one transaction: the new suggestions replace the old ones; a suggestion that disappeared gets
-its outcome (below).
-
-### Measures (production copy, 4 vCPU Xeon 2.3 GHz, one core used)
-
-| What | Time | Memory |
-| --- | --- | --- |
-| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB (1) |
-| Loading all the texts (495 800 locales, outings included) | 11 s | +1.4 GB |
-| Capitalization rates on them | 10 min 46 s | |
-| Matching of all 145 800 locales | 4 min 05 s | |
-| One locale | mean 1.7 ms, median 0.8 ms, p99 11 ms, max 0.45 s | |
-| 200 edited documents (261 locales), loaded and matched | 0.4 s CPU, 1.5 s | |
-| 1 000 edited documents (1 261 locales) | 2.2 s CPU, 2.5 s | |
-| A renamed or moved target, all the texts around (6 600 locales on average, 20 drawn) | 28 s CPU | |
-| The same, only the texts where one of its names is written (2 locales on average) | 2.6 s CPU (the scan) | |
-
-Edit rate, from the changes feed of production over 11 days of December 2026: 1 490 documents analysed for links
-(routes 969, waypoints 389, areas 83, books 35, articles 10), 2 190 versions: **about 130 documents a day**; the
-summer is busier (not measured). So:
-
-- **Incremental runs**: about **1 minute of CPU a day**: the edited texts, under a second; the renamed or moved
-  targets, 2.6 s each, a few tens a day at most (estimated: the feed does not tell which edits change a title or a
-  place). Each run otherwise only reads the versions to compare. The index is **kept in the memory of the scheduler
-  process** and updated with the changed targets: reloaded at each run, it would cost 11 s, 144 times a day (26 min).
-- **Weekly full run**: **about 15 minutes of CPU** (the capitalization rates 11, the matching 4), at night.
-- **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
-  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts
-  of the weekly run in batches: a few hundred MB are expected (to measure on the package). With the prototype, the
-  weekly run peaks at 3 GB.
-- **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
-- **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
-  decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
-
-### Tables
-
-`guidebook.link_suggestions`: the open suggestions, one per locale and target (166 600 on production, generic words
-included): **40 MB** (22 MB of data, 18 MB of indexes).
-
-| Column | |
-| --- | --- |
-| `id` | serial, for the API |
-| `document_id`, `lang`, `locale_version` | the locale and its version analysed |
-| `field`, `start_pos`, `end_pos`, `matched` | where the name is written, as written |
-| `key` | the folded name: the per-name feedback |
-| `action` | `add` (a missing link), `remove` (a link too many), `retarget` (a link to another document) |
-| `target_id` | the document to link (its type from `documents`) |
-| `mentions` | the other positions of the same name, to move the link to one of them |
-| `rule`, `level` | the group, `high` or `check` |
-| `associated`, `distance_km`, `capitalized` | why, shown to the moderator |
-| `created_at` | |
-
-Unique on (`document_id`, `lang`, `target_id`); indexes on (`level`, `document_id`), `target_id`, `key`.
-
-`guidebook.link_suggestion_decisions`: what became of each suggestion, **kept forever**: the feedback and the
-quality measures. 51 MB if all the 166 600 suggestions were decided.
-
-| Column | |
-| --- | --- |
-| `id`, `document_id`, `lang`, `target_id` | |
-| `key`, `rule`, `level`, `matched`, `excerpt` | the suggestion as it was shown |
-| `outcome` | `applied`, `corrected`, `dismissed`, `linked_by_contributor`, `automatic` (later) |
-| `corrected_target_id` | `corrected`: the moderator linked another document, or another part of the text |
-| `reason` | `dismissed`: `wrong_target`, `not_a_name`, `not_useful` (optional, one click) |
-| `user_id`, `decided_at` | null user for `linked_by_contributor` |
-| `version_id` | the version written by an apply |
-| `reverted_at` | the link was removed from the text afterwards |
-
-A partial unique index on (`document_id`, `lang`, `target_id`) where `outcome = 'dismissed'`: a dismissed pair is
-never suggested again, whatever the text becomes. Indexes on `key` and (`rule`, `decided_at`).
-
-The other tables, small:
-
-- `guidebook.link_suggestion_locales` (`document_id`, `lang`, `version`, `analysed_at`): what was analysed, 145 800
-  rows, 12 MB.
-- `guidebook.link_suggestion_targets` (`document_id`, `signature`: a hash of the titles, prefixes, type and rounded
-  place): what was indexed, 108 900 rows, 8 MB.
-- `guidebook.link_suggestion_cap_rates` (`key`, `capitalized`, `total`): 48 600 rows, 5 MB.
-- `guidebook.link_suggestion_key_overrides` (`key`, `action`: `allow`, `check` or `block`, `user_id`, `set_at`): the
-  names a moderator set aside or put back, a few rows.
-- `guidebook.link_suggestion_runs` (`started_at`, `kind`, `duration`, `cpu`, `locales`, `added`, `removed`, `error`):
-  a few kB a week; the moderators' tab and the monitoring read it.
+At a start of the job's process, the index is loaded again (11 s) and every target compared with the signatures
+stored: the changes made while no process ran are caught then. Each batch of 500 locales is committed: their
+suggestions replace the old ones, and what became of the old ones is recorded (below). A suggestion about a document
+that does not exist (a dead link in a text) is dropped: the broken links have their own list.
 
 ### The feedback loop
 
