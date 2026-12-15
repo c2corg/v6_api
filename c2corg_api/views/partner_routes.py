@@ -106,7 +106,7 @@ def parse_params(raw):
 
 # a route of c2c, as the c2c branch of the outings sees the documents: not
 # redirected (merged), not empty
-VISIBLE_ROUTE = "d.redirects_to IS NULL AND d.quality <> 'empty'"
+VISIBLE_DOCUMENT = "d.redirects_to IS NULL AND d.quality <> 'empty'"
 
 # the route `r`, as the route it was merged into, when it is shown
 ROUTE_SQL = f"""
@@ -118,7 +118,7 @@ ROUTE_SQL = f"""
     FROM target t
     JOIN guidebook.routes r ON r.document_id = t.document_id
     JOIN guidebook.documents d ON d.document_id = t.document_id
-    WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
+    WHERE {VISIBLE_DOCUMENT}"""  # nosec B608 (constant SQL)
 
 # the waypoint `w`, as the one it was merged into, when shown (`for_waypoint`)
 WAYPOINT_SQL = f"""
@@ -130,7 +130,7 @@ WAYPOINT_SQL = f"""
     FROM target t
     JOIN guidebook.waypoints w ON w.document_id = t.document_id
     JOIN guidebook.documents d ON d.document_id = t.document_id
-    WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
+    WHERE {VISIBLE_DOCUMENT}"""  # nosec B608 (constant SQL)
 
 # the waypoints of a route: its main waypoint, and the ones associated to it
 ROUTE_WAYPOINTS_SQL = """
@@ -160,7 +160,7 @@ C2C_ROUTES_SQL = f"""
     JOIN guidebook.documents d ON d.document_id = r.document_id
     JOIN guidebook.documents_locales l ON l.document_id = r.document_id
     LEFT JOIN guidebook.routes_locales rl ON rl.id = l.id
-    WHERE {VISIBLE_ROUTE}"""  # nosec B608 (constant SQL)
+    WHERE {VISIBLE_DOCUMENT}"""  # nosec B608 (constant SQL)
 
 # the routes that lead to waypoints: those with a link to one of `:w_ids`
 LINKED_ROUTES = (
@@ -193,8 +193,9 @@ def routes_query(params, w_ids=None, keys=None):
 
     The routes with a link to one of the waypoints `w_ids`, or those named by the
     `(source, id)` pairs `keys`, with the count and the dates of the outings that
-    name them (in `date` if given) and the filters `act` and `sources`. A route
-    no outing names (in the window) is not listed. The outings are found by the
+    name them (in `date`, of the activities `act`, if given) and the filter
+    `sources`. A route no such outing names is not listed. Its `facts` are those
+    of its outings under those of the site. The outings are found by the
     index of `partner_outings.routes` (containment).
     """
     if keys is not None:
@@ -203,20 +204,24 @@ def routes_query(params, w_ids=None, keys=None):
     else:
         selection = LINKED_ROUTES
         binds = {'w_ids': array_literal(w_ids)}
-    window = ''
+    # the outings that count: in the window, of the activities asked
+    counted = ''
     if params.get('date'):
         binds['start'], binds['end'] = params['date']
-        window = 'AND p.date BETWEEN :start AND :end'
-    where = [selection, 'o.outing_count > 0']
+        counted += ' AND p.date BETWEEN :start AND :end'
     if params.get('act'):
         binds['act'] = array_literal(params['act'])
-        where.append('r.activities && CAST(:act AS guidebook.activity_type[])')
+        counted += ' AND p.activities && CAST(:act AS guidebook.activity_type[])'
+    where = [selection, 'o.outing_count > 0']
     if params.get('sources'):
         binds['only'] = array_literal(params['sources'])
         where.append('r.source = ANY(CAST(:only AS text[]))')
     sql = f"""
         SELECT r.id, r.source, r.external_id, r.title, r.lang, r.url,
-               r.activities::text[] AS activities, r.facts, r.licence,
+               r.activities::text[] AS activities,
+               NULLIF(COALESCE(r.outing_facts, '{{}}'::jsonb)
+                      || COALESCE(r.facts, '{{}}'::jsonb), '{{}}'::jsonb) AS facts,
+               r.licence,
                r.geom_quality, r.area_ids, ST_AsGeoJSON(r.geom, 1, 0) AS geojson,
                o.outing_count, o.first_outing_date, o.last_outing_date
         FROM guidebook.partner_routes r
@@ -227,7 +232,7 @@ def routes_query(params, w_ids=None, keys=None):
             FROM guidebook.partner_outings p
             WHERE p.source = r.source
               AND p.routes @> jsonb_build_array(
-                  jsonb_build_object('id', r.external_id)) {window}) o
+                  jsonb_build_object('id', r.external_id)){counted}) o
         WHERE {' AND '.join(where)}"""  # nosec B608 (constant SQL, values bound)
     return sql, binds
 
@@ -327,7 +332,7 @@ def _match(route, links, titles, routes_of, queried):
     """
     summits = _summits(links)
     candidates = [row for t in queried | summits for row in routes_of.get(t, ())]
-    names = [title for s in sorted(summits) for parse_lang, title in titles.get(s, ())]
+    names = [title for s in sorted(summits) for _lang, title in titles.get(s, ())]
     picked = route_matching.pick_route(
         route['title'], set(route['activities']), candidates, names
     )
@@ -407,7 +412,7 @@ def analyse(session, rows, resolved, extra_titles=()):
 
 
 def _url(route):
-    build = getattr(REGISTRY.get(route['source']), 'route_url', lambda parse_id: None)
+    build = getattr(REGISTRY.get(route['source']), 'route_url', lambda _id: None)
     return route['url'] or build(route['external_id'])
 
 

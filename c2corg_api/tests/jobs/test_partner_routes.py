@@ -145,7 +145,7 @@ def test_a_route_stays_when_an_outing_drops_it(db):
 # -- the facts -------------------------------------------------------------------
 
 
-def test_the_facts_of_the_site_lead_those_of_the_outing_that_followed_alone(db):
+def test_the_outing_that_followed_the_route_alone_gives_its_figures(db):
     alone = outing(
         '1',
         elevation_max=2500,
@@ -157,59 +157,91 @@ def test_the_facts_of_the_site_lead_those_of_the_outing_that_followed_alone(db):
     )
     store(db, alone)
     row = routes_of(db)['10']
-    assert row.facts == {
+    assert row.facts is None
+    assert row.outing_facts == {
         'elevation_max': 2500,
         'height_diff_up': 900,
         'orientations': ['N'],
         'ski_rating': '3.1',
         'ski_rating_min': '2.1',
     }
+    assert row.outing_facts_date == alone.date
     assert row.facts_fetched_at is None
 
+
+def test_the_facts_of_the_site_are_kept_apart_from_those_of_the_outings(db):
     site = route(facts={'elevation_max': 2510, 'global_rating': 'AD'})
-    store(db, outing('2', routes=(site,)), now=NOW + DAY)
+    store(db, outing('1', elevation_max=2500, height_diff_up=900, routes=(site,)))
     row = routes_of(db)['10']
-    assert row.facts['elevation_max'] == 2510
-    assert row.facts['global_rating'] == 'AD'
-    # what the site does not say stays
-    assert row.facts['height_diff_up'] == 900
+    assert row.facts == {'elevation_max': 2510, 'global_rating': 'AD'}
+    assert row.outing_facts == {'elevation_max': 2500, 'height_diff_up': 900}
+    assert row.facts_fetched_at == NOW
+
+    # a sighting without facts changes none of the site's, and the outings'
+    # figures follow their newest outing
+    store(
+        db,
+        outing('2', date=TODAY + DAY, elevation_max=2520, routes=(route(),)),
+        now=NOW + DAY,
+    )
+    row = routes_of(db)['10']
+    assert row.facts == {'elevation_max': 2510, 'global_rating': 'AD'}
+    assert row.outing_facts == {'elevation_max': 2520, 'height_diff_up': 900}
+    assert row.facts_fetched_at == NOW
+
+    # a new reading of the site replaces the keys it has, and keeps the others
+    store(db, outing('3', routes=(route(facts={'global_rating': 'D'}),)), now=NOW + DAY)
+    row = routes_of(db)['10']
+    assert row.facts == {'elevation_max': 2510, 'global_rating': 'D'}
     assert row.facts_fetched_at == NOW + DAY
 
-    # a sighting without facts changes none of it
-    store(db, outing('3', routes=(route(),)), now=NOW + 2 * DAY)
-    row = routes_of(db)['10']
-    assert row.facts['global_rating'] == 'AD'
-    assert row.facts_fetched_at == NOW + DAY
 
-
-def test_the_newest_outing_leads_until_the_site_speaks(db):
+def test_the_newest_outing_leads_the_figures_of_the_outings(db):
     def trip(external_id, days_ago, **figures):
         day = TODAY - days_ago * DAY
         return outing(external_id, date=day, routes=(route(),), **figures)
 
     store(db, trip('1', 2, elevation_max=2500, height_diff_up=900))
     store(db, trip('2', 1, elevation_max=2520), now=NOW + DAY)
-    assert routes_of(db)['10'].facts == {'elevation_max': 2520, 'height_diff_up': 900}
-
-    # an outing older than those, backfilled later, leads nothing
-    store(db, trip('3', 30, elevation_max=2000, height_diff_up=100), now=NOW + DAY)
-    assert routes_of(db)['10'].facts == {'elevation_max': 2520, 'height_diff_up': 900}
-
-    # once the site spoke, a newer outing only fills what is missing
-    site = route(facts={'height_diff_up': 950})
-    store(db, outing('4', date=TODAY - DAY, routes=(site,)), now=NOW + DAY)
-    store(db, trip('5', 0, elevation_max=2600, orientations=('S',)), now=NOW + DAY)
-    assert routes_of(db)['10'].facts == {
+    assert routes_of(db)['10'].outing_facts == {
         'elevation_max': 2520,
-        'height_diff_up': 950,
-        'orientations': ['S'],
+        'height_diff_up': 900,
     }
+
+    # an outing older than those, backfilled later, only fills what is missing
+    store(
+        db,
+        trip('3', 30, elevation_max=2000, height_diff_up=100, orientations=('E',)),
+        now=NOW + DAY,
+    )
+    assert routes_of(db)['10'].outing_facts == {
+        'elevation_max': 2520,
+        'height_diff_up': 900,
+        'orientations': ['E'],
+    }
+
+
+def test_an_older_alone_outing_does_not_lead_a_newer_one_of_two_routes(db):
+    # the newest outing names two routes: it says nothing of either, but it must not
+    # make an older outing that followed the route alone the newest
+    store(db, outing('1', date=TODAY - DAY, elevation_max=3000, routes=(route(),)))
+    store(
+        db,
+        outing('2', date=TODAY - 2 * DAY, elevation_max=3100, routes=(route(),)),
+        now=NOW + DAY,
+    )
+    store(
+        db,
+        outing('3', date=TODAY, elevation_max=3500, routes=(route('10'), route('11'))),
+        now=NOW + 2 * DAY,
+    )
+    assert routes_of(db)['10'].outing_facts == {'elevation_max': 3000}
 
 
 def test_an_outing_of_two_routes_says_nothing_of_either(db):
     store(db, outing('1', elevation_max=2500, routes=(route('10'), route('11'))))
-    assert routes_of(db)['10'].facts is None
-    assert routes_of(db)['11'].facts is None
+    assert routes_of(db)['10'].outing_facts is None
+    assert routes_of(db)['11'].outing_facts is None
 
 
 def test_the_licence_is_the_one_of_the_facts_the_adapter_reads(db):
@@ -256,6 +288,45 @@ def test_the_point_of_a_route_is_its_start_else_the_point_of_an_outing(db):
     # a summit never replaces the start of the site
     store(db, summit, now=NOW + 2 * DAY)
     assert point_of(db) == ('start', (6.4, 45.4))
+
+
+def test_an_older_outing_does_not_move_the_point_of_a_route(db):
+    newest = outing(
+        '1',
+        date=TODAY - DAY,
+        lon=6.5,
+        lat=45.5,
+        geom_quality='summit',
+        routes=(route(),),
+    )
+    older = outing(
+        '2',
+        date=TODAY - 25 * DAY,
+        lon=7,
+        lat=46,
+        geom_quality='summit',
+        routes=(route(),),
+    )
+    store(db, newest)
+    store(db, older, now=NOW + DAY)
+    assert point_of(db) == ('summit', (6.5, 45.5))
+
+    # a newer one does
+    newer = outing('3', lon=6.6, lat=45.6, geom_quality='route', routes=(route(),))
+    store(db, newer, now=NOW + 2 * DAY)
+    assert point_of(db) == ('route', (6.6, 45.6))
+
+    # and the point comes from the route's outings only when it had none
+    store(db, outing('4', date=TODAY - 40 * DAY, routes=(route('11'),)))
+    store(db, older, now=NOW + 3 * DAY)
+    assert point_of(db) == ('route', (6.6, 45.6))
+
+
+def test_last_seen_never_goes_back(db):
+    store(db, outing('1', routes=(route(),)), now=NOW + 2 * DAY)
+    store(db, outing('1', routes=(route(),)), now=NOW)
+    db.expire_all()
+    assert routes_of(db)['10'].last_seen_at == NOW + 2 * DAY
 
 
 def test_the_areas_of_a_route_are_those_of_its_point(db):
@@ -338,6 +409,18 @@ def test_a_place_of_the_site_stays_over_the_same_link_of_the_outings(db, world):
     assert links_of(db) == {('summit', world['summit']): ('name', None)}
 
 
+def test_the_purge_refreshes_the_links_and_areas_of_the_routes(db, world):
+    old = TODAY - 10 * DAY
+    store(db, outing('1', date=old, summit_name='Pic Test', routes=(route(),)))
+    assert links_of(db) == {('summit', world['summit']): ('outing', 1)}
+
+    assert job.purge_partner_outings(db, NOW, 5) == 1
+    # nobody followed the route any more: the links its outings gave are gone,
+    # the route itself stays
+    assert links_of(db) == {}
+    assert '10' in routes_of(db)
+
+
 def test_a_manual_link_is_never_replaced(db, world):
     store(db, outing('1', routes=(route(),)))
     row = routes_of(db)['10']
@@ -396,13 +479,15 @@ def test_the_fill_writes_the_routes_of_the_outings_stored_before_the_table(db, w
     assert sorted(rows) == ['10', '11']
     assert (rows['10'].title, rows['10'].title_date) == ('New', TODAY - DAY)
     # the outing that followed the route alone gives its figures and its links
-    assert rows['10'].facts == {'elevation_max': 2500}
+    assert rows['10'].outing_facts == {'elevation_max': 2500}
     assert links_of(db) == {('summit', world['summit']): ('outing', 1)}
     assert links_of(db, '11') == {}
 
     # again: nothing changes
-    before = {k: (r.title, r.facts, r.first_seen_at) for k, r in rows.items()}
+    before = {k: (r.title, r.outing_facts, r.first_seen_at) for k, r in rows.items()}
     partner_routes.fill_routes(db, NOW + DAY)
-    after = {k: (r.title, r.facts, r.first_seen_at) for k, r in routes_of(db).items()}
+    after = {
+        k: (r.title, r.outing_facts, r.first_seen_at) for k, r in routes_of(db).items()
+    }
     assert after == before
     assert db.scalar(select(func.count()).select_from(PartnerOuting)) == 3

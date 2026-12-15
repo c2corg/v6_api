@@ -193,8 +193,10 @@ A bivouak.net detail page is cached per outing (`sortie:<id>` in `partner_lookup
 too): a topo an author adds to a report after its page was read is only seen when that cache entry expires
 (`partners.lookup_retention_days`, 30 days by default), the outing keeping the routes it has meanwhile.
 
-**The row** (`partner_routes`). A run reads many outings of a route; the newest outing that has each datum gives it
-(`jobs/partner_routes.py` `sightings`, `merged_values`):
+**The row** (`partner_routes`). A run reads many outings of a route; the newest outing that has each datum gives it, and
+every datum is dated, so an older outing (backfilled later, replayed by the fill) never replaces a newer one. The merge
+with the stored row is done by the upsert itself, in SQL (`jobs/partner_routes.py` `sightings`, `route_row`, `_merge`):
+two runs meeting on a new route cannot overwrite each other.
 
 | Column | What it holds |
 | --- | --- |
@@ -202,11 +204,12 @@ too): a topo an author adds to a report after its page was read is only seen whe
 | `title`, `title_date`, `lang` | the title of the newest outing that named it, and its date: an older outing, backfilled later, does not replace it |
 | `url` | only when the adapter cannot build it (`stored_url`) |
 | `activities` | the union of the activities of its outings |
-| `facts` | JSONB, [below](#facts-of-a-route) |
-| `licence` | the licence of the facts the site publishes (`ROUTE_LICENCE` of the adapter: `CC BY-SA 4.0` for the topos of skitour.fr, null otherwise) |
-| `geom`, `geom_quality` | the start the site gives (`start`), else the point of its newest outing (`summit`, `route`, `start`; the points the job guessed are not where a route is). The start of the site is never replaced by a summit |
+| `facts` | JSONB, what the site says, [below](#facts-of-a-route) |
+| `outing_facts`, `outing_facts_date` | JSONB, what the outings that followed the route alone say, and the date of the newest of them; served under `facts` |
+| `licence` | the licence of the facts the site publishes (`ROUTE_LICENCE` of the adapter: `CC BY-SA 4.0` for the topos of skitour.fr, null otherwise): not of `outing_facts` |
+| `geom`, `geom_quality`, `geom_date` | the start the site gives (`start`), else the point of its newest outing that has one (`summit`, `route`, `start`; the points the job guessed are not where a route is), and the date of that outing. The start of the site is never replaced by a summit |
 | `area_ids` | the areas of `geom` (as the outings') |
-| `first_seen_at`, `last_seen_at`, `facts_fetched_at` | when the route was first and last read, and when the site last gave facts |
+| `first_seen_at`, `last_seen_at`, `facts_fetched_at` | when the route was first and last read (`last_seen_at` never goes back), and when the site last gave facts |
 
 What is **not** stored, but derived: its outings (those that name it, `routes @> [{"id": ...}]`, by the GIN index
 `partner_outings_routes_idx`): the count and the dates; and the c2c route it is (`match`, below). No index on `geom` nor
@@ -220,8 +223,8 @@ outing kept. The route itself is `routes` of the answer with `for_route` or `for
 **The migration does not fill the table** (the API is deployed alone: `alembic upgrade head` runs while the previous
 version still serves). After it, run once `make fill-partner-routes` (`scripts/jobs/fill_partner_routes.py`, in the app
 container; `--batch` sets the outings per transaction): it replays the stored outings through the code of the harvest
-(`fill_routes`: the routes, their areas, the links of their outings), a batch at a time, safe to run again and while the
-harvest runs. Until then `GET /partner-routes` and the `routes` of the answers are empty. The facts of the sites arrive as
+(`fill_routes`: the routes and their areas a batch at a time, then the links of their outings once for all of them), safe
+to run again and while the harvest runs. Until then `GET /partner-routes` and the `routes` of the answers are empty. The facts of the sites arrive as
 the next runs read them.
 
 ### Facts of a route
@@ -252,9 +255,10 @@ Where they come from, over each other:
    outing) and `ski_rating_min`, per fact the newest outing that has it. An outing of several routes says nothing of one of
    them (the height difference is that of the day, not of each topo).
 
-While no site gave facts the newest outing leads; once the site did (`facts_fetched_at`), what is stored stays, the site's
-new facts lead, and an outing only fills what is missing. A fact a site stopped giving stays; a read without facts (budget
-spent, site failing) keeps them.
+The two are stored apart (`facts`, `outing_facts`) and served as one, the site's over the outings': a fact the site does
+not give is the newest outing's, and keeps following the outings. A new reading of the site replaces the keys it has and
+keeps the others (a fact a site stopped giving stays); a read without facts (budget spent, site failing) changes nothing.
+The newest outing that followed the route alone leads `outing_facts`, the older ones fill in what it lacks.
 
 ### GET /partner-routes
 
@@ -466,7 +470,8 @@ Two producers (`jobs/partner_routes.py` `link_route_waypoints`), in the transact
   matched by its name, altitude and point: `name`, `geom`, `name_geom`; same lookup cache). Replaced each time the route is
   read with facts: a place the site no longer gives loses its link; a read without facts changes nothing;
 - **the outings that followed the route alone** (`outing`): the links of those outings (`partner_outing_waypoints`)
-  are the route's, derived in SQL for the routes of each run, `position` the lowest and `score` the **number of outings
+  are the route's, derived in SQL for the routes of each run (and for all of them when the outings are purged, which
+  removes what only a purged outing gave), `position` the lowest and `score` the **number of outings
   that agree**. An outing of **several routes** gives none: it does not say which of its topos reaches which of its
   summits, and a wrong summit would give the matcher the wrong competing routes (a wrong route next to the conditions of
   a ski tour is worse than none). The price: a topo only ever named by outings of several topos has no `outing` link; its

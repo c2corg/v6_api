@@ -600,6 +600,27 @@ class TestFilters:
         assert 'bivouak:900' not in ids(response)
         assert get(client, w=data.summit, act='rock_climbing').json['total'] == 0
 
+    def test_activities_restrict_the_counts(self, client, session, data, outings):
+        _outing(
+            session,
+            'skitour',
+            'snow1',
+            date(2026, 3, 20),
+            [{'id': '100', 'title': 'Pic Test, Face nord'}],
+            [(data.summit, 'summit')],
+            activities=['snowshoeing'],
+        )
+        year = '2026-01-01,2026-12-31'
+        item = by_id(get(client, w=data.summit, date=year))['skitour:100']
+        both = by_id(
+            get(client, w=data.summit, date=year, act='snowshoeing,skitouring')
+        )
+        assert both['skitour:100']['outing_count'] == item['outing_count']
+        skiing = by_id(get(client, w=data.summit, date=year, act='skitouring'))
+        assert skiing['skitour:100']['outing_count'] == item['outing_count'] - 1
+        assert skiing['skitour:100']['last_outing_date'] < '2026-03-20'
+        assert item['last_outing_date'] == '2026-03-20'
+
     def test_sources(self, client, data, outings):
         assert ids(get(client, w=data.summit, sources='gulliver,bivouak')) == [
             'bivouak:900',

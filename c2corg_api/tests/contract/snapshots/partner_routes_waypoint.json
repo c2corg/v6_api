@@ -33,6 +33,7 @@
         ],
         "outing_count": "int",
         "ski_rating": "str",
+        "ski_rating_min": "str",
         "source": "str",
         "start": {
           "elevation": "int",

@@ -301,10 +301,13 @@ class PartnerRoute(ResponseModel):
     credit: PartnerCredit
     licence: str | None = Field(
         None,
-        description='The licence of the facts, when the site publishes them under '
-        'one (`CC BY-SA 4.0` for a topo guide).',
+        description='The licence of the facts the site publishes, when it has one '
+        '(`CC BY-SA 4.0` for a topo guide); not of the figures taken from outings.',
     )
-    outing_count: int = Field(description='The outings that name the route.')
+    outing_count: int = Field(
+        description='The outings that name the route (in `date` and of the '
+        '`act` given, if any).'
+    )
     first_outing_date: datetime.date
     last_outing_date: datetime.date
     match: PartnerRouteMatch | None = Field(

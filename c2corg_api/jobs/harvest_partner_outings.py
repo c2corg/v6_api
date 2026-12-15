@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.jobs.partner_locations import assign_areas, resolve_locations
-from c2corg_api.jobs.partner_routes import store_routes, stored_url
+from c2corg_api.jobs.partner_routes import refresh_routes, store_routes, stored_url
 from c2corg_api.jobs.partner_tracks import (
     clear_stale_tracks,
     harvest_tracks,
@@ -270,7 +270,8 @@ def purge_partner_outings(session, now, retention_days):
     """Delete the outings older than the retention, and return their number.
 
     `retention_days` None: no retention, nothing deleted. The areas get
-    edited: the areas of the remaining outings are recomputed. Does not commit.
+    edited: the areas of the remaining outings are recomputed, and what the
+    routes derive from their outings (areas, waypoints). Does not commit.
     """
     if retention_days is None:
         return 0
@@ -279,6 +280,7 @@ def purge_partner_outings(session, now, retention_days):
         delete(PartnerOuting).where(PartnerOuting.date < limit)
     ).rowcount
     assign_areas(session)
+    refresh_routes(session)
     log.info('Deleted %d partner outings older than %s', deleted, limit)
     return deleted
 
