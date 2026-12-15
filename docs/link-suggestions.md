@@ -436,7 +436,8 @@ The dialog of **Correct** on an `add` line:
 - **Other words**: the excerpt with its words clickable, to widen or narrow the selection
   (`l'[[...|Aiguille du Midi]]` instead of `Midi`), on word boundaries.
 - **Another mention**: the other mentions of the name (`mentions`), with their excerpts; one link per document, so
-  moving it is choosing another one.
+  moving it is choosing another one. Also on the line itself: under "Also mentioned", each mention has **Link here
+  instead** (outcome `corrected`), without opening the dialog.
 
 ### Inline edit
 
