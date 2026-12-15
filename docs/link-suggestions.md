@@ -215,6 +215,91 @@ stored: the changes made while no process ran are caught then. Each batch of 500
 suggestions replace the old ones, and what became of the old ones is recorded (below). A suggestion about a document
 that does not exist (a dead link in a text) is dropped: the broken links have their own list.
 
+### Measures (production copy, 4 vCPU Xeon 2.3 GHz, one core used)
+
+| What | Time | Memory |
+| --- | --- | --- |
+| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB (1) |
+| Loading all the texts (495 800 locales, outings included) | 11 s | +1.4 GB |
+| Capitalization rates on them | 10 min 46 s | |
+| Matching of all 145 800 locales | 4 min 05 s | |
+| One locale | mean 1.7 ms, median 0.8 ms, p99 11 ms, max 0.45 s | |
+| 200 edited documents (261 locales), loaded and matched | 0.4 s CPU, 1.5 s | |
+| 1 000 edited documents (1 261 locales) | 2.2 s CPU, 2.5 s | |
+| A renamed or moved target, all the texts around (6 600 locales on average, 20 drawn) | 28 s CPU | |
+| The same, only the texts where one of its names is written (2 locales on average) | 2.6 s CPU (the scan) | |
+
+Edit rate, from the changes feed of production over 11 days of December 2026: 1 490 documents analysed for links
+(routes 969, waypoints 389, areas 83, books 35, articles 10), 2 190 versions: **about 130 documents a day**; the
+summer is busier (not measured). So:
+
+- **Incremental runs**: about **1 minute of CPU a day**: the edited texts, under a second; the renamed or moved
+  targets, 2.6 s each, a few tens a day at most (estimated: the feed does not tell which edits change a title or a
+  place). Each run otherwise only reads the versions to compare. The index is **kept in the memory of the scheduler
+  process** and updated with the changed targets: reloaded at each run, it would cost 11 s, 144 times a day (26 min).
+- **Weekly full run**: **about 15 minutes of CPU** (the capitalization rates 11, the matching 4), at night.
+- **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
+  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts
+  of the weekly run in batches: **494 MB at its peak**, measured with the package (the prototype peaked at 3 GB).
+- **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
+- **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
+  decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
+
+**Measured with the package** (`runs.run` on the production copy, same machine): the first full run takes **17 min**
+(880 s of CPU: the index, the capitalization rates 11 min, the 145 200 locales analysed and written 4.5 min) and
+writes 166 300 suggestions: 146 200 links to add `high` and 18 000 `check` (as the prototype, with the generic words),
+2 000 duplicate links to remove, 59 links to retarget. A run without edits after it: under 0.1 s. The tables: 68 MB,
+without decisions yet. Peak memory: 494 MB.
+
+### Tables
+
+`guidebook.link_suggestions`: the open suggestions, one per locale and target (166 600 on production, generic words
+included): **40 MB** (22 MB of data, 18 MB of indexes).
+
+| Column | |
+| --- | --- |
+| `id` | serial, for the API |
+| `document_id`, `lang`, `locale_version` | the locale and its version analysed |
+| `field`, `start_pos`, `end_pos`, `matched` | where the name is written, as written |
+| `key` | the folded name: the per-name feedback |
+| `action` | `add` (a missing link), `remove` (a link too many), `retarget` (a link to another document) |
+| `target_id` | the document to link (its type from `documents`) |
+| `mentions` | the other positions of the same name, to move the link to one of them |
+| `rule`, `level` | the group, `high` or `check` |
+| `associated`, `distance_km`, `capitalized` | why, shown to the moderator |
+| `created_at` | |
+
+Unique on (`document_id`, `lang`, `target_id`); indexes on (`level`, `document_id`), `target_id`, `key`.
+
+`guidebook.link_suggestion_decisions`: what became of each suggestion, **kept forever**: the feedback and the
+quality measures. 51 MB if all the 166 600 suggestions were decided.
+
+| Column | |
+| --- | --- |
+| `id`, `document_id`, `lang`, `target_id` | |
+| `key`, `rule`, `level`, `matched`, `excerpt` | the suggestion as it was shown |
+| `outcome` | `applied`, `corrected`, `dismissed`, `linked_by_contributor`, `automatic` (later) |
+| `corrected_target_id` | `corrected`: the moderator linked another document, or another part of the text |
+| `reason` | `dismissed`: `wrong_target`, `not_a_name`, `not_useful` (optional, one click) |
+| `user_id`, `decided_at` | null user for `linked_by_contributor` |
+| `version_id` | the version written by an apply |
+| `reverted_at` | the link was removed from the text afterwards |
+
+A partial unique index on (`document_id`, `lang`, `target_id`) where `outcome = 'dismissed'`: a dismissed pair is
+never suggested again, whatever the text becomes. Indexes on `key` and (`rule`, `decided_at`).
+
+The other tables, small:
+
+- `guidebook.link_suggestion_locales` (`document_id`, `lang`, `version`, `analysed_at`): what was analysed, 145 800
+  rows, 12 MB.
+- `guidebook.link_suggestion_targets` (`document_id`, `signature`: a hash of the titles, prefixes, type and rounded
+  place): what was indexed, 108 900 rows, 8 MB.
+- `guidebook.link_suggestion_cap_rates` (`key`, `capitalized`, `total`): 48 600 rows, 5 MB.
+- `guidebook.link_suggestion_key_overrides` (`key`, `action`: `allow`, `check` or `block`, `user_id`, `set_at`): the
+  names a moderator set aside or put back, a few rows.
+- `guidebook.link_suggestion_runs` (`started_at`, `kind`, `duration`, `cpu`, `locales`, `added`, `removed`, `error`):
+  a few kB a week; the moderators' tab and the monitoring read it.
+
 ### The feedback loop
 
 Every decision is a row of `link_suggestion_decisions`, explicit (a moderator) or implicit (the job sees it):
