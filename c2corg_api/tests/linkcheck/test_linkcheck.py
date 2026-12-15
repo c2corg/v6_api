@@ -147,6 +147,19 @@ def test_fetch_follows_redirections(network):
         'Topo & refuge',
     )
 
+    # the #fragment kept (a page of a PDF), unless the redirection gives one
+    network['http://example.com/c'] = _redirect('https://example.com/c.pdf')
+    network['https://example.com/c.pdf'] = _page('PDF')
+    answer = f.fetch('http://example.com/c#page=187')
+    assert answer.final_url == 'https://example.com/c.pdf#page=187'
+    network['http://example.com/d'] = _redirect('/b#topo')
+    assert f.fetch('http://example.com/d#page=2').final_url == (
+        'http://example.com/b#topo'
+    )
+    # an empty fragment of the Location is a fragment too
+    network['http://example.com/e'] = _redirect('/b#')
+    assert f.fetch('http://example.com/e#page=2').final_url == 'http://example.com/b#'
+
     network['http://example.com/loop'] = _redirect('/loop')
     assert f.fetch('http://example.com/loop').error == f.TOO_MANY_REDIRECTS
 
@@ -204,6 +217,13 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             None,
             c.MOVED,
         ),
+        # a #fragment a redirection kept is no login page, an app route is
+        (
+            _answer('http://a.fr/old', final_url='https://a.fr/new#login'),
+            None,
+            c.MOVED,
+        ),
+        (_answer('http://a.fr/old', final_url='https://a.fr/#/login'), None, c.LOGIN),
         (
             _answer(
                 'http://a.fr/articles/page.php?id=756',

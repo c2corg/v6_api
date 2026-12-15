@@ -145,6 +145,18 @@ def resolve_public(host, port):
     return sorted(addresses)[0][1]
 
 
+def _redirected(url, location):
+    """Return the address a redirection leads to, with the #fragment kept."""
+    # a Location without a fragment keeps the one of the address redirected
+    # (RFC 9110, 10.2.2), as browsers do: #page=187 of a PDF moved to https;
+    # an empty one (/b#) too is a fragment of the Location: no #page=187 kept
+    new = urljoin(url, location)
+    fragment = urlsplit(url).fragment
+    if not fragment or '#' in location:
+        return new
+    return urlunsplit(urlsplit(new)._replace(fragment=fragment))
+
+
 def _target(url):
     """Return (scheme, host, port, path) of an http(s) URL, or raise FetchError."""
     parts = urlsplit(url)
@@ -370,7 +382,7 @@ def _fetch(answer, url, read_body, deadline, watchdog):
         if 300 <= response.status < 400 and location:
             # not read: each connection serves one request only
             response.close()
-            current = urljoin(current, location.strip())
+            current = _redirected(current, location.strip())
             continue
         answer.content_type = response.headers.get('Content-Type', '')
         content_type = answer.content_type.lower()
