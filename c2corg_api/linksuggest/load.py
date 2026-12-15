@@ -1,0 +1,313 @@
+"""What the index and the analysis read from the database.
+
+Plain SQL on a SQLAlchemy connection: the full run reads every waypoint and
+route (200 000 locales on production) and every text (all the collaborative
+documents' for the suggestions, the outings' and accident reports' too for the
+capitalization rates), which the ORM would make several times slower.
+
+The documents analysed are the collaborative ones (`SOURCE_TYPES`, without the
+personal articles, as `views.document_links.collaborative`); the texts read
+for the capitalization rates also include the outings, the accident reports and
+the personal articles: they tell how the names are written.
+"""
+
+import collections
+import hashlib
+
+from sqlalchemy import bindparam, text
+
+from c2corg_api.linksuggest.index import Index, Target
+from c2corg_api.linksuggest.names import (
+    OTHER_TEXT_FIELDS,
+    SOURCE_TYPES,
+    TARGET_TYPES,
+    TEXT_FIELDS,
+)
+
+# the locales read at once when streaming the texts
+BATCH = 2000
+
+_TYPES = tuple(sorted(set(SOURCE_TYPES) | set(TARGET_TYPES)))
+
+# a personal article is not analysed (nor are outings and accident reports)
+_COLLABORATIVE = "(d.type <> 'c' or a.article_type = 'collab')"
+
+_TARGETS_SQL = """
+    select d.document_id, d.type, l.lang, l.title, rl.title_prefix, w.waypoint_type
+    from guidebook.documents d
+    join guidebook.documents_locales l on l.document_id = d.document_id
+    left join guidebook.routes_locales rl on rl.id = l.id
+    left join guidebook.waypoints w on w.document_id = d.document_id
+    where d.type in :target_types and d.redirects_to is null {ids}
+"""
+
+_DOCUMENTS_SQL = """
+    select d.document_id, d.type,
+           ST_X(ST_Centroid(coalesce(g.geom, g.geom_detail))),
+           ST_Y(ST_Centroid(coalesce(g.geom, g.geom_detail)))
+    from guidebook.documents d
+    left join guidebook.documents_geometries g on g.document_id = d.document_id
+    left join guidebook.articles a on a.document_id = d.document_id
+    where d.type in :types and d.redirects_to is null
+      and (d.type in :target_types or {collaborative}) {ids}
+"""
+
+# only the associations the analysis uses: between the documents analysed and
+# the targets (212 000 of 2.4 M on production, the others being the outings',
+# images'...)
+_ASSOCIATIONS_SQL = """
+    select s.parent_document_id, s.child_document_id
+    from guidebook.associations s
+    join guidebook.documents p on p.document_id = s.parent_document_id
+    join guidebook.documents c on c.document_id = s.child_document_id
+    where p.type in :types and c.type in :types
+      and p.redirects_to is null and c.redirects_to is null {ids}
+"""
+
+
+def _ids_filter(column, ids):
+    return f'and {column} in :ids' if ids is not None else ''
+
+
+def _params(ids=None, **params):
+    params.setdefault('types', _TYPES)
+    params.setdefault('target_types', TARGET_TYPES)
+    if ids is not None:
+        params['ids'] = list(ids)
+    return params
+
+
+def _bind(sql, ids):
+    names = [n for n in ('types', 'target_types') if f':{n} ' in sql or f':{n})' in sql]
+    if ids is not None:
+        names.append('ids')
+    return text(sql).bindparams(*(bindparam(n, expanding=True) for n in names))
+
+
+def read_targets(conn, ids=None):
+    """Return {id: Target} of the waypoints and routes (all of them, or `ids`)."""
+    if ids is not None and not ids:
+        return {}
+    sql = _TARGETS_SQL.format(ids=_ids_filter('d.document_id', ids))
+    targets = {}
+    rows = conn.execute(_bind(sql, ids), _params(ids))
+    for doc_id, doc_type, lang, title, prefix, waypoint_type in rows:
+        target = targets.get(doc_id)
+        if target is None:
+            target = targets[doc_id] = Target(doc_type, waypoint_type=waypoint_type)
+        target.titles[lang] = title
+        if prefix:
+            target.prefixes[lang] = prefix
+    return targets
+
+
+def read_documents(conn, ids=None):
+    """Return {id: (type, point)} of the targets and the documents analysed.
+
+    The point is the centroid of the geometry (None without one). A document of
+    `ids` missing from the result was deleted, merged or is not analysed.
+    """
+    if ids is not None and not ids:
+        return {}
+    sql = _DOCUMENTS_SQL.format(
+        collaborative=_COLLABORATIVE, ids=_ids_filter('d.document_id', ids)
+    )
+    return {
+        doc_id: (doc_type, (x, y) if x is not None else None)
+        for doc_id, doc_type, x, y in conn.execute(_bind(sql, ids), _params(ids))
+    }
+
+
+def read_associations(conn, ids=None):
+    """Return {id: {associated id}} of the documents (all of them, or `ids`)."""
+    associated = collections.defaultdict(set)
+    if ids is not None and not ids:
+        return associated
+    ids_filter = (
+        'and (s.parent_document_id in :ids or s.child_document_id in :ids)'
+        if ids is not None
+        else ''
+    )
+    sql = _ASSOCIATIONS_SQL.format(ids=ids_filter)
+    for parent, child in conn.execute(_bind(sql, ids), _params(ids)):
+        associated[parent].add(child)
+        associated[child].add(parent)
+    return associated
+
+
+def load_index(conn):
+    """Build the index of all the targets, with the places and associations."""
+    index = Index()
+    associated = read_associations(conn)
+    for doc_id, (doc_type, point) in read_documents(conn).items():
+        index.set_document(doc_id, doc_type, point, associated.get(doc_id, ()))
+    for doc_id, target in read_targets(conn).items():
+        index.update_target(doc_id, target)
+    return index
+
+
+def refresh_documents(conn, index, ids):
+    """Read again the type, place and associations of some documents.
+
+    The associations of a document are replaced: those of the other documents
+    with it follow.
+    """
+    ids = set(ids)
+    documents = read_documents(conn, ids)
+    associated = read_associations(conn, ids)
+    for doc_id in ids:
+        doc_type, point = documents.get(doc_id, (None, None))
+        # only the associations with documents the index knows
+        others = {
+            o for o in associated.get(doc_id, ()) if o in index.types or o in documents
+        }
+        index.set_document(doc_id, doc_type, point, others)
+
+
+def refresh_targets(conn, index, ids):
+    """Read again some targets (renamed, deleted...); return those changed."""
+    ids = set(ids)
+    targets = read_targets(conn, ids)
+    changed = set()
+    for doc_id in ids:
+        target = targets.get(doc_id)
+        if target != index.targets.get(doc_id):
+            index.update_target(doc_id, target)
+            changed.add(doc_id)
+    return changed
+
+
+def signature(target, point=None):
+    """Return a hash of what the matching uses of a target (a signed 64-bit integer).
+
+    Compared with the one stored at the last run, it tells the targets renamed
+    or moved, whose mentions are to be looked for again.
+    """
+    parts = [target.doc_type, target.waypoint_type or '']
+    parts += [f'{lang}={title}' for lang, title in sorted(target.titles.items())]
+    parts += [f'{lang}>{p}' for lang, p in sorted(target.prefixes.items())]
+    if point is not None:
+        # moved by more than ~100 m
+        parts.append(f'{round(point[0], -2):.0f},{round(point[1], -2):.0f}')
+    digest = hashlib.blake2b('\n'.join(parts).encode(), digest_size=8).digest()
+    return int.from_bytes(digest, 'big', signed=True)
+
+
+def _fields_sql(tables):
+    """Return the json_build_object arguments and the joins of the text fields."""
+    selects, joins = [], []
+    for table, fields in tables.items():
+        alias = 'l' if table == 'documents_locales' else table
+        selects += [f"'{f}', {alias}.{f}" for f in fields]
+        if table != 'documents_locales':
+            joins.append(f'left join guidebook.{table} on {table}.id = l.id')
+    return ', '.join(selects), ' '.join(joins)
+
+
+def read_locales(conn, ids=None, batch=BATCH):
+    """Yield (id, type, lang, version, {field: text}) of the documents analysed.
+
+    All of them (in batches of `batch` locales, by id), or those of `ids`.
+    """
+    if ids is not None and not ids:
+        return
+    selects, joins = _fields_sql(TEXT_FIELDS)
+    sql = f"""
+        select d.document_id, d.type, l.lang, l.version,
+               json_build_object({selects})
+        from guidebook.documents d
+        join guidebook.documents_locales l on l.document_id = d.document_id
+        left join guidebook.articles a on a.document_id = d.document_id
+        {joins}
+        where d.type in :source_types and d.redirects_to is null
+          and {_COLLABORATIVE} and d.document_id > :after {{ids}}
+        order by d.document_id, l.lang
+        limit :batch
+    """  # nosec B608: the tables and fields are constants
+    sql = sql.format(ids=_ids_filter('d.document_id', ids))
+    statement = text(sql).bindparams(bindparam('source_types', expanding=True))
+    if ids is not None:
+        statement = statement.bindparams(bindparam('ids', expanding=True))
+    params = {'source_types': SOURCE_TYPES, 'batch': batch}
+    if ids is not None:
+        params['ids'] = list(ids)
+    yield from _batches(conn, statement, params, batch)
+
+
+def _batches(conn, statement, params, batch):
+    """Run a query by documents, from the first id; yield its rows, texts cleaned."""
+    after = 0
+    while True:
+        size = batch
+        while True:
+            rows = conn.execute(
+                statement, {**params, 'after': after, 'batch': size}
+            ).all()
+            if len(rows) < size:
+                # the end: the last document is whole
+                full = rows
+                break
+            # the last document may be cut by the limit: read again in the next
+            # batch, or in a larger one when it is the only one
+            last = rows[-1][0]
+            full = [r for r in rows if r[0] != last]
+            if full:
+                break
+            size *= 2
+        if not full:
+            return
+        for row in full:
+            yield (*row[:-1], {k: v for k, v in row[-1].items() if v})
+        if len(rows) < size:
+            return
+        after = full[-1][0]
+
+
+def read_all_texts(conn, batch=BATCH):
+    """Yield {field: text} of every locale with texts.
+
+    The documents analysed, the outings, the accident reports and the personal
+    articles.
+
+    For the capitalization rates (see `matching.count_capitalized`).
+    """
+    for *_, fields in read_locales(conn, batch=batch):
+        yield fields
+    # the personal articles: the fields of the documents analysed
+    selects, joins = _fields_sql(
+        {'documents_locales': TEXT_FIELDS['documents_locales']}
+    )
+    personal = text(
+        f"""
+        select d.document_id, json_build_object({selects})
+        from guidebook.documents d
+        join guidebook.documents_locales l on l.document_id = d.document_id
+        join guidebook.articles a on a.document_id = d.document_id
+        where d.type = 'c' and d.redirects_to is null
+          and a.article_type <> 'collab' and d.document_id > :after
+        order by d.document_id, l.lang
+        limit :batch
+        """  # nosec B608: constants
+    )
+    for *_, fields in _batches(conn, personal, {'batch': batch}, batch):
+        yield fields
+    for table, fields in OTHER_TEXT_FIELDS.items():
+        doc_type = 'o' if table == 'outings_locales' else 'x'
+        selects, joins = _fields_sql(
+            {'documents_locales': ('summary', 'description'), table: fields}
+        )
+        statement = text(
+            f"""
+            select d.document_id, json_build_object({selects})
+            from guidebook.documents d
+            join guidebook.documents_locales l on l.document_id = d.document_id
+            {joins}
+            where d.type = :doc_type and d.redirects_to is null
+              and d.document_id > :after
+            order by d.document_id, l.lang
+            limit :batch
+            """  # nosec B608: constants
+        )
+        params = {'doc_type': doc_type, 'batch': batch}
+        for *_, texts in _batches(conn, statement, params, batch):
+            yield texts
