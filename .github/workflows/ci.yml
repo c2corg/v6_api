@@ -210,8 +210,10 @@ jobs:
           name: github-pages-${{ github.run_attempt }}
       # The list of the artifacts of the run lags behind the upload: asked at
       # once, deploy-pages sometimes does not find it ("No artifacts named
-      # github-pages were found"). Wait until it is listed (2 minutes at most).
+      # github-pages were found"). Wait until it is listed (2 minutes at most:
+      # the step timeout, requests included).
       - name: Wait for the artifact to be listed
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARTIFACT: github-pages-${{ github.run_attempt }}
