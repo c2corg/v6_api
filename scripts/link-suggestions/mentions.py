@@ -10,6 +10,8 @@ The same document linked several times, and which mention gets the link.
    mention, and what tells the linked mention from the others (field, heading,
    list, variant of the name...).
 
+In the app container, with the capitalization rates written by probe.py:
+
     python scripts/link-suggestions/mentions.py --dsn ... \
         --cap-rates /tmp/ls/cap_rates.csv --out /tmp/mentions
 
@@ -19,40 +21,25 @@ Writes duplicates.csv and mentions.csv (one row per mention of a linked document
 import argparse
 import collections
 import csv
-import importlib.util
 import pathlib
-import re
 
-import psycopg
+from sqlalchemy import create_engine
 
-spec = importlib.util.spec_from_file_location(
-    'probe', pathlib.Path(__file__).with_name('probe.py')
+from c2corg_api.linksuggest import load
+from c2corg_api.linksuggest.analyse import context
+from c2corg_api.linksuggest.matching import cap_rate, match
+from c2corg_api.linksuggest.names import (
+    LINK_TYPE_LETTERS,
+    TEXT_FIELDS,
+    WIKILINK_RE,
+    name_key,
 )
-probe = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(probe)
 
-_LINE_START_RE = re.compile(r'^\s*(#+|[-*+]|\d+[.)]|L#|R#|\|)', re.MULTILINE)
+FIELD_ORDER = [f for fields in TEXT_FIELDS.values() for f in fields]
 
 
-def line_of(text, pos):
-    start = text.rfind('\n', 0, pos) + 1
-    end = text.find('\n', pos)
-    return text[start : end if end >= 0 else len(text)]
-
-
-def context(text, pos):
-    """Return the kind of line of a position: heading, list, pitch, table or text."""
-    # the | of the links are not columns
-    line = re.sub(r'\[\[[^\]]*\]\]', 'x', line_of(text, pos)).lstrip()
-    if line.startswith('#'):
-        return 'heading'
-    if line.startswith(('L#', 'R#')):
-        return 'pitch'
-    if line.startswith('|') or line.count('|') >= 2:
-        return 'table'
-    if re.match(r'([-*+]|\d+[.)])\s', line):
-        return 'list'
-    return 'text'
+def excerpt(text, start, end, chars=60):
+    return text[max(0, start - chars) : end + chars].replace('\n', ' ')
 
 
 def in_parentheses(text, pos):
@@ -65,18 +52,27 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        '--dsn', default='postgresql://postgres:test@localhost:5432/c2corg'
+        '--dsn', default='postgresql://postgres:test@postgresql:5432/c2corg'
     )
     parser.add_argument('--cap-rates', required=True)
-    parser.add_argument('--out', default='/tmp/mentions')  # nosec B108: a study script
+    parser.add_argument('--out', required=True)
     args = parser.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    cap = {r['key']: float(r['cap_rate']) for r in csv.DictReader(open(args.cap_rates))}
+    with open(args.cap_rates, newline='') as f:
+        cap = {
+            r['key']: cap_rate(int(r['capitalized']), int(r['total']))
+            for r in csv.DictReader(f)
+        }
 
-    with psycopg.connect(args.dsn) as conn:
-        data = probe.Data(conn)
-        locales = list(probe.load_locales(conn, types=probe.CAP_RATE_TYPES))
+    dsn = args.dsn.replace('postgresql://', 'postgresql+psycopg2://', 1)
+    with create_engine(dsn).connect() as conn:
+        index = load.load_index(conn)
+        # the documents analysed (not the outings nor the personal articles)
+        locales = [
+            (doc_id, doc_type, lang, {k: fields[k] for k in FIELD_ORDER if k in fields})
+            for doc_id, doc_type, lang, _, fields in load.read_locales(conn)
+        ]
 
     # 1. duplicate links
     dup = collections.Counter()
@@ -100,8 +96,8 @@ def main():
         for doc_id, doc_type, lang, fields in locales:
             links = collections.defaultdict(list)  # target -> [(field, start, label)]
             for field, text in fields.items():
-                for m in probe._WIKILINK_RE.finditer(text):
-                    letter = probe.LINK_TYPE_LETTERS.get(m.group('type'), '?')
+                for m in WIKILINK_RE.finditer(text):
+                    letter = LINK_TYPE_LETTERS.get(m.group('type'), '?')
                     links[(letter, int(m.group('id')))].append(
                         (field, m.start(), m.group('label'), context(text, m.start()))
                     )
@@ -128,7 +124,7 @@ def main():
                         target,
                         len(found),
                         n_fields,
-                        len({probe.name_key(lb) for _, _, lb, _ in found}) == 1,
+                        len({name_key(lb) for _, _, lb, _ in found}) == 1,
                         min(gaps) if gaps else '',
                         '/'.join(c for _, _, _, c in found),
                         ' | '.join(lb for _, _, lb, _ in found)[:200],
@@ -165,26 +161,24 @@ def main():
             ]
         )
         for doc_id, doc_type, lang, fields in locales:
-            if doc_type not in probe.SOURCE_TYPES:
-                continue
             targets = set()
             for text in fields.values():
-                for m in probe._WIKILINK_RE.finditer(text):
-                    if probe.LINK_TYPE_LETTERS.get(m.group('type')) in ('w', 'r'):
+                for m in WIKILINK_RE.finditer(text):
+                    if LINK_TYPE_LETTERS.get(m.group('type')) in ('w', 'r'):
                         targets.add(int(m.group('id')))
-            targets &= set(data.doc_type)
+            targets &= set(index.targets)
             if not targets:
                 continue
-            neighbours = data.neighbours(doc_id)
-            points = data.references(doc_id, neighbours)
+            neighbours = index.neighbours(doc_id)
+            points = index.references(doc_id, neighbours)
             for target in targets:
                 mentions = []
                 for field_rank, (field, text) in enumerate(fields.items()):
                     spans = []
                     plain = text
-                    for m in reversed(list(probe._WIKILINK_RE.finditer(text))):
+                    for m in reversed(list(WIKILINK_RE.finditer(text))):
                         if (
-                            probe.LINK_TYPE_LETTERS.get(m.group('type')) in ('w', 'r')
+                            LINK_TYPE_LETTERS.get(m.group('type')) in ('w', 'r')
                             and int(m.group('id')) == target
                         ):
                             label = m.group('label')
@@ -195,19 +189,7 @@ def main():
                                 + plain[m.end() :]
                             )
                             spans.append((m.start(), m.start() + len(label)))
-                    linked = probe.linked_targets(plain) - {target}
-                    for s in probe.match(
-                        data,
-                        doc_id,
-                        plain,
-                        linked,
-                        10,
-                        neighbours,
-                        points,
-                        cap,
-                        0.5,
-                        lang,
-                    ):
+                    for s in match(index, doc_id, plain, cap, lang, neighbours, points):
                         if s['target_id'] != target:
                             continue
                         is_link = any(a <= s['start'] < b for a, b in spans)
@@ -234,9 +216,9 @@ def main():
                             in_parentheses(plain, s['start']),
                             s['variant'],
                             s['capitalized'],
-                            s['key_words'],
+                            len(s['key'].split()),
                             s['matched'],
-                            probe.excerpt(plain, s['start'], s['end']),
+                            excerpt(plain, s['start'], s['end']),
                         ]
                     )
     for k, v in sorted(stats.items()):

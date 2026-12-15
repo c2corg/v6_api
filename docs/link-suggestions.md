@@ -30,8 +30,8 @@ by region, and then shows them in the editor to every contributor (see the [plan
 
 A text often names a waypoint by a generic word: `Du parking, suivre...`, `monter au refuge`, `jusqu'au col`. When the
 document has **exactly one associated waypoint of that kind**, the word most likely means it: suggested as
-`Du [[waypoints/ID|parking]]`, to the moderators (never automatic). Prototype:
-[scripts/link-suggestions/generic.py](../scripts/link-suggestions/generic.py).
+`Du [[waypoints/ID|parking]]`, to the moderators (never automatic). Implemented in
+`c2corg_api/linksuggest/analyse.py` (the prototype script `generic.py` is in the history of the branch).
 
 - The word with a definite article or a preposition with one (`le`, `du`, `au`, `depuis le`, `dal`, `desde el`,
   `vom`, `the`...), in the language of the text: parking, refuge or cabane, sommet, col, lac, abri or bivouac (and
@@ -397,7 +397,8 @@ each keystroke. The inline edit of the moderators (step 2) uses it too, to show 
 The API runs 12 workers on each of 3 hosts: an index in the memory of each worker (1.5 GB with the prototype, a few
 hundred MB expected) would be multiplied by 36. So **a call keeps nothing in memory**: it reads from the database the
 waypoints and routes within 30 km of the document (or of its associated routes and waypoints) and those associated
-with it, builds their index, and matches. Measured on the production copy (`bench_call.py`, 100 documents drawn):
+with it, builds their index, and matches. Measured on the production copy (`bench_call.py`, a prototype script
+removed since; 100 documents drawn):
 
 | | Median | p90 | Max |
 | --- | ---: | ---: | ---: |

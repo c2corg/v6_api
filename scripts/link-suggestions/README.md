@@ -1,23 +1,32 @@
-# Link suggestions: prototype
+# Link suggestions: scripts
 
 Finds the waypoints and routes **named** in the texts of the documents but **not linked**, to suggest
-`[[waypoints/ID|name]]` links to the moderators. Standalone script, first step of the analysis: no API change.
+`[[waypoints/ID|name]]` links to the moderators. These scripts call the package `c2corg_api/linksuggest` (the same
+code as the job, see [docs/link-suggestions.md](../../docs/link-suggestions.md)) and write CSV files to read the
+suggestions without the tables. Run them in the app container of the dev stack:
 
 ```bash
-uv run --no-project --python 3.13 --with 'psycopg[binary]' python scripts/link-suggestions/probe.py \
-    --dsn postgresql://postgres:test@localhost:5432/c2corg --out /tmp/ls
+python scripts/link-suggestions/probe.py --out /tmp/ls
+python scripts/link-suggestions/mentions.py --cap-rates /tmp/ls/cap_rates.csv --out /tmp/mentions
 ```
 
-It writes `suggestions.csv` (one row per locale and target), `recall.csv` (the links already written, turned back
-into plain text: found again or not) and `cap_rates.csv`. About 2 minutes on the demo database (24 000 locales,
-31 M characters).
+`--dsn` (default: the `postgresql` container's `c2corg` database) reads another database.
 
-`bench.py` (same command line, without `--out`) measures the time and memory of each phase, and of the incremental
-cases: the figures of the section "Measures" of [docs/link-suggestions.md](../../docs/link-suggestions.md).
-`bench_call.py` (`--cap-rates` of the probe's output) measures one call of a match endpoint that keeps no index in
-memory: the section "Cost of a call" of the same page.
-`mentions.py` (same arguments, `--out`) studies the links already written: the same document linked several times
-(`duplicates.csv`), and which mention of a name gets the link (`mentions.csv`).
+`probe.py` writes:
+
+- `suggestions.csv`: one row per suggestion (source document, language, field, action `add` / `remove` /
+  `retarget`, rule, level, target, excerpt);
+- `recall.csv`: the links already written, turned back into plain text: found again or not;
+- `cap_rates.csv`: how often each name is written with a capital letter (`--cap-rates` reads it back instead of
+  counting again).
+
+About 2 minutes on the demo database (21 000 locales, 24 M characters).
+
+`mentions.py` studies the links already written: the same document linked several times (`duplicates.csv`), and
+which mention of a name gets the link (`mentions.csv`).
+
+The first studies (time and memory of each phase, cost of a call, generic words) were made with scripts removed
+since: their figures are in the doc.
 
 ## How it works
 
@@ -38,7 +47,7 @@ memory: the section "Cost of a call" of the same page.
    - a name that is part of a longer one (`Plan Torette`, `Paris-Dakar`, `Col de la Maya`);
    - a short name unless the document is directly associated (`Bertol` is mostly the hut, not the Pointe).
 
-## Results on the demo database
+## Results on the demo database (prototype)
 
 Precision by hand on a fresh sample (round 2: 150 suggestions, 30 per group). The last rules were added after
 reading this sample, so these figures are a little optimistic:
@@ -58,7 +67,7 @@ When the label isn't the name (`ici`, `voie normale`, `arête S`), nothing can b
 Volume: 25 000 suggestions in 8 300 documents (median 2, at most 150 a document); 20 600 of high confidence
 (associated or near, full name), 17 800 of them in collaborative documents (routes, waypoints, books, areas).
 
-## Results on the production data
+## Results on the production data (prototype)
 
 On the guidebook tables of production (51 000 waypoints, 59 000 routes): 18 minutes. The suggestions are made in the
 texts of all the documents but the outings and the accident reports (their authors'), 146 000 locales; how a name is
