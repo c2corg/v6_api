@@ -208,6 +208,26 @@ def same_page_elsewhere(url, final_url):
     )
 
 
+# a topic of the forum of the site: Discourse finds it by its id, and writes
+# its address again with the slug of its title of today (/t/123 and
+# /t/old-title/123 lead to /t/new-title/123): a topic renamed did not move
+FORUM_HOST = 'forum.camptocamp.org'
+# /t/<id>[/<post>] or /t/<slug>/<id>[/<post>] (a slug is never only digits)
+_TOPIC_ID_RE = re.compile(r'^/t/(?:(\d+)|[^/]+/(\d+))(?:/(\d+))?/?$')
+
+
+def forum_topic(url):
+    """Return the id and post number of a topic of the forum, or None."""
+    parts = urlsplit(url)
+    if (parts.hostname or '').removeprefix('www.') != FORUM_HOST:
+        return None
+    found = _TOPIC_ID_RE.match(parts.path)
+    if not found:
+        return None
+    by_id, after_slug, post = found.groups()
+    return by_id or after_slug, post
+
+
 def _comparable(url):
     """Return the URL without what does not change the page (scheme, www., /)."""
     parts = urlsplit(url)
@@ -295,6 +315,9 @@ def classify(url, answer, reference_title=None):
         url, answer.final_url
     ):
         return OFFSITE
+    topic = forum_topic(url)
+    if topic and topic == forum_topic(answer.final_url):
+        return OK
     if _comparable(answer.final_url) != _comparable(url):
         return _redirected_away(url, answer.final_url) or MOVED
     return OK

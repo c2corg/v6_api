@@ -298,6 +298,57 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             c.OFFSITE,
         ),
         (_answer('https://bit.ly/x', final_url='https://topo.example/'), None, c.OK),
+        # a topic of the forum renamed, or linked by its id: the same topic
+        (
+            _answer(
+                'https://forum.camptocamp.org/t/old-title/302010',
+                final_url='https://forum.camptocamp.org/t/new-title/302010',
+            ),
+            None,
+            c.OK,
+        ),
+        (
+            _answer(
+                'http://forum.camptocamp.org/t/302010/4',
+                final_url='https://forum.camptocamp.org/t/new-title/302010/4',
+            ),
+            None,
+            c.OK,
+        ),
+        # another post, another topic, a category renamed: moved
+        (
+            _answer(
+                'https://forum.camptocamp.org/t/title/302010/4',
+                final_url='https://forum.camptocamp.org/t/title/302010/5',
+            ),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer(
+                'https://forum.camptocamp.org/t/title/302010',
+                final_url='https://forum.camptocamp.org/t/title/302011',
+            ),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer(
+                'https://forum.camptocamp.org/c/site/v6-suggestions',
+                final_url='https://forum.camptocamp.org/c/site/c2c-suggestions/136',
+            ),
+            None,
+            c.MOVED,
+        ),
+        # the rule is for the forum of the site only
+        (
+            _answer(
+                'https://forum.example/t/old-title/302010',
+                final_url='https://forum.example/t/new-title/302010',
+            ),
+            None,
+            c.MOVED,
+        ),
         # a shortener to a dead, spam or changed page: as any other link
         (
             _answer('https://goo.gl/x', final_url='https://topo.example/', status=404),
