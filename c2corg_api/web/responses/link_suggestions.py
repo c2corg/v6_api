@@ -12,8 +12,16 @@ Action = Literal['add', 'remove', 'retarget']
 NameAction = Literal['block', 'check', 'allow']
 
 
+class SuggestedArea(Inline):
+    """An area a document is in."""
+
+    document_id: int
+    area_type: str | None = Field(description='range, admin_limits or country.')
+    title: str | None
+
+
 class SuggestedDocument(Inline):
-    """A document of a suggestion, with its title."""
+    """A document of a suggestion, with its title and its areas."""
 
     document_id: int
     document_type: str | None = Field(description='The document type, e.g. `w`.')
@@ -23,6 +31,11 @@ class SuggestedDocument(Inline):
     title_prefix: str | None = Field(
         description='The title of the main waypoint of a route, null for the '
         'other types.'
+    )
+    areas: list[SuggestedArea] = Field(
+        default_factory=list,
+        description='Its areas: ranges first, then administrative limits and '
+        'countries.',
     )
 
 
@@ -71,8 +84,21 @@ class SuggestedLocale(Inline):
     suggestions: list[Suggestion]
 
 
+class RangeCount(Inline):
+    """A range and its texts with suggestions."""
+
+    document_id: int
+    title: str | None
+    texts: int
+
+
 class LinkSuggestions(ResponseModel):
     total: int = Field(description='The texts with suggestions (the filters).')
+    ranges: list[RangeCount] | None = Field(
+        None,
+        description='On the first page: the ranges of these texts (the '
+        'filters but the area), the most first, for the area filter.',
+    )
     counts: dict[Level, int] = Field(description='The suggestions, by level.')
     locales: list[SuggestedLocale] = Field(
         description='The texts with the most suggestions first.'
@@ -91,6 +117,26 @@ class DocumentLocaleSuggestions(Inline):
 class DocumentLinkSuggestions(ResponseModel):
     document: SuggestedDocument
     locales: list[DocumentLocaleSuggestions]
+
+
+class VersionRange(Inline):
+    """The versions to compare (the diff of the UI)."""
+
+    from_: int | None = Field(alias='from', description='The version before.')
+    to: int | None = Field(description='The version written.')
+
+
+class LinkSuggestionsApplied(ResponseModel):
+    document_id: int
+    lang: str
+    version: int = Field(description='The version of the locale now.')
+    versions: VersionRange
+    comment: str = Field(description='The comment of the version written.')
+    applied: int = Field(description='As suggested.')
+    corrected: int = Field(description='Another document, other words or place.')
+    suggestions: list[Suggestion] = Field(
+        description='The suggestions left in this text, at their new positions.'
+    )
 
 
 class LinkSuggestionDismissed(ResponseModel):

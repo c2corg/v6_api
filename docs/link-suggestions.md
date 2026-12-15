@@ -181,13 +181,13 @@ Done on the branch `feat/link-suggestions` (switched off by default, `link_sugge
 
 | Route | What |
 | --- | --- |
-| `GET /documents/link-suggestions` | The suggestions by text, the most first; filters `level`, `rule`, `action`, `doc_type`, `lang` |
+| `GET /documents/link-suggestions` | The suggestions by text, the most first; filters `level`, `rule`, `action`, `doc_type`, `lang`, `area`; the areas of the documents and targets, the ranges of the texts (first page) |
 | `GET /documents/link-suggestions/{id}` | Those of a document, with its texts and versions (to edit inline) |
+| `POST /documents/link-suggestions/apply` | Write suggestions into a text (step 2): one version of the locale, commented in its language; the rest of the text at its new positions |
 | `POST /documents/link-suggestions/dismiss` | Dismiss one (`id`, optional `reason`): the pair is not suggested again |
 | `POST /documents/link-suggestions/name` | Set aside (`block`), lower (`check`), allow (`allow`) a name, or back to the decisions (`null`) |
 | `GET /documents/link-suggestions/stats` | Per rule: open suggestions, decisions by outcome, reverts, moderators, `automatic_ready`; the names dismissed; the last runs |
 
-Apply (a new version with the link, the comment in the locale's language) comes with step 2, with the editor.
 
 ### The package
 

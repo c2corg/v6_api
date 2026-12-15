@@ -9,12 +9,16 @@ a name is suggested, and read the measures of the rules. See
 docs/link-suggestions.md.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, tuple_
 
+from c2corg_api.httpexceptions import HTTPConflict
 from c2corg_api.linksuggest import load
 from c2corg_api.linksuggest.analyse import BLOCK, CHECK, HIGH
+from c2corg_api.linksuggest.comments import comment
+from c2corg_api.linksuggest.names import TARGET_TYPES, TEXT_FIELDS, WIKILINK_RE
 from c2corg_api.linksuggest.runs import (
     ALLOW,
     BLOCK_DISMISSED,
@@ -23,7 +27,13 @@ from c2corg_api.linksuggest.runs import (
     CHECK_MIN_DECISIONS,
 )
 from c2corg_api.models import DBSession
+from c2corg_api.models.area import Area
+from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.cache_version import update_cache_version
+from c2corg_api.models.common.attributes import area_types
 from c2corg_api.models.document import Document
+from c2corg_api.models.document_history import DocumentVersion
+from c2corg_api.models.feed import update_feed_document_update
 from c2corg_api.models.link_suggestion import (
     APPLIED,
     AUTOMATIC,
@@ -37,7 +47,10 @@ from c2corg_api.models.link_suggestion import (
     LinkSuggestionRun,
 )
 from c2corg_api.schemas.base import Schema, body_validator
-from c2corg_api.schemas.types import Int, OneOf, Str
+from c2corg_api.schemas.types import Int, OneOf, Seq, Str
+from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.views.document import update_version
+from c2corg_api.views.document_links import collaborative
 from c2corg_api.views.image_embeds import (
     LIMIT_DEFAULT,
     LIMIT_MAX,
@@ -48,6 +61,7 @@ from c2corg_api.views.resource import write
 from c2corg_api.web.responses.link_suggestions import (
     LinkSuggestionDismissed,
     LinkSuggestionName,
+    LinkSuggestionsApplied,
 )
 
 ACTIONS = ('add', 'remove', 'retarget')
@@ -63,9 +77,15 @@ AUTOMATIC_MIN_MODERATORS = 3
 # the names listed in the measures: the most dismissed
 NAMES_MAX = 50
 RUNS_MAX = 10
+# the ranges listed for the area filter
+RANGES_MAX = 200
 
 
-def _conditions(validated):
+def _in_area(area_id):
+    return select(AreaAssociation.document_id).where(AreaAssociation.area_id == area_id)
+
+
+def _conditions(validated, with_area=True):
     s = LinkSuggestion
     conditions = []
     for key, column in (
@@ -84,6 +104,8 @@ def _conditions(validated):
                 )
             )
         )
+    if with_area and validated.get('area'):
+        conditions.append(s.document_id.in_(_in_area(validated['area'])))
     return conditions
 
 
@@ -136,15 +158,17 @@ def _suggestion(row, texts, titles, with_excerpt=True):
 
 
 def _titled(document_id, titles):
-    document_type, locales = titles
+    document_type, locales, areas = titles
     return {
         'document_id': document_id,
         'document_type': document_type.get(document_id),
         **title_fields(locales, document_id),
+        'areas': areas.get(document_id, []),
     }
 
 
 def _titles(ids):
+    """Return the types, titles and areas of documents (for _titled)."""
     ids = {i for i in ids if i}
     types = dict(
         DBSession.execute(
@@ -153,7 +177,59 @@ def _titles(ids):
             )
         ).all()
     )
-    return types, document_locales(ids)
+    rows = (
+        DBSession.execute(
+            select(AreaAssociation.document_id, Area.document_id, Area.area_type)
+            .join(Area, Area.document_id == AreaAssociation.area_id)
+            .where(AreaAssociation.document_id.in_(list(ids)))
+        ).all()
+        if ids
+        else []
+    )
+    area_titles = document_locales({area_id for _, area_id, _ in rows})
+    order = {area_type: i for i, area_type in enumerate(area_types)}
+    areas = {}
+    for document_id, area_id, area_type in sorted(
+        rows, key=lambda r: (order.get(r[2], len(order)), r[1])
+    ):
+        areas.setdefault(document_id, []).append(
+            {
+                'document_id': area_id,
+                'area_type': area_type,
+                'title': area_titles.get(area_id, (None, None))[0],
+            }
+        )
+    return types, document_locales(ids), areas
+
+
+def _ranges(validated):
+    """Return the ranges of the texts with suggestions, the most texts first."""
+    s = LinkSuggestion
+    texts = (
+        select(s.document_id, s.lang)
+        .where(*_conditions(validated, with_area=False))
+        .distinct()
+        .subquery()
+    )
+    rows = DBSession.execute(
+        select(Area.document_id, func.count())
+        .select_from(texts)
+        .join(AreaAssociation, AreaAssociation.document_id == texts.c.document_id)
+        .join(Area, Area.document_id == AreaAssociation.area_id)
+        .where(Area.area_type == 'range')
+        .group_by(Area.document_id)
+        .order_by(func.count().desc(), Area.document_id)
+        .limit(RANGES_MAX)
+    ).all()
+    titles = document_locales({area_id for area_id, _ in rows})
+    return [
+        {
+            'document_id': area_id,
+            'title': titles.get(area_id, (None, None))[0],
+            'texts': count,
+        }
+        for area_id, count in rows
+    ]
 
 
 def list_link_suggestions(validated):
@@ -206,6 +282,7 @@ def list_link_suggestions(validated):
         by_locale[(row.document_id, row.lang)].append(_suggestion(row, texts, titles))
     return {
         'total': total,
+        'ranges': _ranges(validated) if not offset else None,
         'counts': {level: counts.get(level, 0) for level in LEVELS},
         'locales': [
             {
@@ -222,7 +299,7 @@ def list_link_suggestions(validated):
 def read_link_suggestions(request):
     """List the suggestions of internal links, by text (moderation)."""
     # GET /documents/link-suggestions?level=&rule=&action=&doc_type=&lang=
-    # &offset=&limit=
+    # &area=&offset=&limit=
     return list_link_suggestions(request.validated)
 
 
@@ -384,6 +461,289 @@ def set_link_suggestion_name(request):
     return {'key': key, 'action': action}
 
 
+# the path of a link to a document type, in the texts
+LINK_PATHS = {'w': 'waypoints', 'r': 'routes'}
+ALL_TEXT_FIELDS = {field for fields in TEXT_FIELDS.values() for field in fields}
+# what never goes inside the words of a link
+_NOT_IN_WORDS_RE = re.compile(r'[\[\]|\n]')
+
+
+class ApplyItem(Schema):
+    id: Int
+    # corrected: another document to link (add, retarget)
+    target_id: Int = None
+    # corrected: other words, or another mention of the name (add)
+    field: Str(max_length=30) = None
+    start: Int = None
+    end: Int = None
+
+
+class ApplySchema(Schema):
+    document_id: Int
+    lang: Str(max_length=2, min_length=2)
+    version: Int
+    items: Seq(ApplyItem, min_length=1)
+
+
+def _validate_apply(request, **kwargs):
+    """Check the document, the locale and its version, and each suggestion."""
+    validated = request.validated
+    document_id, lang = validated.get('document_id'), validated.get('lang')
+    if document_id is None or lang is None or not validated.get('items'):
+        return
+    document = DBSession.get(Document, document_id)
+    if (
+        document is None
+        or document.redirects_to
+        or not DBSession.execute(
+            select(Document.document_id).where(
+                Document.document_id == document_id, collaborative(Document)
+            )
+        ).first()
+    ):
+        request.errors.add('body', 'document_id', 'not a collaborative document')
+        return
+    if document.get_locale(lang) is None:
+        request.errors.add('body', 'lang', 'no text in this language')
+        return
+    ids = [item['id'] for item in validated['items']]
+    if len(set(ids)) != len(ids):
+        request.errors.add('body', 'items', 'a suggestion twice')
+    found = {
+        row.id: row
+        for row in DBSession.execute(
+            select(LinkSuggestion).where(LinkSuggestion.id.in_(ids))
+        ).scalars()
+    }
+    for item in validated['items']:
+        suggestion = found.get(item['id'])
+        if (
+            suggestion is None
+            or suggestion.document_id != document_id
+            or suggestion.lang != lang
+        ):
+            request.errors.add(
+                'body', 'items', f'{item["id"]}: not a suggestion of this text'
+            )
+            continue
+        moved = [item.get(k) is not None for k in ('field', 'start', 'end')]
+        if any(moved) and not all(moved):
+            request.errors.add('body', 'items', f'{item["id"]}: field, start and end')
+        if any(moved) and suggestion.action != 'add':
+            request.errors.add('body', 'items', f'{item["id"]}: other words: add only')
+        if item.get('target_id') is not None:
+            if suggestion.action == 'remove':
+                request.errors.add(
+                    'body', 'items', f'{item["id"]}: no target to remove'
+                )
+            target = DBSession.get(Document, item['target_id'])
+            if target is None or target.redirects_to or target.type not in TARGET_TYPES:
+                request.errors.add(
+                    'body', 'items', f'{item["id"]}: not a waypoint nor a route'
+                )
+
+
+def _link(target_type, target_id, words):
+    return f'[[{LINK_PATHS[target_type]}/{target_id}|{words}]]'
+
+
+def _change(suggestion, item, text, targets):
+    """Return (start, end, new text, outcome) for one suggestion, or raise."""
+    corrected = False
+    target_id = suggestion.target_id
+    if item.get('target_id') is not None and item['target_id'] != target_id:
+        target_id, corrected = item['target_id'], True
+    start, end = suggestion.start_pos, suggestion.end_pos
+    if item.get('start') is not None:
+        if (item['field'], item['start'], item['end']) != (
+            suggestion.field,
+            start,
+            end,
+        ):
+            corrected = True
+        start, end = item['start'], item['end']
+    if text is None or not 0 <= start < end <= len(text):
+        raise HTTPConflict('the text changed: reload it')
+    words = text[start:end]
+    links = [(m.start(), m.end(), m) for m in WIKILINK_RE.finditer(text)]
+    if suggestion.action == 'add':
+        if item.get('start') is None and words != suggestion.matched:
+            raise HTTPConflict('the text changed: reload it')
+        if (
+            words != words.strip()
+            or _NOT_IN_WORDS_RE.search(words)
+            or any(a < end and start < b for a, b, _ in links)
+        ):
+            raise HTTPConflict(f'{suggestion.id}: not words outside a link')
+        new = _link(targets[target_id], target_id, words)
+    else:
+        link = next((m for a, b, m in links if (a, b) == (start, end)), None)
+        if link is None or link.group('label') != suggestion.matched:
+            raise HTTPConflict('the text changed: reload it')
+        if suggestion.action == 'remove':
+            new = link.group('label')
+        else:
+            new = _link(targets[target_id], target_id, link.group('label'))
+    return start, end, new, CORRECTED if corrected else APPLIED
+
+
+@write(
+    validators=[body_validator(ApplySchema), _validate_apply],
+    permission='moderator',
+    json=True,
+)
+def apply_link_suggestions(request):
+    """Write suggestions into a text: a new version of its locale."""
+    # `POST` `/documents/link-suggestions/apply`
+    # {'document_id': 1, 'lang': 'fr', 'version': 3, 'items': [{'id': 7}, ...]}
+    validated = request.validated
+    document = DBSession.get(Document, validated['document_id'])
+    lang = validated['lang']
+    locale = document.get_locale(lang)
+    if locale.version != validated['version']:
+        raise HTTPConflict('the text changed: reload it')
+    items = {item['id']: item for item in validated['items']}
+    suggestions = (
+        DBSession.execute(select(LinkSuggestion).where(LinkSuggestion.id.in_(items)))
+        .scalars()
+        .all()
+    )
+    if any(s.locale_version != locale.version for s in suggestions):
+        raise HTTPConflict('a suggestion is not up to date: wait for the next run')
+    targets = dict(
+        DBSession.execute(
+            select(Document.document_id, Document.type).where(
+                Document.document_id.in_(
+                    {s.target_id for s in suggestions}
+                    | {i['target_id'] for i in items.values() if i.get('target_id')}
+                )
+            )
+        ).all()
+    )
+
+    # the changes, by field; never two on the same words
+    changes = {}
+    for suggestion in suggestions:
+        item = items[suggestion.id]
+        field = item.get('field') or suggestion.field
+        if field not in ALL_TEXT_FIELDS or not hasattr(locale, field):
+            raise HTTPConflict(f'{suggestion.id}: not a text field')
+        text = getattr(locale, field)
+        start, end, new, outcome = _change(suggestion, item, text, targets)
+        changes.setdefault(field, []).append((start, end, new, suggestion, outcome))
+    texts_before = {}
+    old_versions = document.get_versions()
+    for field, field_changes in changes.items():
+        field_changes.sort(key=lambda c: c[0])
+        for (_, end, *_), (start, *_) in zip(
+            field_changes, field_changes[1:], strict=False
+        ):
+            if start < end:
+                raise HTTPConflict('two suggestions on the same words')
+        text = texts_before[field] = getattr(locale, field)
+        for start, end, new, *_ in reversed(field_changes):
+            text = text[:start] + new + text[end:]
+        setattr(locale, field, text)
+
+    counts = {}
+    for field_changes in changes.values():
+        for *_, suggestion, _ in field_changes:
+            counts[suggestion.action] = counts.get(suggestion.action, 0) + 1
+    user_id = request.authenticated_userid
+    DBSession.flush()
+    update_types, changed_langs = document.get_update_type(old_versions)
+    version_from = _last_version(document.document_id, lang)
+    text_comment = comment(lang, counts)
+    update_version(document, user_id, text_comment, update_types, changed_langs)
+    DBSession.flush()
+    version_to = _last_version(document.document_id, lang)
+
+    applied = corrected = 0
+    for field, field_changes in changes.items():
+        for *_, suggestion, outcome in field_changes:
+            decision = decision_of(
+                suggestion, outcome, user_id, text=texts_before[field]
+            )
+            decision.version_id = version_to
+            if outcome == CORRECTED:
+                corrected += 1
+                if items[suggestion.id].get('target_id'):
+                    decision.target_id = items[suggestion.id]['target_id']
+            else:
+                applied += 1
+            DBSession.add(decision)
+            DBSession.delete(suggestion)
+
+    # the rest of the text stays usable: its positions follow the new text
+    done = set(items)
+    edits = {
+        field: [(start, end, len(new) - (end - start)) for start, end, new, *_ in fc]
+        for field, fc in changes.items()
+    }
+    remaining = (
+        DBSession.execute(
+            select(LinkSuggestion).where(
+                LinkSuggestion.document_id == document.document_id,
+                LinkSuggestion.lang == lang,
+                LinkSuggestion.id.not_in(done),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for suggestion in remaining:
+        if suggestion.locale_version != validated['version']:
+            continue
+        field_edits = edits.get(suggestion.field, [])
+        if any(
+            a < suggestion.end_pos and suggestion.start_pos < b
+            for a, b, _ in field_edits
+        ):
+            continue  # its words changed: stale until the next run
+        shift = sum(d for _, b, d in field_edits if b <= suggestion.start_pos)
+        suggestion.start_pos += shift
+        suggestion.end_pos += shift
+        suggestion.mentions = [
+            [
+                f,
+                a + sum(d for _, e, d in edits.get(f, []) if e <= a),
+                b + sum(d for _, e, d in edits.get(f, []) if e <= a),
+            ]
+            for f, a, b in suggestion.mentions
+        ]
+        suggestion.locale_version = locale.version
+    update_feed_document_update(document, user_id, update_types)
+    update_cache_version(document)
+    DBSession.flush()
+    notify_es_syncer(request.registry.queue_config)
+
+    texts = _texts({(document.document_id, lang)})
+    titles = _titles(
+        {document.document_id}
+        | {r.target_id for r in remaining}
+        | {r.current_target_id for r in remaining}
+    )
+    return {
+        'document_id': document.document_id,
+        'lang': lang,
+        'version': locale.version,
+        'versions': {'from': version_from, 'to': version_to},
+        'comment': text_comment,
+        'applied': applied,
+        'corrected': corrected,
+        'suggestions': [_suggestion(r, texts, titles) for r in remaining],
+    }
+
+
+def _last_version(document_id, lang):
+    """Return the id of the last version of a locale."""
+    return DBSession.execute(
+        select(func.max(DocumentVersion.id)).where(
+            DocumentVersion.document_id == document_id, DocumentVersion.lang == lang
+        )
+    ).scalar()
+
+
 def link_suggestion_stats(days=STATS_DAYS, now=None):
     """Return the measures of the rules, the names most dismissed, the runs."""
     now = now or datetime.now(UTC)
@@ -507,4 +867,5 @@ def read_link_suggestion_stats(request):
 
 
 dismiss_link_suggestion.response_schema = LinkSuggestionDismissed
+apply_link_suggestions.response_schema = LinkSuggestionsApplied
 set_link_suggestion_name.response_schema = LinkSuggestionName

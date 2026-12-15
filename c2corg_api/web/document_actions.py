@@ -42,6 +42,7 @@ from c2corg_api.views.image_embeds import read_broken_embeds
 from c2corg_api.views.image_orphans import read_orphan_images
 from c2corg_api.views.image_rotate import rotate_image
 from c2corg_api.views.link_suggestions import (
+    apply_link_suggestions,
     dismiss_link_suggestion,
     read_document_link_suggestions,
     read_link_suggestion_stats,
@@ -203,6 +204,13 @@ WRITES = [
         archive_external_link,
         tags.LINK_AND_IMAGE_CHECKS,
         'Decide on the archived copy of a link',
+    ),
+    (
+        '/documents/link-suggestions/apply',
+        'POST',
+        apply_link_suggestions,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Apply suggested internal links to a text',
     ),
     (
         '/documents/link-suggestions/dismiss',
@@ -548,6 +556,10 @@ def link_suggestions(
     lang: Annotated[
         Lang | None, Query(description='The texts in one language.')
     ] = None,
+    area: Annotated[
+        int | None,
+        Query(ge=0, description='The texts of the documents in this area (its id).'),
+    ] = None,
     offset: Annotated[
         Offset | None, Query(description='The first text, from 0.')
     ] = None,
@@ -562,6 +574,7 @@ def link_suggestions(
         'action': action,
         'doc_type': doc_type,
         'lang': lang,
+        'area': area,
         'offset': offset,
         'limit': limit,
     }

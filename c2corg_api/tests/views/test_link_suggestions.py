@@ -3,11 +3,16 @@
 from sqlalchemy import select
 
 from c2corg_api.linksuggest import runs
+from c2corg_api.models.area import Area
+from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.link_suggestion import (
     LinkSuggestion,
     LinkSuggestionDecision,
     LinkSuggestionKeyOverride,
 )
+from c2corg_api.models.route import Route
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.linksuggest.test_runs import T0, data, session  # noqa: F401
 from c2corg_api.tests.linksuggest.test_runs import suggestions as stored
@@ -78,6 +83,53 @@ def test_list(client, session, data):  # noqa: F811
     )
 
 
+def range_of(session, title, *ids):  # noqa: F811
+    area = Area(area_type='range', locales=[DocumentLocale(lang='fr', title=title)])
+    session.add(area)
+    session.flush()
+    for document_id in ids:
+        session.add(AreaAssociation(document_id=document_id, area_id=area.document_id))
+    session.flush()
+    return area.document_id
+
+
+def test_list_by_area(client, session, data):  # noqa: F811
+    suggested(session, data)
+    massif = range_of(session, 'Massif du Mont-Blanc', data['route'], data['carro'])
+    other = range_of(session, 'Écrins')
+
+    body = client.get(
+        '/documents/link-suggestions?doc_type=r', headers=moderator(), status=200
+    ).json
+    # the ranges of the texts, for the area filter (on the first page only)
+    assert {'document_id': massif, 'title': 'Massif du Mont-Blanc', 'texts': 1} in (
+        body['ranges']
+    )
+    locale = route_locale(body, data['route'])
+    assert locale['document']['areas'] == [
+        {'document_id': massif, 'area_type': 'range', 'title': 'Massif du Mont-Blanc'}
+    ]
+    carro = next(
+        s for s in locale['suggestions'] if s['target']['document_id'] == data['carro']
+    )
+    assert carro['target']['areas'][0]['document_id'] == massif
+
+    body = client.get(
+        f'/documents/link-suggestions?area={massif}', headers=moderator(), status=200
+    ).json
+    assert [locale['document']['document_id'] for locale in body['locales']] == [
+        data['route']
+    ]
+    body = client.get(
+        f'/documents/link-suggestions?area={other}', headers=moderator(), status=200
+    ).json
+    assert body['locales'] == [] and body['total'] == 0
+    body = client.get(
+        '/documents/link-suggestions?offset=1', headers=moderator(), status=200
+    ).json
+    assert body['ranges'] is None
+
+
 def test_document(client, session, data):  # noqa: F811
     suggested(session, data)
 
@@ -124,6 +176,135 @@ def test_dismiss(client, session, data):  # noqa: F811
         {'id': suggestion_id},
         headers=moderator(),
         status=400,
+    )
+
+
+def route_text(session, data):  # noqa: F811
+    session.expire_all()
+    locale = session.get(Route, data['route']).get_locale('fr')
+    return locale.version, locale.description
+
+
+def apply(client, data, version, items, status=200):  # noqa: F811
+    return client.post_json(
+        '/documents/link-suggestions/apply',
+        {
+            'document_id': data['route'],
+            'lang': 'fr',
+            'version': version,
+            'items': items,
+        },
+        headers=moderator(),
+        status=status,
+    )
+
+
+def test_apply(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro = stored_now[('add', data['carro'])]
+    carro_id, galise_id = carro.id, stored_now[('add', data['galise'])].id
+    version, _ = route_text(session, data)
+
+    body = apply(client, data, version, [{'id': carro_id}]).json
+
+    new_version, text = route_text(session, data)
+    link = f'[[waypoints/{data["carro"]}|Refuge du Carro]]'
+    assert text.startswith(f'Monter au {link} puis gagner la Pointe de la Galise')
+    assert new_version == version + 1
+    assert body['version'] == new_version
+    assert body['comment'] == 'Liens internes ajoutés : 1'
+    assert (body['applied'], body['corrected']) == (1, 0)
+    assert body['versions']['to'] > body['versions']['from']
+    # one version of the locale, by the moderator, with the comment
+    last = session.get(DocumentVersion, body['versions']['to'])
+    assert last.lang == 'fr'
+    assert session.get(HistoryMetaData, last.history_metadata_id).comment == (
+        'Liens internes ajoutés : 1'
+    )
+    decision = session.execute(select(LinkSuggestionDecision)).scalars().one()
+    assert (decision.target_id, decision.outcome) == (data['carro'], 'applied')
+    assert decision.version_id == body['versions']['to']
+    # the rest of the text follows the new text, up to date
+    left = fresh(session, data['route'])
+    assert ('add', data['carro']) not in left
+    galise = left[('add', data['galise'])]
+    assert text[galise.start_pos : galise.end_pos] == 'Pointe de la Galise'
+    assert galise.locale_version == new_version
+    returned = next(s for s in body['suggestions'] if s['id'] == galise_id)
+    assert returned['stale'] is False and returned['start'] == galise.start_pos
+
+    # the job does not suggest it again, nor sees a revert
+    runs.full_run(session, runs.State(), T0)
+    assert ('add', data['carro']) not in fresh(session, data['route'])
+
+
+def test_apply_corrected(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro = stored_now[('add', data['carro'])]
+    galise = stored_now[('add', data['galise'])]
+    version, text = route_text(session, data)
+    start = text.index('Carro')
+
+    body = apply(
+        client,
+        data,
+        version,
+        [
+            # other words
+            {'id': carro.id, 'field': 'description', 'start': start, 'end': start + 5},
+            # another document
+            {'id': galise.id, 'target_id': data['far']},
+        ],
+    ).json
+
+    _, text = route_text(session, data)
+    assert f'Refuge du [[waypoints/{data["carro"]}|Carro]]' in text
+    assert f'la [[waypoints/{data["far"]}|Pointe de la Galise]]' in text
+    assert (body['applied'], body['corrected']) == (0, 2)
+    assert body['comment'] == 'Liens internes ajoutés : 2'
+    outcomes = {
+        (d.target_id, d.outcome)
+        for d in session.execute(select(LinkSuggestionDecision)).scalars()
+    }
+    assert outcomes == {(data['carro'], 'corrected'), (data['far'], 'corrected')}
+
+
+def test_apply_refused(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro = stored_now[('add', data['carro'])]
+    version, text = route_text(session, data)
+
+    # the text changed in between
+    apply(client, data, version - 1, [{'id': carro.id}], status=409)
+    # not a suggestion of this text
+    apply(client, data, version, [{'id': 999999}], status=400)
+    # words with a space at an end
+    start = text.index('Monter')
+    apply(
+        client,
+        data,
+        version,
+        [{'id': carro.id, 'field': 'description', 'start': start, 'end': start + 7}],
+        status=409,
+    )
+    # words inside a link
+    apply(client, data, version, [{'id': carro.id}])
+    _, text = route_text(session, data)
+    galise = fresh(session, data['route'])[('add', data['galise'])]
+    inside = text.index('Refuge')
+    apply(
+        client,
+        data,
+        version + 1,
+        [{'id': galise.id, 'field': 'description', 'start': inside, 'end': inside + 6}],
+        status=409,
+    )
+    # only the moderators
+    client.post_json(
+        '/documents/link-suggestions/apply',
+        {'document_id': data['route'], 'lang': 'fr', 'version': 1, 'items': []},
+        headers=auth_headers(username='contributor'),
+        status=403,
     )
 
 
