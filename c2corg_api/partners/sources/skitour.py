@@ -104,6 +104,8 @@ class SkitourAdapter:
     # modified (the display simplification of `partners.gpx` aside). Having a
     # licence is what gives the adapter the tracks phase (jobs/partner_tracks.py).
     TRACK_LICENCE: ClassVar[str] = 'CC BY-NC-ND'
+    # the licence of the topo-guide data (the facts of the routes), not of the outings
+    ROUTE_LICENCE: ClassVar[str] = 'CC BY-SA 4.0'
 
     # file stem (endpoint) -> EVERY JSON path read from it (`[]` = list items).
     # Checked by `python -m c2corg_api.partners shapes` and the live tests, and
@@ -454,24 +456,19 @@ def topo_facts(slim) -> dict | None:
     expo = normalise.to_int(slim.get('expo'))
     grade = slim.get('difficulte')
     grade = grade.strip() if isinstance(grade, str) else None
-    ratings = {}
-    if expo in (1, 2, 3, 4):
-        ratings['ski_exposition'] = f'E{expo}'
+    facts = {
+        'height_diff_up': slim.get('denivele'),
+        'orientations': slim.get('orientation'),
+        'ski_rating': rating,
+        'ski_rating_min': rating,
+        'ski_exposition': f'E{expo}' if expo in (1, 2, 3, 4) else None,
+        'start': slim.get('start'),
+    }
     if grade in attributes.global_ratings:
-        ratings['global_rating'] = grade
-    return normalise.route_facts(
-        {
-            'height_diff_up': slim.get('denivele'),
-            'orientations': slim.get('orientation'),
-            'ski_rating_min': rating,
-            'ski_rating_max': rating,
-            'ratings': ratings,
-            'grades_raw': {'difficulte': grade}
-            if grade and not ratings.get('global_rating')
-            else {},
-            'start': slim.get('start'),
-        }
-    )
+        facts['global_rating'] = grade
+    elif grade:
+        facts['grades_raw'] = {'difficulte': grade}
+    return normalise.route_facts(facts)
 
 
 def _routes(topos, lookups=None):
