@@ -201,8 +201,9 @@ def to_int(value):
 
 ROUTE_ID_MAX_LENGTH = 128
 
-# what a partner says of a route, in the names and values of the c2c route
-# model (c2corg_api/models/route.py); the integers in these bounds only
+# What a partner says of a route, in the names and values of the c2c route model
+# (c2corg_api/models/route.py): a flat dict, the stored `partner_routes.facts`
+# and the fields of the API. The integers, in their bounds:
 _FACT_INTS = {
     'elevation_min': (0, 9000),
     'elevation_max': (1, 9000),
@@ -226,6 +227,15 @@ _FACT_RATINGS = {
     'mtb_down_rating': attributes.mtb_down_ratings,
     'ski_exposition': attributes.exposition_ratings,
 }
+# The keys a route fact can have, those the API serves first: the c2c fields. The
+# others are `ski_rating_min` (c2c has one `ski_rating`, the hardest passage),
+# `grades_raw`, `start` and `summits` (what a partner has and c2c has not).
+ROUTE_FACT_FIELDS = (
+    *_FACT_INTS,
+    'orientations',
+    'ski_rating',
+    *_FACT_RATINGS,
+)
 _FACT_PLACES_MAX = 10
 
 
@@ -255,9 +265,11 @@ def _fact_place(place):
 def route_facts(facts):
     """Return the clean `HarvestedRoute.facts` of a dict, None when nothing is left.
 
-    Keeps the keys it knows, each in its bounds or its c2c values; the rest (a
-    grade of a scale c2c does not have) goes to `grades_raw`, as the partner
-    writes it (`{partner key: raw grade}`, at most 8, 32 characters each).
+    Keeps the keys it knows (`ROUTE_FACT_FIELDS`, `ski_rating_min` when there is
+    a `ski_rating`, `grades_raw`, `start`, `summits`), each in its bounds or its
+    c2c values. A grade of a scale c2c does not have (CAI hiking `EE`, MTB
+    `MC+/BC/S0`) goes to `grades_raw`, as the partner writes it (`{partner key:
+    raw grade}`, at most 8, 32 characters each).
     """
     if not isinstance(facts, dict):
         return None
@@ -269,19 +281,15 @@ def route_facts(facts):
     found = orientations(facts.get('orientations'))
     if found:
         result['orientations'] = list(found)
-    ski_low = ski_rating(facts.get('ski_rating_min'))
-    ski_high = ski_rating(facts.get('ski_rating_max'))
-    if ski_low and ski_high:
-        result['ski_rating_min'], result['ski_rating_max'] = ski_low, ski_high
-    ratings = facts.get('ratings')
-    if isinstance(ratings, dict):
-        ratings = {
-            field: ratings[field]
-            for field, values in _FACT_RATINGS.items()
-            if ratings.get(field) in values
-        }
-        if ratings:
-            result['ratings'] = ratings
+    hardest = ski_rating(facts.get('ski_rating'))
+    if hardest:
+        result['ski_rating'] = hardest
+        easiest = ski_rating(facts.get('ski_rating_min'))
+        if easiest:
+            result['ski_rating_min'] = easiest
+    for field, values in _FACT_RATINGS.items():
+        if facts.get(field) in values:
+            result[field] = facts[field]
     raw = facts.get('grades_raw')
     if isinstance(raw, dict):
         raw = {

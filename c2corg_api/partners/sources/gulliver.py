@@ -377,7 +377,7 @@ def route_facts(route):
         'mtb_height_diff_portages': _positive(data.get('drop_carry')),
         'route_length': length,
         'orientations': exposures(route.get('exposure')),
-        'ratings': ratings,
+        **ratings,
         'grades_raw': {k: v for k, v in data.items() if k.startswith('grade_')},
         'start': {
             'name': route.get('place_start'),
@@ -777,7 +777,7 @@ class _Run:
         facts = route_facts(route) if route.get('v') == ROUTE_VERSION else None
         if facts and values.get('ski_rating_min'):
             facts['ski_rating_min'] = values['ski_rating_min']
-            facts['ski_rating_max'] = values['ski_rating_max']
+            facts['ski_rating'] = values['ski_rating_max']
         partner_route = normalise.route(
             _int(report['route_id']),
             values['title'] if values['title'] != report['id'] else None,

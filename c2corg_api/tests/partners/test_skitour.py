@@ -943,8 +943,8 @@ def test_topo_facts_are_in_the_vocabulary_of_c2c():
         'height_diff_up': 1074,
         'orientations': ['SW'],
         'ski_rating_min': '3.1',
-        'ski_rating_max': '3.1',
-        'ratings': {'ski_exposition': 'E1'},
+        'ski_rating': '3.1',
+        'ski_exposition': 'E1',
         # `R` is not a grade of c2c: kept as written
         'grades_raw': {'difficulte': 'R'},
         'start': {
@@ -958,8 +958,9 @@ def test_topo_facts_are_in_the_vocabulary_of_c2c():
         'height_diff_up': 1300,
         'orientations': ['NW'],
         'ski_rating_min': '4.2',
-        'ski_rating_max': '4.2',
-        'ratings': {'ski_exposition': 'E2', 'global_rating': 'PD-'},
+        'ski_rating': '4.2',
+        'ski_exposition': 'E2',
+        'global_rating': 'PD-',
         'start': {'name': 'Comburce', 'elevation': 1190},
     }
     assert skitour.slim_topo({'id': 'x'}) is None

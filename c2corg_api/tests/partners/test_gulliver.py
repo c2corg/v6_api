@@ -232,7 +232,7 @@ def test_skimo_outing_with_coordinates_and_grade():
                     'height_diff_up': 795,
                     'orientations': ['E'],
                     'ski_rating_min': '1.1',
-                    'ski_rating_max': '2.3',
+                    'ski_rating': '2.3',
                     'grades_raw': {'grade_skimo': 'MS'},
                     'start': {'lon': 7.4328, 'lat': 45.40894},
                 },
@@ -391,7 +391,8 @@ ROUTE_FACTS = {
             'height_diff_access': 150,
             'route_length': 200,
             'orientations': ['S'],
-            'ratings': {'rock_free_rating': '6a', 'rock_required_rating': '5c'},
+            'rock_free_rating': '6a',
+            'rock_required_rating': '5c',
             'grades_raw': {'grade_climb_max': '6a', 'grade_climb_req': '5c'},
             'start': {
                 'name': 'Berghe',
@@ -408,7 +409,7 @@ ROUTE_FACTS = {
             'elevation_max': 1978,
             'height_diff_up': 465,
             'orientations': ['N'],
-            'ratings': {'global_rating': 'TD+'},
+            'global_rating': 'TD+',
             'grades_raw': {'grade_mountain': 'TD+'},
             'start': {
                 'name': "Conca dell'Alben",
@@ -425,7 +426,7 @@ ROUTE_FACTS = {
             'height_diff_access': 250,
             'route_length': 400,
             'orientations': ['S'],
-            'ratings': {'global_rating': 'AD'},
+            'global_rating': 'AD',
             'grades_raw': {'grade_ferrata': 'AD'},
             'start': {
                 'name': 'Briançon',
@@ -441,11 +442,9 @@ ROUTE_FACTS = {
             'height_diff_access': 2,
             'route_length': 15,
             'orientations': ['N'],
-            'ratings': {
-                'engagement_rating': 'I',
-                'ice_rating': '1',
-                'mixed_rating': 'M7',
-            },
+            'engagement_rating': 'I',
+            'ice_rating': '1',
+            'mixed_rating': 'M7',
             'grades_raw': {
                 'grade_iceclimb': '1',
                 'grade_iceclimb_mixte': 'M7',
