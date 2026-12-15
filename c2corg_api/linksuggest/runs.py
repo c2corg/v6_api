@@ -39,7 +39,9 @@ from c2corg_api.linksuggest.names import (
     TEXT_FIELDS,
     WORD_RE,
     fold_word,
+    key_variants,
     linked_targets,
+    name_key,
 )
 from c2corg_api.models.link_suggestion import (
     APPLIED,
@@ -96,6 +98,20 @@ class State:
     # documents to analyse at the next run (around the targets changed while
     # no process ran)
     pending: set = field(default_factory=set)
+    # their signatures, stored once those documents are analysed
+    pending_signatures: dict = field(default_factory=dict)
+
+
+# a key of pg_advisory_xact_lock: the moderators' decisions and the writes of the
+# job, one at a time (a run does not write back what a moderator just set aside)
+DECISIONS_LOCK_KEY = 0x6C6E6B64  # "lnkd"
+
+
+def lock_decisions(session):
+    """Wait for the decisions being written; hold the lock until the commit."""
+    session.execute(
+        text('select pg_advisory_xact_lock(:key)'), {'key': DECISIONS_LOCK_KEY}
+    )
 
 
 @contextmanager
@@ -156,12 +172,16 @@ def read_feedback(session):
             decisions.lang,
             decisions.action,
             decisions.target_id,
+            decisions.corrected_target_id,
             decisions.outcome,
             decisions.reverted_at,
         )
     )
-    for id_, doc_id, lang, action, target_id, outcome, reverted_at in rows:
-        pair = (doc_id, lang, action, target_id)
+    for id_, doc_id, lang, action, target, corrected, outcome, reverted_at in rows:
+        pair = (doc_id, lang, action, target)
+        if outcome == CORRECTED and corrected is not None:
+            # linked to another document: reverted when that link goes
+            pair = (doc_id, lang, action, corrected)
         if outcome == DISMISSED or reverted_at is not None:
             feedback.excluded.add(pair)
         elif outcome in (APPLIED, CORRECTED):
@@ -251,6 +271,7 @@ def _write_batch(session, batch, now, counts):
     keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
     linked = {(doc_id, lang): ids for doc_id, lang, _, _, ids, _ in batch}
     with _transaction(session):
+        lock_decisions(session)
         old = session.execute(
             select(
                 s.document_id,
@@ -298,6 +319,7 @@ def _write_batch(session, batch, now, counts):
         )
         rows = [r for _, _, _, rs, _, _ in batch for r in rs]
         rows = _existing_targets(session, rows)
+        rows = _decided_since(session, keys, rows)
         if rows:
             session.execute(insert(suggestions), rows)
         locales = _TABLES['locales']
@@ -319,6 +341,41 @@ def _write_batch(session, batch, now, counts):
     counts.locales += len(batch)
     counts.added += len(rows)
     counts.removed += len(old)
+
+
+def _decided_since(session, keys, rows):
+    """Follow the decisions written since the feedback was read (under the lock).
+
+    A pair dismissed, or a name set aside, is dropped; a name to check is lowered.
+    """
+    if not rows:
+        return rows
+    d = _TABLES['decisions'].c
+    excluded = set(
+        session.execute(
+            select(d.document_id, d.lang, d.action, d.target_id).where(
+                tuple_(d.document_id, d.lang).in_(keys),
+                (d.outcome == DISMISSED) | d.reverted_at.is_not(None),
+            )
+        ).all()
+    )
+    o = _TABLES['overrides'].c
+    overrides = dict(
+        session.execute(
+            select(o.key, o.action).where(o.action.in_([BLOCK, CHECK]))
+        ).all()
+    )
+    result = []
+    for r in rows:
+        if (r['document_id'], r['lang'], r['action'], r['target_id']) in excluded:
+            continue
+        override = overrides.get(r['key']) if r['action'] == ADD else None
+        if override == BLOCK:
+            continue
+        if override == CHECK:
+            r = {**r, 'level': CHECK}
+        result.append(r)
+    return result
 
 
 def _existing_targets(session, rows):
@@ -478,9 +535,12 @@ def search_words(*targets):
             continue
         for title in target.titles.values():
             folded = [fold_word(w) for w in WORD_RE.findall(title)]
-            folded = [w for w in folded if len(w) >= SEARCH_MIN_CHARS]
-            if folded:
-                words.add(max(folded, key=len))
+            # the other spellings the index matches (a compound in two words)
+            spellings = [folded] + [k.split() for k in key_variants(name_key(title))]
+            for spelling in spellings:
+                long = [w for w in spelling if len(w) >= SEARCH_MIN_CHARS]
+                if long:
+                    words.add(max(long, key=len))
     return words
 
 
@@ -575,9 +635,12 @@ def incremental_run(session, state, now=None):
     now = now or datetime.now(UTC)
     since = state.since - SINCE_MARGIN
     edited = edited_since(session, since)
+    # first the targets edited: their signatures before (a move included)
+    around, changed = changed_targets(session, state, edited)
     # the associations and places of the documents edited
     load.refresh_documents(session, state.index, edited)
-    around, changed = changed_targets(session, state, edited)
+    # the targets changed while no process ran (seen at the start)
+    changed = {**state.pending_signatures, **changed}
     documents = {
         d
         for d in edited | around | state.pending
@@ -602,6 +665,7 @@ def incremental_run(session, state, now=None):
         )
     state.since = now
     state.pending = set()
+    state.pending_signatures = {}
     return result
 
 
@@ -680,27 +744,29 @@ def run(session, state, now=None):
             if state.index is None:
                 state.since = last
                 documents, changed = start(session, state)
-                # analysed with the edits since the last run (below)
+                # analysed with the edits since the last run (below), their
+                # signatures stored after them
                 state.pending = documents
-                if changed:
-                    write_signatures(
-                        session,
-                        {i: s for i, s in changed.items() if s is not None},
-                        ids=changed,
-                    )
+                state.pending_signatures = changed
             counts = incremental_run(session, state, now)
     except Exception as e:
-        session.rollback()
-        record_run(
-            session,
-            kind,
-            now,
-            time.monotonic() - started,
-            time.process_time() - cpu,
-            error=repr(e)[:2000],
-        )
-        # the index may be half updated: loaded again at the next run
+        # the index may be half updated: loaded again at the next run, whatever
+        # happens below
         state.index = None
+        state.pending, state.pending_signatures = set(), {}
+        session.rollback()
+        try:
+            record_run(
+                session,
+                kind,
+                now,
+                time.monotonic() - started,
+                time.process_time() - cpu,
+                error=repr(e)[:2000],
+            )
+        except Exception:
+            log.exception('Link suggestions: the failed run could not be recorded')
+            session.rollback()
         raise
     record_run(
         session,

@@ -262,9 +262,16 @@ def analyse_locale(
                 ],
             )
         )
-    suggestions += generic_words(
+    # the generic words follow the moderators' levels of their names too
+    for s in generic_words(
         index, doc_id, doc_type, lang, fields, linked | named, neighbours
-    )
+    ):
+        override = key_levels.get(s.key)
+        if override == BLOCK:
+            continue
+        if override == CHECK:
+            s.level = CHECK
+        suggestions.append(s)
     suggestions += duplicate_links(index, fields, neighbours, points)
     return suggestions
 

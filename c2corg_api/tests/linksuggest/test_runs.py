@@ -1,6 +1,7 @@
 """The runs of the job on the test database: full, incremental, feedback."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from c2corg_api.models.link_suggestion import (
     LINKED_BY_CONTRIBUTOR,
     LinkSuggestion,
     LinkSuggestionDecision,
+    LinkSuggestionKeyOverride,
     LinkSuggestionLocale,
     LinkSuggestionRun,
     LinkSuggestionTarget,
@@ -287,6 +289,60 @@ def test_new_target_found_in_the_texts(session, data):
     assert ('add', col.document_id) in found
     assert found[('add', col.document_id)].rule == 'near_full'
     assert session.get(LinkSuggestionTarget, col.document_id) is not None
+
+
+def test_moved_target_found_in_the_texts(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    assert ('add', data['far']) not in suggestions(session, data['route'])
+
+    # moved near the route: no edit of the route, its text names the waypoint
+    far = session.get(Waypoint, data['far'])
+    far.geometry.geom = f'SRID=3857;POINT({X + 1000} {Y})'
+    update_version(far, data['user_id'], 'moved', [UpdateType.GEOM], [])
+    session.flush()
+    # the waypoint the one document edited since (the route is not)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: {data['far']})
+    runs.incremental_run(session, state, T1)
+
+    assert ('add', data['far']) in suggestions(session, data['route'])
+
+
+def test_search_words_of_the_spellings_matched():
+    target = SimpleNamespace(titles={'de': 'Riedbergerhorn'})
+    assert runs.search_words(target) == {'riedbergerhorn', 'riedberger'}
+
+
+def test_decisions_written_during_a_run(session, data):
+    """A run does not write back what a moderator set aside since it read them."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    feedback = runs.read_feedback(session)
+    analysed = list(
+        runs.analyse(
+            state, feedback, runs.load.read_locales(session, ids={data['route']})
+        )
+    )
+    # meanwhile: a pair dismissed, a name set aside
+    session.add(
+        LinkSuggestionDecision(
+            document_id=data['route'],
+            lang='fr',
+            action='add',
+            target_id=data['galise'],
+            key='pointe de la galise',
+            rule='assoc_full',
+            level='high',
+            matched='Pointe de la Galise',
+            outcome=DISMISSED,
+        )
+    )
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='block'))
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    assert suggestions(session, data['route']) == {}
 
 
 def test_pattern_ignores_accents():

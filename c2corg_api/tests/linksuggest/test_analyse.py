@@ -210,6 +210,16 @@ def test_generic_word(text, expected):
         )
 
 
+def test_generic_word_follows_the_level_of_its_name():
+    index = route_index(waypoint('Les Bossons', 'access'))
+    text = 'Du parking, monter.'
+    key = next(s.key for s in suggest(index, text) if s.rule == 'generic_parking')
+    blocked = suggest(index, text, key_levels={key: BLOCK})
+    assert [s for s in blocked if s.rule.startswith('generic')] == []
+    checked = suggest(index, text, key_levels={key: CHECK})
+    assert [s.level for s in checked if s.rule.startswith('generic')] == [CHECK]
+
+
 def test_generic_word_needs_a_single_waypoint_of_its_kind():
     index = route_index(
         waypoint('Les Bossons', 'access'), waypoint('Le Tour', 'access')

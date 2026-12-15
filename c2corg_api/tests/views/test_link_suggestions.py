@@ -1,5 +1,7 @@
 """The routes of the suggestions of internal links (moderation)."""
 
+from unittest.mock import patch
+
 from sqlalchemy import select
 
 from c2corg_api.linksuggest import runs
@@ -14,8 +16,14 @@ from c2corg_api.models.link_suggestion import (
 )
 from c2corg_api.models.route import Route
 from c2corg_api.tests import auth_headers
-from c2corg_api.tests.linksuggest.test_runs import T0, data, session  # noqa: F401
+from c2corg_api.tests.linksuggest.test_runs import (  # noqa: F401
+    T0,
+    data,
+    edit_route,
+    session,
+)
 from c2corg_api.tests.linksuggest.test_runs import suggestions as stored
+from c2corg_api.views import link_suggestions as views
 
 
 def moderator():
@@ -262,11 +270,51 @@ def test_apply_corrected(client, session, data):  # noqa: F811
     assert f'la [[waypoints/{data["far"]}|Pointe de la Galise]]' in text
     assert (body['applied'], body['corrected']) == (0, 2)
     assert body['comment'] == 'Liens internes ajoutés : 2'
+    # the target as suggested, and the one linked instead
     outcomes = {
-        (d.target_id, d.outcome)
+        (d.target_id, d.corrected_target_id, d.outcome)
         for d in session.execute(select(LinkSuggestionDecision)).scalars()
     }
-    assert outcomes == {(data['carro'], 'corrected'), (data['far'], 'corrected')}
+    assert outcomes == {
+        (data['carro'], None, 'corrected'),
+        (data['galise'], data['far'], 'corrected'),
+    }
+
+
+def test_apply_removes_every_duplicate(client, session, data):  # noqa: F811
+    link = f'[[waypoints/{data["carro"]}|Carro]]'
+    edit_route(
+        session, data, f'Monter au {link}. Dormir au {link}. Repartir du {link}.'
+    )
+    remove = suggested(session, data)[('remove', data['carro'])]
+    assert len(remove.mentions) == 2
+    version, _ = route_text(session, data)
+
+    body = apply(client, data, version, [{'id': remove.id}]).json
+
+    _, text = route_text(session, data)
+    assert text == f'Monter au {link}. Dormir au Carro. Repartir du Carro.'
+    assert body['comment'] == 'Liens internes en double retirés : 2'
+
+
+def test_apply_a_suggestion_replaced_meanwhile(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro, galise = (
+        stored_now[('add', data['carro'])],
+        stored_now[('add', data['galise'])],
+    )
+    version, text = route_text(session, data)
+    lock = views.lock_decisions
+
+    def replaced(db):
+        # a run replaced one of them between the check and the lock
+        db.delete(db.get(LinkSuggestion, galise.id))
+        db.flush()
+        lock(db)
+
+    with patch.object(views, 'lock_decisions', replaced):
+        apply(client, data, version, [{'id': carro.id}, {'id': galise.id}], status=409)
+    assert route_text(session, data) == (version, text)
 
 
 def test_apply_refused(client, session, data):  # noqa: F811

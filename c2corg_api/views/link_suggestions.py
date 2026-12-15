@@ -25,6 +25,7 @@ from c2corg_api.linksuggest.runs import (
     BLOCK_MIN_DECISIONS,
     CHECK_DISMISSED,
     CHECK_MIN_DECISIONS,
+    lock_decisions,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.area import Area
@@ -390,7 +391,11 @@ def decision_of(suggestion, outcome, user_id, reason=None, text=None):
 def dismiss_link_suggestion(request):
     """Dismiss a suggestion: the pair is not suggested again."""
     # `POST` `/documents/link-suggestions/dismiss` {'id': 1, 'reason': ...}
+    lock_decisions(DBSession)
     suggestion = DBSession.get(LinkSuggestion, request.validated['id'])
+    if suggestion is None:
+        # replaced by a run meanwhile: the list is to load again
+        raise HTTPConflict('The suggestion changed, load the list again.')
     texts = _texts({(suggestion.document_id, suggestion.lang)})
     _, fields = texts.get((suggestion.document_id, suggestion.lang), (None, {}))
     already = DBSession.execute(
@@ -433,6 +438,7 @@ def set_link_suggestion_name(request):
     # `POST` `/documents/link-suggestions/name` {'key': 'refuge', 'action': 'block'}
     key = request.validated['key']
     action = request.validated.get('action')
+    lock_decisions(DBSession)
     override = DBSession.get(LinkSuggestionKeyOverride, key)
     if action is None:
         if override is not None:
@@ -547,12 +553,40 @@ def _link(target_type, target_id, words):
     return f'[[{LINK_PATHS[target_type]}/{target_id}|{words}]]'
 
 
-def _change(suggestion, item, text, targets):
-    """Return (start, end, new text, outcome) for one suggestion, or raise."""
+def _removals(suggestion, locale):
+    """Return the edits of a duplicate: every link it removes, kept as words."""
+    ranges = suggestion.mentions or [
+        [suggestion.field, suggestion.start_pos, suggestion.end_pos]
+    ]
+    result = []
+    for field, start, end in ranges:
+        text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
+        link = next(
+            (
+                m
+                for m in WIKILINK_RE.finditer(text or '')
+                if (m.start(), m.end()) == (start, end)
+            ),
+            None,
+        )
+        if link is None or int(link.group('id')) != suggestion.target_id:
+            raise HTTPConflict('the text changed: reload it')
+        result.append((field, start, end, link.group('label')))
+    return result
+
+
+def _change(suggestion, item, locale, targets):
+    """Return ([(field, start, end, new text)], outcome) for a suggestion, or raise."""
+    if suggestion.action == 'remove':
+        return _removals(suggestion, locale), APPLIED
     corrected = False
     target_id = suggestion.target_id
     if item.get('target_id') is not None and item['target_id'] != target_id:
         target_id, corrected = item['target_id'], True
+    field = item.get('field') or suggestion.field
+    if field not in ALL_TEXT_FIELDS or not hasattr(locale, field):
+        raise HTTPConflict(f'{suggestion.id}: not a text field')
+    text = getattr(locale, field)
     start, end = suggestion.start_pos, suggestion.end_pos
     if item.get('start') is not None:
         if (item['field'], item['start'], item['end']) != (
@@ -580,11 +614,8 @@ def _change(suggestion, item, text, targets):
         link = next((m for a, b, m in links if (a, b) == (start, end)), None)
         if link is None or link.group('label') != suggestion.matched:
             raise HTTPConflict('the text changed: reload it')
-        if suggestion.action == 'remove':
-            new = link.group('label')
-        else:
-            new = _link(targets[target_id], target_id, link.group('label'))
-    return start, end, new, CORRECTED if corrected else APPLIED
+        new = _link(targets[target_id], target_id, link.group('label'))
+    return [(field, start, end, new)], CORRECTED if corrected else APPLIED
 
 
 @write(
@@ -603,11 +634,15 @@ def apply_link_suggestions(request):
     if locale.version != validated['version']:
         raise HTTPConflict('the text changed: reload it')
     items = {item['id']: item for item in validated['items']}
+    # no run replaces them until the commit
+    lock_decisions(DBSession)
     suggestions = (
         DBSession.execute(select(LinkSuggestion).where(LinkSuggestion.id.in_(items)))
         .scalars()
         .all()
     )
+    if {s.id for s in suggestions} != set(items):
+        raise HTTPConflict('a suggestion was replaced: reload the text')
     if any(s.locale_version != locale.version for s in suggestions):
         raise HTTPConflict('a suggestion is not up to date: wait for the next run')
     targets = dict(
@@ -623,14 +658,13 @@ def apply_link_suggestions(request):
 
     # the changes, by field; never two on the same words
     changes = {}
+    outcomes = {}
     for suggestion in suggestions:
-        item = items[suggestion.id]
-        field = item.get('field') or suggestion.field
-        if field not in ALL_TEXT_FIELDS or not hasattr(locale, field):
-            raise HTTPConflict(f'{suggestion.id}: not a text field')
-        text = getattr(locale, field)
-        start, end, new, outcome = _change(suggestion, item, text, targets)
-        changes.setdefault(field, []).append((start, end, new, suggestion, outcome))
+        edits, outcomes[suggestion.id] = _change(
+            suggestion, items[suggestion.id], locale, targets
+        )
+        for field, start, end, new in edits:
+            changes.setdefault(field, []).append((start, end, new))
     texts_before = {}
     old_versions = document.get_versions()
     for field, field_changes in changes.items():
@@ -645,10 +679,11 @@ def apply_link_suggestions(request):
             text = text[:start] + new + text[end:]
         setattr(locale, field, text)
 
+    # the links written or removed, by action
     counts = {}
-    for field_changes in changes.values():
-        for *_, suggestion, _ in field_changes:
-            counts[suggestion.action] = counts.get(suggestion.action, 0) + 1
+    for suggestion in suggestions:
+        n = len(suggestion.mentions or [0]) if suggestion.action == 'remove' else 1
+        counts[suggestion.action] = counts.get(suggestion.action, 0) + n
     user_id = request.authenticated_userid
     DBSession.flush()
     update_types, changed_langs = document.get_update_type(old_versions)
@@ -659,25 +694,32 @@ def apply_link_suggestions(request):
     version_to = _last_version(document.document_id, lang)
 
     applied = corrected = 0
-    for field, field_changes in changes.items():
-        for *_, suggestion, outcome in field_changes:
-            decision = decision_of(
-                suggestion, outcome, user_id, text=texts_before[field]
-            )
-            decision.version_id = version_to
-            if outcome == CORRECTED:
-                corrected += 1
-                if items[suggestion.id].get('target_id'):
-                    decision.target_id = items[suggestion.id]['target_id']
-            else:
-                applied += 1
-            DBSession.add(decision)
-            DBSession.delete(suggestion)
+    for suggestion in suggestions:
+        outcome = outcomes[suggestion.id]
+        decision = decision_of(
+            suggestion,
+            outcome,
+            user_id,
+            text=texts_before.get(
+                suggestion.field, getattr(locale, suggestion.field, None)
+            ),
+        )
+        decision.version_id = version_to
+        if outcome == CORRECTED:
+            corrected += 1
+            # the target as suggested stays: the one linked instead apart
+            target_id = items[suggestion.id].get('target_id')
+            if target_id is not None and target_id != suggestion.target_id:
+                decision.corrected_target_id = target_id
+        else:
+            applied += 1
+        DBSession.add(decision)
+        DBSession.delete(suggestion)
 
     # the rest of the text stays usable: its positions follow the new text
     done = set(items)
     edits = {
-        field: [(start, end, len(new) - (end - start)) for start, end, new, *_ in fc]
+        field: [(start, end, len(new) - (end - start)) for start, end, new in fc]
         for field, fc in changes.items()
     }
     remaining = (
