@@ -369,7 +369,7 @@ suggestions first, with an excerpt per suggestion.
   documents associated with an area, through `area_associations`, to work on one's region). Kept in the query of the
   page, as the other tabs.
 - **A box per locale**: the document (icon, title, link to it), the language, its version; one line per suggestion,
-  with **More context** (the whole paragraph, and the ones before and after);
+  its excerpt with a **more context** link (the whole paragraph);
   at the bottom **Apply all** (the `high` lines only), **Edit inline** (2.3), **Open the editor**.
 - **A line** by action:
 
