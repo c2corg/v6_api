@@ -1,9 +1,10 @@
 # Link suggestions (draft)
 
 The names of waypoints and routes written in the texts of the documents but not linked, suggested to the moderators
-as `[[waypoints/ID|name]]` links. Step 1, the analysis, is the prototype of
-[scripts/link-suggestions](../scripts/link-suggestions/README.md); this page plans the rest: computing them on the
-site, showing them to the moderators, then helping in the editor ([plan](#plan)). Nothing of it is built yet. Issue:
+as `[[waypoints/ID|name]]` links. The analysis started as a prototype
+([scripts/link-suggestions](../scripts/link-suggestions/README.md), which now calls the package); this page plans
+the rest ([plan](#plan)): computing them on the site (step 1, built, switched off), showing them to the moderators
+(step 2, designed), then helping in the editor (step 3). Issue:
 [c2corg/c2c_ui#5337](https://github.com/c2corg/c2c_ui/issues/5337).
 
 ## What there is to show
@@ -332,45 +333,135 @@ decisions means less than 3/`n` errors, 95 % confidence: 300 decisions without e
 
 ## Step 2: the moderators' interface
 
-A tab **"Missing links"** in `/moderation` (`src/views/moderation`, next to "Broken links" and "Duplicate images"),
-for the topoguide moderators, with its count in the badge of the moderation menu (`moderation-count` store).
+Design only, nothing implemented yet. Step 1 gives the data and the read routes (list, one document, dismiss, names,
+stats, see [Status](#status)); step 2 adds the UI and the writes: apply, correct, save an inline edit.
+
+### Where
+
+A tab **"Missing links"** of `/moderation` (`src/views/moderation`, `/moderation/missing-links`), for the topoguide
+moderators like "Broken links" and "Duplicate images". Not a fourth view of the "Broken links" tab: the volume
+(166 000), the filters and the quality panel make it a work of its own, and its routes already share the tag "Link
+and image checks" of the API.
+
+No count in the pill of the moderation menu (`moderation-count` store): 166 000 is no call to action. The tab shows
+the total of the current filters (`total`, and `counts` by level).
 
 ### Design, in steps
 
-1. **Mock-ups** with real data from the production copy (an artifact page, as the validation page): the list, a
-   document box, the inline edit; tried by two or three moderators.
-2. **Read only and dismiss**: the list and its filters; the moderators work it on their region; the first quality
-   measures (dismissed per rule).
-3. **Apply and correct**, one suggestion or all of a document.
-4. **Inline edit** of the text, for the cases a click cannot fix.
-5. **The quality panel**: the measures per rule, the names set aside.
+Each step is usable alone; the next one starts when the moderators have used the previous one.
+
+| Step | What | UI | API |
+| --- | --- | --- | --- |
+| 2.0 | **Mock-ups** | An artifact page with real suggestions of the production copy (as the validation page): the list, a box, the correct and inline edit dialogs; tried by two or three moderators | none |
+| 2.1 | **Read and dismiss** | The tab, the list and its filters, Dismiss with its reason | `area` filter, the areas of the targets |
+| 2.2 | **Apply, correct, move** | The buttons of a line, Apply all of a box | `POST .../apply` |
+| 2.3 | **Inline edit** | A field in a text area, the suggestions highlighted | `POST .../save` |
+| 2.4 | **Quality panel** | Measures per rule, names set aside, runs | none (`/stats`, `/name`) |
+
+The measures start with 2.1: the dismissals already tell which rules and names go wrong, before anything is written.
 
 ### The list
 
-- Filters: level (high by default), rule, document type, language, **area** (`area_associations`, to work on one's
-  region), "with a dismissed one" (to review the dismissals).
-- One box per document: title (link), type, languages, and one line per suggestion: the excerpt with the name
-  highlighted, the target (icon, title, link, its area), why (`associated`, `3.2 km`, `short name`, `parking`), and
-  **Apply**, **Change**, **Dismiss** (with the reason in its menu).
-- Per box: **Apply all**, **Edit inline**, **Open the editor**.
-- Order: high level first, then the documents with the most suggestions.
+`GET /documents/link-suggestions` already returns one entry per locale (document and language), the most
+suggestions first, with an excerpt per suggestion.
 
-### Everything for an inline edit
+- **Filters**: level (`high` by default), rule, action (`add` by default; `remove` and `retarget` are a work of
+  their own), document type, language, and **area** (new: the documents associated with an area, through
+  `area_associations`, to work on one's region). Kept in the query of the page, as the other tabs.
+- **A box per locale**: the document (icon, title, link to it), the language, its version; one line per suggestion;
+  at the bottom **Apply all** (the `high` lines only), **Edit inline** (2.3), **Open the editor**.
+- **A line** by action:
 
-A list line has what a click needs; an inline edit needs the whole text. `GET /documents/link-suggestions/{id}`
-returns, for one document: each locale's fields with their text and `version`, and the suggestions with their
-positions. The UI shows the field in a text area with the suggestions highlighted:
+| Action | Shows | Buttons |
+| --- | --- | --- |
+| `add` | The excerpt, the name highlighted; the target (icon, title, link, its area); why: `associated`, `3.2 km`, `short name`, `generic: parking`; the other mentions, if any | Apply, Correct, Dismiss |
+| `remove` | The excerpt with the second link; the target linked twice, where the link kept is | Remove, Dismiss |
+| `retarget` | The link, the document linked now and the one its words name | Retarget, Dismiss |
 
-- **Change**: another target (the search field of the site, the candidates of the same name first), or more or
-  fewer words linked (`l'Aiguille du Midi` instead of `Midi`); saved as `corrected`.
-- **Edit inline**: the moderator changes the field freely (adds a link the job missed, fixes a typo), then saves:
-  `POST /documents/link-suggestions/{id}/save` with the field, the version it started from and the suggestions
-  applied; refused if the locale changed in between (the UI reloads it).
+- **Dismiss** opens a menu of the reasons (`wrong_target`, `not_a_name`, `not_useful`) or none; the line goes away.
+  A pair dismissed is not suggested again; a name dismissed often goes down, then is set aside (the feedback loop of
+  step 1).
+- **A stale line** (`stale`: the text changed since the analysis, the next run updates it within 10 minutes) is
+  greyed out, its buttons disabled.
+- Paging: **More** at the bottom (`offset`, `limit`), as "Broken links". A box disappears when its last line is
+  done.
 
-Apply and save write a new version by the moderator (`update_version`), one per locale, with a comment in the
-language of that locale that says what was done (`Liens internes ajoutés : 3`, `Internal links added: 3`, `Lien
-interne en double retiré`...), visible in the
-history, revertable; the decisions are written in the same transaction.
+### Apply, correct, move: the endpoint
+
+`POST /documents/link-suggestions/apply`, moderators only:
+
+```json
+{
+  "document_id": 123, "lang": "fr", "version": 45,
+  "items": [
+    {"id": 1},
+    {"id": 2, "target_id": 678},
+    {"id": 3, "field": "description", "start": 210, "end": 232}
+  ]
+}
+```
+
+- **An `id` alone**: as suggested; outcome `applied`. `add` writes `[[waypoints/ID|words]]` around the words,
+  `remove` keeps the words of the second link without the link, `retarget` changes the document of the link.
+- **With `target_id`** (another document) **or `field`, `start`, `end`** (other words: more, fewer, or another
+  mention of the name): outcome `corrected`; the decision keeps both, what was suggested and what was written: the
+  measures need it.
+- **Checks**, any failing refuses the whole call: the locale is at `version` (else 409: the UI reloads the box), each
+  suggestion belongs to that locale, the words at its positions are still the ones suggested, no position inside an
+  existing link, a target that exists and is not merged, a collaborative document.
+- **Writes**, in one transaction: the fields, **one version of that locale** (`update_version(..., [lang])`) by the
+  moderator, with the comment in its language; the decisions (with the version id: the job finds a revert from it);
+  the suggestions done are deleted. As the site addresses rewrite (`views/site_addresses.py`): cache version, search
+  index; the feed is not touched (texts only).
+- **The rest of the box stays usable**: the endpoint knows what it inserted, so it shifts the positions of the other
+  suggestions of the locale and sets their version to the new one; it returns them, with the new version and the
+  versions to compare (a link "See the change" to the diff page of the UI, `/{type}/diff/{id}/{lang}/{from}/{to}`).
+- **Apply all** of a box is the same call with all its `high` lines: one version for all of them. A document with
+  suggestions in two languages gets two versions, one per language, each commented in its language.
+
+No undo button: a version is reverted from the history, as any other; the job sees the pair unlinked again and
+records the revert.
+
+**The comment**, in the language of the locale (`c2corg_api/linksuggest/comments.py`, the 9 languages of the site),
+with the counts: `Liens internes ajoutés : 3`, `Internal links added: 3`, `Lien interne en double retiré`... A fixed
+text, recognizable in the recent changes (see [Open questions](#open-questions)).
+
+### Correct
+
+The dialog of **Correct** on an `add` line:
+
+- **Another document**: the search field of the site (the documents search of the association dialogs), filled with
+  the words, the waypoints and routes first; the targets of the same name near the document would need the index, so
+  the search is enough.
+- **Other words**: the excerpt with its words clickable, to widen or narrow the selection
+  (`l'[[...|Aiguille du Midi]]` instead of `Midi`), on word boundaries.
+- **Another mention**: the other mentions of the name (`mentions`), with their excerpts; one link per document, so
+  moving it is choosing another one.
+
+### Inline edit
+
+For what a click cannot do: a link the job missed, a typo next to the name, two links on the same line.
+
+- `GET /documents/link-suggestions/{id}` returns the fields of each locale with their text and the version; the UI
+  shows one field in a text area, the suggestions highlighted, a button on each one writes its link into the text
+  area (at its position, shifted as the text changes); the moderator also types freely.
+- **Save**: `POST /documents/link-suggestions/save` with `document_id`, `lang`, `version`, the changed fields, and
+  the ids applied in the text area. Same checks of the version, same comment, one version; the API reads the saved
+  text again: a suggestion whose target is now linked is `applied` (or `corrected` elsewhere than suggested), the
+  others are left to the next run.
+- Not the document `PUT` of the editor: it takes the whole document, every locale, and records no decision. **Open
+  the editor** stays for the large changes (step 3 adds the suggestions there).
+
+### Quality panel
+
+A view of the tab, from `GET /documents/link-suggestions/stats` (90 days; since the start later):
+
+- **Per rule and level**: open, applied, corrected, dismissed by reason, reverted, linked by contributors, the
+  precision and its lower bound (95 %), the moderators who decided; **ready for automatic links** when the rule
+  meets the threshold ([Automatic links](#automatic-links-later-on-the-measures)).
+- **The names**: those set aside or lowered by the feedback, with their counts, and the moderators' overrides;
+  buttons Allow, Check, Set aside, Back to the decisions (`POST /documents/link-suggestions/name`).
+- **The runs**: the last ones, their time, duration, counts; a failed run in red with its error.
 
 ### Automatic links: later, on the measures
 
@@ -379,7 +470,15 @@ measures show, over 90 days: **300 decisions or more, by 3 moderators or more, n
 (less than 1 % of errors, 95 % confidence). The switch is a decision of the moderators, then a setting
 (`link_suggestions.automatic_rules`): a bot account writes them, document by document, a few hundred a day, with a
 clear comment; its links are measured like the others (reverts), and the rule is switched off at the first doubt.
-`assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely first one.
+`assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely first one. The bot uses
+the apply endpoint's code (its checks, comment and decisions), not a route of its own.
+
+### Questions for the mock-ups
+
+- One box per locale (as the list returns them) or per document (the languages side by side)?
+- Apply all: the `high` lines only, or all with the `check` ones ticked off?
+- Is the area filter enough to share the work, or should a moderator "take" an area?
+- The comment: the counts only, or the names linked too (`Liens internes ajoutés : Refuge du Carro, ...`)?
 
 ## Step 3: help in the editor
 
@@ -453,8 +552,8 @@ The tab of the moderators serves both: their decisions are the measures.
   of an outing do), but each one is a version in the recent changes and the history: do those who watch the recent
   changes want a filter on them (the comment is recognizable)?
 - **Who else, later.** The tab is for the moderators; the "contributeurs réguliers" could help with the 158 000.
-- **Organizing the work.** Region by region with the area filter; what the badge counts (158 000 means nothing: the
-  high level only, or the moderator's areas).
+- **Organizing the work.** Region by region with the area filter; no count in the pill of the menu (166 000 means
+  nothing). Whether a moderator should "take" an area: see [the mock-ups](#questions-for-the-mock-ups).
 - **Telling the contributors**, before the links appear in their documents (forum, news).
 - **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the weekly run
   (about 15 minutes): to confirm with those who run the servers before the job is switched on. `association_log` is
