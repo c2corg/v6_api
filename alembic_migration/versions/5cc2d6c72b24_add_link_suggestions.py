@@ -6,7 +6,7 @@ signatures), the capitalization rates of the names, the names set aside by the
 moderators and the runs of the job. See docs/link-suggestions.md.
 
 Revision ID: 5cc2d6c72b24
-Revises: cd37b5fe8bad
+Revises: b3f0c6a2d7e1
 Create Date: 2026-12-14 23:02:00.000000
 
 """
@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = '5cc2d6c72b24'
-down_revision = 'cd37b5fe8bad'
+down_revision = 'b3f0c6a2d7e1'
 branch_labels = None
 depends_on = None
 
