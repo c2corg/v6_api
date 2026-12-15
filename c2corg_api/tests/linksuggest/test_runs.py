@@ -1,5 +1,6 @@
 """The runs of the job on the test database: full, incremental, feedback."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -437,6 +438,18 @@ def test_decisions_written_during_a_run(session, data):
 
 def test_pattern_ignores_accents():
     assert runs._pattern('percee') == 'p[eèéêë]r[cç][eèéêë][eèéêë]'
+
+
+def test_pattern_matches_the_letters_folded_in_two():
+    assert re.fullmatch(runs._pattern('coeur'), 'Cœur', re.IGNORECASE)
+    assert re.fullmatch(runs._pattern('coeur'), 'coeur', re.IGNORECASE)
+    assert re.fullmatch(runs._pattern('strasse'), 'Straße', re.IGNORECASE)
+    assert re.fullmatch(runs._pattern('percee'), 'Percée', re.IGNORECASE)
+
+
+def test_documents_naming_a_ligature(session, data):
+    edit_route(session, data, 'Monter au Lac du Cœur.')
+    assert runs.documents_naming(session, {'coeur'}) >= {data['route']}
 
 
 def test_run_kinds(session, data, monkeypatch):

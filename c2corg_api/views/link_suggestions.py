@@ -745,8 +745,20 @@ def apply_link_suggestions(request):
         .scalars()
         .all()
     )
-    for suggestion in remaining:
+    # the documents linked by this apply: an ADD to one of them is done, a
+    # retarget to one would link it twice (stale until the next run)
+    linked_now = {
+        items[s.id].get('target_id') or s.target_id
+        for s in suggestions
+        if s.action != 'remove'
+    }
+    for suggestion in list(remaining):
         if suggestion.locale_version != validated['version']:
+            continue
+        if suggestion.target_id in linked_now:
+            if suggestion.action == 'add':
+                remaining.remove(suggestion)
+                DBSession.delete(suggestion)
             continue
         field_edits = edits.get(suggestion.field, [])
         if any(

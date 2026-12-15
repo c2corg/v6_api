@@ -350,6 +350,21 @@ def test_apply_drops_the_mentions_linked(client, session, data):  # noqa: F811
     assert left['mentions'] == [] and left['stale'] is False
 
 
+def test_apply_drops_an_add_of_the_document_linked(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro_id = stored_now[('add', data['carro'])].id
+    galise_id = stored_now[('add', data['galise'])].id
+    version, _ = route_text(session, data)
+
+    # Galise corrected to Carro: Carro is linked, its own suggestion is done
+    body = apply(
+        client, data, version, [{'id': galise_id, 'target_id': data['carro']}]
+    ).json
+
+    assert carro_id not in {s['id'] for s in body['suggestions']}
+    assert session.get(LinkSuggestion, carro_id) is None
+
+
 def test_apply_concurrent_edit(client, session, data):  # noqa: F811
     from sqlalchemy.orm.exc import StaleDataError
 

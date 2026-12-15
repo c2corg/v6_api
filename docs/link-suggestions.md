@@ -284,10 +284,10 @@ quality measures. 51 MB if all the 166 600 suggestions were decided.
 | `reason` | `dismissed`: `wrong_target`, `not_a_name`, `not_useful` (optional, one click) |
 | `user_id`, `decided_at` | null user for `linked_by_contributor` |
 | `version_id` | the version written by an apply |
-| `reverted_at` | the link was removed from the text afterwards |
+| `reverted_at` | the edit was undone afterwards: the link removed again, or the duplicate removed back |
 
-A partial unique index on (`document_id`, `lang`, `target_id`) where `outcome = 'dismissed'`: a dismissed pair is
-never suggested again, whatever the text becomes. Indexes on `key` and (`rule`, `decided_at`).
+A partial unique index on (`document_id`, `lang`, `action`, `target_id`) where `outcome = 'dismissed'`: a dismissed
+pair is never suggested again, whatever the text becomes. Indexes on `key` and (`rule`, `decided_at`).
 
 The other tables, small:
 
@@ -311,12 +311,12 @@ Every decision is a row of `link_suggestion_decisions`, explicit (a moderator) o
 | `corrected` | Apply after changing the target or the linked words |
 | `dismissed` | Dismiss, with an optional reason |
 | `linked_by_contributor` | the job: the suggestion disappeared because a link to its target is now in the text |
-| reverted | the job: a pair `applied` is found again unlinked in a later version (`reverted_at` set; not suggested again); a `corrected` one when the document suggested comes back and the one linked instead is no more linked |
+| reverted | the job: a pair `applied` is suggested again in a later version, an `add` unlinked again or a `remove` whose duplicate is back (`reverted_at` set; not suggested again); a `corrected` one when the document suggested comes back and the one linked instead is no more linked |
 
 What the job does with them, at each run:
 
-1. **Per pair** (document, language, target): `dismissed` or reverted, never suggested again; `corrected` to another
-   document: the one suggested is not suggested again in that text.
+1. **Per pair** (document, language, action, target): `dismissed` or reverted, never suggested again; `corrected` to
+   another document: the one suggested is not suggested again in that text.
 2. **Per name** (`key`): with 5 decisions or more on a name, more than half of them dismissed: the name goes down to
    `check`; with 10 or more, 80 % dismissed: it is no longer suggested. Shown in the tab (list of the names set aside,
    with their counts), and a moderator can put one back, or set one aside (`link_suggestion_key_overrides`).

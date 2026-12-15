@@ -562,7 +562,20 @@ def _pattern(word):
         'u': '[uùúûü]',
         'y': '[yýÿ]',
     }
-    return ''.join(classes.get(c, re.escape(c)) for c in word)
+    # the letters one character stands for once folded (œ -> oe, ß -> ss)
+    multi = {'ae': 'æÆ', 'oe': 'œŒ', 'ss': 'ßẞ', 'ij': 'ĳĲ'}
+    parts = []
+    i = 0
+    while i < len(word):
+        pair = word[i : i + 2]
+        if pair in multi:
+            letters = ''.join(classes.get(c, re.escape(c)) for c in pair)
+            parts.append(f'(?:{letters}|[{multi[pair]}])')
+            i += 2
+        else:
+            parts.append(classes.get(word[i], re.escape(word[i])))
+            i += 1
+    return ''.join(parts)
 
 
 def search_words(*targets):
