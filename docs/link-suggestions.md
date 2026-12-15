@@ -479,16 +479,16 @@ the apply endpoint's code (its checks, comment and decisions), not a route of it
 A clickable mock-up (a private claude.ai page, shared with the moderators who try it): 57 texts with 211 suggestions
 drawn from the production run, in every action, rule, document type and several languages, with the areas of the
 site. Apply, Apply all, Correct, Dismiss and the inline edit work on a copy of the texts, and show the versions they
-would write with their comments; each moderator's clicks and answers are saved, and a quality panel counts them per
-rule. Its data comes from the production copy (`guidebook.link_suggestions`, the texts) and the areas from the API.
+would write with their comments; each moderator's clicks are saved, and a quality panel counts them per rule.
+Its data comes from the production copy (`guidebook.link_suggestions`, the texts) and the areas from the API.
 
 Decided: **one box per document locale** (as the list returns them); the comment gives **the counts only**.
 
-Asked in the mock-up:
+The moderators' feedback is gathered on the forum. To discuss there:
 
 - Apply all: the `high` lines only, all with the `check` ones unticked first, or none?
 - Is the area filter enough to share the work, or should a moderator "take" an area?
-- Are the excerpts long enough to decide?
+- Are the excerpts long enough to decide ("more context" shows the whole paragraph)?
 - Duplicates and retargets in the same list, apart, or later?
 
 ## Step 3: help in the editor
