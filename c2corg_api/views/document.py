@@ -1,6 +1,7 @@
 import logging
 from functools import partial
 
+from sqlalchemy import and_, exists
 from sqlalchemy.orm import contains_eager, joinedload, load_only, with_polymorphic
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -22,7 +23,11 @@ from c2corg_api.httpexceptions import (
 from c2corg_api.models import DBSession
 from c2corg_api.models.area import AREA_TYPE
 from c2corg_api.models.area_association import get_areas, update_areas_for_document
-from c2corg_api.models.association import create_associations, synchronize_associations
+from c2corg_api.models.association import (
+    Association,
+    create_associations,
+    synchronize_associations,
+)
 from c2corg_api.models.cache_version import (
     get_cache_key,
     update_cache_version,
@@ -43,9 +48,11 @@ from c2corg_api.models.feed import (
     update_feed_document_create,
     update_feed_document_update,
 )
+from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.topo_map_association import get_maps, update_maps_for_document
+from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.schemas.area import area_listing_schema
 from c2corg_api.schemas.topo_map import topo_map_listing_schema
 from c2corg_api.search import advanced_search
@@ -675,6 +682,17 @@ def search_documents_paginated(meta_params, doc_type, base_query, base_total_que
     # a slightly stale total only changes the number of pages.
     offset = meta_params['offset']
     limit = meta_params['limit']
+    if doc_type == IMAGE_TYPE:
+        # the images of a user profile (its avatar...) are not for the image
+        # listing of the home page
+        not_of_profile = ~exists().where(
+            and_(
+                Association.child_document_id == Document.document_id,
+                Association.parent_document_type == USERPROFILE_TYPE,
+            )
+        )
+        base_query = base_query.filter(not_of_profile)
+        base_total_query = base_total_query.filter(not_of_profile)
     documents = (
         base_query.options(
             load_only(Document.document_id, Document.type, Document.version)
