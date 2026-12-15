@@ -365,10 +365,10 @@ The measures start with 2.1: the dismissals already tell which rules and names g
 `GET /documents/link-suggestions` already returns one entry per locale (document and language), the most
 suggestions first, with an excerpt per suggestion.
 
-- **Filters**: level (`high` by default), rule, action (`add` by default; `remove` and `retarget` are a work of
-  their own), document type, language, and **area** (new: the documents associated with an area, through
+- **Filters**: level (`high` by default), rule, action (all by default), document type, language, and **area** (new: the documents associated with an area, through
   `area_associations`, to work on one's region). Kept in the query of the page, as the other tabs.
-- **A box per locale**: the document (icon, title, link to it), the language, its version; one line per suggestion;
+- **A box per locale**: the document (icon, title, link to it), the language, its version; one line per suggestion,
+  with **More context** (the whole paragraph, and the ones before and after);
   at the bottom **Apply all** (the `high` lines only), **Edit inline** (2.3), **Open the editor**.
 - **A line** by action:
 
