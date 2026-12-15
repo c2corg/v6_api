@@ -772,6 +772,32 @@ def test_host_refusing_robots_waits(network, session, docs, monkeypatch):  # noq
     assert set(statuses.values()) == {UNCHECKED}
 
 
+def test_trusted_host_refusing_not_due(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    count = checker.HOST_BACKOFF_AFTER + 3
+    links = ' '.join(f'[{i}](http://example.com/{i})' for i in range(count))
+    _write(session, docs.route1, links)
+    checker.sync_link_checks(session, NOW)
+    session.get(LinkHost, 'example.com').review = 'trusted'
+    session.flush()
+    _robots(network, '')
+    for i in range(count):
+        network[f'http://example.com/{i}'] = FakeResponse(403)
+    now = NOW
+    for _ in range(checker.HOST_BACKOFF_AFTER):
+        checker.run_in(DBSession, 10, now)
+        now += timedelta(minutes=2)
+    # the host waits: its URLs are not due until its next try
+    session.expire_all()
+    host = session.get(LinkHost, 'example.com')
+    assert host.next_request_at > now + timedelta(hours=12)
+    checks = session.query(LinkCheck).filter(LinkCheck.host == 'example.com').all()
+    assert all(check.next_check_at >= host.next_request_at for check in checks)
+    # the next try checks one of them
+    assert checker.run_in(DBSession, 10, host.next_request_at) == 1
+
+
 def test_redirected_home_counts_as_a_failure():
     check = _check()
     answer = _answer(check.url + 'topo', final_url='https://a.example/')

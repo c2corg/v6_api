@@ -33,6 +33,7 @@ from c2corg_api.models.link_check import (
     DEAD,
     FAILING,
     GENUINE,
+    TRUSTED,
     UNCHECKED,
     LinkCheck,
     LinkHost,
@@ -322,7 +323,28 @@ def _check_link(session, check, host_row, now):
         requests += 1
     apply(check, outcome, answer, now)
     host_row.next_request_at = host_backoff(host_row, outcome, now)
+    if outcome == c.INCONCLUSIVE:
+        _wait_with_trusted_host(session, host_row)
     return requests
+
+
+def _wait_with_trusted_host(session, host_row):
+    """Check the URLs of a trusted host that keeps refusing at its next try only."""
+    # Gallica behind a bot challenge...: its URLs are not due meanwhile (not
+    # counted as to check), the next try checks one; once it answers again,
+    # its URLs are checked as the others
+    if host_row.review != TRUSTED or (host_row.inconclusive or 0) < HOST_BACKOFF_AFTER:
+        return
+    session.query(LinkCheck).filter(
+        LinkCheck.host == host_row.host,
+        or_(
+            LinkCheck.next_check_at.is_(None),
+            LinkCheck.next_check_at < host_row.next_request_at,
+        ),
+    ).update(
+        {LinkCheck.next_check_at: host_row.next_request_at},
+        synchronize_session=False,
+    )
 
 
 def block_by_robots(session, now, limit=ROBOTS_BLOCKS_PER_RUN):
