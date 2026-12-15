@@ -55,7 +55,6 @@ class Docs:
     image_version: object
     image2: Image
     image3: Image
-    image3: Image
     image4: Image
     waypoint: Waypoint
     area: Area
@@ -1363,6 +1362,7 @@ class ProxyDocs:
 
     image: Image
     image2: Image
+    image3: Image
 
 
 @pytest.fixture
