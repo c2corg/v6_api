@@ -3,6 +3,7 @@ import os
 import re
 
 import requests
+from sqlalchemy import and_, exists
 
 from c2corg_api.httpexceptions import (
     HTTPBadRequest,
@@ -12,6 +13,7 @@ from c2corg_api.httpexceptions import (
     HTTPNotFound,
 )
 from c2corg_api.models import DBSession
+from c2corg_api.models.association import Association
 from c2corg_api.models.common.fields_image import fields_image
 from c2corg_api.models.document import ArchiveDocumentLocale
 from c2corg_api.models.document_history import has_been_created_by
@@ -22,6 +24,7 @@ from c2corg_api.models.image import (
     Image,
     get_image_filenames,
 )
+from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.schemas.base import body_validator
 from c2corg_api.schemas.image import (
     ImageCreateSchema,
@@ -326,8 +329,29 @@ def update_image(request):
 # only `collection_post`: it posts a list of images
 
 
+# `home=true`: the images of the gallery of the home page, without the images
+# of the user profiles (with a search, `home` is not a search parameter: it
+# changes nothing)
+HOME_PARAM = 'home'
+
+
 def list_images(request):
-    return collection_get(request, IMAGE_TYPE, image_documents_config)
+    listing_filter = None
+    if request.GET.get(HOME_PARAM) in ('true', 'True', '1'):
+        listing_filter = ('home', _not_of_a_profile())
+    return collection_get(
+        request, IMAGE_TYPE, image_documents_config, listing_filter=listing_filter
+    )
+
+
+def _not_of_a_profile():
+    """Return the condition of the images not associated to a user profile."""
+    return ~exists().where(
+        and_(
+            Association.child_document_id == Image.document_id,
+            Association.parent_document_type == USERPROFILE_TYPE,
+        )
+    )
 
 
 def get_image(request):

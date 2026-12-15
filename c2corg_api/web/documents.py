@@ -62,8 +62,13 @@ def include_document_type(
     get_info=None,
     listing_permission=None,
     doc_type=None,
+    listing_parameters=(),
 ):
-    """Add the read routes of a document type, served by its view classes."""
+    """Add the read routes of a document type, served by its view classes.
+
+    `listing_parameters`: the OpenAPI parameters of the listing of this type
+    only, read by its view.
+    """
     # reads: the functions of the listing and of a document of the type
     list_documents, get_one = reads
     one, all_, tag = TYPES[prefix]
@@ -177,7 +182,9 @@ def include_document_type(
         'parameters, the latest documents first. With any other parameter, a '
         'search in Elasticsearch.',
         tags=[tag],
-        openapi_extra={'parameters': search_filter_parameters(doc_type)},
+        openapi_extra={
+            'parameters': [*listing_parameters, *search_filter_parameters(doc_type)]
+        },
     )
     app.add_api_route(
         f'/{prefix}/{{id:int}}',
@@ -419,6 +426,16 @@ def include(app):
         image.get_image_version,
         image.get_image_info,
         doc_type=IMAGE_TYPE,
+        listing_parameters=[
+            {
+                'name': image.HOME_PARAM,
+                'in': 'query',
+                'required': False,
+                'description': '`true`: the images of the home page, without '
+                'those of the user profiles. Without search parameters only.',
+                'schema': {'type': 'boolean'},
+            }
+        ],
     )
     # the personal fields of an xreport are for its author and the moderators
     include_document_type(
