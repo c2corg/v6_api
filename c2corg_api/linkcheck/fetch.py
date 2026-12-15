@@ -148,10 +148,11 @@ def resolve_public(host, port):
 def _redirected(url, location):
     """Return the address a redirection leads to, with the #fragment kept."""
     # a Location without a fragment keeps the one of the address redirected
-    # (RFC 9110, 10.2.2), as browsers do: #page=187 of a PDF moved to https
+    # (RFC 9110, 10.2.2), as browsers do: #page=187 of a PDF moved to https;
+    # an empty one (/b#) too is a fragment of the Location: no #page=187 kept
     new = urljoin(url, location)
     fragment = urlsplit(url).fragment
-    if not fragment or urlsplit(new).fragment:
+    if not fragment or '#' in location:
         return new
     return urlunsplit(urlsplit(new)._replace(fragment=fragment))
 

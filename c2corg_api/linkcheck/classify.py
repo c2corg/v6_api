@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import tldextract
 
@@ -157,10 +157,20 @@ def is_home(url):
     return not segments or segments == [segments[0]] and segments[0] in _HOME_SEGMENTS
 
 
+def _login(url):
+    """Tell whether an address is the one of a login page."""
+    # not by its #fragment (#login-help, or one a redirection kept: /new#login),
+    # unless the fragment is the route of an app (#/login, #!/signin)
+    parts = urlsplit(url)
+    if not parts.fragment.startswith(('/', '!')):
+        url = urlunsplit(parts._replace(fragment=''))
+    return bool(_LOGIN_RE.search(url))
+
+
 def _redirected_away(url, final_url):
     """Return HOME or LOGIN when a link was sent there instead of its page."""
     # a link to a home page or a login page may lead to one
-    if _LOGIN_RE.search(final_url) and not _LOGIN_RE.search(url):
+    if _login(final_url) and not _login(url):
         return LOGIN
     if is_home(final_url) and not is_home(url):
         return HOME
@@ -281,7 +291,7 @@ def classify(url, answer, reference_title=None):
         if _CLOSED_SITE_RE.search(answer.final_url):
             return CLOSED
         # a login page, on the site or elsewhere (a site moved behind one)
-        if _LOGIN_RE.search(answer.final_url) and not _LOGIN_RE.search(url):
+        if _login(answer.final_url) and not _login(url):
             return LOGIN
     # a spam title, a page that changed completely: suspect, on another site
     # too (a link reviewed genuine there loses its review)
