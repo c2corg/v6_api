@@ -147,6 +147,16 @@ def test_fetch_follows_redirections(network):
         'Topo & refuge',
     )
 
+    # the #fragment kept (a page of a PDF), unless the redirection gives one
+    network['http://example.com/c'] = _redirect('https://example.com/c.pdf')
+    network['https://example.com/c.pdf'] = _page('PDF')
+    answer = f.fetch('http://example.com/c#page=187')
+    assert answer.final_url == 'https://example.com/c.pdf#page=187'
+    network['http://example.com/d'] = _redirect('/b#topo')
+    assert f.fetch('http://example.com/d#page=2').final_url == (
+        'http://example.com/b#topo'
+    )
+
     network['http://example.com/loop'] = _redirect('/loop')
     assert f.fetch('http://example.com/loop').error == f.TOO_MANY_REDIRECTS
 
