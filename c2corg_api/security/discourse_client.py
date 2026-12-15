@@ -65,6 +65,21 @@ class APIDiscourseClient:
         return discourse_userid
 
     def sync_sso(self, user):
+        """Update the forum account of a user, if there is one.
+
+        Discourse's sync_sso creates the account when it is missing, and may
+        refuse to (e.g. a banned email): a change of the profile must not
+        depend on that. Without a forum account, there is nothing to update:
+        it is created with the current data at the first SSO login.
+        """
+        if user.id not in self.discourse_userid_cache:
+            try:
+                self.get_userid(user.id)
+            except DiscourseClientError as e:
+                if e.response is None or e.response.status_code != 404:
+                    raise
+                log.info('No forum account for user %d: not synced', user.id)
+                return None
         result = self.client.sync_sso(
             sso_secret=self.sso_key,
             name=user.name,
