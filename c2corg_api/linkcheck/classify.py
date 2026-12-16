@@ -278,6 +278,24 @@ def not_found_title(title):
     return bool(_NOT_FOUND_TITLE_RE.search(title or ''))
 
 
+# a video of YouTube that is not there (removed, private, never was): its
+# page answers 200 all the same, titled " - YouTube" (the title of the video
+# is missing), a title too close to the one of the video for title_changed
+_YOUTUBE_HOST_RE = re.compile(r'(?:^|\.)youtube\.com$')
+_YOUTUBE_VIDEO_PATH_RE = re.compile(r'^/(?:watch|shorts/|live/|embed/|v/)')
+_YOUTUBE_NO_VIDEO_TITLE_RE = re.compile(r'\s*-\s*YouTube\s*')
+
+
+def missing_youtube_video(final_url, title):
+    """Tell whether a page of YouTube is the one of a video that is not there."""
+    parts = urlsplit(final_url)
+    return (
+        bool(_YOUTUBE_HOST_RE.search(parts.hostname or ''))
+        and bool(_YOUTUBE_VIDEO_PATH_RE.match(parts.path))
+        and bool(_YOUTUBE_NO_VIDEO_TITLE_RE.fullmatch(title or ''))
+    )
+
+
 def parked_page(text):
     """Tell whether a page offers its domain for sale, or is parked."""
     return bool(_PARKED_RE.search(text or ''))
@@ -301,7 +319,7 @@ def classify(url, answer, reference_title=None):
         # 401, 403, 429, 5xx...: the site answers, the page may be there
         return INCONCLUSIVE
     title = answer.title or ''
-    if not_found_title(title):
+    if not_found_title(title) or missing_youtube_video(answer.final_url, title):
         return FAILURE
     if parked_page(answer.text):
         return PARKED
