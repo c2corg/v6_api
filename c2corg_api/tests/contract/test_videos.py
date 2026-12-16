@@ -57,6 +57,7 @@ class TestVideos:
             ]
         }
         assert response.headers['Cache-Control'] == 'public, max-age=3600'
+        assert response.headers['Vary'] == 'Origin'
 
     @contract(VIDEOS)
     def test_in_the_order_asked_known_ones_only(self, browser, session):

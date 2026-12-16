@@ -77,17 +77,23 @@ def videos(response: Response, ids: Ids):
     keys = parse_ids(ids)
     if len(keys) > MAX_VIDEOS:
         return error_response([('querystring', 'ids', f'at most {MAX_VIDEOS} videos')])
-    found = []
+    by_key = {}
     if keys:
+        # read within the session: closed, its rows are expired and detached
         with request_session() as session:
-            found = session.scalars(
-                select(VideoCheck).where(
-                    tuple_(VideoCheck.provider, VideoCheck.video_id).in_(keys)
+            by_key = {
+                (video.provider, video.video_id): _video(video)
+                for video in session.scalars(
+                    select(VideoCheck).where(
+                        tuple_(VideoCheck.provider, VideoCheck.video_id).in_(keys)
+                    )
                 )
-            ).all()
-    by_key = {(video.provider, video.video_id): video for video in found}
+            }
     response.headers['Cache-Control'] = CACHE_CONTROL
-    return {'videos': [_video(by_key[key]) for key in keys if key in by_key]}
+    # the CORS headers depend on the Origin (web.cors): a copy kept for a
+    # request without one must not answer a cross-origin one
+    response.headers['Vary'] = 'Origin'
+    return {'videos': [by_key[key] for key in keys if key in by_key]}
 
 
 def _video(video):
