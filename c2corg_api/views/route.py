@@ -17,6 +17,7 @@ from c2corg_api.models.common.attributes import (
 )
 from c2corg_api.models.common.fields_route import fields_route
 from c2corg_api.models.document import Document, DocumentGeometry, DocumentLocale
+from c2corg_api.models.hidden_fields import hidden_fields
 from c2corg_api.models.outing import Outing
 from c2corg_api.models.route import (
     ROUTE_TYPE,
@@ -476,6 +477,10 @@ def update_pt_rating(route, waypoint_extrapolation=True):
     public_transportation_rating = _pt_rating(
         starting_waypoints, ending_waypoints, route.route_types
     )
+    # a route that does not show it (slacklining) keeps none, as a save
+    # leaves it (see models.hidden_fields)
+    if 'public_transportation_rating' in hidden_fields(route)[0]:
+        public_transportation_rating = None
 
     DBSession.query(Route).filter(Route.document_id == route.document_id).update(
         {Route.public_transportation_rating: public_transportation_rating},

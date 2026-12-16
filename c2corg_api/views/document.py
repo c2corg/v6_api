@@ -43,6 +43,7 @@ from c2corg_api.models.feed import (
     update_feed_document_create,
     update_feed_document_update,
 )
+from c2corg_api.models.hidden_fields import clear_hidden_fields
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.topo_map_association import get_maps, update_maps_for_document
@@ -132,6 +133,7 @@ def update_document(
 
     # update the document with the input document
     document.update(document_in)
+    clear_hidden_fields(document)
 
     if manage_versions:
         manage_versions(document, old_versions)
@@ -480,6 +482,7 @@ def insert_document(
     check_text_lengths(document_in)
     document = schema.objectify(document_in)
     document.document_id = None
+    clear_hidden_fields(document)
 
     if before_add:
         before_add(document, user_id)
