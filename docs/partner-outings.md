@@ -499,9 +499,22 @@ environment of the scheduler: set it on the workers VM only, next to `SKITOUR_AP
 unset it when every source is `done`. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (5 seasons back),
 `PARTNERS_BACKFILL_TRACKS` and `PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS` tune it.
 
+**Routes of the outings stored before the table** (`jobs/backfill_partner_routes.py`, tracking issue
+[#2958](https://github.com/c2corg/v6_api/issues/2958); an alternative to `make fill-partner-routes`, which reads
+nothing from the sites). After the steps of skitour.fr and gulliver.it (the sources that give route facts), a routes
+step runs, resumable (`guidebook.backfill_partner_states`, row `routes-<source>`): first *fetch* the route details the
+site still owes (the pages of `/api/topos`, 10 a step, then the `mobile/routes?id=` of each gulliver.it route an outing
+names and the lookup cache lacks, 60 a step, ascending id; a route with no answer is skipped, three in a row stop the
+step), into the lookup cache (`topo:<id>`, `route:<id>`); then *store*: replay the stored outings of the source, 500 a
+step, through `store_routes` with those facts, so the rows of `partner_routes` get their facts, their waypoint links
+(the places of the route) and the links derived from the outings. Idempotent (the upsert merges). The bivouak.net and
+gipfelbuch.ch routes have no facts to read: `make fill-partner-routes` writes them. `PARTNERS_BACKFILL_ROUTES` (or
+`--routes N`) sets the requests a step, 0 only replays what is cached.
+
 **State.** `GET /partner-outings/backfill` (public, read only): per source the walk (`status`, `cursor`, `done`,
 `steps`, `last_run_at`, `detail`) and what it stored: `outings`, `with_routes` / `routes_unread`, `with_waypoints`,
-`with_gpx`, `tracks`, `tracks_pending`. The same in `backfill_partners.py --status`; the raw rows are in
+`with_gpx`, `tracks`, `tracks_pending`, and for skitour and gulliver `routes`: `named` by the outings, `stored`
+and `with_facts` in `partner_routes`, with the walk of the routes step. The same in `backfill_partners.py --status`; the raw rows are in
 `guidebook.backfill_partner_states`.
 
 ## Local demo

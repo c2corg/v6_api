@@ -400,6 +400,9 @@ def report(session):
             )
         )
     }
+    from c2corg_api.jobs.backfill_partner_routes import routes_report
+
+    routes = routes_report(session)
     report = {}
     for name in BACKFILLERS:
         row, count = rows.get(name), counts.get(name)
@@ -432,6 +435,8 @@ def report(session):
                 tracks=count.tracks,
                 tracks_pending=count.tracks_pending,
             )
+        if name in routes:
+            entry['routes'] = routes[name]
         report[name] = entry
     return report
 
@@ -456,15 +461,18 @@ def backfill_partner_outings(
     tracks=None,
     progress=None,
     budget_s=None,
+    routes=None,
 ):
     """Run up to `steps` steps of each source; return the summaries.
 
     A source stops early when it is done, busy, or a step failed. Then the GPX
     files of its outings are read (`backfill_tracks`, `tracks` files at most,
     the default when None, 0: none), also once its walk is done: the summary
-    of the last step gets them as `tracks`. `progress`, when given, is called
-    with a line of text as each step and track phase ends. No source is started
-    once `budget_s` seconds (None: no limit) have passed since the call.
+    of the last step gets them as `tracks`. The routes of skitour.fr and gulliver.it
+    follow (`backfill_partner_routes`, `routes` detail requests at most, the
+    default when None, 0: only the replay of the outings). `progress`, when given,
+    is called with a line of text as each step and track phase ends. No source is
+    started once `budget_s` seconds (None: no limit) have passed since the call.
     """
     progress = progress or (lambda line: None)
     started = time.monotonic()
@@ -501,6 +509,14 @@ def backfill_partner_outings(
                 if counts is not None:
                     summaries[-1]['tracks'] = counts
                     progress(f'{name}: tracks {counts}')
+        # the route details of the sources that give them (a module of its own,
+        # which imports this one)
+        if name in ('skitour', 'gulliver'):
+            from c2corg_api.jobs.backfill_partner_routes import backfill_routes
+
+            summaries.extend(
+                backfill_routes(settings, name, now, routes, steps, progress)
+            )
     return summaries
 
 

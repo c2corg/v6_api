@@ -484,16 +484,26 @@ _OUTING_ROWS_SQL = f"""
            ST_Y(ST_Transform(p.geom, 4326)) AS lat
     FROM {schema}.partner_outings p
     WHERE p.id > :after
+      AND (CAST(:source AS text) IS NULL OR p.source = :source)
       AND CASE WHEN jsonb_typeof(p.routes) = 'array'
                THEN jsonb_array_length(p.routes) END > 0
     ORDER BY p.id
     LIMIT :limit"""  # nosec B608 (constant SQL, values bound)
 
 
-def _stored_outing(row):
-    """Return the `HarvestedOuting` of a stored outing, with the routes it names."""
+def _stored_outing(row, route_facts=None):
+    """Return the `HarvestedOuting` of a stored outing, with the routes it names.
+
+    `route_facts(source, route id)`, when given, returns the facts of the site
+    for a route (or None), read from what was cached of it.
+    """
     routes = tuple(
-        HarvestedRoute(str(entry['id']), entry['title'], url=entry.get('url'))
+        HarvestedRoute(
+            str(entry['id']),
+            entry['title'],
+            url=entry.get('url'),
+            facts=route_facts(row.source, str(entry['id'])) if route_facts else None,
+        )
         for entry in row.routes
         if isinstance(entry, dict) and entry.get('id') and entry.get('title')
     )
@@ -517,21 +527,33 @@ def _stored_outing(row):
     )
 
 
-def replay_batch(session, now, after=0, limit=FILL_BATCH, outing_links=True):
+def replay_batch(
+    session,
+    now,
+    after=0,
+    limit=FILL_BATCH,
+    outing_links=True,
+    source=None,
+    lookups=None,
+    route_facts=None,
+):
     """Store the routes of the next `limit` stored outings that name some.
 
-    Those after the outing id `after`. Returns `(last outing id, route ids)`,
-    `(None, [])` when there is none left. `outing_links` False leaves the links the
-    outings give to the routes to the caller (`rederive_outing_links`: the fill
-    does it once for all the batches). Does not commit.
+    Those after the outing id `after`, of one `source` or all. `lookups` is the
+    cache the places of the routes are matched with, `route_facts` gives the facts
+    of a route (see `_stored_outing`): both None for the plain fill. Returns
+    `(last outing id, route ids)`, `(None, [])` when there is none left.
+    `outing_links` False leaves the links the outings give to the routes to the
+    caller (`rederive_outing_links`: the fill does it once for all the batches).
+    Does not commit.
     """
     rows = session.execute(
-        text(_OUTING_ROWS_SQL), {'after': after, 'limit': limit}
+        text(_OUTING_ROWS_SQL), {'after': after, 'limit': limit, 'source': source}
     ).all()
     if not rows:
         return None, []
-    outings = [_stored_outing(row) for row in rows]
-    ids = store_routes(session, None, outings, now, outing_links=outing_links)
+    outings = [_stored_outing(row, route_facts) for row in rows]
+    ids = store_routes(session, lookups, outings, now, outing_links=outing_links)
     return rows[-1].id, ids
 
 
