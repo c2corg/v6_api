@@ -50,6 +50,7 @@ from c2corg_api.jobs.harvest_partner_outings import (
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.backfill_partner_state import BackfillPartnerState
+from c2corg_api.partners import normalise
 from c2corg_api.partners.adapter import (
     ParseError,
     SourceBlocked,
@@ -192,7 +193,9 @@ def facts_reader(name, lookups):
                 'ski_rating_min': outing.ski_rating_min,
                 'ski_rating': outing.ski_rating_max,
             }
-        return facts
+        # as the adapters' `normalise.route` does: no null that would replace a
+        # stored figure, coordinates checked
+        return normalise.route_facts(facts) if facts else None
 
     return read
 
