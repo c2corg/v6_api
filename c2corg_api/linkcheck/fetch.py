@@ -386,11 +386,13 @@ def _fetch(answer, url, read_body, deadline, watchdog):
             continue
         answer.content_type = response.headers.get('Content-Type', '')
         content_type = answer.content_type.lower()
-        # pages and texts (robots.txt): not images, PDF...
+        # pages, texts (robots.txt) and JSON (what the site of a video says of
+        # it, linkcheck.video): not images, PDF...
         if read_body and (
             not content_type
             or content_type.startswith('text/')
             or 'html' in content_type
+            or 'json' in content_type
         ):
             answer.text = _decode(_read(response, deadline), answer.content_type)
             if 'html' in content_type or not content_type:

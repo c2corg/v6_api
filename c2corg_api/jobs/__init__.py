@@ -17,6 +17,7 @@ from c2corg_api.jobs.process_removals import process_removals, removals_auto
 from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
 from c2corg_api.jobs.purge_non_activated_accounts import purge_account
+from c2corg_api.jobs.video_checker import check_videos, video_checker_enabled
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +134,22 @@ def configure_scheduler_from_config(settings):
             check_links,
             id='check_links',
             name='Check the links to other sites',
+            trigger='interval',
+            minutes=10,
+            max_instances=1,
+            coalesce=True,
+            kwargs={'settings': settings},
+        )
+
+    # ask the sites of the videos linked by the texts (YouTube, Vimeo,
+    # Dailymotion) what they say of them every 10 minutes, a few at a time, once
+    # switched on (video_checker.enabled); a run still going on makes the next
+    # wait
+    if video_checker_enabled(settings):
+        scheduler.add_job(
+            check_videos,
+            id='check_videos',
+            name='Ask about the videos linked by the texts',
             trigger='interval',
             minutes=10,
             max_instances=1,
