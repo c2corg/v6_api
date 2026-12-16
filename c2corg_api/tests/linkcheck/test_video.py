@@ -337,3 +337,35 @@ def test_an_error_does_not_stop_the_run(session, docs, monkeypatch):  # noqa: F8
     assert odd.status == UNCHECKED
     assert odd.next_check_at.astimezone(UTC) == NOW + v.RETRY_INTERVAL
     assert session.get(VideoCheck, (v.VIMEO, '123456')).status == OK
+
+
+def test_an_overlong_id_is_not_kept(session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(v, 'network_ok', lambda: False)
+    overlong = '1' * (v.MAX_VIDEO_ID + 1)
+    assert v.parse(f'https://vimeo.com/{overlong}')
+    _write(
+        session,
+        docs.route1,
+        f'[a](https://vimeo.com/{overlong}) [b](https://youtu.be/{YT})',
+    )
+    # a failed insert would stop every run
+    v.run_in(DBSession, 10, NOW)
+    assert [video.video_id for video in session.query(VideoCheck)] == [YT]
+
+
+def test_answers_expire_without_network(session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(v.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(v, 'network_ok', lambda: True)
+    _write(session, docs.route1, f'[a](https://youtu.be/{YT})')
+    monkeypatch.setattr(v, 'fetch', lambda url, read_body=True: _json(YOUTUBE_ANSWER))
+    v.run_in(DBSession, 10, NOW)
+
+    # the network down from then on: what YouTube said goes after 30 days
+    monkeypatch.setattr(v, 'network_ok', lambda: False)
+    v.run_in(DBSession, 10, NOW + timedelta(days=29))
+    session.expire_all()
+    assert session.get(VideoCheck, (v.YOUTUBE, YT)).title is not None
+    v.run_in(DBSession, 10, NOW + timedelta(days=31))
+    session.expire_all()
+    video = session.get(VideoCheck, (v.YOUTUBE, YT))
+    assert (video.status, video.title, video.author_name) == (OK, None, None)

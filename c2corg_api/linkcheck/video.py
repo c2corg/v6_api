@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, quote, urlsplit
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -59,6 +59,9 @@ RETRY_INTERVAL = timedelta(days=1)
 KEEP_ANSWER = timedelta(days=30)
 # a video no text links any more is forgotten (with what its site said)
 FORGET_AFTER = timedelta(days=30)
+
+# the length of video_checks.video_id: a longer id (made up) is not kept
+MAX_VIDEO_ID = 100
 
 # a key of pg_try_advisory_lock: one run at a time, whatever the processes
 _LOCK_KEY = 0x76696465  # "vide"
@@ -346,7 +349,11 @@ def sync_videos(session, now):
         .where(ExternalLink.host.op('~')(HOSTS_RE))
         .distinct()
     ).scalars()
-    refs = {(ref.provider, ref.video_id) for url in urls if (ref := parse(url))}
+    refs = {
+        (ref.provider, ref.video_id)
+        for url in urls
+        if (ref := parse(url)) and len(ref.video_id) <= MAX_VIDEO_ID
+    }
     rows = [
         {
             'provider': provider,
@@ -369,6 +376,31 @@ def sync_videos(session, now):
         delete(VideoCheck).where(VideoCheck.last_seen_at < now - FORGET_AFTER)
     ).rowcount
     return len(rows), forgotten
+
+
+def expire_answers(session, now):
+    """Forget what the sites said longer ago than KEEP_ANSWER; the number."""
+    # also when the network is down or the video never comes due again
+    return session.execute(
+        update(VideoCheck)
+        .where(VideoCheck.checked_at < now - KEEP_ANSWER)
+        .where(
+            or_(
+                VideoCheck.title.is_not(None),
+                VideoCheck.author_name.is_not(None),
+                VideoCheck.author_url.is_not(None),
+                VideoCheck.thumbnail_url.is_not(None),
+                VideoCheck.duration.is_not(None),
+            )
+        )
+        .values(
+            title=None,
+            author_name=None,
+            author_url=None,
+            thumbnail_url=None,
+            duration=None,
+        )
+    ).rowcount
 
 
 def due_videos(session, now, limit):
@@ -402,8 +434,14 @@ def run_in(session, requests_per_run, now=None):
     """Sync the videos and ask about the due ones in a session (each committed)."""
     start = now or datetime.now(UTC)
     linked, forgotten = sync_videos(session, start)
+    expired = expire_answers(session, start)
     session.commit()
-    log.info('VideoCheck checker: %d videos linked, %d forgotten', linked, forgotten)
+    log.info(
+        'VideoCheck checker: %d videos linked, %d forgotten, %d answers expired',
+        linked,
+        forgotten,
+        expired,
+    )
     if not network_ok():
         log.warning('VideoCheck checker: the network does not answer, no check')
         return 0
