@@ -69,6 +69,40 @@ def test_added_kept_while_the_text_keeps_the_link(session, docs, user_ids):  # n
     assert _added(session, route_id)['http://a.example/'][1] == moderator
 
 
+def _age(session, url, days=31):
+    session.query(ExternalLink).filter(ExternalLink.url == url).update(
+        {ExternalLink.added_at: datetime.now(UTC) - timedelta(days=days)}
+    )
+    session.flush()
+
+
+def test_label_changed_to_another_site_is_new(session, docs, user_ids):  # noqa: F811
+    contributor, moderator = user_ids['contributor'], user_ids['moderator']
+    route_id = docs.route1.document_id
+    url = 'http://spam.example/'
+    _write(session, docs.route1, f'[a topo]({url})', moderator)
+    _age(session, url)
+    old = _added(session, route_id)[url]
+    # another label, not an address: kept
+    _write(session, docs.route1, f'[the topo]({url})', contributor)
+    assert _added(session, route_id)[url] == old
+    # the address of another site: added now, by its author
+    _write(session, docs.route1, f'[trusted.org]({url})', contributor)
+    at, by = _added(session, route_id)[url]
+    assert by == contributor and datetime.now(UTC) - at < timedelta(minutes=5)
+    # the same label again: kept
+    _age(session, url)
+    kept = _added(session, route_id)[url]
+    _write(session, docs.route1, f'more [trusted.org]({url})', moderator)
+    assert _added(session, route_id)[url] == kept
+    # not by a restore
+    _write(session, docs.route1, f'[a topo]({url})', moderator)
+    _age(session, url)
+    kept = _added(session, route_id)[url]
+    _write(session, docs.route1, f'[other.org]({url})', record_new=False)
+    assert _added(session, route_id)[url] == kept
+
+
 def test_not_added_by_a_restore_nor_a_rebuild(session, docs, user_ids):  # noqa: F811
     route_id = docs.route1.document_id
     # not added now (a restore): no date
@@ -162,6 +196,21 @@ def test_new_links(client, session, docs, user_ids):  # noqa: F811
         status=200,
     )
     assert _list(client)['new_links'] == 0
+
+
+def test_new_links_other_site_labels(client, session, docs, user_ids):  # noqa: F811
+    _write(
+        session,
+        docs.route1,
+        '[trusted.org](http://spam.example/) [x](http://spam.example/) '
+        '[www.ok.example](http://ok.example/a)',
+        user_ids['contributor'],
+    )
+    _checked(session, 'http://spam.example/')
+    _checked(session, 'http://ok.example/a')
+    documents = {link['url']: link['documents'][0] for link in _list(client)['links']}
+    assert documents['http://spam.example/']['other_site_labels'] == ['trusted.org']
+    assert documents['http://ok.example/a']['other_site_labels'] == []
 
 
 def test_new_links_last_added_first(client, session, docs, user_ids):  # noqa: F811

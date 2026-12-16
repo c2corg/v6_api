@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy import inspect, select
 
 from c2corg_api.httpexceptions import HTTPBadRequest
+from c2corg_api.linkcheck.labels import is_other_site_label
 from c2corg_api.linkcheck.rel import credited_urls, text_urls
 from c2corg_api.markdown import (
     MAX_MARKDOWN_LENGTH,
@@ -213,13 +214,14 @@ def update_text_references(locales, user_id=None, record_new=True):
     links = DocumentLink.__table__
     external_links = ExternalLink.__table__
     added = {
-        (row.document_locale_id, row.url): (row.added_at, row.added_by)
+        (row.document_locale_id, row.url): (row.added_at, row.added_by, row.label)
         for row in DBSession.execute(
             select(
                 external_links.c.document_locale_id,
                 external_links.c.url,
                 external_links.c.added_at,
                 external_links.c.added_by,
+                external_links.c.label,
             ).where(external_links.c.document_locale_id.in_(ids))
         )
     }
@@ -247,9 +249,16 @@ def update_text_references(locales, user_id=None, record_new=True):
             for (target_id, target_type), is_url in sorted(locale_links.items())
         ]
         for url in sorted(urls):
-            added_at, added_by = added.get(
-                (locale.id, url), (now, user_id if record_new else None)
-            )
+            new = (now, user_id if record_new else None)
+            added_at, added_by, label = added.get((locale.id, url), (*new, None))
+            if (
+                record_new
+                and urls[url] != label
+                and is_other_site_label(urls[url], url)
+            ):
+                # its label changed to the address of another site: a new link
+                # to review (see linkcheck.labels)
+                added_at, added_by = new
             external_rows.append(
                 {
                     **common,

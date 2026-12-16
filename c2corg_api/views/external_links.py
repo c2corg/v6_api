@@ -20,6 +20,7 @@ from c2corg_api.linkcheck import checker, rel, replace, wayback
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.linkcheck.fetch import Answer
+from c2corg_api.linkcheck.labels import is_other_site_label
 from c2corg_api.markdown import get_url_host
 from c2corg_api.models import DBSession
 from c2corg_api.models.cache_version import update_cache_version
@@ -418,6 +419,11 @@ def _documents(urls):
                 'langs': langs or [],
                 'fields': fields or [],
                 'labels': labels or [],
+                # its labels that are the address of another site (a link half
+                # updated, or deceptive: see linkcheck.labels)
+                'other_site_labels': [
+                    label for label in labels or [] if is_other_site_label(label, url)
+                ],
                 'bare': bool(bare),
                 'added_at': _iso(added_at),
                 'added_by': added_by,
