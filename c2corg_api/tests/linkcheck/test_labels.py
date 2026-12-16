@@ -1,6 +1,7 @@
 import pytest
 
 from c2corg_api.linkcheck.labels import is_other_site_label
+from c2corg_api.markdown import better_label
 
 
 @pytest.mark.parametrize(
@@ -34,8 +35,23 @@ from c2corg_api.linkcheck.labels import is_other_site_label
         ('topo.pdf', 'https://example.com/topo.pdf', False),
         ('the topo on example.org', 'https://example.com/', False),
         ('', 'https://example.com/', False),
+        # a malformed archived address: no host, no error
+        (
+            'trusted.org',
+            'https://web.archive.org/web/20200101000000/https://[broken',
+            False,
+        ),
         (None, 'https://example.com/', False),
     ],
 )
 def test_is_other_site_label(label, url, other):
     assert is_other_site_label(label, url) is other
+
+
+def test_better_label_another_site_wins():
+    url = 'http://spam.example/'
+    assert better_label('a topo', 'trusted.org', url) == 'trusted.org'
+    assert better_label('trusted.org', 'other', url) == 'trusted.org'
+    assert better_label('trusted.org', 'other.org', url) == 'trusted.org'
+    # without the address: the first label
+    assert better_label('a topo', 'trusted.org') == 'a topo'

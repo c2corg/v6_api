@@ -40,7 +40,11 @@ def _url_host(url):
     copy = COPY_RE.match(url)
     if copy:
         url = copy.group(2)
-    return (urlsplit(url).hostname or '').lower()
+    try:
+        return (urlsplit(url).hostname or '').lower()
+    except ValueError:
+        # a malformed address (an archived one: https://[broken): no host
+        return ''
 
 
 def _same_site(label_host, url_host):

@@ -435,7 +435,7 @@ def _documents(urls):
 def _merged(documents):
     """Merge the entries of a same document (new dicts: not shared)."""
     # a document linking both a copy and its address: once, its langs,
-    # fields and labels together, the last addition
+    # fields and labels (other site ones too) together, the last addition
     merged = {}
     for document in documents:
         known = merged.get(document['document_id'])
@@ -445,9 +445,11 @@ def _merged(documents):
                 'langs': list(document['langs']),
                 'fields': list(document['fields']),
                 'labels': list(document['labels']),
+                'other_site_labels': list(document['other_site_labels']),
             }
             continue
-        for key in ('langs', 'fields', 'labels'):
+        # (each classified against its own address: the copy, the original)
+        for key in ('langs', 'fields', 'labels', 'other_site_labels'):
             known[key] = sorted(set(known[key]) | set(document[key]))
         known['bare'] = known['bare'] or document['bare']
         if (document['added_at'] or '') > (known['added_at'] or ''):

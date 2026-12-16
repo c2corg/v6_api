@@ -187,7 +187,7 @@ def get_locale_references(locale):
             ids, text_links, text_urls = get_text_references(value)
             image_ids.update(ids)
             for url, label in text_urls.items():
-                urls[url] = better_label(urls.get(url), label)
+                urls[url] = better_label(urls.get(url), label, url)
             for target_type, target_id, is_url in text_links:
                 # a link written both ways counts as [[type/id|label]]
                 link = (target_id, target_type)

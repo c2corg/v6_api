@@ -147,17 +147,14 @@ def taken_over(check):
 
 def added_at(session, url):
     """Return when a link was added to a collaborative text, as far as known."""
-    # recorded since #2865; before, the first version of a text holding the
-    # address (as written alone too: without its scheme), descriptions only
-    # (an occurrence not dated: an older text can hold it, its history too)
-    recorded, undated = session.execute(
-        select(
-            func.min(ExternalLink.added_at),
-            func.count().filter(ExternalLink.added_at.is_(None)),
-        ).where(ExternalLink.url == url)
-    ).one()
-    if recorded is not None and not undated:
-        return recorded
+    # recorded since #2865, and the first version of a text holding the
+    # address (as written alone too: without its scheme), descriptions only:
+    # the earliest. The history counts even when every occurrence is dated:
+    # a recorded date can be later than the address (a label changed to the
+    # address of another site dates the link again, see linkcheck.labels)
+    recorded = session.execute(
+        select(func.min(ExternalLink.added_at)).where(ExternalLink.url == url)
+    ).scalar()
     # the versions whose description holds the address whole (not a longer
     # one: /voie in /voie2), the first one
     written = url.split('://', 1)[-1]

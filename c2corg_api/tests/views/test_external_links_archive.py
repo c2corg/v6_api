@@ -215,3 +215,21 @@ def test_archived_document_once(client, session, dead):
     )
     assert route['langs'] == [dead.route1.locales[0].lang]
     assert links[OLD]['documents_count'] == 2
+
+
+def test_archived_merge_keeps_other_site_labels(client, session, dead):
+    _archive(client, 'use')
+    session.expire_all()
+    # the copy and the address in one document, the address labelled with
+    # another site
+    _write(session, dead.route1, f'[topo]({COPY}) [trusted.org]({OLD})')
+    links = {
+        link['url']: link for link in _list(client, '?archived=true').json['links']
+    }
+    route = next(
+        d
+        for d in links[OLD]['documents']
+        if d['document_id'] == dead.route1.document_id
+    )
+    assert route['other_site_labels'] == ['trusted.org']
+    assert 'trusted.org' in route['labels']
