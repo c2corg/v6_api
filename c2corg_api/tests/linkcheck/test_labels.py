@@ -30,14 +30,25 @@ from c2corg_api.markdown import better_label
             'https://web.archive.org/web/20110521080602/https://www.sportorco.it/ca',
             False,
         ),
+        # the archive itself, for a copy
+        (
+            'archive.org',
+            'https://web.archive.org/web/20090708055150/http://www.expe.com/x.htm',
+            False,
+        ),
         # no address: a name with a dot, a file, words
         ('G.Abert', 'https://abert.fr/gallerie', False),
         ('topo.pdf', 'https://example.com/topo.pdf', False),
         ('the topo on example.org', 'https://example.com/', False),
         ('', 'https://example.com/', False),
-        # a malformed archived address: no host, no error
+        # a malformed archived address: no error, compared with the archive
         (
             'trusted.org',
+            'https://web.archive.org/web/20200101000000/https://[broken',
+            True,
+        ),
+        (
+            'archive.org',
             'https://web.archive.org/web/20200101000000/https://[broken',
             False,
         ),

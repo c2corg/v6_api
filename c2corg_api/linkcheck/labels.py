@@ -7,7 +7,7 @@ deceptive one (spam showing a known site). Not counted as another site: the
 same name under another suffix (blogspot.fr, blogspot.com), a subdomain
 (www2.on-ice.it for On-Ice.it), a site hosted under its name
 (treketvoyages.wordpress.com for treketvoyages.com), the archived copy of
-the address the label says (Wayback Machine).
+the address the label says, or the archive itself (Wayback Machine).
 """
 
 import re
@@ -35,16 +35,21 @@ def _label_host(label):
     return host
 
 
-def _url_host(url):
-    """Return the host of a link (of the address archived for a copy)."""
-    copy = COPY_RE.match(url)
-    if copy:
-        url = copy.group(2)
+def _host(url):
     try:
         return (urlsplit(url).hostname or '').lower()
     except ValueError:
         # a malformed address (an archived one: https://[broken): no host
         return ''
+
+
+def _url_hosts(url):
+    """Return the hosts a label may name for a link: of a copy, the archive too."""
+    copy = COPY_RE.match(url)
+    if copy:
+        return [host for host in (_host(copy.group(2)), 'web.archive.org') if host]
+    host = _host(url)
+    return [host] if host else []
 
 
 def _same_site(label_host, url_host):
@@ -61,7 +66,7 @@ def is_other_site_label(label, url):
     label_host = _label_host(label)
     if label_host is None:
         return False
-    url_host = _url_host(url)
-    if not url_host:
+    url_hosts = _url_hosts(url)
+    if not url_hosts:
         return False
-    return not _same_site(label_host, url_host)
+    return not any(_same_site(label_host, host) for host in url_hosts)
