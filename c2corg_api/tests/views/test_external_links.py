@@ -169,3 +169,23 @@ def test_rebuild(session, docs):  # noqa: F811
     assert _external(session, docs.route1.document_id) == [
         ('https://example.com/', 'example.com')
     ]
+
+
+def test_rebuild_finds_the_videos(session, docs):  # noqa: F811
+    # texts saved before the videos were links (#2978): their [video] were
+    # cooked as players, not stored. The rebuild after the deployment stores
+    # them (canonical address), and the video checker then asks about them.
+    locale = docs.outing1.locales[0]
+    locale.description = (
+        '[video]https://youtu.be/aqz-KE-bpKQ?si=tracker[/video]\n\n'
+        'see [this](https://vimeo.com/76979871?share=copy)'
+    )
+    DBSession.query(ExternalLink).delete()
+    DBSession.flush()
+
+    rebuild_image_embeds(DBSession, batch_size=1)
+
+    assert _external(session, docs.outing1.document_id) == [
+        ('https://vimeo.com/76979871', 'vimeo.com'),
+        ('https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'www.youtube.com'),
+    ]
