@@ -228,6 +228,16 @@ def test_hand_checks(client, session, links, user_ids):
     assert rel.credited_urls(session, [check.url], datetime.now(UTC)) == {check.url}
 
 
+def test_trusted_host_no_hand_check(client, session, links):
+    _uncheckable_links(session, links)
+    _post(client, 'review-host', {'host': 'gallica.example', 'review': 'trusted'})
+    body = _list(client, '?hand=true').json
+    assert (body['total'], body['hand_checks']) == (0, 0)
+    # still a site the checker cannot read
+    trusted = _list(client, '?reviewed=true&status=unchecked').json['links'][0]
+    assert (trusted['host_uncheckable'], trusted['hand_check_due']) == (True, False)
+
+
 def test_gone(client, session, links):
     _uncheckable_links(session, links)
     _post(client, 'review-host', {'host': 'gallica.example', 'review': 'trusted'})

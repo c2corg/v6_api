@@ -123,9 +123,11 @@ def _search(q):
 def _hand_check_due(now):
     """Return the condition (SQL) of the links to check by hand (again)."""
     # of a site the checker cannot read, never checked by hand or a year ago,
-    # but those said gone or taken over (listed as such)
+    # but those said gone or taken over (listed as such), and those of a site
+    # a moderator trusts (Gallica behind a bot challenge...)
     return and_(
         _uncheckable,
+        func.coalesce(LinkHost.review, '') != TRUSTED,
         func.coalesce(LinkCheck.review, '').notin_((GONE, TAKEN_OVER)),
         or_(
             LinkCheck.reviewed_at.is_(None),
@@ -326,7 +328,7 @@ def list_external_links(
                 'archive': _archive(row.LinkCheck, users),
                 'host_uncheckable': row.uncheckable,
                 'hand_check_due': row.uncheckable
-                and _is_hand_check_due(row.LinkCheck, now),
+                and _is_hand_check_due(row.LinkCheck, now, row.host_review),
                 # one of the new links (see `new`), whatever the list
                 'new': row.LinkCheck.url in added_lately
                 and row.LinkCheck.review is None
@@ -348,9 +350,9 @@ def _added_lately(urls, new_urls):
     )
 
 
-def _is_hand_check_due(check, now):
+def _is_hand_check_due(check, now, host_review=None):
     """Tell whether a link of a site the checker cannot read needs a hand check."""
-    if check.review in (GONE, TAKEN_OVER):
+    if check.review in (GONE, TAKEN_OVER) or host_review == TRUSTED:
         return False
     return check.reviewed_at is None or check.reviewed_at < now - HAND_CHECK_VALID
 
@@ -554,7 +556,7 @@ def link_mark(check, host_review, uncheckable=False, now=None):
         return MARK_DOUBTFUL
     if check.status == OFFSITE and check.review is None and host_review != TRUSTED:
         return MARK_DOUBTFUL
-    if uncheckable and _is_hand_check_due(check, now or datetime.now(UTC)):
+    if uncheckable and _is_hand_check_due(check, now or datetime.now(UTC), host_review):
         return MARK_HAND
     if replace.can_replace(check):
         return MARK_MOVED

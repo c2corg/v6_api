@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from c2corg_api.models.link_check import LinkCheck
+from c2corg_api.models.link_check import LinkCheck, LinkHost
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_external_links_tab import (  # noqa: F401
@@ -95,6 +95,16 @@ def test_document_marks_hand(client, session, docs, links):  # noqa: F811
         ('http://gallica.example/1', 'hand'),
     ]
     assert body['links'][1]['reviewed_at'] is None
+
+
+def test_document_marks_trusted_host_no_hand(client, session, docs, links):  # noqa: F811
+    _uncheckable_links(session, docs)
+    session.get(LinkHost, 'gallica.example').review = 'trusted'
+    session.flush()
+    body = _marks(client, docs.waypoint1.document_id).json
+    assert [(link['url'], link['mark']) for link in body['links']] == [
+        ('http://dead.example/a', 'broken'),
+    ]
 
 
 def test_document_marks(client, docs, links):  # noqa: F811

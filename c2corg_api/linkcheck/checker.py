@@ -1,7 +1,8 @@
 """Check the links to other sites of the texts of collaborative documents.
 
 Calmly: a few requests per run (link_checker.requests_per_run), one URL per
-host per run, the robots.txt of the sites respected. A URL is checked again
+host per run, the robots.txt of the sites respected (the URLs it forbids are
+marked blocked without any request, many per run). A URL is checked again
 a month after it was fine, a week after it failed; dead after failing a few
 times, weeks apart (see apply), at once when it points to a file of a
 computer (http://file:///C:/...). A host that keeps answering nothing
@@ -32,6 +33,7 @@ from c2corg_api.models.link_check import (
     DEAD,
     FAILING,
     GENUINE,
+    TRUSTED,
     UNCHECKED,
     LinkCheck,
     LinkHost,
@@ -69,6 +71,10 @@ DEAD_FAILURES = 3
 DEAD_AFTER = timedelta(days=14)
 # a URL no text links any more is forgotten after
 FORGET_AFTER = timedelta(days=90)
+# the due URLs that the robots.txt of their host (read lately) forbids, marked
+# blocked at most that many per run: no request to the site, so not one URL
+# per host per run
+ROBOTS_BLOCKS_PER_RUN = 1000
 
 # a site reachable when the network works, checked before each run: an
 # outage of the network or of the DNS must not count as failures
@@ -317,7 +323,70 @@ def _check_link(session, check, host_row, now):
         requests += 1
     apply(check, outcome, answer, now)
     host_row.next_request_at = host_backoff(host_row, outcome, now)
+    if outcome == c.INCONCLUSIVE:
+        _wait_with_trusted_host(session, host_row)
     return requests
+
+
+def _wait_with_trusted_host(session, host_row):
+    """Check the URLs of a trusted host that keeps refusing at its next try only."""
+    # Gallica behind a bot challenge...: its URLs are not due meanwhile (not
+    # counted as to check), the next try checks one; once it answers again,
+    # its URLs are checked as the others
+    if host_row.review != TRUSTED or (host_row.inconclusive or 0) < HOST_BACKOFF_AFTER:
+        return
+    session.query(LinkCheck).filter(
+        LinkCheck.host == host_row.host,
+        or_(
+            LinkCheck.next_check_at.is_(None),
+            LinkCheck.next_check_at < host_row.next_request_at,
+        ),
+    ).update(
+        {LinkCheck.next_check_at: host_row.next_request_at},
+        synchronize_session=False,
+    )
+
+
+def block_by_robots(session, now, limit=ROBOTS_BLOCKS_PER_RUN):
+    """Mark blocked the due URLs their host's robots.txt forbids; return how many."""
+    # robots.txt as read by the checks (at most a week old): no request here.
+    # A host whose robots.txt forbids nothing is not even looked at.
+    rows = (
+        session.query(LinkCheck, LinkHost)
+        .join(LinkHost, LinkHost.host == LinkCheck.host)
+        .filter(
+            or_(LinkCheck.next_check_at.is_(None), LinkCheck.next_check_at <= now),
+            LinkHost.robots_fetched_at >= now - ROBOTS_INTERVAL,
+            LinkHost.robots_txt.ilike('%disallow%'),
+        )
+        .order_by(LinkCheck.host, LinkCheck.url)
+        .all()
+    )
+    parsers = {}
+    blocked = []
+    changed = []
+    for check, host_row in rows:
+        if len(blocked) >= limit:
+            break
+        parser = parsers.get(host_row.host)
+        if parser is None:
+            parser = urllib.robotparser.RobotFileParser()
+            parser.parse(host_row.robots_txt.splitlines())
+            parsers[host_row.host] = parser
+        if parser.can_fetch(USER_AGENT, check.url):
+            continue
+        # (as check_link) the documents showing it rendered again if its credit
+        # changes
+        when = check.last_checked_at or now
+        credited = rel.is_credited(check, host_row.review, when)
+        apply(check, c.BLOCKED, None, now)
+        if rel.is_credited(check, host_row.review, now) != credited:
+            changed.append(check.url)
+        blocked.append(check.url)
+    session.flush()
+    if changed:
+        rel.invalidate(session, changed)
+    return len(blocked)
 
 
 def _content_kind(answer):
@@ -426,6 +495,11 @@ def run_in(session, requests_per_run, now=None, archive_lookups=0):
             session.rollback()
             _postpone(session, url, host, now or datetime.now(UTC))
     log.info('Link checker: %d requests', requests)
+    # with the robots.txt just read too
+    blocked = block_by_robots(session, now or datetime.now(UTC))
+    session.commit()
+    if blocked:
+        log.info('Link checker: %d URLs blocked by robots.txt', blocked)
     if archive_lookups:
         archived = wayback.run(session, now or datetime.now(UTC), archive_lookups)
         log.info('Link checker: %d requests to the archive', archived)

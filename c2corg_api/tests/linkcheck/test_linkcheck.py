@@ -609,15 +609,15 @@ def test_run(network, session, docs, monkeypatch):  # noqa: F811
     assert checker.run_in(DBSession, 10, NOW) == 8
     statuses = _statuses(session)
     assert 'http://example.com/outing' not in statuses
-    assert list(statuses.values()).count(UNCHECKED) == 2
+    # blocked by the robots.txt just read: no request, not one per host
+    assert statuses['http://example.com/private/c'] == BLOCKED
+    assert list(statuses.values()).count(UNCHECKED) == 1
     assert statuses['http://redis/'] == FAILING
 
     # a host waits a minute
     assert checker.run_in(DBSession, 10, NOW) == 0
     later = NOW + timedelta(minutes=2)
     assert checker.run_in(DBSession, 10, later) == 1
-    # blocked by robots.txt (cached): no request
-    assert checker.run_in(DBSession, 10, later + timedelta(minutes=2)) == 0
     assert _statuses(session) == {
         'http://example.com/a': OK,
         'http://example.com/b': OK,
@@ -631,6 +631,69 @@ def test_run(network, session, docs, monkeypatch):  # noqa: F811
     _write(session, docs.route1, '[a](http://example.com/a)')
     checker.sync_link_checks(session, NOW + timedelta(days=91))
     assert list(_statuses(session)) == ['http://example.com/a']
+
+
+def _due(session, host, paths, robots_txt, fetched_at=NOW):
+    session.add(
+        LinkHost(
+            host=host,
+            robots_txt=robots_txt,
+            robots_fetched_at=fetched_at,
+            next_request_at=NOW + timedelta(days=3),
+        )
+    )
+    for path in paths:
+        session.add(
+            LinkCheck(
+                url=f'http://{host}/{path}',
+                host=host,
+                status=UNCHECKED,
+                failures=0,
+                last_seen_at=NOW,
+            )
+        )
+    session.flush()
+
+
+def test_block_by_robots(network, session):
+    # no request at all, even to a host waiting (next_request_at)
+    _due(
+        session,
+        'example.com',
+        ('a', 'private/b', 'private/c'),
+        'User-agent: *\nDisallow: /private/',
+    )
+    # robots.txt more than a week old: the check reads it again first
+    _due(
+        session,
+        'other.example',
+        ('private/d',),
+        'User-agent: *\nDisallow: /private/',
+        NOW - timedelta(days=8),
+    )
+    assert checker.block_by_robots(session, NOW) == 2
+    assert checker.block_by_robots(session, NOW, limit=1) == 0
+    statuses = _statuses(session)
+    assert statuses == {
+        'http://example.com/a': UNCHECKED,
+        'http://example.com/private/b': BLOCKED,
+        'http://example.com/private/c': BLOCKED,
+        'http://other.example/private/d': UNCHECKED,
+    }
+    check = session.get(LinkCheck, 'http://example.com/private/b')
+    assert check.last_checked_at == NOW
+    assert check.next_check_at > NOW + timedelta(days=20)
+
+
+def test_block_by_robots_limit(network, session):
+    _due(
+        session,
+        'example.com',
+        ('private/a', 'private/b', 'private/c'),
+        'User-agent: *\nDisallow: /',
+    )
+    assert checker.block_by_robots(session, NOW, limit=2) == 2
+    assert list(_statuses(session).values()).count(BLOCKED) == 2
 
 
 def test_one_run_at_a_time(db_engine, monkeypatch):
@@ -778,6 +841,32 @@ def test_host_refusing_robots_waits(network, session, docs, monkeypatch):  # noq
     assert host.inconclusive == checker.HOST_BACKOFF_AFTER + 1
     statuses = _statuses(session)
     assert set(statuses.values()) == {UNCHECKED}
+
+
+def test_trusted_host_refusing_not_due(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    count = checker.HOST_BACKOFF_AFTER + 3
+    links = ' '.join(f'[{i}](http://example.com/{i})' for i in range(count))
+    _write(session, docs.route1, links)
+    checker.sync_link_checks(session, NOW)
+    session.get(LinkHost, 'example.com').review = 'trusted'
+    session.flush()
+    _robots(network, '')
+    for i in range(count):
+        network[f'http://example.com/{i}'] = FakeResponse(403)
+    now = NOW
+    for _ in range(checker.HOST_BACKOFF_AFTER):
+        checker.run_in(DBSession, 10, now)
+        now += timedelta(minutes=2)
+    # the host waits: its URLs are not due until its next try
+    session.expire_all()
+    host = session.get(LinkHost, 'example.com')
+    assert host.next_request_at > now + timedelta(hours=12)
+    checks = session.query(LinkCheck).filter(LinkCheck.host == 'example.com').all()
+    assert all(check.next_check_at >= host.next_request_at for check in checks)
+    # the next try checks one of them
+    assert checker.run_in(DBSession, 10, host.next_request_at) == 1
 
 
 def test_redirected_home_counts_as_a_failure():
