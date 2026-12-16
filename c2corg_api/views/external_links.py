@@ -12,7 +12,7 @@ hand, again after a year (`hand`).
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
 from c2corg_api.httpexceptions import HTTPBadRequest
@@ -21,8 +21,12 @@ from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.linkcheck.fetch import Answer
 from c2corg_api.linkcheck.labels import is_other_site_label
+from c2corg_api.linkcheck.video import video_key_sql
 from c2corg_api.markdown import get_url_host
+from c2corg_api.markdown.video import HOSTS_RE as VIDEO_HOSTS_RE
+from c2corg_api.markdown.video import parse as parse_video
 from c2corg_api.models import DBSession
+from c2corg_api.models import video_check as v
 from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -47,6 +51,7 @@ from c2corg_api.models.link_check import (
     LinkHost,
 )
 from c2corg_api.models.user import User
+from c2corg_api.models.video_check import VideoCheck
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Bool, OneOf, Str
 from c2corg_api.search.notify_sync import notify_es_syncer
@@ -164,6 +169,26 @@ def _new_urls(now):
     )
 
 
+# the videos their site says removed or not playable on other sites
+# (linkcheck.video): the first ones of the `video` list
+NOT_PLAYABLE = (v.GONE, v.RESTRICTED)
+
+
+def _video_host():
+    """Return the condition (SQL) of the links of the video sites."""
+    return LinkCheck.host.op('~')(VIDEO_HOSTS_RE)
+
+
+def _with_videos(base):
+    """Join the links of a select to their videos (video_checks), if any."""
+    provider, video_id = video_key_sql(LinkCheck.url)
+    return base.join(
+        VideoCheck,
+        and_(VideoCheck.provider == provider, VideoCheck.video_id == video_id),
+        isouter=True,
+    )
+
+
 def _not_reviewed():
     """Return the condition (SQL) of a link nobody reviewed, of a site not trusted."""
     return and_(
@@ -225,6 +250,7 @@ def list_external_links(
     new=False,
     now=None,
     archived=False,
+    video=False,
 ):
     """Return the checked links to other sites of collaborative documents, by host."""
     # hand: the links to check by hand (again), whatever their status and
@@ -232,7 +258,9 @@ def list_external_links(
     # (NEW_LINKS_DAYS) and not reviewed, whatever their status, the last
     # added first. archived: the links replaced by their archived copy
     # (Wayback Machine), the last decided first, with the documents linking
-    # the copy.
+    # the copy. video: the links of the video sites, whatever their status,
+    # the ones their site says removed or not playable first (linkcheck.video:
+    # the checker of the links sees a page there).
     now = now or datetime.now(UTC)
     base = select(LinkCheck).join(
         LinkHost, LinkHost.host == LinkCheck.host, isouter=True
@@ -257,7 +285,25 @@ def list_external_links(
     archived_links = DBSession.execute(
         base.with_only_columns(func.count()).where(*_archived(host, q))
     ).scalar()
-    if archived:
+    with_videos = _with_videos(base)
+    videos_not_playable = DBSession.execute(
+        with_videos.with_only_columns(func.count()).where(
+            *searched, _video_host(), VideoCheck.status.in_(NOT_PLAYABLE)
+        )
+    ).scalar()
+    if video:
+        base = with_videos
+        selected = [*searched, _video_host()]
+        order = (
+            case(
+                (VideoCheck.status == v.GONE, 0),
+                (VideoCheck.status == v.RESTRICTED, 1),
+                else_=2,
+            ),
+            LinkCheck.host,
+            LinkCheck.url,
+        )
+    elif archived:
         selected = _archived(host, q)
         order = (LinkCheck.archive_reviewed_at.desc(), LinkCheck.url)
     elif new:
@@ -295,6 +341,7 @@ def list_external_links(
             )
     copies = _copy_checks(rows)
     added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
+    videos = _videos([row.LinkCheck.url for row in rows])
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
     )
@@ -322,6 +369,8 @@ def list_external_links(
         'new_links': new_links,
         # the links replaced by their archived copy (see `archived`)
         'archived_links': archived_links,
+        # the links of videos removed or not playable (see `video`)
+        'videos_not_playable': videos_not_playable,
         'links': [
             {
                 **_link(
@@ -341,10 +390,43 @@ def list_external_links(
                 'new': row.LinkCheck.url in added_lately
                 and row.LinkCheck.review is None
                 and row.host_review != TRUSTED,
+                # what the site of the video says of it, whatever the list
+                'video': videos.get(row.LinkCheck.url),
             }
             for row in rows
         ],
     }
+
+
+def _videos(urls):
+    """Return what the sites say of the videos of some links: {url: video}."""
+    # (linkcheck.video) a link that is not a video: left out; a video not
+    # known yet: unchecked
+    refs = {url: ref for url in urls if (ref := parse_video(url))}
+    if not refs:
+        return {}
+    keys = {(ref.provider, ref.video_id) for ref in refs.values()}
+    known = {
+        (check.provider, check.video_id): check
+        for check in DBSession.execute(
+            select(VideoCheck).where(
+                tuple_(VideoCheck.provider, VideoCheck.video_id).in_(keys)
+            )
+        ).scalars()
+    }
+    videos = {}
+    for url, ref in refs.items():
+        check = known.get((ref.provider, ref.video_id))
+        playable = check is not None and check.status == v.OK
+        videos[url] = {
+            'provider': ref.provider,
+            'video_id': ref.video_id,
+            'status': check.status if check else v.UNCHECKED,
+            'title': check.title if playable else None,
+            'author_name': check.author_name if playable else None,
+            'checked_at': _iso(check.checked_at) if check else None,
+        }
+    return videos
 
 
 def _added_lately(urls, new_urls):
@@ -555,7 +637,7 @@ def _statuses(value):
 def read_external_links(request):
     """List the checked links to other sites of collaborative documents."""
     # GET /documents/external-links?status=dead,failing&host=&reviewed=&q=&hand=
-    # &new=&archived=&offset=&limit=
+    # &new=&archived=&video=&offset=&limit=
     validated = request.validated
     return list_external_links(
         _statuses(validated.get('status')),
@@ -567,6 +649,7 @@ def read_external_links(request):
         hand=bool(validated.get('hand')),
         new=bool(validated.get('new')),
         archived=bool(validated.get('archived')),
+        video=bool(validated.get('video')),
     )
 
 

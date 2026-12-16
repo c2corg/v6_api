@@ -501,6 +501,14 @@ def external_links(
             'copy.'
         ),
     ] = None,
+    video: Annotated[
+        bool | None,
+        Query(
+            description='The links of the video sites (YouTube, Vimeo, '
+            'Dailymotion), whatever their status, the videos their site says '
+            'removed or not playable on other sites first.'
+        ),
+    ] = None,
     offset: Annotated[
         Offset | None, Query(description='The first link, from 0.')
     ] = None,
@@ -517,6 +525,7 @@ def external_links(
         'hand': hand,
         'new': new,
         'archived': archived,
+        'video': video,
         'offset': offset,
         'limit': limit,
     }

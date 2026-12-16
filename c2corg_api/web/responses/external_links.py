@@ -96,6 +96,28 @@ class ExternalLinkDocument(TitledDocument):
     added_by: UserSummary | None
 
 
+class LinkVideo(ResponseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            'description': (
+                'The video of a link to YouTube, Vimeo or Dailymotion, as its site '
+                'says (oEmbed, asked by the video checker); null: not a video.'
+            ),
+            'type': ['object', 'null'],
+        }
+    )
+
+    provider: Literal['youtube', 'vimeo', 'dailymotion']
+    video_id: str
+    status: Literal['ok', 'gone', 'restricted', 'unchecked'] = Field(
+        description='`ok`: it plays; `gone`: removed; `restricted`: private, or '
+        'not playable on other sites; `unchecked`: not asked yet.'
+    )
+    title: str | None = Field(description='`ok` only.')
+    author_name: str | None = Field(description='`ok` only.')
+    checked_at: datetime.datetime | None
+
+
 class ExternalLink(ResponseModel):
     """A link to another site, as last checked, and its review."""
 
@@ -136,6 +158,7 @@ class ExternalLink(ResponseModel):
     )
     hand_check_due: bool
     new: bool = Field(description='Added lately by a contributor, and not reviewed.')
+    video: LinkVideo | None
 
 
 class ExternalLinks(ResponseModel):
@@ -147,6 +170,9 @@ class ExternalLinks(ResponseModel):
     new_links: int = Field(description='The links added lately (`new`).')
     archived_links: int = Field(
         description='The links replaced by their archived copy (`archived`).'
+    )
+    videos_not_playable: int = Field(
+        description='The links of videos removed or not playable (`video`).'
     )
     links: list[ExternalLink]
 

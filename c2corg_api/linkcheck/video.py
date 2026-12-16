@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
-from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -72,6 +72,32 @@ _DAILYMOTION_FIELDS = (
     'title,owner.screenname,owner.url,thumbnail_480_url,duration,'
     'allow_embed,private,status'
 )
+
+
+# the video of a link as the texts store it (markdown.video.canonical): in
+# SQL, to join the links (link_checks) and the videos (video_checks)
+_CANONICAL_ID_RE = {
+    YOUTUBE: r'^https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})',
+    VIMEO: r'^https://vimeo\.com/([0-9]+(?:/[0-9a-f]{6,20})?)',
+    DAILYMOTION: r'^https://www\.dailymotion\.com/video/([A-Za-z0-9]+)',
+}
+
+
+def video_key_sql(url):
+    """Return the (provider, video_id) of a link to a video in SQL, else NULLs."""
+    # the addresses as written by the cooker only: an address left as written
+    # (before #2978, until rebuild_image_embeds) has no video
+    provider = case(
+        *(
+            (url.op('~')(pattern), provider)
+            for provider, pattern in _CANONICAL_ID_RE.items()
+        ),
+        else_=None,
+    )
+    video_id = func.coalesce(
+        *(func.substring(url, pattern) for pattern in _CANONICAL_ID_RE.values())
+    )
+    return provider, video_id
 
 
 def info_url(provider, video_id):
