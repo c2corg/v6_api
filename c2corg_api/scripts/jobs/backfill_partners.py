@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from c2corg_api.config import get_appsettings, parse_vars, setup_logging
 from c2corg_api.jobs import backfill_partner_outings as backfill
+from c2corg_api.jobs.backfill_partner_routes import reset_routes
 from c2corg_api.models import DBSession
 
 log = logging.getLogger('c2corg_api_backfill_partners')
@@ -50,6 +51,13 @@ def _parser():
         help='GPX files to read after the steps of each source (skitour, '
         'gulliver; default: $PARTNERS_BACKFILL_TRACKS, else '
         f'{backfill.DEFAULT_TRACKS}, 0: none)',
+    )
+    parser.add_argument(
+        '--routes',
+        type=int,
+        help='route detail requests per step (skitour: pages of topos, gulliver: '
+        'routes; default: $PARTNERS_BACKFILL_ROUTES, else 10 / 60, 0: only replay '
+        'the stored outings with what is cached)',
     )
     parser.add_argument('--reset', action='store_true', help='start these sources over')
     parser.add_argument(
@@ -95,6 +103,7 @@ def main(argv=sys.argv):
     if args.reset:
         with Session(DBSession.get_bind()) as session:
             backfill.reset_sources(session, sources)
+            reset_routes(session, sources)
     summaries = backfill.backfill_partner_outings(
         settings,
         sources,
@@ -103,6 +112,7 @@ def main(argv=sys.argv):
         pages=args.pages,
         details=args.details,
         tracks=args.tracks,
+        routes=args.routes,
         progress=lambda line: print(line, flush=True),
     )
     failed = [s for s in summaries if s['status'] in ('blocked', 'down', 'failing')]
