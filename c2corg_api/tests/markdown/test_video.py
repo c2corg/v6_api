@@ -2,6 +2,7 @@ import pytest
 
 from c2corg_api.markdown import get_text_references, parse_code
 from c2corg_api.markdown import video as m
+from c2corg_api.markdown.video import VideoRef, parse
 
 YT = 'dQw4w9WgXcQ'
 
@@ -126,3 +127,27 @@ def test_no_player():
     cooked = parse_code('[video]https://www.youtube.com/watch?v=dQw4w9WgXcQ[/video]')
     assert 'iframe' not in cooked
     assert 'c2c:form="embed"' in cooked
+
+
+def test_an_oversized_start_is_no_start():
+    # int() refuses more than 4300 digits: the link stays a video, its start
+    # left out, and the text is cooked
+    url = 'https://www.youtube.com/watch?v=3xMk3RNSbcc&t=' + '9' * 5000
+    assert parse(url) == VideoRef('youtube', '3xMk3RNSbcc')
+    assert 'c2c:start' not in parse_code(f'[a]({url})')
+    assert get_text_references(f'[a]({url})')[2] == {
+        'https://www.youtube.com/watch?v=3xMk3RNSbcc': 'a'
+    }
+
+
+@pytest.mark.parametrize(
+    ('text', 'form'),
+    [
+        ('[video]https://youtu.be/3xMk3RNSbcc[/video]', 'embed'),
+        ('[video]https://youtu.be/3xMk3RNSbcc[/video]  \nnext', 'embed'),
+        ('[video]https://youtu.be/3xMk3RNSbcc[/video] after', 'link'),
+        ('before [video]https://youtu.be/3xMk3RNSbcc[/video]', 'link'),
+    ],
+)
+def test_embed_only_alone_on_its_line(text, form):
+    assert f'c2c:form="{form}"' in parse_code(text)

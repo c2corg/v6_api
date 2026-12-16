@@ -68,8 +68,10 @@ _VIMEO_HASH_RE = re.compile(r'^[0-9a-f]{6,20}$')
 _DAILYMOTION_PATH_RE = re.compile(r'^/(?:embed/)?video/([A-Za-z0-9]+)')
 _DAILYMOTION_SHORT_RE = re.compile(r'^/([A-Za-z0-9]+)/?$')
 # 90, 90s, 1m30s, 1h2m3s, 01:30
-_TIME_RE = re.compile(r'^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$')
-_CLOCK_RE = re.compile(r'^(?:(\d+):)?(\d+):(\d+)$')
+# at most 6 digits each: a longer number is no time (and int() refuses more
+# than 4300 digits)
+_TIME_RE = re.compile(r'^(?:(\d{1,6})h)?(?:(\d{1,6})m)?(?:(\d{1,6})s?)?$')
+_CLOCK_RE = re.compile(r'^(?:(\d{1,6}):)?(\d{1,6}):(\d{1,6})$')
 
 
 def _seconds(value):
@@ -200,9 +202,10 @@ class C2CVideoExtension(Extension):
 
 
 class C2CVideoBlock(BlockProcessor):
-    """A [video] at the start of a line: a paragraph of its own, form embed."""
+    """A [video] alone on its line: a paragraph of its own, form embed."""
 
-    RE = re.compile(r'(^|\n)' + _TAG)
+    # with text after it on its line: a link in its sentence (C2CVideoInline)
+    RE = re.compile(r'(^|\n)' + _TAG + r'[ \t]*(?=\n|$)')
 
     def __init__(self, parser, form_attribute):
         super().__init__(parser=parser)
