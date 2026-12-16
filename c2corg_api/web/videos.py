@@ -169,9 +169,10 @@ def thumbnail(id: Id, referer: Referer = None):
     keys = parse_ids(id)
     if len(keys) != 1:
         return error_response([('querystring', 'id', 'not a video')])
+    # read within the session: closed, its rows are expired and detached
     with request_session() as session:
         video = session.get(VideoCheck, keys[0])
-    address = video.thumbnail_url if video and video.status == OK else None
+        address = video.thumbnail_url if video and video.status == OK else None
     if not address or not _thumbnail_host(address):
         return Response(status_code=404)
     if not _thumbnail_fetches.acquire(blocking=False):

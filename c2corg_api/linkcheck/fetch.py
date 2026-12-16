@@ -253,9 +253,10 @@ class _WatchedHTTPSConnection(urllib3.connection.HTTPSConnection):
 def _open(scheme, host, port, path, deadline, watchdog):
     """Send a GET to a public address of the host; return the response."""
     address = resolve_public(host, port)
-    timeout = urllib3.Timeout(
-        connect=CONNECT_TIMEOUT, read=max(1.0, deadline - time.monotonic())
-    )
+    # within the deadline (a thumbnail: 5 s), the connection too: the
+    # watchdog only watches a socket once connected
+    left = max(0.5, deadline - time.monotonic())
+    timeout = urllib3.Timeout(connect=min(CONNECT_TIMEOUT, left), read=max(1.0, left))
     if scheme == 'https':
         pool = urllib3.HTTPSConnectionPool(
             address,
@@ -326,6 +327,35 @@ def _read(response, deadline, limit=MAX_BYTES):
     return b''.join(chunks)[:limit]
 
 
+def _read_whole(response, deadline, watchdog, limit=MAX_BYTES):
+    """Return the whole body (an image), or None: larger than `limit`, or cut."""
+    # cut: by the deadline, the watchdog or the connection, before its end
+    chunks = []
+    size = 0
+    complete = False
+    try:
+        while size <= limit and time.monotonic() <= deadline:
+            chunk = response.read1(16 * 1024)
+            if not chunk:
+                complete = True
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except ReadTimeoutError, ProtocolError, urllib3.exceptions.HTTPError, OSError:
+        complete = False
+    finally:
+        response.release_conn()
+    if not complete or watchdog.fired or size > limit:
+        return None
+    body = b''.join(chunks)
+    # the length sent counts the bytes on the wire: compared unless compressed
+    length = response.headers.get('Content-Length', '')
+    encoded = response.headers.get('Content-Encoding', '').strip().lower()
+    if length.isdigit() and encoded in ('', 'identity') and int(length) != size:
+        return None
+    return body or None
+
+
 def _decode(body, content_type):
     match = _CONTENT_CHARSET_RE.search(content_type) or _META_CHARSET_RE.search(
         body[:4096]
@@ -351,12 +381,13 @@ def page_title(text):
     return title[:300] or None
 
 
-def fetch(url, read_body=True, image=False, timeout=TOTAL_TIMEOUT):
+def fetch(url, read_body=True, image=False, timeout=None):
     """Request a URL, following the redirections (each one checked); an Answer."""
     # image: read the body of an image too (the thumbnail of a video,
     # web.videos), whole or not at all
     answer = Answer(url=url)
-    deadline = time.monotonic() + timeout
+    # TOTAL_TIMEOUT read now (the tests change it)
+    deadline = time.monotonic() + (TOTAL_TIMEOUT if timeout is None else timeout)
     watchdog = _Watchdog(deadline)
     try:
         _fetch(answer, url, read_body, deadline, watchdog, image)
@@ -403,13 +434,7 @@ def _fetch(answer, url, read_body, deadline, watchdog, image=False):
             if 'html' in content_type or not content_type:
                 answer.title = page_title(answer.text)
         elif image and content_type.startswith('image/'):
-            length = response.headers.get('Content-Length', '')
-            body = _read(response, deadline, MAX_BYTES + 1)
-            # whole: not larger than MAX_BYTES, not cut (deadline, connection)
-            whole = len(body) <= MAX_BYTES and (
-                not length.isdigit() or int(length) == len(body)
-            )
-            answer.body = body if whole and body else None
+            answer.body = _read_whole(response, deadline, watchdog)
         else:
             response.release_conn()
         return
