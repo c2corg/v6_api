@@ -46,6 +46,7 @@ from c2corg_api.jobs.harvest_partner_outings import (
     DbLookupCache,
     _clean_detail,
     _secrets,
+    synthetic_allowed,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.backfill_partner_state import BackfillPartnerState
@@ -105,7 +106,7 @@ _GULLIVER_MISSING_SQL = text(
 
 
 def _fetch_skitour(session, ctx, headers, fetches, cursor):
-    """Read the next pages of the topos into the cache; return (cursor, requests)."""
+    """Read the next pages of the topos into the cache; return (cursor, 0)."""
     adapter = skitour.SkitourAdapter()
     page = int(cursor.get('page') or 1)
     for _ in range(fetches):
@@ -117,20 +118,25 @@ def _fetch_skitour(session, ctx, headers, fetches, cursor):
             if slim is not None:
                 ctx.lookups.put(f'topo:{slim["id"]}', slim)
         if len(items) < skitour.TOPOS_PAGE_SIZE:
-            return {'phase': 'store', 'after': 0}
+            return {'phase': 'store', 'after': 0}, 0
         page += 1
-    return {'phase': 'fetch', 'page': page}
+    return {'phase': 'fetch', 'page': page}, 0
 
 
 def _fetch_gulliver(session, ctx, fetches, cursor):
-    """Read the routes still owed into the cache; return the new cursor."""
+    """Read the routes still owed into the cache; return (cursor, routes skipped).
+
+    A route with no usable answer is left behind (the cursor goes past it, the
+    routes read are kept). Three in a row end the batch; when none was read at
+    all the site is taken to be down: `SourceDown`, the cursor stays.
+    """
     after = int(cursor.get('after') or 0)
     wanted = session.execute(
         _GULLIVER_MISSING_SQL,
         {'after': after, 'limit': fetches, 'version': str(gulliver.ROUTE_VERSION)},
     ).scalars()
     wanted = list(wanted)
-    failures = 0
+    failures = skipped = read = 0
     for route_id in wanted:
         try:
             response = ctx.transport.get(
@@ -144,26 +150,33 @@ def _fetch_gulliver(session, ctx, fetches, cursor):
         except (SourceDown, ParseError, ValueError) as e:
             log.info('gulliver route %s not read: %s', route_id, e)
             route = None
+        after = route_id
         if route is None:
             failures += 1
+            skipped += 1
             if failures >= MAX_FAILURES:
-                raise SourceDown(f'{failures} gulliver routes in a row not read')
+                if not read:
+                    raise SourceDown(f'{failures} gulliver routes in a row not read')
+                return {'phase': 'fetch', 'after': after}, skipped
         else:
             failures = 0
+            read += 1
             ctx.lookups.put(f'route:{route_id}', route)
-        # a route with no usable answer is left behind: the next step goes on
-        after = route_id
     if len(wanted) < fetches:
-        return {'phase': 'store', 'after': 0}
-    return {'phase': 'fetch', 'after': after}
+        return {'phase': 'store', 'after': 0}, skipped
+    return {'phase': 'fetch', 'after': after}, skipped
 
 
 def facts_reader(name, lookups):
-    """Return `route_facts(source, route id)` for `replay_batch`, from the cache."""
+    """Return `route_facts(outing row, route id)` for `replay_batch`, from the cache.
+
+    As the gulliver.it harvest does, the ski rating of an outing is the one of its
+    route's facts (the route's own grade is a Blachere one).
+    """
     memo = {}
 
-    def read(source, route_id):
-        if source != name or not route_id.isdigit():
+    def read(outing, route_id):
+        if outing.source != name or not route_id.isdigit():
             return None
         if route_id not in memo:
             if name == 'skitour':
@@ -172,7 +185,14 @@ def facts_reader(name, lookups):
                 cached = lookups.get(f'route:{route_id}')
                 usable = cached and cached.get('v') == gulliver.ROUTE_VERSION
                 memo[route_id] = gulliver.route_facts(cached) if usable else None
-        return memo[route_id]
+        facts = memo[route_id]
+        if facts and name == 'gulliver' and outing.ski_rating_min:
+            facts = {
+                **facts,
+                'ski_rating_min': outing.ski_rating_min,
+                'ski_rating': outing.ski_rating_max,
+            }
+        return facts
 
     return read
 
@@ -224,8 +244,12 @@ def backfill_routes_source(
     fixtures = isinstance(transport, FixtureTransport)
     secrets = _secrets(adapter_cls, fixtures)
     lookups = DbLookupCache(session, name)
-    status, detail, new_cursor = 'ok', None, None
+    status, detail, new_cursor, skipped = 'ok', None, None, 0
     try:
+        if fixtures and transport.synthetic and not synthetic_allowed(settings):
+            raise SourceDisabled(
+                'synthetic fixtures and partners.allow_synthetic is not true'
+            )
         phase = cursor.get('phase') or ('fetch' if fetches else 'store')
         if phase == 'fetch' and fetches:
             ctx = FetchContext(
@@ -239,13 +263,20 @@ def backfill_routes_source(
             if name == 'skitour':
                 require_secrets(ctx, skitour.SkitourAdapter.required_secrets)
                 headers = {'cle': secrets['SKITOUR_API_KEY']}
-                new_cursor = _fetch_skitour(session, ctx, headers, fetches, cursor)
+                new_cursor, skipped = _fetch_skitour(
+                    session, ctx, headers, fetches, cursor
+                )
             else:
-                new_cursor = _fetch_gulliver(session, ctx, fetches, cursor)
+                new_cursor, skipped = _fetch_gulliver(session, ctx, fetches, cursor)
         else:
+            # a cursor of the fetch phase counts route ids, not outing ids
+            replay = cursor if cursor.get('phase') == 'store' else {}
             new_cursor, summary['upserted'] = _store(
-                session, name, now, lookups, batch, cursor
+                session, name, now, lookups, batch, replay
             )
+        if skipped:
+            status = 'degraded'
+            detail = f'{skipped} routes without a usable answer, skipped'
     except SourceDisabled as e:
         status, detail = 'disabled', str(e)
     except SourceBlocked as e:
@@ -258,7 +289,7 @@ def backfill_routes_source(
         log.warning('Backfill of the routes of %s failed', name, exc_info=True)
         status, detail = 'failing', f'{type(e).__name__}: {e}'
 
-    if status == 'ok':
+    if status in ('ok', 'degraded'):
         state.cursor = new_cursor
         if new_cursor.get('done'):
             state.finished_at = now
@@ -315,10 +346,22 @@ def backfill_routes(settings, name, now=None, fetches=None, steps=1, progress=No
                 f'{summary["upserted"]} routes, {summary["requests"]} requests, '
                 f'cursor {summary.get("cursor")} {summary.get("detail") or ""}'.rstrip()
             )
-            if summary['status'] != 'ok' or (summary.get('cursor') or {}).get('done'):
+            if summary['status'] not in ('ok', 'degraded') or (
+                summary.get('cursor') or {}
+            ).get('done'):
                 break
-    except Exception:
+    except Exception as e:
         log.exception('Backfill of the routes of %s failed', name)
+        summaries.append(
+            {
+                'source': state_key(name),
+                'status': 'failing',
+                'detail': f'{type(e).__name__}: {e}',
+                'fetched': 0,
+                'upserted': 0,
+                'requests': 0,
+            }
+        )
     return summaries
 
 
@@ -333,24 +376,27 @@ def reset_routes(session, names):
 
 def routes_report(session):
     """Return, by source: the routes the outings name, stored, and with facts."""
-    rows = {
+    named = dict(
+        session.execute(
+            text(
+                """
+                SELECT p.source, count(DISTINCT r.value->>'id')
+                FROM guidebook.partner_outings p,
+                     jsonb_array_elements(
+                         CASE WHEN jsonb_typeof(p.routes) = 'array'
+                              THEN p.routes ELSE '[]'::jsonb END) AS r(value)
+                GROUP BY p.source"""
+            )
+        ).all()
+    )
+    stored = {
         row.source: row
         for row in session.execute(
             text(
                 """
-                SELECT n.source, n.named, coalesce(s.stored, 0) AS stored,
-                       coalesce(s.with_facts, 0) AS with_facts
-                FROM (SELECT p.source, count(DISTINCT r.value->>'id') AS named
-                      FROM guidebook.partner_outings p,
-                           jsonb_array_elements(
-                               CASE WHEN jsonb_typeof(p.routes) = 'array'
-                                    THEN p.routes ELSE '[]'::jsonb END) AS r(value)
-                      GROUP BY p.source) n
-                LEFT JOIN (SELECT source, count(*) AS stored,
-                                  count(*) FILTER (WHERE facts IS NOT NULL)
-                                      AS with_facts
-                           FROM guidebook.partner_routes GROUP BY source) s
-                    ON s.source = n.source"""
+                SELECT source, count(*) AS stored,
+                       count(*) FILTER (WHERE facts IS NOT NULL) AS with_facts
+                FROM guidebook.partner_routes GROUP BY source"""
             )
         )
     }
@@ -363,12 +409,12 @@ def routes_report(session):
         )
     }
     report = {}
-    for name, row in rows.items():
-        walk = states.get(state_key(name))
+    for name in ROUTE_SOURCES:
+        walk, row = states.get(state_key(name)), stored.get(name)
         report[name] = {
-            'named': row.named,
-            'stored': row.stored,
-            'with_facts': row.with_facts,
+            'named': named.get(name, 0),
+            'stored': row.stored if row else 0,
+            'with_facts': row.with_facts if row else 0,
             'status': walk.last_status if walk else None,
             'done': bool(walk and walk.cursor and walk.cursor.get('done')),
             'cursor': walk.cursor if walk else None,

@@ -193,3 +193,84 @@ def test_the_report_counts_the_routes_named_stored_and_with_facts(db):
     assert report['skitour']['stored'] == 1
     assert report['skitour']['with_facts'] == 1
     assert outings_backfill.report(db)['skitour']['routes']['named'] == 1
+
+
+def test_three_routes_in_a_row_without_answer_keep_what_was_read(db):
+    store(
+        db,
+        'gulliver',
+        *[
+            outing(str(i), routes=(HarvestedRoute(str(i), f'R{i}'),))
+            for i in (10191, 10192, 10193, 10194)
+        ],
+    )
+    payload = json.loads(GULLIVER_ROUTES.read_text())
+
+    def answer(url, params):
+        if params['id'] == 10191:
+            return Answer(payload)
+        return Answer({}, status=500)
+
+    summary = step(db, 'gulliver', Site(answer), fetches=10)
+
+    assert summary['status'] == 'degraded'
+    assert db.get(PartnerLookup, ('gulliver', 'route:10191')) is not None
+    # the routes without answer are left behind, not asked for ever
+    assert cursor(db, 'gulliver') == {'phase': 'fetch', 'after': 10194}
+
+
+def test_no_route_read_at_all_is_a_site_down_and_keeps_the_cursor(db):
+    store(
+        db,
+        'gulliver',
+        *[outing(str(i), routes=(HarvestedRoute(str(i), 'R'),)) for i in (1, 2, 3)],
+    )
+
+    summary = step(db, 'gulliver', Site(lambda u, p: Answer({}, 500)), fetches=10)
+
+    assert summary['status'] == 'down'
+    assert db.get(BackfillPartnerState, backfill.state_key('gulliver')).cursor is None
+
+
+def test_without_requests_the_replay_starts_from_the_first_outing(db):
+    store(db, 'skitour', outing('1', routes=(HarvestedRoute('10', 'Topo'),)))
+    put(db, 'skitour', 'topo:10', {'id': 10, 'denivele': 700, 'start': {}})
+    state = backfill._locked_state(db, backfill.state_key('skitour'))
+    # a fetch cursor: a page, and a route id that is no outing id
+    state.cursor = {'phase': 'fetch', 'page': 5, 'after': 10**9}
+    db.commit()
+
+    step(db, 'skitour', Site(lambda *a: None), fetches=0)
+
+    assert route_row(db, 'skitour', '10').facts['height_diff_up'] == 700
+
+
+def test_a_synthetic_set_is_refused_without_the_switch(db):
+    from c2corg_api.partners.transport import FixtureTransport
+
+    class Synthetic(FixtureTransport):
+        synthetic = True
+
+        def __init__(self):
+            self.calls = []
+
+        @property
+        def request_count(self):
+            return 0
+
+    store(db, 'gulliver', outing('1', routes=(HarvestedRoute('5', 'R'),)))
+    summary = backfill.backfill_routes_source(
+        db,
+        'gulliver',
+        {**SETTINGS, 'partners.allow_synthetic': 'false'},
+        NOW,
+        transport=Synthetic(),
+    )
+    assert summary['status'] == 'disabled'
+
+
+def test_the_report_lists_the_route_sources_even_without_outings_naming_routes(db):
+    report = backfill.routes_report(db)
+
+    assert report['skitour']['named'] == 0
+    assert report['gulliver']['stored'] == 0

@@ -494,15 +494,15 @@ _OUTING_ROWS_SQL = f"""
 def _stored_outing(row, route_facts=None):
     """Return the `HarvestedOuting` of a stored outing, with the routes it names.
 
-    `route_facts(source, route id)`, when given, returns the facts of the site
-    for a route (or None), read from what was cached of it.
+    `route_facts(row, route id)`, when given (`row`: the stored outing), returns
+    the facts of the site for a route (or None), read from what was cached of it.
     """
     routes = tuple(
         HarvestedRoute(
             str(entry['id']),
             entry['title'],
             url=entry.get('url'),
-            facts=route_facts(row.source, str(entry['id'])) if route_facts else None,
+            facts=route_facts(row, str(entry['id'])) if route_facts else None,
         )
         for entry in row.routes
         if isinstance(entry, dict) and entry.get('id') and entry.get('title')
