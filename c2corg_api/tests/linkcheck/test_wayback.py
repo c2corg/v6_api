@@ -317,9 +317,22 @@ def test_due_lookups(session):
         archive_looked_up_at=NOW - timedelta(days=200),
         archive_url='https://web.archive.org/web/20100101000000/http://a.example/copy',
     )
+    # a video: never sent to the archive
+    _due(session, 'https://www.youtube.com/watch?v=aaaaaaaaaaa', 'dead')
+    _due(session, 'https://youtu.be/aaaaaaaaaaa', 'dead')
+    _due(session, 'https://vimeo.com/1', 'dead')
+    _due(session, 'https://www.dailymotion.com/video/x1', 'dead')
+    _due(
+        session,
+        'http://a.example/to-a-video',
+        'dead',
+        final_url='https://m.YouTube.com/watch?v=aaaaaaaaaaa',
+    )
+    _due(session, 'http://notyoutube.com/dead', 'dead')
     urls = [check.url for check in wayback.due_lookups(session, NOW, 10)]
     assert urls == [
         'http://a.example/dead',
+        'http://notyoutube.com/dead',
         'http://a.example/failing-long',
         'http://a.example/parked',
         'http://a.example/no-copy-long-ago',

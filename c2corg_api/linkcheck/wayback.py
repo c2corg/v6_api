@@ -17,6 +17,10 @@ Calmly: a few links per run of the checker, a pause between two requests,
 and when the archive refuses (429, 5xx, offline), no more requests for a
 while, longer at each refusal. A link without copy is looked up again after
 months.
+
+Never for a video (YouTube, Vimeo, Dailymotion: VIDEO_HOST): the archive keeps
+no video that plays, and its address would only tell the archive what the texts
+link.
 """
 
 import difflib
@@ -68,6 +72,15 @@ NO_COPY_AGAIN = timedelta(days=180)
 REFUSED_WAIT = timedelta(hours=1)
 REFUSED_WAIT_MAX = timedelta(days=2)
 
+# the sites of videos (the link, or the page it goes to): never looked up
+_VIDEO_SITES = (
+    r'(youtube\.com|youtube-nocookie\.com|youtu\.be'
+    r'|vimeo\.com|dailymotion\.com|dai\.ly)'
+)
+VIDEO_HOST = rf'(^|\.){_VIDEO_SITES}$'
+# the same, as the host of an address
+_VIDEO_URL = rf'^https?://([^/?#@]*@)?([^/?#:]*\.)?{_VIDEO_SITES}\.?(:[0-9]+)?([/?#]|$)'
+
 # what a moderator should look at in a copy
 DOUBT_FILE = 'file'
 DOUBT_NOT_FOUND = 'soft_404'
@@ -100,6 +113,8 @@ def due_condition(now):
     review = func.coalesce(LinkCheck.review, '')
     return and_(
         review != GENUINE,
+        ~LinkCheck.host.op('~')(VIDEO_HOST),
+        ~func.lower(func.coalesce(LinkCheck.final_url, '')).op('~')(_VIDEO_URL),
         or_(
             LinkCheck.status.in_((DEAD, PARKED)),
             and_(
