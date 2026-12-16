@@ -194,3 +194,22 @@ def test_a_save_without_hidden_values_makes_no_new_version(client, session, rout
         .count()
     )
     assert versions == 1
+
+
+def test_derived_rating_stays_cleared(client, session, user_ids, hut):
+    """The public transport rating is not computed for a slacklining route."""
+    body = send_json(
+        client,
+        'post',
+        '/routes',
+        {
+            'activities': ['slacklining'],
+            'slackline_type': 'slackline',
+            'route_length': 20,
+            'locales': [{'lang': 'fr', 'title': 'Ligne'}],
+            'associations': {'waypoints': [{'document_id': hut.document_id}]},
+        },
+        headers=auth_headers(username='contributor'),
+    ).json
+    session.expire_all()
+    assert session.get(Route, body['document_id']).public_transportation_rating is None
