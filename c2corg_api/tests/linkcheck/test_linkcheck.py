@@ -434,6 +434,34 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
         ),
         (_answer('http://a.example/', title=None), 'Topo du Vercors', c.OK),
         (_answer('http://a.example/', title='Page introuvable'), None, c.FAILURE),
+        # a video of YouTube that is not there: 200, titled " - YouTube"
+        (
+            _answer('https://www.youtube.com/watch?v=aaaaaaaaaaa', title=' - YouTube'),
+            'Arête des Cosmiques - YouTube',
+            c.FAILURE,
+        ),
+        (
+            _answer(
+                'https://youtu.be/aaaaaaaaaaa',
+                title=' - YouTube',
+                final_url='https://www.youtube.com/watch?v=aaaaaaaaaaa&feature=youtu.be',
+            ),
+            None,
+            c.FAILURE,
+        ),
+        (
+            _answer(
+                'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                title='Arête des Cosmiques - YouTube',
+            ),
+            'Arête des Cosmiques - YouTube',
+            c.OK,
+        ),
+        # the home page or a channel of YouTube, titled so: no video to miss
+        (_answer('https://www.youtube.com/', title='YouTube'), None, c.OK),
+        (_answer('https://www.youtube.com/@c2corg', title=' - YouTube'), None, c.OK),
+        # " - YouTube" elsewhere is a title as another
+        (_answer('http://a.example/watch', title=' - YouTube'), None, c.OK),
         (_answer('http://a.example/', status=404), None, c.FAILURE),
         (_answer('http://a.example/', status=410), None, c.FAILURE),
         (_answer('http://a.example/', status=None, error=f.DNS), None, c.FAILURE),
