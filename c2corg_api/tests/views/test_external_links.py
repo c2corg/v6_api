@@ -180,6 +180,8 @@ def test_rebuild_finds_the_videos(session, docs):  # noqa: F811
         '[video]https://youtu.be/aqz-KE-bpKQ?si=tracker[/video]\n\n'
         'see [this](https://vimeo.com/76979871?share=copy)'
     )
+    # stored without its references, as before the change
+    session.flush()
     DBSession.query(ExternalLink).delete()
     DBSession.flush()
 
