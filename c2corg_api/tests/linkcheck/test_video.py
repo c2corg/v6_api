@@ -5,6 +5,7 @@ import pytest
 
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.linkcheck import video as v
+from c2corg_api.markdown import video as m
 from c2corg_api.models import DBSession
 from c2corg_api.models.video_check import GONE, OK, RESTRICTED, UNCHECKED, VideoCheck
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
@@ -15,119 +16,16 @@ NOW = datetime(2026, 12, 16, 12, tzinfo=UTC)
 YT = 'dQw4w9WgXcQ'
 
 
-@pytest.mark.parametrize(
-    ('url', 'ref'),
-    [
-        (f'https://www.youtube.com/watch?v={YT}', v.VideoRef(v.YOUTUBE, YT)),
-        # what the share buttons add is no part of the video
-        (
-            f'https://youtu.be/{YT}?si=Abc123xyz&feature=shared',
-            v.VideoRef(v.YOUTUBE, YT),
-        ),
-        (
-            f'http://www.youtube.com/watch?app=desktop&v={YT}&feature=youtu.be',
-            v.VideoRef(v.YOUTUBE, YT),
-        ),
-        (
-            f'https://m.youtube.com/watch?v={YT}&list=LL&index=24',
-            v.VideoRef(v.YOUTUBE, YT),
-        ),
-        (f'https://fr.youtube.com/watch?v={YT}', v.VideoRef(v.YOUTUBE, YT)),
-        (f'https://www.youtube.com/shorts/{YT}', v.VideoRef(v.YOUTUBE, YT)),
-        (f'https://www.youtube.com/embed/{YT}', v.VideoRef(v.YOUTUBE, YT)),
-        (f'http://www.youtube.com/v/{YT}', v.VideoRef(v.YOUTUBE, YT)),
-        (f'https://www.youtube-nocookie.com/embed/{YT}', v.VideoRef(v.YOUTUBE, YT)),
-        # where it starts
-        (
-            f'https://www.youtube.com/watch?v={YT}&t=663s',
-            v.VideoRef(v.YOUTUBE, YT, 663),
-        ),
-        (f'https://youtu.be/{YT}?t=1m30s', v.VideoRef(v.YOUTUBE, YT, 90)),
-        (
-            f'https://www.youtube.com/watch?v={YT}#t=1h2m3s',
-            v.VideoRef(v.YOUTUBE, YT, 3723),
-        ),
-        (f'https://www.youtube.com/embed/{YT}?start=45', v.VideoRef(v.YOUTUBE, YT, 45)),
-        (
-            f'https://www.youtube.com/watch?v={YT}&time_continue=12',
-            v.VideoRef(v.YOUTUBE, YT, 12),
-        ),
-        # no video
-        ('https://www.youtube.com/', None),
-        ('https://www.youtube.com/user/romainisnart', None),
-        ('https://www.youtube.com/@c2corg', None),
-        ('https://www.youtube.com/watch?v=short', None),
-        ('https://youtu.be/', None),
-        # Vimeo, with the hash of an unlisted video
-        ('https://vimeo.com/26475347', v.VideoRef(v.VIMEO, '26475347')),
-        (
-            'https://vimeo.com/111917309?utm_source=email&email_id=Y2xpcF9',
-            v.VideoRef(v.VIMEO, '111917309'),
-        ),
-        (
-            'https://vimeo.com/123456/abcdef1234',
-            v.VideoRef(v.VIMEO, '123456/abcdef1234'),
-        ),
-        (
-            'https://player.vimeo.com/video/123456?h=abcdef1234',
-            v.VideoRef(v.VIMEO, '123456/abcdef1234'),
-        ),
-        ('https://vimeo.com/channels/staffpicks/123456', v.VideoRef(v.VIMEO, '123456')),
-        ('https://vimeo.com/123456#t=1m2s', v.VideoRef(v.VIMEO, '123456', 62)),
-        ('https://vimeo.com/guidesmontblanc', None),
-        # Dailymotion
-        (
-            'https://www.dailymotion.com/video/x1ach5z',
-            v.VideoRef(v.DAILYMOTION, 'x1ach5z'),
-        ),
-        (
-            'http://www.dailymotion.com/video/x1ach5z_film-ouverture_sport?start=3',
-            v.VideoRef(v.DAILYMOTION, 'x1ach5z', 3),
-        ),
-        ('http://dai.ly/a4MmoZ', v.VideoRef(v.DAILYMOTION, 'a4MmoZ')),
-        ('https://www.dailymotion.com/guidesmontblanc', None),
-        # elsewhere
-        ('https://example.com/watch?v=dQw4w9WgXcQ', None),
-        ('ftp://youtu.be/dQw4w9WgXcQ', None),
-        ('not an address', None),
-    ],
-)
-def test_parse(url, ref):
-    assert v.parse(url) == ref
-
-
-@pytest.mark.parametrize(
-    ('ref', 'url'),
-    [
-        (v.VideoRef(v.YOUTUBE, YT), f'https://www.youtube.com/watch?v={YT}'),
-        (v.VideoRef(v.YOUTUBE, YT, 90), f'https://www.youtube.com/watch?v={YT}&t=90'),
-        (
-            v.VideoRef(v.VIMEO, '123456/abcdef1234'),
-            'https://vimeo.com/123456/abcdef1234',
-        ),
-        (v.VideoRef(v.VIMEO, '123456', 62), 'https://vimeo.com/123456#t=62s'),
-        (
-            v.VideoRef(v.DAILYMOTION, 'x1ach5z', 3),
-            'https://www.dailymotion.com/video/x1ach5z?start=3',
-        ),
-    ],
-)
-def test_canonical(ref, url):
-    assert v.canonical(ref) == url
-    # read back the same
-    assert v.parse(url) == ref
-
-
 def test_info_url():
-    assert v.info_url(v.YOUTUBE, YT) == (
+    assert v.info_url(m.YOUTUBE, YT) == (
         'https://www.youtube.com/oembed?format=json&url='
         f'https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{YT}'
     )
-    assert v.info_url(v.VIMEO, '123456/abcdef1234') == (
+    assert v.info_url(m.VIMEO, '123456/abcdef1234') == (
         'https://vimeo.com/api/oembed.json?width=640&url='
         'https%3A%2F%2Fvimeo.com%2F123456%2Fabcdef1234'
     )
-    assert v.info_url(v.DAILYMOTION, 'x1ach5z').startswith(
+    assert v.info_url(m.DAILYMOTION, 'x1ach5z').startswith(
         'https://api.dailymotion.com/video/x1ach5z?fields=title,'
     )
 
@@ -154,7 +52,7 @@ YOUTUBE_ANSWER = {
     ('provider', 'answer', 'info'),
     [
         (
-            v.YOUTUBE,
+            m.YOUTUBE,
             _json(YOUTUBE_ANSWER),
             v.Info(
                 OK,
@@ -165,18 +63,18 @@ YOUTUBE_ANSWER = {
             ),
         ),
         (
-            v.VIMEO,
+            m.VIMEO,
             _json({'title': 'Descente', 'author_name': 'Julie B.', 'duration': 118}),
             v.Info(OK, title='Descente', author_name='Julie B.', duration=118),
         ),
         # an address that is no web page is not kept
         (
-            v.VIMEO,
+            m.VIMEO,
             _json({'title': 'Descente', 'author_url': 'javascript:alert(1)'}),
             v.Info(OK, title='Descente'),
         ),
         (
-            v.DAILYMOTION,
+            m.DAILYMOTION,
             _json(
                 {
                     'title': 'Film sur l’ouverture',
@@ -198,19 +96,19 @@ YOUTUBE_ANSWER = {
                 duration=2391,
             ),
         ),
-        (v.DAILYMOTION, _json({'private': True}), v.Info(RESTRICTED)),
-        (v.DAILYMOTION, _json({'allow_embed': False}), v.Info(RESTRICTED)),
-        (v.DAILYMOTION, _json({'status': 'deleted'}), v.Info(GONE)),
-        (v.YOUTUBE, _json({}, status=404), v.Info(GONE)),
-        (v.YOUTUBE, _json({}, status=400), v.Info(GONE)),
-        (v.YOUTUBE, _json({}, status=401), v.Info(RESTRICTED)),
-        (v.VIMEO, _json({}, status=403), v.Info(RESTRICTED)),
+        (m.DAILYMOTION, _json({'private': True}), v.Info(RESTRICTED)),
+        (m.DAILYMOTION, _json({'allow_embed': False}), v.Info(RESTRICTED)),
+        (m.DAILYMOTION, _json({'status': 'deleted'}), v.Info(GONE)),
+        (m.YOUTUBE, _json({}, status=404), v.Info(GONE)),
+        (m.YOUTUBE, _json({}, status=400), v.Info(GONE)),
+        (m.YOUTUBE, _json({}, status=401), v.Info(RESTRICTED)),
+        (m.VIMEO, _json({}, status=403), v.Info(RESTRICTED)),
         # no answer: asked again later
-        (v.YOUTUBE, _json({}, status=429), None),
-        (v.YOUTUBE, _json({}, status=503), None),
-        (v.YOUTUBE, f.Answer(url='https://example.com/', error=f.TIMEOUT), None),
+        (m.YOUTUBE, _json({}, status=429), None),
+        (m.YOUTUBE, _json({}, status=503), None),
+        (m.YOUTUBE, f.Answer(url='https://example.com/', error=f.TIMEOUT), None),
         (
-            v.YOUTUBE,
+            m.YOUTUBE,
             f.Answer(url='https://example.com/', http_status=200, text='<html>'),
             None,
         ),
@@ -221,7 +119,7 @@ def test_read_answer(provider, answer, info):
 
 
 def _video(**values):
-    video = VideoCheck(provider=v.YOUTUBE, video_id=YT, status=UNCHECKED)
+    video = VideoCheck(provider=m.YOUTUBE, video_id=YT, status=UNCHECKED)
     for name, value in values.items():
         setattr(video, name, value)
     return video
@@ -275,9 +173,9 @@ def test_run(session, docs, monkeypatch):  # noqa: F811
     )
     _write(session, docs.outing1, '[e](https://www.dailymotion.com/video/x1ach5z)')
     answers = {
-        v.info_url(v.YOUTUBE, YT): _json(YOUTUBE_ANSWER),
-        v.info_url(v.VIMEO, '123456'): _json({}, status=404),
-        v.info_url(v.DAILYMOTION, 'x1ach5z'): _json({'private': True}),
+        v.info_url(m.YOUTUBE, YT): _json(YOUTUBE_ANSWER),
+        v.info_url(m.VIMEO, '123456'): _json({}, status=404),
+        v.info_url(m.DAILYMOTION, 'x1ach5z'): _json({'private': True}),
     }
     asked = []
 
@@ -295,9 +193,9 @@ def test_run(session, docs, monkeypatch):  # noqa: F811
         for video in session.query(VideoCheck)
     }
     assert videos == {
-        (v.YOUTUBE, YT): (OK, 'Arête des Cosmiques, traverse'),
-        (v.VIMEO, '123456'): (GONE, None),
-        (v.DAILYMOTION, 'x1ach5z'): (RESTRICTED, None),
+        (m.YOUTUBE, YT): (OK, 'Arête des Cosmiques, traverse'),
+        (m.VIMEO, '123456'): (GONE, None),
+        (m.DAILYMOTION, 'x1ach5z'): (RESTRICTED, None),
     }
 
     # nothing due an hour later
@@ -333,16 +231,16 @@ def test_an_error_does_not_stop_the_run(session, docs, monkeypatch):  # noqa: F8
     v.run_in(DBSession, 10, NOW)
 
     session.expire_all()
-    odd = session.get(VideoCheck, (v.YOUTUBE, YT))
+    odd = session.get(VideoCheck, (m.YOUTUBE, YT))
     assert odd.status == UNCHECKED
     assert odd.next_check_at.astimezone(UTC) == NOW + v.RETRY_INTERVAL
-    assert session.get(VideoCheck, (v.VIMEO, '123456')).status == OK
+    assert session.get(VideoCheck, (m.VIMEO, '123456')).status == OK
 
 
 def test_an_overlong_id_is_not_kept(session, docs, monkeypatch):  # noqa: F811
     monkeypatch.setattr(v, 'network_ok', lambda: False)
     overlong = '1' * (v.MAX_VIDEO_ID + 1)
-    assert v.parse(f'https://vimeo.com/{overlong}')
+    assert m.parse(f'https://vimeo.com/{overlong}')
     _write(
         session,
         docs.route1,
@@ -364,8 +262,8 @@ def test_answers_expire_without_network(session, docs, monkeypatch):  # noqa: F8
     monkeypatch.setattr(v, 'network_ok', lambda: False)
     v.run_in(DBSession, 10, NOW + timedelta(days=29))
     session.expire_all()
-    assert session.get(VideoCheck, (v.YOUTUBE, YT)).title is not None
+    assert session.get(VideoCheck, (m.YOUTUBE, YT)).title is not None
     v.run_in(DBSession, 10, NOW + timedelta(days=31))
     session.expire_all()
-    video = session.get(VideoCheck, (v.YOUTUBE, YT))
+    video = session.get(VideoCheck, (m.YOUTUBE, YT))
     assert (video.status, video.title, video.author_name) == (OK, None, None)

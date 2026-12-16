@@ -15,12 +15,11 @@ Unlike the link checker, all the texts count, the personal ones too (outings
 
 import json
 import logging
-import re
 import secrets
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import quote
 
 from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -28,22 +27,20 @@ from sqlalchemy.orm import Session
 
 from c2corg_api.linkcheck.checker import NEVER_CHECKED, network_ok
 from c2corg_api.linkcheck.fetch import fetch
+from c2corg_api.markdown.video import (
+    DAILYMOTION,
+    HOSTS_RE,
+    VIMEO,
+    YOUTUBE,
+    VideoRef,
+    canonical,
+    parse,
+)
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.video_check import GONE, OK, RESTRICTED, UNCHECKED, VideoCheck
 
 log = logging.getLogger(__name__)
-
-YOUTUBE = 'youtube'
-VIMEO = 'vimeo'
-DAILYMOTION = 'dailymotion'
-PROVIDERS = (YOUTUBE, VIMEO, DAILYMOTION)
-
-# the hosts of the videos, as external_links.host (lowercase, no port)
-HOSTS_RE = (
-    r'(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be|vimeo\.com'
-    r'|dailymotion\.com|dai\.ly)$'
-)
 
 # videos asked per run (every 10 min): 20 is about 6,000 videos in 2 days
 REQUESTS_PER_RUN = 20
@@ -68,130 +65,6 @@ _LOCK_KEY = 0x76696465  # "vide"
 
 # the system's random source (Bandit B311 on the random module)
 _random = secrets.SystemRandom()
-
-
-@dataclass(frozen=True)
-class VideoRef:
-    """A video an address leads to, and where it starts (seconds, or None)."""
-
-    provider: str
-    # the id on its site; for an unlisted video of Vimeo, with its hash
-    # (123456/abcdef)
-    video_id: str
-    start: int | None = None
-
-
-_YOUTUBE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{11}$')
-_YOUTUBE_PATH_RE = re.compile(r'^/(?:shorts|live|embed|v)/([^/?#]+)')
-# vimeo.com/123, /123/abcdef (unlisted), /channels/x/123, /groups/x/videos/123,
-# /album/1/video/123, /showcase/1/video/123; player.vimeo.com/video/123
-_VIMEO_PATH_RE = re.compile(
-    r'^/(?:video/)?'
-    r'(?:(?:channels/[^/]+|groups/[^/]+/videos|album/\d+/video|showcase/\d+/video)/)?'
-    r'(\d+)(?:/([0-9a-f]{6,20}))?/?$'
-)
-_VIMEO_HASH_RE = re.compile(r'^[0-9a-f]{6,20}$')
-_DAILYMOTION_PATH_RE = re.compile(r'^/(?:embed/)?video/([A-Za-z0-9]+)')
-_DAILYMOTION_SHORT_RE = re.compile(r'^/([A-Za-z0-9]+)/?$')
-# 90, 90s, 1m30s, 1h2m3s, 01:30
-_TIME_RE = re.compile(r'^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$')
-_CLOCK_RE = re.compile(r'^(?:(\d+):)?(\d+):(\d+)$')
-
-
-def _seconds(value):
-    """Return a start time written as 90, 90s, 1m30s or 1:30 in seconds, or None."""
-    value = (value or '').strip().lower()
-    if not value:
-        return None
-    if match := _CLOCK_RE.match(value):
-        hours, minutes, seconds = (int(g or 0) for g in match.groups())
-    elif (match := _TIME_RE.match(value)) and any(match.groups()):
-        hours, minutes, seconds = (int(g or 0) for g in match.groups())
-    else:
-        return None
-    total = hours * 3600 + minutes * 60 + seconds
-    return total or None
-
-
-def _start(query, fragment, names):
-    """Return the start time given by one of the parameters `names`, or None."""
-    for name in names:
-        if values := query.get(name):
-            return _seconds(values[0])
-    fragment_query = parse_qs(fragment)
-    for name in names:
-        if values := fragment_query.get(name):
-            return _seconds(values[0])
-    return None
-
-
-def _host(parts):
-    return (parts.hostname or '').lower().removeprefix('www.')
-
-
-def parse(url):
-    """Return the video an address leads to (VideoRef), or None."""
-    try:
-        parts = urlsplit(url.strip())
-    except ValueError:
-        return None
-    if parts.scheme.lower() not in ('http', 'https'):
-        return None
-    host = _host(parts)
-    query = parse_qs(parts.query)
-    if host == 'youtu.be':
-        video_id = parts.path.strip('/').split('/')[0]
-    elif host in ('youtube.com', 'youtube-nocookie.com') or host.endswith(
-        '.youtube.com'
-    ):
-        if parts.path.rstrip('/') == '/watch':
-            video_id = (query.get('v') or [''])[0]
-        elif match := _YOUTUBE_PATH_RE.match(parts.path):
-            video_id = match.group(1)
-        else:
-            return None
-    elif host in ('vimeo.com', 'player.vimeo.com'):
-        match = _VIMEO_PATH_RE.match(parts.path)
-        if not match:
-            return None
-        video_id, private_hash = match.groups()
-        private_hash = private_hash or (query.get('h') or [''])[0]
-        if private_hash and _VIMEO_HASH_RE.match(private_hash):
-            video_id = f'{video_id}/{private_hash}'
-        start = _start(query, parts.fragment, ('t',))
-        return VideoRef(VIMEO, video_id, start)
-    elif host == 'dailymotion.com' or host.endswith('.dailymotion.com'):
-        match = _DAILYMOTION_PATH_RE.match(parts.path)
-        if not match:
-            return None
-        start = _start(query, parts.fragment, ('start',))
-        return VideoRef(DAILYMOTION, match.group(1), start)
-    elif host == 'dai.ly':
-        match = _DAILYMOTION_SHORT_RE.match(parts.path)
-        if not match:
-            return None
-        start = _start(query, parts.fragment, ('start',))
-        return VideoRef(DAILYMOTION, match.group(1), start)
-    else:
-        return None
-    if not _YOUTUBE_ID_RE.match(video_id):
-        return None
-    start = _start(query, parts.fragment, ('t', 'start', 'time_continue'))
-    return VideoRef(YOUTUBE, video_id, start)
-
-
-def canonical(ref):
-    """Return the address of a video, without anything but where it starts."""
-    # what the share buttons add (si=, feature=, utm_*, fbclid...) says who
-    # shared it, from where: kept out of the links of the site
-    if ref.provider == YOUTUBE:
-        start = f'&t={ref.start}' if ref.start else ''
-        return f'https://www.youtube.com/watch?v={ref.video_id}{start}'
-    if ref.provider == VIMEO:
-        start = f'#t={ref.start}s' if ref.start else ''
-        return f'https://vimeo.com/{ref.video_id}{start}'
-    start = f'?start={ref.start}' if ref.start else ''
-    return f'https://www.dailymotion.com/video/{ref.video_id}{start}'
 
 
 # the fields of the API of Dailymotion read
