@@ -150,6 +150,12 @@ link_checker.requests_per_run = {link_checker_requests_per_run}
 # requests each, 5 s apart (0: none)
 link_checker.archive_lookups_per_run = {link_checker_archive_lookups_per_run}
 
+# the scheduler asks the sites of the videos linked by the texts what they say
+# of them (title, author, thumbnail: c2corg_api.linkcheck.video)
+video_checker.enabled = {video_checker_enabled}
+# videos asked per run (every 10 min), one request each
+video_checker.requests_per_run = {video_checker_requests_per_run}
+
 # the scheduler keeps the suggestions of internal links up to date
 # (c2corg_api.linksuggest): a full run weekly, the edits every 10 min
 link_suggestions.enabled = {link_suggestions_enabled}
