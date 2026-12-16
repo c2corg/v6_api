@@ -113,8 +113,8 @@ def due_condition(now):
     review = func.coalesce(LinkCheck.review, '')
     return and_(
         review != GENUINE,
-        ~LinkCheck.host.op('~')(VIDEO_HOST),
-        ~func.lower(func.coalesce(LinkCheck.final_url, '')).op('~')(_VIDEO_URL),
+        LinkCheck.host.op('!~')(VIDEO_HOST),
+        func.lower(func.coalesce(LinkCheck.final_url, '')).op('!~')(_VIDEO_URL),
         or_(
             LinkCheck.status.in_((DEAD, PARKED)),
             and_(
