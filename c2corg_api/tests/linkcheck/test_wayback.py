@@ -229,6 +229,17 @@ def test_added_at_whole_address_only(session, docs, user_ids):  # noqa: F811
     assert wayback.added_at(session, URL) == when
 
 
+def test_added_at_history_before_a_later_record(session, docs, user_ids):  # noqa: F811
+    # in a text since 2015, its record dated again later (its label changed
+    # to the address of another site): the history counts
+    when = datetime(2015, 1, 1, tzinfo=UTC)
+    _version(session, docs.route1, f'voir {URL}', user_ids['contributor'], when)
+    for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
+        link.added_at = datetime(2026, 12, 1, tzinfo=UTC)
+    session.flush()
+    assert wayback.added_at(session, URL) == when
+
+
 def test_after_re_added_later_than_last_seen_fine():
     # no copy before the page was last seen fine: the first after it was
     # added again, not one of the days between

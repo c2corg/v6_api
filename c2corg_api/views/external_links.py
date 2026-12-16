@@ -20,6 +20,7 @@ from c2corg_api.linkcheck import checker, rel, replace, wayback
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.linkcheck.fetch import Answer
+from c2corg_api.linkcheck.labels import is_other_site_label
 from c2corg_api.markdown import get_url_host
 from c2corg_api.models import DBSession
 from c2corg_api.models.cache_version import update_cache_version
@@ -418,6 +419,11 @@ def _documents(urls):
                 'langs': langs or [],
                 'fields': fields or [],
                 'labels': labels or [],
+                # its labels that are the address of another site (a link half
+                # updated, or deceptive: see linkcheck.labels)
+                'other_site_labels': [
+                    label for label in labels or [] if is_other_site_label(label, url)
+                ],
                 'bare': bool(bare),
                 'added_at': _iso(added_at),
                 'added_by': added_by,
@@ -429,7 +435,7 @@ def _documents(urls):
 def _merged(documents):
     """Merge the entries of a same document (new dicts: not shared)."""
     # a document linking both a copy and its address: once, its langs,
-    # fields and labels together, the last addition
+    # fields and labels (other site ones too) together, the last addition
     merged = {}
     for document in documents:
         known = merged.get(document['document_id'])
@@ -439,9 +445,11 @@ def _merged(documents):
                 'langs': list(document['langs']),
                 'fields': list(document['fields']),
                 'labels': list(document['labels']),
+                'other_site_labels': list(document['other_site_labels']),
             }
             continue
-        for key in ('langs', 'fields', 'labels'):
+        # (each classified against its own address: the copy, the original)
+        for key in ('langs', 'fields', 'labels', 'other_site_labels'):
             known[key] = sorted(set(known[key]) | set(document[key]))
         known['bare'] = known['bare'] or document['bare']
         if (document['added_at'] or '') > (known['added_at'] or ''):

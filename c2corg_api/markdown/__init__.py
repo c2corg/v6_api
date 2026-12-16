@@ -529,13 +529,21 @@ def _get_external_urls(cleaned_html):
             or not get_url_host(url)
         ):
             continue
-        urls[url] = better_label(urls.get(url), link_label(url, link.group(2)))
+        urls[url] = better_label(urls.get(url), link_label(url, link.group(2)), url)
     return urls
 
 
-def better_label(kept, label):
+def better_label(kept, label, url=None):
     """Return the label to keep of a link: the first text, else an image ('')."""
-    # a label (text) wins over an image alone (''), which wins over none
+    # a label (text) wins over an image alone (''), which wins over none; but
+    # a label that is the address of another site than `url` wins over all:
+    # the one to review (see linkcheck.labels)
+    if url is not None:
+        # import here: linkcheck imports the models, which import markdown
+        from c2corg_api.linkcheck.labels import is_other_site_label
+
+        if is_other_site_label(label, url) and not is_other_site_label(kept, url):
+            return label
     if kept or (kept == '' and not label):
         return kept
     return label

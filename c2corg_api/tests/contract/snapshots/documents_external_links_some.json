@@ -41,6 +41,7 @@
             "langs": [
               "str"
             ],
+            "other_site_labels": [],
             "title": "str",
             "title_prefix": "str"
           }

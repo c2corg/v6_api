@@ -77,6 +77,10 @@ class ExternalLinkDocument(TitledDocument):
     langs: list[str] = Field(description='The languages of its texts linking it.')
     fields: list[str] = Field(description='Its fields holding it (`url`...).')
     labels: list[str] = Field(description='The labels of the link in its texts.')
+    other_site_labels: list[str] = Field(
+        description='Its labels that are the address of another site than the '
+        'link: a link half updated, or deceptive.'
+    )
     bare: bool = Field(description='A text writes the address alone.')
     added_at: datetime.datetime | None = Field(
         description='When the link was last added to it; null: before it was recorded.'
