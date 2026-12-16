@@ -1,5 +1,6 @@
 """The credit of the videos (GET /videos)."""
 
+import threading
 from datetime import UTC, datetime
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from c2corg_api.linkcheck.fetch import Answer
 from c2corg_api.models.video_check import GONE, OK, UNCHECKED, VideoCheck
 from c2corg_api.tests.contract import check_snapshot, contract
+from c2corg_api.views import cors_policy
 from c2corg_api.web import videos as web_videos
 from c2corg_api.web.videos import MAX_VIDEOS, parse_ids
 
@@ -174,6 +176,64 @@ class TestThumbnail:
                 '/videos/thumbnail', params={'id': f'vimeo:{video_id}'}, status=502
             )
         assert len(asked) == 4
+
+    @contract(THUMBNAIL)
+    def test_pages_of_other_sites(self, browser, session, cdn, monkeypatch):
+        answers, asked = cdn
+        monkeypatch.setitem(cors_policy, 'origins', ('https://www.camptocamp.org',))
+        address = f'https://i.ytimg.com/vi/{YT}/hqdefault.jpg'
+        _video(session, 'youtube', YT, OK, thumbnail_url=address)
+        answers[address] = Answer(
+            url=address, http_status=200, content_type='image/jpeg', body=JPEG
+        )
+        params = {'id': f'youtube:{YT}'}
+        for referer in ('https://evil.example/page', 'not an address'):
+            browser.get(
+                '/videos/thumbnail',
+                params=params,
+                headers={'Referer': referer},
+                status=403,
+            )
+        assert asked == []
+        # a page of the site, or no Referer at all (privacy settings)
+        browser.get(
+            '/videos/thumbnail',
+            params=params,
+            headers={'Referer': 'https://www.camptocamp.org/outings/1/fr'},
+        )
+        browser.get('/videos/thumbnail', params=params)
+        assert len(asked) == 2
+
+    @contract(THUMBNAIL)
+    def test_too_many_at_once(self, browser, session, cdn, monkeypatch):
+        answers, asked = cdn
+        address = 'https://i.vimeocdn.com/video/1'
+        _video(session, 'vimeo', '1', OK, thumbnail_url=address)
+        answers[address] = Answer(
+            url=address, http_status=200, content_type='image/jpeg', body=JPEG
+        )
+        # every fetch slot taken: an answer at once, nothing asked
+        monkeypatch.setattr(web_videos, '_thumbnail_fetches', threading.Semaphore(0))
+        response = browser.get(
+            '/videos/thumbnail', params={'id': 'vimeo:1'}, status=503
+        )
+        assert response.headers['Retry-After'] == '10'
+        assert asked == []
+
+    def test_a_failed_fetch_frees_its_slot(self, session, monkeypatch):
+        slots = threading.BoundedSemaphore(1)
+        monkeypatch.setattr(web_videos, '_thumbnail_fetches', slots)
+        _video(
+            session, 'vimeo', '1', OK, thumbnail_url='https://i.vimeocdn.com/video/1'
+        )
+
+        def fetch(url, **kwargs):
+            raise RuntimeError('odd answer')
+
+        monkeypatch.setattr(web_videos, 'fetch', fetch)
+        with pytest.raises(RuntimeError):
+            web_videos.thumbnail('vimeo:1')
+        assert slots.acquire(blocking=False)
 
 
 def test_parse_ids():

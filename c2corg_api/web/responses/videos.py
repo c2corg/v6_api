@@ -43,7 +43,9 @@ class Videos(ResponseModel):
 VIDEO_THUMBNAIL = RawAnswer(
     description='The thumbnail of the video, as its site serves it (JPEG, PNG '
     'or WebP), passed on by the API. 404: a video unknown, not checked yet, '
-    'removed or private; 502: its site did not give it.',
+    'removed or private; 403: shown by a page of another site; 502: its site '
+    'did not give it; 503: too many thumbnails asked at once, ask again later '
+    '(Retry-After).',
     media_type='image/jpeg',
     schema={'type': 'string', 'format': 'binary'},
     headers={

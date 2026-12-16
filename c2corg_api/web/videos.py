@@ -14,15 +14,17 @@ data of YouTube is refreshed or forgotten within 30 days).
 """
 
 import re
+import threading
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Query, Response
+from fastapi import Header, Query, Response
 from sqlalchemy import select, tuple_
 
 from c2corg_api.linkcheck.fetch import fetch
 from c2corg_api.models.video_check import OK, VideoCheck
 from c2corg_api.web import openapi_tags as tags
+from c2corg_api.web.cors import origin_allowed
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
 from c2corg_api.web.responses.videos import VIDEO_THUMBNAIL, Videos
@@ -35,6 +37,13 @@ CACHE_CONTROL = 'public, max-age=3600'
 THUMBNAIL_CACHE_CONTROL = 'public, max-age=86400'
 # a reader waits for it
 THUMBNAIL_TIMEOUT = 5
+# the thumbnails fetched at once by a process: each one holds a thread of the
+# API (shared with every route) up to THUMBNAIL_TIMEOUT, so a flood of them
+# must not starve the other routes. The others answer 503 at once (the client
+# shows the link alone).
+THUMBNAIL_FETCHES = 4
+THUMBNAIL_RETRY_AFTER = '10'
+_thumbnail_fetches = threading.BoundedSemaphore(THUMBNAIL_FETCHES)
 # where the sites of the videos serve their thumbnails (what their oEmbed
 # gives): the thumbnail is only asked there
 _THUMBNAIL_HOSTS = re.compile(
@@ -137,12 +146,26 @@ def _video(video):
     }
 
 
-def thumbnail(id: Id):
+Referer = Annotated[
+    str | None,
+    Header(
+        description='The page showing the thumbnail: when given, it must be '
+        'on a site allowed to call the API (its CORS origins).'
+    ),
+]
+
+
+def thumbnail(id: Id, referer: Referer = None):
     """Return the thumbnail of a video, as its site serves it."""
     # Through the API: a reader's browser asks nothing of the site of the
     # video before a click (its address, its cookies). Passed on as it is (the
     # rules of YouTube: not altered), not stored; only for a video that plays,
     # from the address its site gave (linkcheck.video), on its image servers.
+    # not for the pages of other sites (the cost is ours). No protection
+    # against a script, which sends any Referer: the limits below are. A
+    # browser that sends none (privacy settings) is served.
+    if referer and not origin_allowed(_origin(referer)):
+        return Response(status_code=403)
     keys = parse_ids(id)
     if len(keys) != 1:
         return error_response([('querystring', 'id', 'not a video')])
@@ -151,7 +174,15 @@ def thumbnail(id: Id):
     address = video.thumbnail_url if video and video.status == OK else None
     if not address or not _thumbnail_host(address):
         return Response(status_code=404)
-    answer = fetch(address, image=True, timeout=THUMBNAIL_TIMEOUT)
+    if not _thumbnail_fetches.acquire(blocking=False):
+        return Response(
+            status_code=503,
+            headers={'Retry-After': THUMBNAIL_RETRY_AFTER, 'Cache-Control': 'no-store'},
+        )
+    try:
+        answer = fetch(address, image=True, timeout=THUMBNAIL_TIMEOUT)
+    finally:
+        _thumbnail_fetches.release()
     content_type = answer.content_type.split(';')[0].strip().lower()
     if (
         answer.http_status != 200
@@ -167,6 +198,15 @@ def thumbnail(id: Id):
             'X-Content-Type-Options': 'nosniff',
         },
     )
+
+
+def _origin(address):
+    """Return the origin of an address (`https://www.camptocamp.org`), or ''."""
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        return ''
+    return f'{parts.scheme}://{parts.netloc}' if parts.scheme and parts.netloc else ''
 
 
 def _thumbnail_host(address):
