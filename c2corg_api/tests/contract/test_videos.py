@@ -4,11 +4,15 @@ from datetime import UTC, datetime
 
 import pytest
 
+from c2corg_api.linkcheck.fetch import Answer
 from c2corg_api.models.video_check import GONE, OK, UNCHECKED, VideoCheck
 from c2corg_api.tests.contract import check_snapshot, contract
+from c2corg_api.web import videos as web_videos
 from c2corg_api.web.videos import MAX_VIDEOS, parse_ids
 
 VIDEOS = ('GET', '/videos')
+THUMBNAIL = ('GET', '/videos/thumbnail')
+JPEG = b'\xff\xd8\xff\xe0 a thumbnail'
 NOW = datetime(2026, 12, 16, 12, tzinfo=UTC)
 YT = 'aqz-KE-bpKQ'
 
@@ -94,6 +98,82 @@ class TestVideos:
     def test_nothing_valid(self, browser):
         response = browser.get('/videos', params={'ids': 'evil:x'})
         assert response.json == {'videos': []}
+
+
+@pytest.fixture
+def cdn(monkeypatch):
+    """The image servers of the sites: what each address gives, the addresses asked."""
+    answers = {}
+    asked = []
+
+    def fetch(url, read_body=True, image=False, timeout=None):
+        asked.append(url)
+        assert image
+        return answers.get(url) or Answer(url=url, error='dns')
+
+    monkeypatch.setattr(web_videos, 'fetch', fetch)
+    return answers, asked
+
+
+@pytest.mark.usefixtures('client')
+class TestThumbnail:
+    @contract(THUMBNAIL)
+    def test_passed_on(self, browser, session, cdn):
+        answers, asked = cdn
+        address = f'https://i.ytimg.com/vi/{YT}/hqdefault.jpg'
+        _video(session, 'youtube', YT, OK, thumbnail_url=address)
+        answers[address] = Answer(
+            url=address, http_status=200, content_type='image/jpeg', body=JPEG
+        )
+        response = browser.get('/videos/thumbnail', params={'id': f'youtube:{YT}'})
+        assert response.body == JPEG
+        assert response.content_type == 'image/jpeg'
+        assert response.headers['Cache-Control'] == 'public, max-age=86400'
+        assert response.headers['X-Content-Type-Options'] == 'nosniff'
+        assert asked == [address]
+
+    @contract(THUMBNAIL)
+    def test_not_a_video(self, browser, cdn):
+        for id in ('evil:x', f'youtube:{YT},vimeo:1', ''):
+            response = browser.get('/videos/thumbnail', params={'id': id}, status=400)
+            assert response.json['errors'][0]['name'] == 'id'
+        assert cdn[1] == []
+
+    @contract(THUMBNAIL)
+    def test_nothing_to_show(self, browser, session, cdn):
+        _video(session, 'vimeo', '1', UNCHECKED)
+        _video(session, 'vimeo', '2', GONE)
+        # an address not on the image servers of the site is never asked
+        _video(session, 'vimeo', '3', OK, thumbnail_url='https://evil.example/1.jpg')
+        _video(session, 'vimeo', '4', OK, thumbnail_url='http://i.vimeocdn.com/1.jpg')
+        _video(session, 'vimeo', '5', OK)
+        for video_id in ('999', '1', '2', '3', '4', '5'):
+            browser.get(
+                '/videos/thumbnail', params={'id': f'vimeo:{video_id}'}, status=404
+            )
+        assert cdn[1] == []
+
+    @contract(THUMBNAIL)
+    def test_the_site_does_not_give_it(self, browser, session, cdn):
+        answers, asked = cdn
+        base = 'https://i.vimeocdn.com/video/'
+        cases = {
+            # no answer, an error, too large (no body), not an image
+            '1': None,
+            '2': Answer(url=base + '2', http_status=404, content_type='text/html'),
+            '3': Answer(url=base + '3', http_status=200, content_type='image/jpeg'),
+            '4': Answer(
+                url=base + '4', http_status=200, content_type='text/html', body=b'<p>'
+            ),
+        }
+        for video_id, answer in cases.items():
+            _video(session, 'vimeo', video_id, OK, thumbnail_url=base + video_id)
+            if answer:
+                answers[base + video_id] = answer
+            browser.get(
+                '/videos/thumbnail', params={'id': f'vimeo:{video_id}'}, status=502
+            )
+        assert len(asked) == 4
 
 
 def test_parse_ids():

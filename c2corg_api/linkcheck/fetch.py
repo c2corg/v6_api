@@ -73,6 +73,9 @@ class Answer:
     content_type: str = ''
     # the start of the body, decoded (pages only)
     text: str = ''
+    # the body of an image, when asked (fetch(..., image=True)): None when
+    # larger than MAX_BYTES
+    body: bytes | None = None
     title: str | None = None
     # the https address of the last page (http), answering as it: the address
     # to write in its place (see checker.https_upgrade)
@@ -303,13 +306,13 @@ def _open(scheme, host, port, path, deadline, watchdog):
         raise FetchError(CONNECTION) from e
 
 
-def _read(response, deadline):
-    """Return the start of the body (MAX_BYTES at most), before the deadline."""
+def _read(response, deadline, limit=MAX_BYTES):
+    """Return the start of the body (`limit` bytes at most), before the deadline."""
     chunks = []
     size = 0
     try:
         # read1: what came, not 16 KB (kept if the watchdog cuts the rest)
-        while size < MAX_BYTES and time.monotonic() <= deadline:
+        while size < limit and time.monotonic() <= deadline:
             chunk = response.read1(16 * 1024)
             if not chunk:
                 break
@@ -320,7 +323,7 @@ def _read(response, deadline):
         pass
     finally:
         response.release_conn()
-    return b''.join(chunks)[:MAX_BYTES]
+    return b''.join(chunks)[:limit]
 
 
 def _decode(body, content_type):
@@ -348,19 +351,21 @@ def page_title(text):
     return title[:300] or None
 
 
-def fetch(url, read_body=True):
+def fetch(url, read_body=True, image=False, timeout=TOTAL_TIMEOUT):
     """Request a URL, following the redirections (each one checked); an Answer."""
+    # image: read the body of an image too (the thumbnail of a video,
+    # web.videos), whole or not at all
     answer = Answer(url=url)
-    deadline = time.monotonic() + TOTAL_TIMEOUT
+    deadline = time.monotonic() + timeout
     watchdog = _Watchdog(deadline)
     try:
-        _fetch(answer, url, read_body, deadline, watchdog)
+        _fetch(answer, url, read_body, deadline, watchdog, image)
     finally:
         watchdog.stop()
     return answer
 
 
-def _fetch(answer, url, read_body, deadline, watchdog):
+def _fetch(answer, url, read_body, deadline, watchdog, image=False):
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         answer.urls.append(current)
@@ -397,6 +402,14 @@ def _fetch(answer, url, read_body, deadline, watchdog):
             answer.text = _decode(_read(response, deadline), answer.content_type)
             if 'html' in content_type or not content_type:
                 answer.title = page_title(answer.text)
+        elif image and content_type.startswith('image/'):
+            length = response.headers.get('Content-Length', '')
+            body = _read(response, deadline, MAX_BYTES + 1)
+            # whole: not larger than MAX_BYTES, not cut (deadline, connection)
+            whole = len(body) <= MAX_BYTES and (
+                not length.isdigit() or int(length) == len(body)
+            )
+            answer.body = body if whole and body else None
         else:
             response.release_conn()
         return

@@ -124,7 +124,7 @@ def test_info_url():
         f'https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{YT}'
     )
     assert v.info_url(v.VIMEO, '123456/abcdef1234') == (
-        'https://vimeo.com/api/oembed.json?url='
+        'https://vimeo.com/api/oembed.json?width=640&url='
         'https%3A%2F%2Fvimeo.com%2F123456%2Fabcdef1234'
     )
     assert v.info_url(v.DAILYMOTION, 'x1ach5z').startswith(

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from c2corg_api.web.responses import Inline, ResponseModel
+from c2corg_api.web.responses import Inline, RawAnswer, ResponseModel
 
 
 class Video(Inline):
@@ -38,3 +38,18 @@ class Videos(ResponseModel):
     """
 
     videos: list[Video]
+
+
+VIDEO_THUMBNAIL = RawAnswer(
+    description='The thumbnail of the video, as its site serves it (JPEG, PNG '
+    'or WebP), passed on by the API. 404: a video unknown, not checked yet, '
+    'removed or private; 502: its site did not give it.',
+    media_type='image/jpeg',
+    schema={'type': 'string', 'format': 'binary'},
+    headers={
+        'Cache-Control': {
+            'description': 'Kept a day by the browsers.',
+            'schema': {'type': 'string'},
+        },
+    },
+)
