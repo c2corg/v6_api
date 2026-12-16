@@ -232,4 +232,4 @@ def test_archived_merge_keeps_other_site_labels(client, session, dead):
         if d['document_id'] == dead.route1.document_id
     )
     assert route['other_site_labels'] == ['trusted.org']
-    assert 'trusted.org' in route['labels']
+    assert route['labels'] == ['topo', 'trusted.org']
