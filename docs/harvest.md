@@ -12,7 +12,7 @@ The code is in two parts:
 - `c2corg_api/harvest/`: the generic part. `harvester.py` (what a harvester is), `policy.py` (when to fetch a source
   again), `runner.py` (the tick, the claims, the errors, the health status).
 - `c2corg_api/avalanche_bulletins/`: the avalanche harvesters (`harvesters.py`), the requests and parsing shared with
-  the on-demand fetch (`meteofrance.py`, `caaml.py`), the storage (`store.py`, `weather.py`) and the read path
+  the on-demand fetch (`meteofrance.py`, `caaml.py`, `pyavacore.py`), the storage (`store.py`, `weather.py`) and the read path
   (`regions.py`, `cache.py`, routes in `c2corg_api/web/avalanche_bulletins.py`). `region_polygons.py` harvests the
   EAWS micro-region *polygons* (a different table, `avalanche_regions`: see "Avalanche regions" below), not the
   bulletins.
@@ -81,7 +81,8 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
 
 - `harvest.enabled` (`common.ini.in`, from `harvest_enabled` in `config/env.default`, `false` by default) switches on
   all the harvesters; `harvest.<name>.enabled` (`harvest.avalanche.meteofrance.enabled` from
-  `harvest_meteofrance_enabled`, `harvest.avalanche.caaml.enabled` from `harvest_caaml_enabled`) overrides it for one
+  `harvest_meteofrance_enabled`, `harvest.avalanche.caaml.enabled` from `harvest_caaml_enabled`,
+  `harvest.avalanche.pyavacore.enabled` from `harvest_pyavacore_enabled`) overrides it for one
   harvester: `true` or `false`, empty (the default) to follow `harvest.enabled`. The most specific switch set wins:
   for `partners.skitour`, `harvest.partners.skitour.enabled`, else `harvest.partners.enabled` (a group), else
   `harvest.enabled`. `config/env.default` sets `harvest.partners.enabled` to `true` (`false` in `env.test`): the
@@ -295,8 +296,35 @@ EXTRA_SERVICES = {
 }
 ```
 
-`kind: caaml6` is read by `caaml.py` like any derived service (same `url_for`/`lang_for`); `pyavacore` and `custom`
-are for the harvester of PR 2 and an own mapper (as `meteofrance.py`) respectively, not implemented by this module.
+`kind: caaml6` is read by `caaml.py` like any derived service (same `url_for`/`lang_for`); `pyavacore` is read by
+`pyavacore.py` (below), `custom` by an own mapper (as `meteofrance.py`).
+
+### Services read through pyAvaCore (`avalanche.pyavacore`)
+
+The `kind: pyavacore` services publish no CAAML v6 (a JSON, XML or HTML of their own): `pyavacore.py` reads them with
+the processors of pyAvaCore (`avacore/processor_*.py`: `parse_json` and the like turn the format of the service into
+bulletins), while the request stays ours (the harvest framework: user agent, timeout, conditional `GET`, one source
+by URL, lanes by host). The bulletins of the processor are exported as CAAML v6 (`Bulletins.to_json()`), given the
+provider of the EAWS metadata and `customData.ALBINA.mainDate` (as `caaml._normalized` does), then stored by
+`store.save` under the EAWS ids, so ratings, `/regions/{id}/latest` and the coverage work as for any service. Same
+`AVALANCHE_POLICY` (season, windows) as the CAAML sources, and its own switch (`harvest_pyavacore_enabled`, see
+"Switching it on").
+
+A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `keys`: one source each, `parse`). Sources are `<service>:<key>`
+(`avalanche.pyavacore:NO:NO-3011`).
+
+- **`NO`** (NVE, <https://www.varsom.no>): one source by region, the 24 of `no_regions` of pyAvaCore, which are the 24
+  current EAWS `NO-30xx` ids (type `A` regions of NVE; a test compares them with the region registry). The pinned
+  `processor_NO` does *not* read NVE's bulk call (`RegionSummary/Simple`, danger level only, no texts or problems) but
+  `AvalancheWarningByRegion/Detail/{region}/2/` (English), once per region: hence one source, one conditional request
+  (NVE sends no `ETag`: an unchanged body is skipped by its SHA-256) per region. `avalanche.pyavacore` claims at
+  most 12 sources per tick, with at most two concurrent requests per host. The adapter stores every actual forecast
+  in the response (typically today and tomorrow), including a final forecast without a following tendency.
+  `IsTendency` entries are never rated. Dates get separate bulletin IDs even when publication times are shared.
+  Timestamps without an offset are interpreted in `Europe/Oslo`.
+  The bulletin is stored as English, but NVE's detailed comments (`avalancheActivity.comment`,
+  `snowpackStructure.comment`) are Norwegian only: they are kept as given, a better fallback than nothing (a client
+  can translate them), and the text language is not recorded.
 
 ### Bumping `pyavacore`
 

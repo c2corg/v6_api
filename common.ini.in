@@ -109,6 +109,7 @@ harvest.enabled = {harvest_enabled}
 # for one harvester, else (empty) as harvest.enabled
 harvest.avalanche.meteofrance.enabled = {harvest_meteofrance_enabled}
 harvest.avalanche.caaml.enabled = {harvest_caaml_enabled}
+harvest.avalanche.pyavacore.enabled = {harvest_pyavacore_enabled}
 # on by default (env.default), whatever harvest.enabled, like the partner
 # outings below: the EAWS micro-region polygons (#2684)
 harvest.avalanche.regions.enabled = {harvest_regions_enabled}

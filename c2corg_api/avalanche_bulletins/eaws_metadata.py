@@ -9,8 +9,8 @@ NZ or JP one).
 One entry (`Service`) by EAWS region (CH, AT-07...) or hand-written id, each
 a `kind`:
 - `caaml6`: a native CAAML v6 file, read by c2corg_api.avalanche_bulletins.caaml;
-- `pyavacore`: read through a pyAvaCore processor (c2corg/v6_api#2950, not
-  yet implemented);
+- `pyavacore`: read through a pyAvaCore processor (c2corg/v6_api#2950, by
+  c2corg_api.avalanche_bulletins.pyavacore: the services of its `FEEDS`);
 - `custom`: an own mapper and harvester, as c2corg_api.avalanche_bulletins.
   meteofrance for FR (Météo-France is in the EAWS metadata too, but c2c
   reads it its own way, not through pyAvaCore).

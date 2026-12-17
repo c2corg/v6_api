@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.exc import OperationalError, ProgrammingError
 
-from c2corg_api.avalanche_bulletins import caaml, meteofrance, store
+from c2corg_api.avalanche_bulletins import caaml, meteofrance, pyavacore, store
 from c2corg_api.avalanche_bulletins.cache import CET
 from c2corg_api.models import DBSession
 from c2corg_api.tests.contract import check_snapshot, contract
@@ -64,8 +64,33 @@ def moved(bulletins, hours=0, main_date=None, rating=None):
     return bulletins
 
 
+def norway():
+    return pyavacore.bulletins(
+        pyavacore.FEEDS['NO'], 'NO-3011', fixture('NO-3011.json')
+    )
+
+
 @pytest.mark.usefixtures('client')
 class TestLatestStored:
+    @contract(BULLETIN)
+    def test_norway_from_the_database(self, browser, session, monkeypatch):
+        monkeypatch.setattr(
+            'c2corg_api.avalanche_bulletins.regions._now',
+            lambda: datetime(2026, 12, 17, 12, tzinfo=CET),
+        )
+        store.save(session, 'NO', 'en', norway())
+        session.flush()
+        with patch(CAAML_GET) as get:
+            response = browser.get('/avalanche-bulletins/regions/NO-3011/latest')
+            day = browser.get('/avalanche-bulletins/regions/NO-3011/2026-12-17')
+        get.assert_not_called()
+        [bulletin] = response.json['bulletins']
+        assert bulletin['regions'] == [{'regionID': 'NO-3011'}]
+        assert bulletin['customData']['ALBINA']['mainDate'] == '2026-12-18'
+        assert day.json['bulletins'][0]['validTime']['startTime'].startswith(
+            '2026-12-17'
+        )
+
     @contract(BULLETIN)
     def test_from_the_database(self, browser, session):
         store.save(session, 'meteofrance', 'fr', massif())
@@ -330,6 +355,18 @@ class TestRatingsAll:
         assert found['FR-03']['maxRating'] == 4
         assert found['FR-03']['groupId'] is not None
         assert response.headers['Cache-Control'] == 'public, max-age=300'
+
+    @contract(ALL_LATEST)
+    def test_norway_is_rated(self, browser, session, monkeypatch):
+        monkeypatch.setattr(
+            'c2corg_api.avalanche_bulletins.regions._now',
+            lambda: datetime(2026, 12, 17, 12, tzinfo=CET),
+        )
+        store.save(session, 'NO', 'en', norway())
+        session.flush()
+        response = browser.get('/avalanche-bulletins/ratings/latest')
+        [region] = response.json['regions']
+        assert (region['regionId'], region['maxRating']) == ('NO-3011', 1)
 
     @contract(ALL_LATEST)
     def test_stale_region_left_out(self, browser, session, monkeypatch):

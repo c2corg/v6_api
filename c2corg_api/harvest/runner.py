@@ -55,12 +55,14 @@ def harvesters(settings=None):
         CaamlHarvester,
         MeteoFranceHarvester,
     )
+    from c2corg_api.avalanche_bulletins.pyavacore import PyAvaCoreHarvester
     from c2corg_api.avalanche_bulletins.region_polygons import RegionsHarvester
     from c2corg_api.jobs.harvest_partner_outings import partner_harvesters
 
     return [
         MeteoFranceHarvester(),
         CaamlHarvester(),
+        PyAvaCoreHarvester(),
         RegionsHarvester(),
         *partner_harvesters(settings or {}),
     ]
