@@ -450,7 +450,7 @@ def _named_other(index, label, target_id, neighbours, points):
     for other in candidates:
         if other in neighbours:
             return other
-        dist = distance_km(points, index.points.get(other))
+        dist = distance_km(points, index.point(other))
         if dist is not None and dist <= NEAR_KM and (best is None or dist < best[0]):
             best = (dist, other)
     return best[1] if best else None

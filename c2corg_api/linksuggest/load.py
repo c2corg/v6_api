@@ -12,7 +12,10 @@ the personal articles: they tell how the names are written.
 """
 
 import collections
+import ctypes
+import gc
 import hashlib
+import itertools
 
 from sqlalchemy import bindparam, text
 
@@ -39,6 +42,7 @@ _TARGETS_SQL = """
     left join guidebook.routes_locales rl on rl.id = l.id
     left join guidebook.waypoints w on w.document_id = d.document_id
     where d.type in :target_types and d.redirects_to is null {ids}
+    order by d.document_id
 """
 
 _DOCUMENTS_SQL = """
@@ -89,15 +93,23 @@ def read_targets(conn, ids=None):
     if ids is not None and not ids:
         return {}
     sql = _TARGETS_SQL.format(ids=_ids_filter('d.document_id', ids))
+    rows = _stream(conn, _bind(sql, ids), _params(ids))
     targets = {}
-    rows = conn.execute(_bind(sql, ids), _params(ids))
-    for doc_id, doc_type, lang, title, prefix, waypoint_type in rows:
-        target = targets.get(doc_id)
-        if target is None:
-            target = targets[doc_id] = Target(doc_type, waypoint_type=waypoint_type)
-        target.titles[lang] = title
+    # the rows of a target one after the other: each one built at its last
+    current, doc_type, waypoint_type, titles, prefixes = None, None, None, {}, {}
+    for row in itertools.chain(rows, [(None,) * 6]):
+        if row[0] != current:
+            if current is not None:
+                targets[current] = Target(
+                    doc_type, titles, prefixes, waypoint_type=waypoint_type
+                )
+            current, doc_type, _, _, _, waypoint_type = row
+            titles, prefixes = {}, {}
+        _, _, lang, title, prefix, _ = row
+        if lang is not None:
+            titles[lang] = title
         if prefix:
-            target.prefixes[lang] = prefix
+            prefixes[lang] = prefix
     return targets
 
 
@@ -135,15 +147,35 @@ def read_associations(conn, ids=None):
     return associated
 
 
+def _stream(conn, statement, params):
+    """Yield the rows of a query read in chunks, not all at once."""
+    yield from conn.execute(statement, params, execution_options={'yield_per': 5000})
+
+
 def load_index(conn):
-    """Build the index of all the targets, with the places and associations."""
+    """Build the index of all the targets, with the places and associations.
+
+    The rows streamed into the compact structures of the index (see `index`).
+    """
     index = Index()
-    associated = read_associations(conn)
-    for doc_id, (doc_type, point) in read_documents(conn).items():
-        index.set_document(doc_id, doc_type, point, associated.get(doc_id, ()))
+    sql = _DOCUMENTS_SQL.format(collaborative=_COLLABORATIVE, ids='')
+    for doc_id, doc_type, x, y in _stream(conn, _bind(sql, None), _params()):
+        index.set_document(doc_id, doc_type, (x, y) if x is not None else None, ())
+    sql = _ASSOCIATIONS_SQL.format(ids='')
+    index.load_associations(_stream(conn, _bind(sql, None), _params()))
     for doc_id, target in read_targets(conn).items():
         index.update_target(doc_id, target)
+    release_memory()
     return index
+
+
+def release_memory():
+    """Give the memory freed back to the system (glibc keeps it otherwise)."""
+    gc.collect()
+    try:
+        ctypes.CDLL('libc.so.6').malloc_trim(0)
+    except OSError, AttributeError:  # not glibc
+        pass
 
 
 def refresh_documents(conn, index, ids):

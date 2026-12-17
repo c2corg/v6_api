@@ -1,0 +1,86 @@
+"""The compact index of the names (linksuggest.index)."""
+
+from c2corg_api.linksuggest.index import Index, Target
+
+
+def test_target_compared_by_value():
+    route = Target('r', {'fr': 'Face N', 'en': 'N face'}, {'fr': 'Mont Blanc'})
+    same = Target('r', {'en': 'N face', 'fr': 'Face N'}, {'fr': 'Mont Blanc'})
+    assert route == same
+    assert route != Target('r', {'fr': 'Face N'}, {'fr': 'Mont Blanc'})
+    assert route.titles == {'fr': 'Face N', 'en': 'N face'}
+    assert route.prefixes == {'fr': 'Mont Blanc'}
+    assert route.title('en') == 'N face'
+    assert route.title('de') is None
+    assert Target('w', {'fr': 'Galise'}, waypoint_type='summit').prefixes == {}
+
+
+def test_targets_share_their_strings():
+    one = Target('r', {'fr': ''.join(['Voie ', 'normale'])})
+    other = Target('r', {'fr': ''.join(['Voie no', 'rmale'])})
+    assert one.title('fr') is other.title('fr')
+
+
+def test_candidates_of_a_key_of_several_targets():
+    index = Index()
+    index.update_target(
+        1, Target('w', {'fr': 'Aiguille Percée'}, waypoint_type='summit')
+    )
+    index.update_target(2, Target('w', {'fr': 'Aiguille Percée'}, waypoint_type='hut'))
+    assert index.candidates('aiguille percee') == {1: 'full', 2: 'full'}
+    index.update_target(1, None)
+    assert index.candidates('aiguille percee') == {2: 'full'}
+    assert index.candidates('unknown') == {}
+
+
+def test_route_title_of_a_waypoint_key_not_a_candidate():
+    index = Index()
+    index.update_target(1, Target('w', {'fr': 'Arolla'}, waypoint_type='village'))
+    index.update_target(2, Target('r', {'fr': 'Arolla'}, {'fr': 'Pigne'}))
+    assert index.candidates('arolla') == {1: 'full'}
+
+
+def test_places_and_associations():
+    index = Index()
+    index.set_document(1, 'w', (700_000.5, 5_780_000.25), [2, 3])
+    index.set_document(2, 'r', None, [1])
+    assert index.point(1) == (700_000.5, 5_780_000.25)
+    assert index.point(2) is None
+    assert sorted(index.associated(1)) == [2, 3]
+    assert list(index.associated(3)) == [1]
+    assert index.neighbours(2) == {1: 1, 3: 2}
+    # a document removed leaves the associations of the others
+    index.set_document(1, None, None, ())
+    assert list(index.associated(2)) == []
+    assert list(index.associated(3)) == []
+    assert index.point(1) is None
+
+
+def test_associations_loaded_at_once():
+    index = Index()
+    for doc_id in (1, 2):
+        index.set_document(doc_id, 'w', None, ())
+    # twice, both ways, with itself, and between two documents not indexed
+    index.load_associations([(1, 2), (2, 1), (1, 1), (1, 5), (8, 9)])
+    assert list(index.associated(1)) == [2, 5]
+    assert list(index.associated(2)) == [1]
+    assert list(index.associated(5)) == [1]
+    assert list(index.associated(8)) == []
+
+
+def test_candidates_in_a_fixed_order():
+    """The matching keeps the first of the targets it ranks the same."""
+    index = Index()
+    index.update_target(9, Target('w', {'fr': 'Aiguille Percée'}, waypoint_type='hut'))
+    index.update_target(5, Target('w', {'fr': 'Aiguille Percée'}, waypoint_type='hut'))
+    index.update_target(1, Target('w', {'fr': 'Pointe Percée'}, waypoint_type='summit'))
+    index.update_target(3, Target('w', {'fr': 'Percée'}, waypoint_type='summit'))
+    # the lowest id first, whatever the order of indexing
+    assert list(index.candidates('aiguille percee')) == [5, 9]
+    # a full name before the short ones
+    assert list(index.candidates('percee').items()) == [
+        (3, 'full'),
+        (1, 'short'),
+        (5, 'short'),
+        (9, 'short'),
+    ]

@@ -483,7 +483,7 @@ def signatures(index, ids=None):
     """Return {id: signature} of the targets of the index (all, or `ids`)."""
     ids = index.targets if ids is None else ids
     return {
-        i: load.signature(index.targets[i], index.points.get(i))
+        i: load.signature(index.targets[i], index.point(i))
         for i in ids
         if i in index.targets
     }
@@ -604,6 +604,9 @@ def full_run(session, state, now=None):
     write_signatures(session, signatures(state.index))
     write_key_levels(session, feedback.key_levels)
     state.since = now
+    # the counts and batches gone: the process keeps the index only
+    del counts, feedback
+    load.release_memory()
     return result
 
 

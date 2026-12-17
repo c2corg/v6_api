@@ -238,7 +238,7 @@ that does not exist (a dead link in a text) is dropped: the broken links have th
 
 | What | Time | Memory |
 | --- | --- | --- |
-| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB (1) |
+| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB, 110 MB (1) |
 | Loading all the texts (495 800 locales, outings included) | 11 s | +1.4 GB |
 | Capitalization rates on them | 10 min 46 s | |
 | Matching of all 145 800 locales | 4 min 05 s | |
@@ -259,8 +259,15 @@ summer is busier (not measured). So:
 - **Full run** (first start, rules changed, monthly): **about 15 minutes of CPU** (the capitalization rates 11, the
   matching 4).
 - **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
-  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts
-  of the full run in batches: **494 MB at its peak**, measured with the package (the prototype peaked at 3 GB).
+  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts of
+  the full run in batches. Most of its memory is the index, which the scheduler keeps; the full run adds about 65 MB for
+  its duration (the counts of the capitalization rates, the signatures written). In plain dicts and sets, the index took
+  330 MB: the scheduler process grew from 165 MB (its imports) to 514 MB, and was killed for lack of memory on the
+  workers VM (1 GB, shared with the syncer). The index is now compact (`linksuggest/index.py`): the associations arrays
+  of ids, the places complex numbers, the targets of a name packed integers, the titles tuples of strings shared between
+  the targets, and what derives from the targets computed again when needed. **About 110 MB**: the scheduler process
+  **274 MB after the load (peak 288 MB), 306 MB after the full run (peak 339 MB)**, the memory freed handed back to the
+  system (`malloc_trim`).
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
@@ -269,7 +276,8 @@ summer is busier (not measured). So:
 (880 s of CPU: the index, the capitalization rates 11 min, the 145 200 locales analysed and written 4.5 min) and
 writes 166 300 suggestions: 146 200 links to add `high` and 18 000 `check` (as the prototype, with the generic words),
 2 000 duplicate links to remove, 59 links to retarget. A run without edits after it: under 0.1 s. The tables: 68 MB,
-without decisions yet. Peak memory: 494 MB.
+without decisions yet. Peak memory: 494 MB with the first index, 339 MB with the compact one (the process, its
+165 MB of imports included).
 
 ### Tables
 
@@ -559,8 +567,8 @@ each keystroke. The inline edit of the moderators (step 2) uses it too, to show 
 
 ### Cost of a call
 
-The API runs 12 workers on each of 3 hosts: an index in the memory of each worker (1.5 GB with the prototype, a few
-hundred MB expected) would be multiplied by 36. So **a call keeps nothing in memory**: it reads from the database the
+The API runs 12 workers on each of 3 hosts: an index in the memory of each worker (1.5 GB with the prototype, 110 MB
+compact) would be multiplied by 36. So **a call keeps nothing in memory**: it reads from the database the
 waypoints and routes within 30 km of the document (or of its associated routes and waypoints) and those associated
 with it, builds their index, and matches. Measured on the production copy (`bench_call.py`, a prototype script
 removed since; 100 documents drawn):
@@ -621,7 +629,8 @@ The tab of the moderators serves both: their decisions are the measures.
 - **Organizing the work.** Region by region with the area filter; no count in the pill of the menu (166 000 means
   nothing). Whether a moderator should "take" an area: see [the mock-up](#the-mock-up).
 - **Telling the contributors**, before the links appear in their documents (forum, news).
-- **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the full run (about
-  15 minutes, monthly and after a change of the rules): to confirm with those who run the servers before the job is
-  switched on. `association_log` is empty in the dump: to check it is filled in production (the code writes it).
+- **Production.** The memory of the scheduler process (about 110 MB for the index, see the measures) and the full run
+  (about 15 minutes of CPU, monthly and after a change of the rules): to confirm with those who run the servers before
+  the job is switched on. `association_log` is empty in the dump: to check it is filled in production (the code
+  writes it).
 - **The editor panel** (step 3): its design.

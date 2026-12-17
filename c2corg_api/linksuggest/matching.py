@@ -11,7 +11,7 @@ The modes, from the most to the least reliable:
 import collections
 import re
 
-from c2corg_api.linksuggest.index import distance_km
+from c2corg_api.linksuggest.index import distance_km, title_key
 from c2corg_api.linksuggest.names import (
     FAR_MAX_KM,
     FEATURE_NOUNS,
@@ -132,11 +132,12 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
             if target == doc_id:
                 continue
             hop = neighbours.get(target)
-            dist = distance_km(points, index.points.get(target))
+            dist = distance_km(points, index.point(target))
             # a document named so only in another language than the text's
             # loses to one named so in it: "Aiguille du Midi" in a French text
             # is the summit, not the cable car (whose English title is it)
-            own = index.lang_keys.get(target, {}).get(lang)
+            title = index.targets[target].title(lang)
+            own = title_key(title) if title is not None else None
             other_lang = int(
                 bool(lang)
                 and own is not None
