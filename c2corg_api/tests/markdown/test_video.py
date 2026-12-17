@@ -141,6 +141,26 @@ def test_an_oversized_start_is_no_start():
 
 
 @pytest.mark.parametrize(
+    ('start', 'kept'), [('277h', '997200'), ('278h', None), ('999999', '999999')]
+)
+@pytest.mark.parametrize(
+    'text',
+    [
+        '[video]https://youtu.be/3xMk3RNSbcc?t={}[/video]',
+        '[a](https://youtu.be/3xMk3RNSbcc?t={})',
+    ],
+)
+def test_a_start_too_late_is_no_start_whatever_the_form(text, start, kept):
+    # the canonical address holds the start in seconds, read again: a start
+    # it could not hold is left out in both forms
+    cooked = parse_code(text.format(start))
+    if kept:
+        assert f'c2c:start="{kept}"' in cooked
+    else:
+        assert 'c2c:start' not in cooked
+
+
+@pytest.mark.parametrize(
     ('text', 'form'),
     [
         ('[video]https://youtu.be/3xMk3RNSbcc[/video]', 'embed'),

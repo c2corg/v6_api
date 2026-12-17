@@ -241,11 +241,15 @@ def update_text_references(locales, user_id=None, record_new=True):
     ):
         # a video stored as written before its canonical address (#2978):
         # the same link, its date and author kept; of several addresses of a
-        # video, the first added
+        # video, the first added, and the labels of all (one of them kept is
+        # no new label)
         key = (row.document_locale_id, canonical_url(row.url))
         known = added.get(key)
+        labels = (known[2] if known else set()) | {row.label}
         if known is None or _earlier(row.added_at, known[0]):
-            added[key] = (row.added_at, row.added_by, row.label)
+            added[key] = (row.added_at, row.added_by, labels)
+        else:
+            added[key] = (*known[:2], labels)
     now = datetime.now(UTC) if record_new else None
     for table in (embeds, links, external_links):
         DBSession.execute(table.delete().where(table.c.document_locale_id.in_(ids)))
@@ -271,10 +275,10 @@ def update_text_references(locales, user_id=None, record_new=True):
         ]
         for url in sorted(urls):
             new = (now, user_id if record_new else None)
-            added_at, added_by, label = added.get((locale.id, url), (*new, None))
+            added_at, added_by, labels = added.get((locale.id, url), (*new, set()))
             if (
                 record_new
-                and urls[url] != label
+                and urls[url] not in labels
                 and is_other_site_label(urls[url], url)
             ):
                 # its label changed to the address of another site: a new link

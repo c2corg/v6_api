@@ -256,3 +256,38 @@ def test_a_video_keeps_who_added_it_as_written(session, docs, user_ids):  # noqa
     session.flush()
 
     assert _added(session, docs.route1.document_id) == {canonical: (when, contributor)}
+
+
+def test_a_video_keeps_who_added_it_whatever_label_is_kept(session, docs, user_ids):  # noqa: F811
+    # two addresses of one video: the first added keeps the date and author,
+    # the label kept (the address of a site) may be the one of the other
+    contributor, moderator = user_ids['contributor'], user_ids['moderator']
+    first = 'https://youtu.be/3xMk3RNSbcc?si=tracker'
+    second = 'https://www.youtube.com/watch?v=3xMk3RNSbcc&feature=share'
+    canonical = 'https://www.youtube.com/watch?v=3xMk3RNSbcc'
+    locale = docs.route1.locales[0]
+    locale.description = f'[v]({first}) [trusted.org]({second})'
+    session.flush()
+    when = datetime(2026, 1, 2, tzinfo=UTC)
+    for url, label, added_at in (
+        (first, 'v', when),
+        (second, 'trusted.org', datetime(2026, 3, 4, tzinfo=UTC)),
+    ):
+        session.add(
+            ExternalLink(
+                document_locale_id=locale.id,
+                document_id=docs.route1.document_id,
+                lang=locale.lang,
+                url=url,
+                host=url.split('/')[2],
+                label=label,
+                added_at=added_at,
+                added_by=contributor,
+            )
+        )
+    session.flush()
+
+    update_text_references([locale], moderator)
+    session.flush()
+
+    assert _added(session, docs.route1.document_id) == {canonical: (when, contributor)}

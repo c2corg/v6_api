@@ -72,6 +72,9 @@ _DAILYMOTION_SHORT_RE = re.compile(r'^/([A-Za-z0-9]+)/?$')
 # than 4300 digits)
 _TIME_RE = re.compile(r'^(?:(\d{1,6})h)?(?:(\d{1,6})m)?(?:(\d{1,6})s?)?$')
 _CLOCK_RE = re.compile(r'^(?:(\d{1,6}):)?(\d{1,6}):(\d{1,6})$')
+# the canonical address writes the start in seconds, read again with 6 digits
+# at most: a later start (277 h) is no start, whatever its form
+MAX_START = 999_999
 
 
 def _seconds(value):
@@ -86,7 +89,7 @@ def _seconds(value):
     else:
         return None
     total = hours * 3600 + minutes * 60 + seconds
-    return total or None
+    return total if 0 < total <= MAX_START else None
 
 
 def _start(query, fragment, names):
