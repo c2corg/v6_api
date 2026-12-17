@@ -30,6 +30,14 @@ def test_info_url():
     )
 
 
+def test_player_url():
+    assert v.player_url('123456') == 'https://player.vimeo.com/video/123456?dnt=1'
+    # an unlisted video: its hash
+    assert v.player_url('123456/abcdef1234') == (
+        'https://player.vimeo.com/video/123456?h=abcdef1234&dnt=1'
+    )
+
+
 def _json(data, status=200):
     return f.Answer(
         url='https://example.com/',
@@ -118,6 +126,51 @@ def test_read_answer(provider, answer, info):
     assert v.read_answer(provider, answer) == info
 
 
+@pytest.mark.parametrize(
+    ('answer', 'info'),
+    [
+        # private, or its author refuses the players of other sites
+        (_json({}, status=403), v.Info(RESTRICTED)),
+        (_json({}, status=404), v.Info(GONE)),
+        # a video it plays: oEmbed and it are asked again tomorrow
+        (_json({}, status=200), None),
+        (_json({}, status=503), None),
+        (f.Answer(url='https://example.com/', error=f.TIMEOUT), None),
+    ],
+)
+def test_read_player_answer(answer, info):
+    assert v.read_player_answer(answer) == info
+
+
+@pytest.mark.parametrize(
+    ('oembed', 'player', 'status', 'requests'),
+    [
+        # oEmbed answers 404 for a private video as for a deleted one
+        (404, 403, RESTRICTED, 2),
+        (404, 404, GONE, 2),
+        # the player is asked after a 404 of oEmbed only
+        (403, None, RESTRICTED, 1),
+    ],
+)
+def test_check_vimeo(monkeypatch, oembed, player, status, requests):
+    answers = {v.info_url(m.VIMEO, '123456'): _json({}, status=oembed)}
+    if player:
+        answers[v.player_url('123456')] = _json({}, status=player)
+    asked = []
+
+    def fetch(url, read_body=True):
+        asked.append(url)
+        return answers[url]
+
+    monkeypatch.setattr(v, 'fetch', fetch)
+    video = _video(provider=m.VIMEO, video_id='123456')
+    assert v.check_video(video, NOW) == requests
+    assert asked == list(answers)
+    assert video.status == status
+    # the status of the answer that decided
+    assert video.http_status == (player or oembed)
+
+
 def _video(**values):
     video = VideoCheck(provider=m.YOUTUBE, video_id=YT, status=UNCHECKED)
     for name, value in values.items():
@@ -175,6 +228,7 @@ def test_run(session, docs, monkeypatch):  # noqa: F811
     answers = {
         v.info_url(m.YOUTUBE, YT): _json(YOUTUBE_ANSWER),
         v.info_url(m.VIMEO, '123456'): _json({}, status=404),
+        v.player_url('123456'): _json({}, status=404),
         v.info_url(m.DAILYMOTION, 'x1ach5z'): _json({'private': True}),
     }
     asked = []
@@ -184,7 +238,7 @@ def test_run(session, docs, monkeypatch):  # noqa: F811
         return answers[url]
 
     monkeypatch.setattr(v, 'fetch', fetch)
-    assert v.run_in(DBSession, 10, NOW) == 3
+    assert v.run_in(DBSession, 10, NOW) == 4
     assert sorted(asked) == sorted(answers)
 
     session.expire_all()
@@ -267,3 +321,20 @@ def test_answers_expire_without_network(session, docs, monkeypatch):  # noqa: F8
     session.expire_all()
     video = session.get(VideoCheck, (m.YOUTUBE, YT))
     assert (video.status, video.title, video.author_name) == (OK, None, None)
+
+
+def test_a_run_stops_at_its_requests(session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(v.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(v, 'network_ok', lambda: True)
+    _write(
+        session,
+        docs.route1,
+        '[a](https://vimeo.com/1) [b](https://vimeo.com/2) [c](https://vimeo.com/3)',
+    )
+    # oEmbed and the player asked for each: two requests a video
+    monkeypatch.setattr(v, 'fetch', lambda url, read_body=True: _json({}, status=404))
+    # the video begun goes to its end, no other one is begun
+    assert v.run_in(DBSession, 3, NOW) == 4
+    session.expire_all()
+    statuses = sorted(video.status for video in session.query(VideoCheck))
+    assert statuses == sorted([GONE, GONE, UNCHECKED])
