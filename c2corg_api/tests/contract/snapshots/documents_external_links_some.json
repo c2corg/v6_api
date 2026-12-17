@@ -98,11 +98,13 @@
         "reviewed_at": "null",
         "reviewed_by": "null",
         "status": "str",
-        "url": "str"
+        "url": "str",
+        "video": "null"
       }
     ],
     "new_links": "int",
-    "total": "int"
+    "total": "int",
+    "videos_not_playable": "int"
   },
   "headers": {
     "Access-Control-Allow-Origin": "http://localhost:6553",
