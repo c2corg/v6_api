@@ -353,7 +353,7 @@ def _wait_with_trusted_host(session, host_row):
 def check_copy(archive, check, now):
     """Check that the archive still shows a copy (wayback.Archive); raise Refused."""
     # what it shows is not looked at: a capture does not change
-    answer = archive.get(check.url)
+    answer = archive.copy(check.url)
     shown = wayback.shows_copy(check.url, answer)
     apply(check, c.OK if shown else c.FAILURE, answer, now)
     # the closest capture the archive sent to is no new address to write

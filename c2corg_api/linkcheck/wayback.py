@@ -40,6 +40,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from sqlalchemy import and_, func, or_, select
 
 from c2corg_api.linkcheck import classify as c
+from c2corg_api.linkcheck import fetch as f
 from c2corg_api.linkcheck import replace
 from c2corg_api.linkcheck.fetch import fetch
 from c2corg_api.models.document import ArchiveDocumentLocale
@@ -74,6 +75,20 @@ COPY_NEAR = timedelta(days=90)
 COPY_CHECKS_PER_RUN = 1
 # the error of a copy the archive shows at another time only
 OTHER_CAPTURE = 'other_capture'
+# the errors of a request to the archive that tell about the archive (down,
+# unreachable...), not about the address asked: the archive waits
+_ARCHIVE_ERRORS = {
+    f.DNS,
+    f.DNS_TEMPORARY,
+    f.REFUSED,
+    f.TLS,
+    f.TLS_CHAIN,
+    f.TIMEOUT,
+    f.CONNECTION,
+}
+# the path of a copy: /web/<timestamp>[id_, im_...]/<address>, the timestamp
+# whole (14 digits), shortened (2019) or * (any time)
+_COPY_PATH_RE = re.compile(r'^/web/(\d{1,14}|\*)(?:[a-z]{2}_)?/(https?:/.+)$')
 
 # links looked up per run of the checker (every 10 minutes): about 400 a day
 LOOKUPS_PER_RUN = 3
@@ -125,6 +140,31 @@ def copy_time(timestamp):
     return datetime.strptime(timestamp, '%Y%m%d%H%M%S').replace(tzinfo=UTC)
 
 
+def copy_parts(url):
+    """Return (timestamp, address) of a copy of the archive, else None."""
+    # the host in any case, the default port written or not; the timestamp
+    # None when not whole (a shortened one, *); the address with its query
+    parts = urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if (parts.hostname or '').rstrip('.') != ARCHIVE_HOST or port not in (
+        None,
+        80,
+        443,
+    ):
+        return None
+    path = parts.path + (f'?{parts.query}' if parts.query else '')
+    match = _COPY_PATH_RE.match(path)
+    if match is None:
+        return None
+    timestamp, address = match.groups()
+    # a double slash made single by some writers (http:/a.example)
+    address = re.sub(r'^(https?:)/(?!/)', r'\1//', address)
+    return (timestamp if len(timestamp) == 14 else None), address
+
+
 def _page_key(url):
     """Return an address as the archive tells pages apart (no scheme, no www.)."""
     parts = urlsplit(url)
@@ -135,17 +175,22 @@ def _page_key(url):
 def shows_copy(url, answer):
     """Tell whether the archive shows the copy of an address (fetch.Answer)."""
     # a capture of the same page (http or https, with www. or not), at about
-    # the time the address says (COPY_NEAR); for an address without its 14
-    # digits (/web/2019/..., /web/*/...), any page of the archive
+    # the time the address says (COPY_NEAR), any time for an address without
+    # its 14 digits (/web/2019/..., /web/*/...); another page of the archive
+    # (its home page...): shown when it answers
     if answer.http_status != 200:
         return False
-    asked, shown = COPY_RE.match(url), COPY_RE.match(answer.final_url or '')
+    final = answer.final_url or ''
+    asked, shown = copy_parts(url), copy_parts(final)
     if asked is None:
-        return urlsplit(answer.final_url or '').netloc.lower() == ARCHIVE_HOST
-    if shown is None or _page_key(asked.group(2)) != _page_key(shown.group(2)):
+        return urlsplit(final).hostname == ARCHIVE_HOST
+    if shown is None or _page_key(asked[1]) != _page_key(shown[1]):
         return False
-    gap = abs(copy_time(shown.group(1)) - copy_time(asked.group(1)))
-    return gap <= COPY_NEAR
+    if asked[0] is None:
+        return True
+    if shown[0] is None:
+        return False
+    return abs(copy_time(shown[0]) - copy_time(asked[0])) <= COPY_NEAR
 
 
 def due_copies(session, now, limit):
@@ -312,6 +357,28 @@ class Archive:
     def page(self, timestamp, url):
         """Return a captured page as captured (not in the frame of the archive)."""
         return self.get(f'https://{ARCHIVE_HOST}/web/{timestamp}id_/{url}')
+
+    def copy(self, url):
+        """Request a copy the texts link; raise Refused unless the archive answers."""
+        # an error of the address only (a port, a redirection elsewhere...):
+        # the answer, a failure of this copy, the archive does not wait
+        if self.requests and self.pause:
+            time.sleep(self.pause)
+        self.requests += 1
+        return copy_answer(fetch(url))
+
+
+def copy_answer(answer):
+    """Return the answer of the archive to a copy; raise Refused if it tells nothing."""
+    if answer.error in _ARCHIVE_ERRORS or (
+        answer.error is None and answer.http_status is None
+    ):
+        raise Refused(answer.error or 'no answer')
+    if answer.http_status is not None and (
+        answer.http_status == 429 or answer.http_status >= 500
+    ):
+        raise Refused(str(answer.http_status))
+    return answer
 
 
 def _stamp(moment):

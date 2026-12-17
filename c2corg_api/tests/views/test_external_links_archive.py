@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from c2corg_api.linkcheck import rel
+from c2corg_api.linkcheck.fetch import Answer
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck
@@ -17,6 +18,7 @@ from c2corg_api.tests.views.test_external_links_tab import (
     _urls,
     _write,
 )
+from c2corg_api.views.external_links import _check_new_address
 
 OLD = 'http://topo.example/voie'
 COPY = 'https://web.archive.org/web/20111117113400/http://topo.example/voie'
@@ -248,3 +250,12 @@ def test_archived_merge_keeps_other_site_labels(client, session, dead):
     )
     assert route['other_site_labels'] == ['trusted.org']
     assert route['labels'] == ['topo', 'trusted.org']
+
+
+def test_replaced_by_a_copy_checked_apart(session):
+    # a link sent to its copy by its site, replaced: the copy stays to check
+    # as a copy (whether the archive shows it), not by what it shows
+    answer = Answer(url=COPY, urls=[COPY], http_status=200, title='Poker en ligne')
+    _check_new_address(COPY, answer, LOOKED_UP)
+    check = session.get(LinkCheck, COPY)
+    assert (check.status, check.last_checked_at) == ('unchecked', None)

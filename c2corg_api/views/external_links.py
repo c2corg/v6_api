@@ -878,6 +878,11 @@ def _check_new_address(url, answer, now):
         check = LinkCheck(url=url, host=host, status=UNCHECKED, failures=0)
         DBSession.add(check)
     check.last_seen_at = now
+    if host == wayback.ARCHIVE_HOST:
+        # a copy of the archive: whether the archive shows it, checked apart
+        # (checker.check_copies), not what it shows
+        DBSession.flush()
+        return
     page = Answer(
         url=url,
         urls=[url],

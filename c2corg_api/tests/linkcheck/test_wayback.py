@@ -53,6 +53,11 @@ class FakeArchive(wayback.Archive):
             raise wayback.Refused(str(answer.http_status))
         return answer
 
+    def copy(self, url):
+        self.asked.append(url)
+        self.requests += 1
+        return wayback.copy_answer(self.answer(url, {}))
+
 
 def _archive(captures, pages=None):
     """Captures: [(timestamp, mimetype)] of the page; pages: {path part: Answer}."""
@@ -440,6 +445,28 @@ def _shown(final_url, status=200):
             200,
             False,
         ),
+        # but a shortened one of another page
+        (
+            'https://web.archive.org/web/2010/http://a.example/x',
+            'https://web.archive.org/web/20100101000000/http://a.example/y',
+            200,
+            False,
+        ),
+        # the default port, the host in capitals: the same copy
+        (
+            'https://web.archive.org:443/web/20100101000000/http://a.example/x',
+            'https://WEB.archive.org:443/web/20100101000000/http://a.example/x',
+            200,
+            True,
+        ),
+        (
+            'https://web.archive.org:443/web/20100101000000/http://a.example/x',
+            'https://web.archive.org/web/20150101000000/http://a.example/x',
+            200,
+            False,
+        ),
+        # a page of the archive that is no copy: shown when it answers
+        ('https://web.archive.org/', 'https://web.archive.org/', 200, True),
     ],
 )
 def test_shows_copy(url, final_url, status, expected):
@@ -494,6 +521,41 @@ def test_check_copies_other_capture(session):
     )
     checker.check_copies(session, archive, NOW)
     assert (check.status, check.error) == ('failing', wayback.OTHER_CAPTURE)
+
+
+def test_check_copies_address_error(session):
+    # an error of the address only (a port...): this copy fails, the archive
+    # does not wait (the next copy, the lookups go on)
+    check = _copy(session)
+    archive = FakeArchive(
+        lambda url, query: f.Answer(url=url, urls=[url], error=f.PORT)
+    )
+    checker.check_copies(session, archive, NOW)
+    assert (check.status, check.error, check.failures) == ('failing', 'port', 1)
+    host = session.get(LinkHost, wayback.ARCHIVE_HOST)
+    assert host.next_request_at is None
+
+
+@pytest.mark.parametrize(
+    ('answer', 'refused'),
+    [
+        (f.Answer(url='', error=f.TIMEOUT), True),
+        (f.Answer(url='', error=f.CONNECTION), True),
+        (f.Answer(url='', http_status=429), True),
+        (f.Answer(url='', http_status=503), True),
+        (f.Answer(url='', error=f.PORT), False),
+        (f.Answer(url='', error=f.TOO_MANY_REDIRECTS), False),
+        (f.Answer(url='', http_status=404), False),
+    ],
+)
+def test_archive_copy_refused(monkeypatch, answer, refused):
+    monkeypatch.setattr(wayback, 'fetch', lambda url: answer)
+    archive = wayback.Archive(pause=0)
+    if refused:
+        with pytest.raises(wayback.Refused):
+            archive.copy(CAPTURED)
+    else:
+        assert archive.copy(CAPTURED) is answer
 
 
 def test_check_copies_refused(session):
