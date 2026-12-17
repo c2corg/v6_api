@@ -209,7 +209,9 @@ def info_url(provider, video_id):
             canonical(ref), safe=''
         )
     if provider == VIMEO:
-        return 'https://vimeo.com/api/oembed.json?url=' + quote(canonical(ref), safe='')
+        return 'https://vimeo.com/api/oembed.json?width=640&url=' + quote(
+            canonical(ref), safe=''
+        )
     return (
         f'https://api.dailymotion.com/video/{quote(video_id, safe="")}'
         f'?fields={_DAILYMOTION_FIELDS}'

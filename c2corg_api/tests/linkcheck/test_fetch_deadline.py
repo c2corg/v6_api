@@ -75,6 +75,34 @@ def test_slow_body_stopped_at_the_deadline(slow_server):
     assert answer.title == 'Slow'
 
 
+def test_slow_lookup_stopped_at_the_deadline(monkeypatch):
+    """Test that a lookup of the name longer than the deadline times out."""
+    done = threading.Event()
+
+    def slow_lookup(host, port):
+        done.wait(2)
+        return '127.0.0.1'
+
+    monkeypatch.setattr(f, 'resolve_public', slow_lookup)
+    begin = time.monotonic()
+    answer = f.fetch('http://example.com/', timeout=0.3)
+    assert time.monotonic() - begin < 1
+    assert answer.error == f.TIMEOUT
+    done.set()
+
+
+def test_no_connection_after_the_deadline(monkeypatch):
+    """Test that a lookup ending after the deadline leaves no time to connect."""
+    connected = []
+    monkeypatch.setattr(f, 'resolve_public', lambda host, port: '127.0.0.1')
+    monkeypatch.setattr(
+        f.urllib3, 'HTTPConnectionPool', lambda *a, **k: connected.append(a)
+    )
+    answer = f.fetch('http://example.com/', timeout=-1)
+    assert answer.error == f.TIMEOUT
+    assert connected == []
+
+
 def test_watchdog_stopped_after_the_fetch():
     """Test that a fetch done before its deadline leaves no timer running."""
     watchdog = f._Watchdog(time.monotonic() + 60)

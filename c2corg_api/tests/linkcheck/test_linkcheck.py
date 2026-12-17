@@ -81,7 +81,7 @@ def network(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, 6, '', (a, port)) for a in addresses
         ]
 
-    def _open(scheme, host, port, path, deadline, watchdog):
+    def _open(scheme, host, port, path, deadline, watchdog, image=False):
         f.resolve_public(host, port)
         url = f'{scheme}://{host}{path}'
         if url not in pages:
