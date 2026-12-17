@@ -112,6 +112,8 @@ def to_json_dict(
         'creator',
         'img_count',
         'hut_category',
+        # the harvested restrictions of a take-off or landing (#2806)
+        'restrictions',
     ]
     for attr in special_attributes:
         if hasattr(obj, attr):

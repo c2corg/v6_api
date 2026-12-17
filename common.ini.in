@@ -113,6 +113,9 @@ harvest.avalanche.pyavacore.enabled = {harvest_pyavacore_enabled}
 # on by default (env.default), whatever harvest.enabled, like the partner
 # outings below: the EAWS micro-region polygons (#2684)
 harvest.avalanche.regions.enabled = {harvest_regions_enabled}
+# the status and restrictions of the FFVL sites, for the paragliding
+# take-offs and landings linked to them (#2806)
+harvest.restrictions.ffvl.enabled = {harvest_restrictions_ffvl_enabled}
 
 # partner outings harvester (see jobs/harvest_partner_outings.py): the
 # harvesters `partners.<source>` of c2corg_api.harvest. On or off as switched

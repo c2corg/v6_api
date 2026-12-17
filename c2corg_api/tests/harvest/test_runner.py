@@ -381,8 +381,13 @@ def test_enabled_harvesters():
     ]
     # avalanche.regions follows harvest.enabled (no switch of its own here):
     # its own-switch default of #2684 is set in common.ini.in/env.default,
-    # not in this code
-    assert names == ['avalanche.caaml', 'avalanche.pyavacore', 'avalanche.regions']
+    # not in this code; restrictions.ffvl too (#2806)
+    assert names == [
+        'avalanche.caaml',
+        'avalanche.pyavacore',
+        'avalanche.regions',
+        'restrictions.ffvl',
+    ]
 
 
 def test_harvest_now(harvest_session, clock):
