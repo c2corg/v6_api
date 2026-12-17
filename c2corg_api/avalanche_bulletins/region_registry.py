@@ -10,6 +10,9 @@ only `id` and (when present) `end_date` (see docs/harvest.md). A hand-written
 service (eaws_metadata.EXTRA_SERVICES) gives its own region ids directly,
 EAWS or not.
 
+The TOPR (`PL-12`) file includes the current split of its former single
+region, from the live EAWS properties file.
+
 A micro-region id does not always nest under the service of the same name:
 `ES-CT-L-04` is ICGC's (`ES-CT`), not Lauegi's (`ES-CT-L`) -- see the
 "ES-CT-L" of its id and `eaws_regions/ES-CT_micro-regions.json` where it is

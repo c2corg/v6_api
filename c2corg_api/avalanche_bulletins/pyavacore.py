@@ -8,56 +8,136 @@
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
+from avacore import (
+    processor_AD,
+    processor_CZ,
+    processor_ES_CT,
+    processor_IS,
+    processor_NO,
+    processor_PL,
+    processor_PL_12,
+)
+from avacore.avabulletin import Region
 from avacore.avabulletins import Bulletins
-from avacore.processor_NO import Processor as NorwayProcessor
-from avacore.processor_NO import no_regions
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import ParseError, fromstring
 
-from c2corg_api.avalanche_bulletins import caaml, eaws_metadata, store
-from c2corg_api.avalanche_bulletins.cache import TIMEOUT, USER_AGENT, UpstreamError
+from c2corg_api.avalanche_bulletins import (
+    caaml,
+    eaws_metadata,
+    region_registry,
+    store,
+)
+from c2corg_api.avalanche_bulletins.cache import (
+    CET,
+    TIMEOUT,
+    USER_AGENT,
+    UpstreamError,
+)
 from c2corg_api.avalanche_bulletins.harvesters import AVALANCHE_POLICY
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 
 log = logging.getLogger(__name__)
 OSLO = ZoneInfo('Europe/Oslo')
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+# elapsed time of a download: the timeouts only bound each read
+MAX_DOWNLOAD_SECONDS = 30
+MAX_TOPR_ARTICLE_BYTES = 128 * 1024
 
 
 @dataclass(frozen=True)
 class Feed:
     """One service read through pyAvaCore.
 
-    `keys`: what a source is made of (a region id, for Norway: one request by
-    region), `url`: the template of its URL (the `api` of the EAWS metadata,
-    when not given), `parse`: (key, parsed JSON) -> pyAvaCore Bulletins.
+    `parse`: (key, content of the answer) -> pyAvaCore Bulletins (the key is
+    the id of the service for a feed without keys). `keys`: one
+    source, and one request, by key (a region id for Norway); none: a single
+    source for the service. `url`: the template of the URL (`{date}`, today
+    in CET; `{micro_region}`, the key without its service), by default the
+    `api` of the EAWS metadata. `lang`: the language the bulletins are in.
     """
 
     id: str
-    lang: str
-    keys: tuple
-    parse: Callable[[str, object], Bulletins]
+    parse: Callable[[str, bytes], Bulletins]
+    lang: str = 'en'
+    keys: tuple = ()
     url: str = ''
 
     @property
     def service(self):
         return eaws_metadata.all_services()[self.id]
 
+    def sources(self):
+        return [f'{self.id}:{key}' for key in self.keys] or [self.id]
+
+    @property
+    def url_template(self):
+        return self.url or self.service.urls['api']
+
     def url_for(self, key):
-        template = self.url or self.service.urls['api']
-        # the micro-region of NVE is the last digits of its EAWS id
-        return template.format(micro_region=key.removeprefix(f'{self.id}-'))
+        micro_region = (key or '').removeprefix(f'{self.id}-')
+        return self.url_template.format(
+            micro_region=micro_region, date=datetime.now(CET).date()
+        )
 
 
-def _parse_norway(region_id, data):
+def _json(processor):
+    def parse(key, content):
+        # `ValueError`: not JSON, not what the processor reads
+        return processor.parse_json(key, json.loads(content))
+
+    return parse
+
+
+def _xml(processor):
+    def parse(key, content):
+        return processor.parse_xml(key, fromstring(content, forbid_dtd=True))
+
+    return parse
+
+
+def _topr(key, content):
+    # Locate the expected article with literal searches before running the
+    # processor's regexes, which assume TOPR's markup.
+    start = content.find(b"<article class='topr-bulletin'")
+    closing_tag = b'</article>'
+    end = content.find(closing_tag, start) if start >= 0 else -1
+    article_end = end + len(closing_tag)
+    if end < 0 or article_end - start > MAX_TOPR_ARTICLE_BYTES:
+        raise ValueError('missing or oversized TOPR bulletin article')
+    bulletins = processor_PL_12.Processor().parse_html(
+        key, content[start:article_end].decode('utf-8')
+    )
+    # TOPR issues one rating for both Tatra regions. Its processor tags the
+    # now-retired PL-12 polygon; use the two current leaves instead.
+    for bulletin in bulletins:
+        bulletin.regions = [Region(id_) for id_ in region_registry.regions_of(key)]
+    return bulletins
+
+
+def _icgc(key, content):
+    found = processor_ES_CT.Processor().parse_json(key, json.loads(content))
+    for bulletin in found:
+        # ICGC supplies an inclusive end *date*. Express it as the exclusive
+        # midnight boundary so store.main_dates indexes every covered day.
+        bulletin.validTime.endTime += timedelta(microseconds=1)
+    return found
+
+
+def _norway(region_id, content):
+    data = json.loads(content)
     if not isinstance(data, list):
         raise ValueError('not a list of days')
     # pyAvaCore selects a single day and expects a following day's text as
     # the tendency, even when NVE only published one forecast.
-    processor = NorwayProcessor()
+    processor = processor_NO.Processor()
     processor.fetch_time_dependant = False
     bulletins = Bulletins()
     for i, day in enumerate(data):
@@ -88,13 +168,25 @@ def _oslo_time(value):
     )
 
 
+def _polish(key, content):
+    processor = processor_PL.Processor()
+    processor.lang = 'en'
+    return processor.parse_json(key, json.loads(content))
+
+
 FEEDS = {
-    'NO': Feed(
-        id='NO',
-        lang='en',
-        keys=tuple(no_regions),
-        parse=_parse_norway,
-    ),
+    feed.id: feed
+    for feed in (
+        # one request by region
+        Feed('NO', _norway, keys=tuple(processor_NO.no_regions)),
+        Feed('IS', _xml(processor_IS.Processor())),
+        Feed('CZ', _json(processor_CZ.Processor()), lang='cs'),
+        Feed('PL', _polish),
+        Feed('PL-12', _topr, lang='pl'),
+        # the ratings only
+        Feed('AD', _xml(processor_AD.Processor())),
+        Feed('ES-CT', _icgc),
+    )
 }
 
 
@@ -102,19 +194,48 @@ def bulletins(feed, key, content):
     """Return the CAAML v6 bulletins of the answer of a service, normalized."""
     url = feed.url_for(key)
     try:
-        data = json.loads(content)
-    except ValueError as e:
-        raise UpstreamError(f'{url} is not JSON') from e
-    try:
+        # the region the processor is asked: the service itself, as in pyAvaCore
+        parsed = feed.parse(key or feed.id, content)
+        parsed.append_main_date()
         # no bulletin: no `bulletins` key in the export
-        found = json.loads(feed.parse(key, data).to_json()).get('bulletins', [])
+        found = json.loads(parsed.to_json()).get('bulletins', [])
+        found = _of_known_regions(feed, found)
+        for b in found:
+            if not b.get('dangerRatings') or any(
+                not r.get('mainValue') for r in b['dangerRatings']
+            ):
+                raise ValueError('published bulletin has no usable danger rating')
+            if feed.id == 'ES-CT':
+                b['customData']['ALBINA']['mainDate'] = caaml.main_date(b['validTime'])
         return [caaml._normalized(b, feed.service) for b in found]
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
+    except (
+        KeyError,
+        IndexError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        ParseError,
+        DefusedXmlException,
+    ) as e:
         raise UpstreamError(f'{url} is not what pyAvaCore reads: {e!r}') from e
 
 
+def _of_known_regions(feed, found):
+    # the regions of the EAWS files only: a service may publish for more
+    # (CZ-07 of Czechia), which no polygon draws
+    known = set(region_registry.regions_of(feed.id))
+    kept = []
+    for bulletin in found:
+        regions = [r for r in bulletin['regions'] if r['regionID'] in known]
+        if len(regions) != len(bulletin['regions']):
+            log.info('%s: regions not in the EAWS files left out', feed.id)
+        if regions:
+            kept.append({**bulletin, 'regions': regions})
+    return kept
+
+
 class PyAvaCoreHarvester(Harvester):
-    """The services read through pyAvaCore (source: NO:NO-3011, service:key)."""
+    """The services read through pyAvaCore (sources: `NO:NO-3011`, `IS`)."""
 
     name = 'avalanche.pyavacore'
     policy = AVALANCHE_POLICY
@@ -122,29 +243,48 @@ class PyAvaCoreHarvester(Harvester):
     requests_per_minute = 12
 
     def sources(self):
-        return [f'{feed.id}:{key}' for feed in FEEDS.values() for key in feed.keys]
+        return [source for feed in FEEDS.values() for source in feed.sources()]
 
     def feed_of(self, source):
         service_id, _, key = source.partition(':')
-        return FEEDS[service_id], key
+        return FEEDS[service_id], key or None
 
     def url(self, source):
         feed, key = self.feed_of(source)
         return feed.url_for(key)
 
     def fetch(self, source, state):
-        url = self.url(source)
+        feed, key = self.feed_of(source)
+        url = feed.url_for(key)
+        # A validator for yesterday's ICGC URL cannot validate today's.
+        headers = {} if '{date}' in feed.url_template else state.conditional_headers()
         try:
-            response = requests.get(
+            with requests.get(
                 url,
-                headers={**state.conditional_headers(), 'User-Agent': USER_AGENT},
+                headers={**headers, 'User-Agent': USER_AGENT},
                 timeout=TIMEOUT,
-            )
+                stream=True,
+            ) as response:
+                if response.status_code in (304, 404):
+                    return Payload.of(response)
+                if not response.ok:
+                    raise UpstreamError(f'{url} answered {response.status_code}')
+                content = bytearray()
+                deadline = time.monotonic() + MAX_DOWNLOAD_SECONDS
+                for chunk in response.iter_content(chunk_size=65536):
+                    if time.monotonic() > deadline:
+                        raise UpstreamError(f'{url} took too long to answer')
+                    if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
+                        raise UpstreamError(f'{url} answered with an oversized payload')
+                    content.extend(chunk)
+                return Payload(
+                    bytes(content),
+                    response.headers.get('Content-Type'),
+                    response.headers.get('ETag'),
+                    response.headers.get('Last-Modified'),
+                )
         except requests.exceptions.RequestException as e:
             raise UpstreamError(str(e)) from e
-        if response.status_code not in (304, 404) and not response.ok:
-            raise UpstreamError(f'{url} answered {response.status_code}')
-        return Payload.of(response)
 
     def store(self, session, source, payload):
         # no bulletin (404)

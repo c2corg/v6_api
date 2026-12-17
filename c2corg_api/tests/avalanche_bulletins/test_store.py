@@ -382,6 +382,58 @@ def test_correction_narrows_coverage_revokes_dropped_days(session):
     assert days == {date(2026, 12, 16)}
 
 
+def test_correction_replaces_regions(session):
+    [original] = synthetic(
+        'PL-12',
+        '2026-12-18T00:00:00+01:00',
+        '2026-12-18T20:00:00+01:00',
+        '2026-12-18',
+        'moderate',
+        '2026-12-17T17:00:00+01:00',
+    )
+    store.save(session, 'PL-12', 'pl', [original])
+    corrected = {
+        **original,
+        'regions': [{'regionID': id_} for id_ in ('PL-12-01', 'PL-12-02')],
+    }
+    store.save(session, 'PL-12', 'pl', [corrected])
+    assert set(session.scalars(select(AvalancheBulletinRegion.region_id))) == {
+        'PL-12-01',
+        'PL-12-02',
+    }
+
+
+def test_correction_dropping_a_region_restores_the_older_rating(session):
+    [older] = synthetic(
+        'XX-08',
+        '2026-12-17T19:00:00+01:00',
+        '2026-12-18T12:00:00+01:00',
+        '2026-12-18',
+        'low',
+        '2026-12-17T10:00:00+01:00',
+        'older8',
+    )
+    store.save(session, 'icgc', 'en', [older])
+    [newer] = synthetic(
+        'XX-08',
+        '2026-12-17T19:00:00+01:00',
+        '2026-12-18T12:00:00+01:00',
+        '2026-12-18',
+        'considerable',
+        '2026-12-17T12:00:00+01:00',
+        'newer8',
+    )
+    newer['regions'] = [{'regionID': 'XX-08'}, {'regionID': 'XX-09'}]
+    store.save(session, 'icgc', 'en', [newer])
+    newer['regions'] = [{'regionID': 'XX-09'}]
+    store.save(session, 'icgc', 'en', [newer])
+    ratings = {
+        r.region_id: r.max_rating
+        for r in session.scalars(select(AvalancheBulletinRegion))
+    }
+    assert ratings == {'XX-08': 1, 'XX-09': 3}
+
+
 def test_correction_does_not_revoke_a_day_owned_by_a_later_publication(session):
     # a multi-day bulletin, days 15 and 16
     first = synthetic(

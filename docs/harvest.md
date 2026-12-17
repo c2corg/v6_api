@@ -305,13 +305,22 @@ The `kind: pyavacore` services publish no CAAML v6 (a JSON, XML or HTML of their
 the processors of pyAvaCore (`avacore/processor_*.py`: `parse_json` and the like turn the format of the service into
 bulletins), while the request stays ours (the harvest framework: user agent, timeout, conditional `GET`, one source
 by URL, lanes by host). The bulletins of the processor are exported as CAAML v6 (`Bulletins.to_json()`), given the
-provider of the EAWS metadata and `customData.ALBINA.mainDate` (as `caaml._normalized` does), then stored by
+provider of the EAWS metadata when they give none (`caaml._normalized`) and `customData.ALBINA.mainDate`, then stored by
 `store.save` under the EAWS ids, so ratings, `/regions/{id}/latest` and the coverage work as for any service. Same
 `AVALANCHE_POLICY` (season, windows) as the CAAML sources, and its own switch (`harvest_pyavacore_enabled`, see
 "Switching it on").
 
-A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `keys`: one source each, `parse`). Sources are `<service>:<key>`
-(`avalanche.pyavacore:NO:NO-3011`).
+These services have **no on-demand fallback**: the stored bulletins are their only source (the on-demand fetch of the
+read path knows Météo-France and the native CAAML services). A region with nothing stored, or a database error, answers
+like a region without a service (a 404) until the harvest fills the store again.
+
+A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `parse`, `keys`: one source each, none: a single source named
+as the service). Sources are `<service>:<key>` (`avalanche.pyavacore:NO:NO-3011`) or the service (`avalanche.pyavacore:CZ`).
+The bulletins of a region absent from the EAWS files (`region_registry`: `CZ-07` of Czechia) are left out: no polygon
+draws them. Normally `customData.ALBINA.mainDate` is pyAvaCore's `main_date()` (the day after a bulletin's
+validity starts at or after 15:00 local time, otherwise the date it starts). ICGC supplies an inclusive end date:
+the adapter gives `store.main_dates` the last covered day and a midnight end boundary so all days are indexed.
+Downloads are size-limited (4 MiB) and time-limited (30 s in all, so a slow stream cannot hold the tick), and XML with a DTD or entities is rejected.
 
 - **`NO`** (NVE, <https://www.varsom.no>): one source by region, the 24 of `no_regions` of pyAvaCore, which are the 24
   current EAWS `NO-30xx` ids (type `A` regions of NVE; a test compares them with the region registry). The pinned
@@ -325,6 +334,21 @@ A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `keys`: one source each, 
   The bulletin is stored as English, but NVE's detailed comments (`avalancheActivity.comment`,
   `snowpackStructure.comment`) are Norwegian only: they are kept as given, a better fallback than nothing (a client
   can translate them), and the text language is not recorded.
+- **`IS`** (IMO, XML, English): one source; the areas without forecast (out of season) are skipped by the processor.
+  Probed 2026-12-17: all four areas empty, so the test fixture of a forecast (`IS_forecast.xml`) is that answer with
+  one area filled in by hand.
+- **`CZ`** (Horská služba, JSON, Czech): one source; the regions are `CZ-04` and `CZ-06` (the answer also holds Beskydy,
+  `CZ-07`, which is no EAWS region: left out). A bulletin is valid 24 hours from its publication in the morning.
+- **`PL`** (GOPR, JSON, the English bulletins) and **`PL-12`** (TOPR, the Tatra, Polish): `PL-01`..`PL-03`, and
+  `PL-12`. TOPR publishes one forecast for both current Tatra polygons (`PL-12-01` and `PL-12-02`); both get
+  the same bulletin. Only the size-limited bulletin article is passed to the TOPR regex parser; missing required markup
+  or ratings show as a failing source in `/health`.
+- **`AD`** (SMA, XML): ratings only (a danger level by area, no text, no problem); `no_snow` out of season.
+- **`ES-CT`** (ICGC, JSON, English): the Catalan Pyrenees, `ES-CT-L-04` and the other six, asked for today
+  (`values={date};3`). Since the URL changes daily, it does not reuse conditional headers from a previous fetch.
+
+Left out: `IT-MeteoMont` (also a pyAvaCore processor, but its regions overlap AINEVA's, see "Avalanche regions"),
+`FI`, `GB`, `SE`, `UA` and `IT-25-SO-LI`, which no issue asked for yet: add the `Feed`.
 
 ### Bumping `pyavacore`
 
@@ -415,7 +439,10 @@ class SnowHeightHarvester(Harvester):
   ```
 
   It fetches only the due sources: to fetch some now, `UPDATE guidebook.harvest_sources SET next_run_at = now() WHERE
-  harvester = 'avalanche.caaml';` first.
+  harvester = 'avalanche.caaml';` first. An individual `.enabled` switch can override the global setting;
+  use `harvest.avalanche.caaml.enabled` or `harvest.avalanche.pyavacore.enabled` to explicitly enable them.
+  One tick is limited to 60 sources total and 12 pyAvaCore sources. Run subsequent ticks a minute apart to drain
+  a full backlog.
 
 ## Partner outings
 

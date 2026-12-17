@@ -1,13 +1,14 @@
 import json
 import os
+import re
 from datetime import UTC, date, datetime
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 import requests
 from sqlalchemy import select
 
-from c2corg_api.avalanche_bulletins import pyavacore, region_registry
+from c2corg_api.avalanche_bulletins import pyavacore, region_registry, store
 from c2corg_api.avalanche_bulletins.cache import UpstreamError
 from c2corg_api.avalanche_bulletins.pyavacore import FEEDS, PyAvaCoreHarvester
 from c2corg_api.harvest import runner
@@ -33,18 +34,72 @@ def fixture(name):
 
 
 def answer(status, content=b'', **headers):
-    return Mock(
-        status_code=status, ok=200 <= status < 300, content=content, headers=headers
-    )
+    response = requests.Response()
+    response.status_code = status
+    response.headers.update(headers)
+    response._content = content
+    response._content_consumed = True
+    return response
 
 
 def test_sources_and_urls():
     harvester = PyAvaCoreHarvester()
     sources = harvester.sources()
-    assert len(sources) == 24
+    # 24 regions of Norway, one source for each of the other services
+    assert len(sources) == 24 + 6
     assert 'NO:NO-3011' in sources
+    assert {'IS', 'CZ', 'PL', 'PL-12', 'AD', 'ES-CT'} <= set(sources)
     assert harvester.url('NO:NO-3011') == NO_URL.format('3011')
     assert harvester.host('NO:NO-3011') == 'api01.nve.no'
+    assert harvester.url('CZ') == 'https://www.horskasluzba.cz/cz/avalanche-json'
+    assert harvester.host('PL-12') == 'lawiny.topr.pl'
+    assert harvester.host('AD') == 'www.meteo.ad'
+    assert harvester.url('IS').startswith('https://xmlweather.vedur.is/avalanche?')
+    # the day asked of ICGC is today's
+    assert re.fullmatch(
+        r'https://bpa\.icgc\.cat/api/apiext/butlletiglobal\?values=\d{4}-\d\d-\d\d;3',
+        harvester.url('ES-CT'),
+    )
+
+
+# (service, recorded answer, regions kept, main date, first rating)
+SERVICES = [
+    ('IS', 'IS_forecast.xml', ['IS-SV'], '2026-12-18', 'moderate'),
+    ('CZ', 'CZ.json', ['CZ-04', 'CZ-06'], '2026-12-17', 'low'),
+    ('PL', 'PL.json', ['PL-01', 'PL-02', 'PL-03'], '2026-12-18', 'low'),
+    ('PL-12', 'PL-12.html', ['PL-12-01', 'PL-12-02'], '2026-12-18', 'moderate'),
+    ('AD', 'AD.xml', ['AD-01', 'AD-02', 'AD-03'], '2026-12-18', 'no_snow'),
+    (
+        'ES-CT',
+        'ES-CT.json',
+        sorted(region_registry.regions_of('ES-CT')),
+        '2026-12-18',
+        'moderate',
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ('service', 'name', 'regions', 'day', 'rating'),
+    SERVICES,
+    ids=[s[0] for s in SERVICES],
+)
+def test_services_as_caaml(service, name, regions, day, rating):
+    found = pyavacore.bulletins(FEEDS[service], None, fixture(name))
+    assert sorted(r['regionID'] for b in found for r in b['regions']) == regions
+    assert {b['customData']['ALBINA']['mainDate'] for b in found} == {day}
+    assert found[0]['dangerRatings'][0]['mainValue'] == rating
+    # the provider of the bulletin if it gives one (GOPR), else the EAWS one
+    assert found[0]['source']['provider']['name']
+    # what `store.save` reads
+    assert all(
+        'startTime' in b['validTime'] and 'endTime' in b['validTime'] for b in found
+    )
+
+
+def test_no_forecast_out_of_season():
+    # Iceland publishes its areas empty
+    assert pyavacore.bulletins(FEEDS['IS'], None, fixture('IS.xml')) == []
 
 
 def test_norway_sources_are_the_eaws_regions():
@@ -80,6 +135,45 @@ def test_invalid_answer(content):
         pyavacore.bulletins(FEEDS['NO'], 'NO-3011', content)
 
 
+@pytest.mark.parametrize(
+    ('service', 'content'),
+    [
+        ('IS', b'<avalanche>'),
+        ('CZ', b'{"a": 1}'),
+        ('PL-12', b'<html></html>'),
+        ('AD', b''),
+    ],
+)
+def test_invalid_answer_of_other_services(service, content):
+    with pytest.raises(UpstreamError):
+        pyavacore.bulletins(FEEDS[service], None, content)
+
+
+def test_xml_with_a_doctype_is_rejected():
+    content = b'<!DOCTYPE t [<!ENTITY x "x">]>' + fixture('IS.xml').split(b'?>', 1)[1]
+    with pytest.raises(UpstreamError, match='DTDForbidden'):
+        pyavacore.bulletins(FEEDS['IS'], None, content)
+
+
+def test_topr_changed_format_with_no_rating_is_an_error():
+    html = fixture('PL-12.html').replace(b'-problems', b'-forecasts')
+    with pytest.raises(UpstreamError, match='no usable danger rating'):
+        pyavacore.bulletins(FEEDS['PL-12'], None, html)
+
+
+def test_icgc_indexes_every_valid_day(harvest_session):  # noqa: F811
+    bulletin = json.loads(fixture('ES-CT.json'))[0]
+    bulletin['datavalidesabutlleti'] = '2026-12-20'
+    parsed = pyavacore.bulletins(FEEDS['ES-CT'], None, json.dumps([bulletin]).encode())
+    store.save(harvest_session, 'ES-CT', 'en', parsed)
+    days = harvest_session.scalars(
+        select(AvalancheBulletinRegion.main_date).order_by(
+            AvalancheBulletinRegion.main_date
+        )
+    ).all()
+    assert days == [date(2026, 12, 18), date(2026, 12, 19), date(2026, 12, 20)]
+
+
 def test_answer_without_bulletin():
     assert pyavacore.bulletins(FEEDS['NO'], 'NO-3011', b'[]') == []
 
@@ -113,33 +207,71 @@ def test_conditional_get_and_errors():
                 PyAvaCoreHarvester().fetch('NO:NO-3011', State())
 
 
+def test_no_conditional_headers_for_a_new_dated_url():
+    state = State('"old"', 'Wed, 16 Dec 2026 16:00:00 GMT')
+    with patch(GET, return_value=answer(200, b'[]')) as get:
+        PyAvaCoreHarvester().fetch('ES-CT', state)
+    assert (
+        not {'If-None-Match', 'If-Modified-Since'}
+        & get.call_args.kwargs['headers'].keys()
+    )
+
+
+def test_oversized_download_is_not_stored(monkeypatch):
+    monkeypatch.setattr(pyavacore, 'MAX_RESPONSE_BYTES', 8)
+    with patch(GET, return_value=answer(200, b'0123456789')):
+        with pytest.raises(UpstreamError, match='oversized payload'):
+            PyAvaCoreHarvester().fetch('PL-12', State())
+
+
+def test_slow_download_is_not_stored(monkeypatch):
+    monkeypatch.setattr(pyavacore, 'MAX_DOWNLOAD_SECONDS', -1)
+    with patch(GET, return_value=answer(200, b'[]')):
+        with pytest.raises(UpstreamError, match='too long'):
+            PyAvaCoreHarvester().fetch('PL-12', State())
+
+
 def test_harvest(harvest_session, clock):  # noqa: F811
     clock.now = datetime(2026, 12, 17, 16, 30, tzinfo=UTC)
     harvester = PyAvaCoreHarvester()
-    harvester.sources = lambda: ['NO:NO-3011', 'NO:NO-3003']
+    harvester.sources = lambda: ['NO:NO-3011', 'NO:NO-3003', 'CZ']
 
     def fake_get(url, **kwargs):
         if url == NO_URL.format('3011'):
             days = json.loads(fixture('NO-3011.json'))
             days[1]['PublishTime'] = days[0]['PublishTime']
             return answer(200, json.dumps(days).encode())
+        if 'horskasluzba' in url:
+            return answer(200, fixture('CZ.json'))
         return answer(503)
 
     with patch(GET, side_effect=fake_get):
         runner.harvest_tick(all_harvesters=[harvester], workers=1)
     harvest_session.expire_all()
     rows = harvest_session.scalars(
-        select(AvalancheBulletin).order_by(AvalancheBulletin.main_date)
+        select(AvalancheBulletin).order_by(
+            AvalancheBulletin.main_date, AvalancheBulletin.region_ids
+        )
     ).all()
     assert [(r.provider, r.lang, r.region_ids, r.main_date) for r in rows] == [
+        ('CZ', 'cs', ['CZ-04'], date(2026, 12, 17)),
+        ('CZ', 'cs', ['CZ-06'], date(2026, 12, 17)),
         ('NO', 'en', ['NO-3011'], date(2026, 12, 17)),
         ('NO', 'en', ['NO-3011'], date(2026, 12, 18)),
     ]
-    assert {r.source_id for r in rows} == {'avalanche.pyavacore:NO:NO-3011'}
+    assert {r.source_id for r in rows} == {
+        'avalanche.pyavacore:NO:NO-3011',
+        'avalanche.pyavacore:CZ',
+    }
     ratings = harvest_session.execute(
         select(AvalancheBulletinRegion.region_id, AvalancheBulletinRegion.max_rating)
     ).all()
-    assert sorted(ratings) == [('NO-3011', 1), ('NO-3011', 1)]
+    assert sorted(ratings) == [
+        ('CZ-04', 1),
+        ('CZ-06', 1),
+        ('NO-3011', 1),
+        ('NO-3011', 1),
+    ]
     sources = {s.id: s for s in harvest_session.scalars(select(HarvestSource))}
     assert sources['avalanche.pyavacore:NO:NO-3011'].last_publication == clock.now
     assert sources['avalanche.pyavacore:NO:NO-3003'].error_count == 1
