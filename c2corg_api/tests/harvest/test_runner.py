@@ -284,10 +284,19 @@ def test_status(harvest_session, clock):
             'sources': 2,
             'failing': 1,
             'last_run': clock.now.isoformat(),
+            'errors': ['fake:b'],
         }
     }
     # a harvester of another version of the code
     assert runner.status(harvest_session) == {}
+
+
+def test_status_caps_failing_source_ids(harvest_session, clock):
+    harvester = FakeHarvester({f's{i:02d}': RuntimeError('down') for i in range(25)})
+    tick(harvester)
+    fake = runner.status(harvest_session, ['fake'])['fake']
+    assert fake['failing'] == 25
+    assert fake['errors'] == [f'fake:s{i:02d}' for i in range(20)]
 
 
 @pytest.mark.parametrize(
@@ -366,7 +375,7 @@ def test_enabled_harvesters():
     # avalanche.regions follows harvest.enabled (no switch of its own here):
     # its own-switch default of #2684 is set in common.ini.in/env.default,
     # not in this code
-    assert names == ['avalanche.caaml', 'avalanche.regions']
+    assert names == ['avalanche.caaml', 'avalanche.pyavacore', 'avalanche.regions']
 
 
 def test_harvest_now(harvest_session, clock):
@@ -385,7 +394,12 @@ def test_health(client, harvest_session, clock, monkeypatch):
     monkeypatch.setattr(runner, 'harvesters', lambda: [harvester])
     tick(harvester)
     assert client.get('/health').json['harvest'] == {
-        'fake': {'sources': 1, 'failing': 0, 'last_run': clock.now.isoformat()}
+        'fake': {
+            'sources': 1,
+            'failing': 0,
+            'last_run': clock.now.isoformat(),
+            'errors': [],
+        }
     }
 
 

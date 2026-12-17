@@ -4,7 +4,18 @@
 
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Text, and_, delete, func, literal, select, text, tuple_, update
+from sqlalchemy import (
+    Text,
+    and_,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on, insert
 
 from c2corg_api.avalanche_bulletins import weather
@@ -83,18 +94,23 @@ def save(session, provider, lang, bulletins, source_id=None):
         for region_id in row['region_ids']:
             for day in days:
                 _save_region(session, region_id, {**row, 'main_date': day}, id, danger)
-            # a correction narrowing the validity (same publication, a
-            # shorter run of days than before): drop the days it still owns
-            # (its `bulletin` FK) but no longer covers. A day already
-            # replaced by a later, separate publication is untouched (its
-            # `bulletin` is no longer this one): never undone here.
-            session.execute(
-                delete(AvalancheBulletinRegion).where(
-                    AvalancheBulletinRegion.region_id == region_id,
-                    AvalancheBulletinRegion.bulletin == id,
+        # A correction can drop regions as well as days. Remove only rows this
+        # publication still owns; leave any later publication untouched.
+        dropped = session.execute(
+            delete(AvalancheBulletinRegion)
+            .where(
+                AvalancheBulletinRegion.bulletin == id,
+                or_(
+                    AvalancheBulletinRegion.region_id.not_in(row['region_ids']),
                     AvalancheBulletinRegion.main_date.not_in(days),
-                )
+                ),
             )
+            .returning(
+                AvalancheBulletinRegion.region_id, AvalancheBulletinRegion.main_date
+            )
+        ).all()
+        for region_id, day in dropped:
+            _restore_region(session, region_id, day, id)
     return new
 
 
@@ -468,6 +484,30 @@ def _row(provider, lang, bulletin, source_id):
         # a compacted publication published again is whole again
         'compacted_at': None,
     }
+
+
+def _restore_region(session, region_id, day, excluded_id):
+    # The rating of a region a correction dropped: the latest of the other
+    # publications still covering it that day, if any.
+    others = session.scalars(
+        select(AvalancheBulletin)
+        .where(
+            AvalancheBulletin.id != excluded_id,
+            AvalancheBulletin.region_ids.contains([region_id]),
+            AvalancheBulletin.main_date >= day,
+        )
+        .order_by(AvalancheBulletin.publication_time.desc(), AvalancheBulletin.id)
+    )
+    for other in others:
+        if day in main_dates(other.valid_start, other.valid_end, other.main_date):
+            row = {
+                'main_date': day,
+                'valid_start': other.valid_start,
+                'valid_end': other.valid_end,
+                'publication_time': other.publication_time,
+            }
+            _save_region(session, region_id, row, other.id, summary(other.caaml))
+            return
 
 
 def _save_region(session, region_id, row, bulletin_id, danger):
