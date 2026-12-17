@@ -75,11 +75,13 @@ _DAILYMOTION_FIELDS = (
 
 
 # the video of a link as the texts store it (markdown.video.canonical): in
-# SQL, to join the links (link_checks) and the videos (video_checks)
+# SQL, to join the links (link_checks) and the videos (video_checks); the id
+# ends the address or comes before its start (&t=, #t=, ?start=), so a longer
+# id (a field written by hand, watch?v=<id>extra) is no video
 _CANONICAL_ID_RE = {
-    YOUTUBE: r'^https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})',
-    VIMEO: r'^https://vimeo\.com/([0-9]+(?:/[0-9a-f]{6,20})?)',
-    DAILYMOTION: r'^https://www\.dailymotion\.com/video/([A-Za-z0-9]+)',
+    YOUTUBE: r'^https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})(?=$|&t=)',
+    VIMEO: r'^https://vimeo\.com/([0-9]+(?:/[0-9a-f]{6,20})?)(?=$|#t=)',
+    DAILYMOTION: r'^https://www\.dailymotion\.com/video/([A-Za-z0-9]+)(?=$|\?start=)',
 }
 
 

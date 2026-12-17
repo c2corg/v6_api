@@ -24,6 +24,7 @@ from c2corg_api.linkcheck.labels import is_other_site_label
 from c2corg_api.linkcheck.video import video_key_sql
 from c2corg_api.markdown import get_url_host
 from c2corg_api.markdown.video import HOSTS_RE as VIDEO_HOSTS_RE
+from c2corg_api.markdown.video import canonical as canonical_video
 from c2corg_api.markdown.video import parse as parse_video
 from c2corg_api.models import DBSession
 from c2corg_api.models import video_check as v
@@ -401,8 +402,14 @@ def list_external_links(
 def _videos(urls):
     """Return what the sites say of the videos of some links: {url: video}."""
     # (linkcheck.video) a link that is not a video: left out; a video not
-    # known yet: unchecked
-    refs = {url: ref for url in urls if (ref := parse_video(url))}
+    # known yet: unchecked; an address not written as the texts store it (a
+    # field, youtu.be/...) is no video, as in the list (video_key_sql): its
+    # link is checked as any other (a missing YouTube video fails)
+    refs = {
+        url: ref
+        for url in urls
+        if (ref := parse_video(url)) and canonical_video(ref) == url
+    }
     if not refs:
         return {}
     keys = {(ref.provider, ref.video_id) for ref in refs.values()}

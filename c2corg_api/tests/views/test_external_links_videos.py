@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 
+from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.video_check import GONE, OK, RESTRICTED, VideoCheck
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_external_links_new import _checked, _list, _write
@@ -81,3 +82,36 @@ def test_video_links(client, session, docs):  # noqa: F811
     by_url = {link['url']: link['video'] for link in every['links']}
     assert by_url[other] is None
     assert by_url[removed]['status'] == 'gone'
+
+
+def test_a_video_as_written_in_a_field_is_no_video(client, session, docs):  # noqa: F811
+    # an address field keeps what was written (views.markdown.field_url): not
+    # the address the texts store, so no video, in the list as in its link
+    locale = docs.route1.locales[0]
+    links = (
+        f'https://youtu.be/{GONE_YT}',
+        f'https://www.youtube.com/watch?v={GONE_YT}extra',
+        'https://vimeo.com/123456/abcdef12/more',
+        'https://www.dailymotion.com/video/x1ach5z/more',
+    )
+    for url in links:
+        _checked(session, url)
+    for url in links:
+        session.add(
+            ExternalLink(
+                document_id=docs.route1.document_id,
+                document_locale_id=locale.id,
+                lang=locale.lang,
+                url=url,
+                host=url.split('/')[2],
+            )
+        )
+    session.flush()
+    _video(session, 'youtube', GONE_YT, GONE)
+    _video(session, 'vimeo', '123456/abcdef12', RESTRICTED)
+    _video(session, 'dailymotion', 'x1ach5z', GONE)
+
+    body = _list(client, '?video=true')
+    assert body['videos_not_playable'] == 0
+    assert sorted(link['url'] for link in body['links']) == sorted(links)
+    assert all(link['video'] is None for link in body['links'])
