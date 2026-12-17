@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 import pytest
 
 from c2corg_api.linkcheck import classify as c
@@ -208,6 +210,25 @@ def test_google_short_addresses_kept(host):
         host=host,
         status='ok',
         final_url='https://www.youtube.com/watch?v=abc&feature=youtu.be',
+    )
+    assert not r.can_replace(check)
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        'https://vimeo.com/8654134',
+        'https://www.dailymotion.com/video/x28z33',
+    ],
+)
+def test_videos_kept(url):
+    # the texts link a video by its canonical address (markdown.video)
+    check = LinkCheck(
+        url=url,
+        host=urlsplit(url).hostname,
+        status='moved',
+        final_url=url + '&x' if '?' in url else url + '/x',
     )
     assert not r.can_replace(check)
 

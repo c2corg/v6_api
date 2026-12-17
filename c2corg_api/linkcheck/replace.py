@@ -6,6 +6,9 @@ redirections to a page that answers are followed (not a home page, a login
 page...), permanent ones only unless the moderator accepts a temporary one
 (a 302 from blogspot.fr to blogspot.com...). The texts are then changed where the
 address is written exactly so (see replace_in_text).
+
+Not a link to a video (YouTube, Vimeo, Dailymotion): the texts link it by its
+canonical address already (markdown.video.mark_videos), whatever they write.
 """
 
 import re
@@ -14,6 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 from sqlalchemy import and_, func, or_
 
 from c2corg_api.linkcheck import classify as c
+from c2corg_api.markdown.video import HOSTS_RE as VIDEO_HOSTS_RE
 from c2corg_api.models.link_check import (
     GENUINE,
     GONE,
@@ -51,7 +55,7 @@ def can_replace(check):
     """Whether a link may be replaced by the address it leads to (a LinkCheck)."""
     if not check.final_url or check.review in (GONE, TAKEN_OVER):
         return False
-    if check.host in KEPT_SHORT:
+    if check.host in KEPT_SHORT or re.search(VIDEO_HOSTS_RE, check.host or ''):
         return False
     return check.status in (OK, MOVED) or (
         check.status == OFFSITE and check.review == GENUINE
@@ -66,6 +70,7 @@ def replaceable():
         LinkCheck.final_url.isnot(None),
         review.notin_((GONE, TAKEN_OVER)),
         LinkCheck.host.notin_(KEPT_SHORT),
+        LinkCheck.host.op('!~')(VIDEO_HOSTS_RE),
         or_(
             LinkCheck.status.in_((OK, MOVED)),
             and_(LinkCheck.status == OFFSITE, review == GENUINE),
