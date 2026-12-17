@@ -343,6 +343,13 @@ def test_enabled_by_group(settings, enabled):
     ],
 )
 def test_scheduled_when_on(settings, switches, on):
+    # only the switches of the case: test.ini's own (from the environment's
+    # common.ini: partners, regions... on in a dev one) would turn it on too
+    settings = {
+        key: value
+        for key, value in settings.items()
+        if not (key.startswith('harvest.') and key.endswith('.enabled'))
+    }
     scheduler = Mock()
     with patch('c2corg_api.jobs.BackgroundScheduler', return_value=scheduler):
         configure_scheduler_from_config({**settings, **switches})
