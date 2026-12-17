@@ -28,6 +28,11 @@ from c2corg_api.linksuggest.names import (
     name_key,
 )
 
+# the version of the rules: raise it with a change of the rules, the matching
+# or the names that changes the suggestions; the job then analyses every text
+# again (a full run), not only those edited since
+RULES_VERSION = 1
+
 HIGH = 'high'
 CHECK = 'check'
 ADD = 'add'

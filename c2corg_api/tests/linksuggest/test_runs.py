@@ -464,8 +464,99 @@ def test_run_kinds(session, data, monkeypatch):
         )
     ).all()
     assert kinds[-3:] == [(FULL, None), (INCREMENTAL, None), (INCREMENTAL, None)]
-    # a week later: the full run again
-    assert runs.run(session, state, T0 + timedelta(days=7)) == FULL
+    # a week later: still incremental; a month later: the full run again
+    assert runs.run(session, state, T0 + timedelta(days=7)) == INCREMENTAL
+    assert runs.run(session, state, T0 + timedelta(days=30)) == FULL
+
+
+def test_full_run_when_the_rules_change(session, data, monkeypatch):
+    state = runs.State()
+    assert runs.run(session, state, T0) == FULL
+    assert runs.run(session, state, T1) == INCREMENTAL
+    versions = session.execute(select(LinkSuggestionRun.rules_version)).scalars()
+    assert set(versions) == {runs.RULES_VERSION}
+    # a deploy with other rules: every text analysed again, once
+    monkeypatch.setattr(runs, 'RULES_VERSION', runs.RULES_VERSION + 1)
+    assert runs.run(session, state, T1 + timedelta(minutes=10)) == FULL
+    assert runs.run(session, state, T1 + timedelta(minutes=20)) == INCREMENTAL
+
+
+def carro_decision(data, doc_id, target_id, outcome):
+    return LinkSuggestionDecision(
+        document_id=doc_id,
+        lang='fr',
+        action='add',
+        target_id=target_id,
+        key='refuge du carro',
+        rule='assoc_full',
+        level='high',
+        matched='Refuge du Carro',
+        outcome=outcome,
+    )
+
+
+def test_name_lowered_then_put_back_without_edit(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'high'
+    # nothing edited since: only the feedback changed
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+
+    # dismissed in other texts: the name down to check, in the route too
+    for doc_id in (data['far'], data['personal'], data['galise']):
+        for target_id in (data['galise'], data['carro']):
+            session.add(carro_decision(data, doc_id, target_id, DISMISSED))
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'check'
+    assert runs.read_key_levels(session) == {'refuge du carro': 'check'}
+
+    # a moderator puts it back
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='allow'))
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=20))
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'high'
+    assert runs.read_key_levels(session) == {}
+
+
+def test_name_set_aside_then_put_back_found_again(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    # set aside by a moderator: the endpoint removes its suggestions at once
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='block'))
+    session.execute(
+        LinkSuggestion.__table__.delete().where(LinkSuggestion.key == 'refuge du carro')
+    )
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert ('add', data['carro']) not in suggestions(session, data['route'])
+    assert runs.read_key_levels(session) == {'refuge du carro': 'block'}
+
+    # put back: no suggestion of it is left, the texts naming it are found
+    session.execute(
+        LinkSuggestionKeyOverride.__table__.delete().where(
+            LinkSuggestionKeyOverride.key == 'refuge du carro'
+        )
+    )
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=20))
+    assert ('add', data['carro']) in suggestions(session, data['route'])
+    assert runs.read_key_levels(session) == {}
+
+
+def test_levels_unchanged_analyse_nothing(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    counts = runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert counts.locales == 0
+
+
+def test_key_words():
+    assert runs.key_words(['refuge du carro']) == {'refuge'}
+    # too short to look for: left to the monthly full run
+    assert runs.key_words(['col du lac']) == set()
 
 
 def test_job_setting():

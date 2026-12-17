@@ -159,14 +159,15 @@ Three steps, each useful alone:
 ```
 scheduler process (c2corg_api/scripts/jobs/scheduler.py), link_suggestions.enabled, off by default
   every 10 min: incremental run: the locales to analyse again only
-  weekly:       full run: capitalization rates, every locale (safety net, a change of the rules)
+  full run:     capitalization rates, every locale: at the first start, when RULES_VERSION changes, monthly
     -> c2corg_api/linksuggest: index of the names (kept in memory between runs), rules, matching
     -> guidebook.link_suggestions             the open suggestions
        guidebook.link_suggestion_decisions    what became of each one: the feedback
        guidebook.link_suggestion_locales      what was analysed (locale versions)
        guidebook.link_suggestion_targets      what was indexed (signature of each target)
        guidebook.link_suggestion_cap_rates    the everyday words statistic
-       guidebook.link_suggestion_runs         a line per run: time, CPU, counts
+       guidebook.link_suggestion_key_levels   the level of each name the feedback lowered, at the last run
+       guidebook.link_suggestion_runs         a line per run: time, CPU, counts, rules version
 ```
 
 ### Status
@@ -209,7 +210,21 @@ Each incremental run (`c2corg_api/linksuggest/runs.py`) analyses again only:
   An apply is an edit too;
 - **the texts around a target created, renamed or moved** (its signature differs: type, titles, prefixes, place to
   100 m): the texts where the longest word of one of its old or new titles is written (a regular expression on the
-  text fields, any accent), those with a suggestion about it, and the documents associated with it.
+  text fields, any accent), those with a suggestion about it, and the documents associated with it;
+- **the texts of a name whose level changed** (below, feedback per name: down to `check`, set aside, put back by a
+  moderator), compared with the levels stored at the last run (`link_suggestion_key_levels`): those with a suggestion
+  of the name and, for a name set aside before, the texts where the longest word of the name is written (the same
+  search). A moderator who sets a name aside or to check sees it at once (the endpoint changes its open suggestions);
+  one who puts it back sees it at the next run.
+
+**The full run** analyses every locale again and counts the capitalization rates (a statistic of all the texts, which
+the incremental runs do not update). It runs:
+
+- at the first start (no suggestion yet);
+- when the rules changed: `RULES_VERSION` (`c2corg_api/linksuggest/analyse.py`) is raised with a change of the rules,
+  the matching or the names that changes the suggestions, and each run records the version it applied; a deploy
+  with another version runs a full run, at its first run;
+- a month after the last one: a safety net (an edit missed, the capitalization rates drifting slowly).
 
 At a start of the job's process, the index is loaded again (11 s) and every target compared with the signatures
 stored: the changes made while no process ran are caught then. Each batch of 500 locales is committed: their
@@ -238,10 +253,11 @@ summer is busier (not measured). So:
   targets, 2.6 s each, a few tens a day at most (estimated: the feed does not tell which edits change a title or a
   place). Each run otherwise only reads the versions to compare. The index is **kept in the memory of the scheduler
   process** and updated with the changed targets: reloaded at each run, it would cost 11 s, 144 times a day (26 min).
-- **Weekly full run**: **about 15 minutes of CPU** (the capitalization rates 11, the matching 4), at night.
+- **Full run** (first start, rules changed, monthly): **about 15 minutes of CPU** (the capitalization rates 11, the
+  matching 4).
 - **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
   only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts
-  of the weekly run in batches: **494 MB at its peak**, measured with the package (the prototype peaked at 3 GB).
+  of the full run in batches: **494 MB at its peak**, measured with the package (the prototype peaked at 3 GB).
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
@@ -321,7 +337,7 @@ What the job does with them, at each run:
    `check`; with 10 or more, 80 % dismissed: it is no longer suggested. Shown in the tab (list of the names set aside,
    with their counts), and a moderator can put one back, or set one aside (`link_suggestion_key_overrides`).
 3. **Per rule**: the measures of quality below; a rule is changed by a developer, in the package, with the hand
-   labels and the probe; the weekly run applies it.
+   labels and the probe, and `RULES_VERSION` raised: the next run is a full one, which applies it.
 
 Nothing learns by itself beyond 1 and 2: the rules stay readable and tested.
 
@@ -473,10 +489,10 @@ without risk, and it can be undone at once.
 
 **When a rule can be switched on.** A rule (and level) qualifies when its measures show, over 90 days: **300
 decisions or more, by 3 moderators or more, no correction, no dismissal and no revert** (less than 1 % of errors,
-95 % confidence; `automatic_ready` of the stats). Only the decisions made on the **current version of the rules** count: the package gets a
-`rules_version` constant, written on each suggestion and each decision, so a rule changed since keeps no old
-decisions in its measures. `assoc_full`, capitalized (56 000 suggestions, 50/50 on the validation page) is the likely
-first one.
+95 % confidence; `automatic_ready` of the stats). Only the decisions made on the **current version of the rules**
+count: the package's `RULES_VERSION` (recorded on each run already) is to be written on each suggestion and each
+decision too, so a rule changed since keeps no old decisions in its measures. `assoc_full`, capitalized (56 000
+suggestions, 50/50 on the validation page) is the likely first one.
 
 **Who switches.** A toggle per rule in the [quality panel](#quality-panel), not a setting that needs a deployment:
 
@@ -602,7 +618,7 @@ The tab of the moderators serves both: their decisions are the measures.
 - **Organizing the work.** Region by region with the area filter; no count in the pill of the menu (166 000 means
   nothing). Whether a moderator should "take" an area: see [the mock-up](#the-mock-up).
 - **Telling the contributors**, before the links appear in their documents (forum, news).
-- **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the weekly run
-  (about 15 minutes): to confirm with those who run the servers before the job is switched on. `association_log` is
-  empty in the dump: to check it is filled in production (the code writes it).
+- **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the full run (about
+  15 minutes, monthly and after a change of the rules): to confirm with those who run the servers before the job is
+  switched on. `association_log` is empty in the dump: to check it is filled in production (the code writes it).
 - **The editor panel** (step 3): its design.

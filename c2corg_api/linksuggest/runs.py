@@ -1,11 +1,13 @@
 """The runs of the job: keep the suggestions of the collaborative texts up to date.
 
-- The full run (weekly, and at the first start): the capitalization rates of
-  all the texts, then every locale analysed (15 minutes on production).
+- The full run (at the first start, when the rules changed (`RULES_VERSION`),
+  and monthly, a safety net): the capitalization rates of all the texts, then
+  every locale analysed (15 minutes on production).
 - The incremental run (every 10 minutes): the documents edited or associated
-  since the last run, and the texts naming a target renamed or moved. The
-  index stays in memory between the runs (`State`); at a start, it is loaded
-  (11 s) and compared with the signatures stored at the last run.
+  since the last run, the texts naming a target renamed or moved, and the
+  texts of a name whose level the feedback changed (set aside, to check, put
+  back). The index stays in memory between the runs (`State`); at a start, it
+  is loaded (11 s) and compared with the signatures stored at the last run.
 
 The functions take a SQLAlchemy session; each batch of locales is committed.
 
@@ -32,7 +34,13 @@ from sqlalchemy import bindparam, delete, func, insert, select, text, tuple_, up
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from c2corg_api.linksuggest import load
-from c2corg_api.linksuggest.analyse import ADD, BLOCK, CHECK, analyse_locale
+from c2corg_api.linksuggest.analyse import (
+    ADD,
+    BLOCK,
+    CHECK,
+    RULES_VERSION,
+    analyse_locale,
+)
 from c2corg_api.linksuggest.matching import cap_rate, count_capitalized, new_counts
 from c2corg_api.linksuggest.names import (
     SOURCE_TYPES,
@@ -53,6 +61,7 @@ from c2corg_api.models.link_suggestion import (
     LinkSuggestion,
     LinkSuggestionCapRate,
     LinkSuggestionDecision,
+    LinkSuggestionKeyLevel,
     LinkSuggestionKeyOverride,
     LinkSuggestionLocale,
     LinkSuggestionRun,
@@ -61,7 +70,9 @@ from c2corg_api.models.link_suggestion import (
 
 log = logging.getLogger(__name__)
 
-FULL_EVERY = timedelta(days=7)
+# the full run again, whatever changed: a safety net (an edit missed, the
+# capitalization rates, which the incremental runs do not update)
+FULL_EVERY = timedelta(days=30)
 # the feedback per name (decisions on links to add)
 CHECK_MIN_DECISIONS, CHECK_DISMISSED = 5, 0.5
 BLOCK_MIN_DECISIONS, BLOCK_DISMISSED = 10, 0.8
@@ -83,6 +94,7 @@ _TABLES = {
     'targets': LinkSuggestionTarget.__table__,
     'cap_rates': LinkSuggestionCapRate.__table__,
     'overrides': LinkSuggestionKeyOverride.__table__,
+    'key_levels': LinkSuggestionKeyLevel.__table__,
     'runs': LinkSuggestionRun.__table__,
 }
 
@@ -492,6 +504,67 @@ def read_signatures(session):
     return dict(session.execute(select(c.document_id, c.signature)).all())
 
 
+def read_key_levels(session):
+    c = _TABLES['key_levels'].c
+    return dict(session.execute(select(c.key, c.level)).all())
+
+
+def write_key_levels(session, levels, keys=None):
+    """Store the levels of the names (all of them, or replace those of `keys`)."""
+    table = _TABLES['key_levels']
+    with _transaction(session):
+        if keys is None:
+            session.execute(delete(table))
+            rows = levels
+        else:
+            session.execute(delete(table).where(table.c.key.in_(list(keys))))
+            rows = {k: levels[k] for k in keys if k in levels}
+        if rows:
+            session.execute(
+                insert(table), [{'key': k, 'level': v} for k, v in rows.items()]
+            )
+
+
+def changed_levels(feedback, stored):
+    """Return the names whose level changed since the last run: {key: before}."""
+    return {
+        key: stored.get(key)
+        for key in feedback.key_levels.keys() | stored.keys()
+        if feedback.key_levels.get(key) != stored.get(key)
+    }
+
+
+def key_words(keys):
+    """Return the longest word of each key and of its spellings, to look for."""
+    words = set()
+    for key in keys:
+        for spelling in [key, *key_variants(key)]:
+            long = [w for w in spelling.split() if len(w) >= SEARCH_MIN_CHARS]
+            if long:
+                words.add(max(long, key=len))
+    return words
+
+
+def documents_of_levels(session, changed):
+    """Return the documents to analyse again for the names whose level changed.
+
+    changed: {key: level before}. The documents with a suggestion of the name
+    (lowered or set aside, or raised); for a name set aside before, of which no
+    suggestion is left, the documents naming it.
+    """
+    if not changed:
+        return set()
+    s = _TABLES['suggestions'].c
+    documents = {
+        r[0]
+        for r in session.execute(
+            select(s.document_id).where(s.key.in_(list(changed))).distinct()
+        )
+    }
+    put_back = [key for key, before in changed.items() if before == BLOCK]
+    return documents | documents_naming(session, key_words(put_back))
+
+
 def full_run(session, state, now=None):
     """Analyse everything again; return the counts."""
     now = now or datetime.now(UTC)
@@ -508,6 +581,7 @@ def full_run(session, state, now=None):
     write(session, analyse(state, feedback, load.read_locales(session)), now, result)
     _forget_not_analysed(session, now)
     write_signatures(session, signatures(state.index))
+    write_key_levels(session, feedback.key_levels)
     state.since = now
     return result
 
@@ -696,9 +770,12 @@ def incremental_run(session, state, now=None):
     around, changed = changed_targets(session, state, edited)
     # the targets changed while no process ran (seen at the start)
     changed = {**state.pending_signatures, **changed}
+    # the names whose level the feedback changed since the last run
+    feedback = read_feedback(session)
+    levels = changed_levels(feedback, read_key_levels(session))
     documents = {
         d
-        for d in edited | around | state.pending
+        for d in edited | around | state.pending | documents_of_levels(session, levels)
         if state.index.types.get(d) in SOURCE_TYPES
     }
     # an association changes the analysis of both ends
@@ -710,7 +787,6 @@ def incremental_run(session, state, now=None):
         }
     result = Counts()
     if documents:
-        feedback = read_feedback(session)
         locales = load.read_locales(session, ids=documents)
         write(session, analyse(state, feedback, locales), now, result)
         _forget_locales_of(session, documents, now)
@@ -718,6 +794,8 @@ def incremental_run(session, state, now=None):
         write_signatures(
             session, {i: s for i, s in changed.items() if s is not None}, ids=changed
         )
+    if levels:
+        write_key_levels(session, feedback.key_levels, keys=levels)
     state.since = now
     state.pending = set()
     state.pending_signatures = {}
@@ -759,14 +837,30 @@ def start(session, state):
 
 
 def last_runs(session):
-    """Return the start of the last full run and of the last run, done."""
+    """Return the last full run done (start, rules version), and the last start."""
     r = _TABLES['runs'].c
     done = r.error.is_(None)
     last_full = session.execute(
-        select(func.max(r.started_at)).where(done, r.kind == FULL)
-    ).scalar()
+        select(r.started_at, r.rules_version)
+        .where(done, r.kind == FULL)
+        .order_by(r.started_at.desc())
+        .limit(1)
+    ).first()
     last = session.execute(select(func.max(r.started_at)).where(done)).scalar()
     return last_full, last
+
+
+def full_run_due(last_full, now):
+    """Tell whether a full run is due.
+
+    At the first start, when the rules changed since the last one, or a month
+    after it.
+    """
+    return (
+        last_full is None
+        or last_full.rules_version != RULES_VERSION
+        or now - last_full.started_at >= FULL_EVERY
+    )
 
 
 def record_run(session, kind, started_at, duration, cpu, counts=None, error=None):
@@ -782,6 +876,7 @@ def record_run(session, kind, started_at, duration, cpu, counts=None, error=None
                 added=counts.added,
                 removed=counts.removed,
                 error=error,
+                rules_version=RULES_VERSION,
             )
         )
 
@@ -790,7 +885,7 @@ def run(session, state, now=None):
     """Run what is due: the full run, or the incremental; return its kind."""
     now = now or datetime.now(UTC)
     last_full, last = last_runs(session)
-    kind = FULL if last_full is None or now - last_full >= FULL_EVERY else INCREMENTAL
+    kind = FULL if full_run_due(last_full, now) else INCREMENTAL
     started, cpu = time.monotonic(), time.process_time()
     try:
         if kind == FULL:

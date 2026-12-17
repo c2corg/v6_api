@@ -158,9 +158,9 @@ def configure_scheduler_from_config(settings):
         )
 
     # keep the suggestions of internal links up to date every 10 minutes, once
-    # switched on (link_suggestions.enabled): a full run when a week old (15
-    # min on production), else the documents edited since; a run still going
-    # on makes the next wait
+    # switched on (link_suggestions.enabled): a full run at the first start,
+    # when the rules changed or a month after the last (15 min on production),
+    # else the documents edited since; a run still going on makes the next wait
     if link_suggestions_enabled(settings):
         scheduler.add_job(
             suggest_links,
