@@ -8,6 +8,10 @@ runs after). An address without a scheme (www.) leads to https://.
 
 Not in a link (its label), in code, nor in raw HTML (stashed by the parser:
 not in the tree).
+
+The addresses are linked once the inline patterns ran (the links written are
+built then), but an address is kept from them before: the underscores of
+`File:Cervino_-_Cresta_del_Leone_-_panoramio.jpg` are not an emphasis.
 """
 
 import re
@@ -15,8 +19,9 @@ from functools import partial
 from xml.etree import ElementTree  # nosec
 
 from markdown.extensions import Extension
+from markdown.inlinepatterns import InlineProcessor
 from markdown.treeprocessors import Treeprocessor
-from markdown.util import AtomicString
+from markdown.util import INLINE_PLACEHOLDER_RE, AtomicString
 
 # the characters that end an address, as linkcheck.rel._URL_RE and
 # linkcheck.replace._END (parentheses included: a markdown link cannot hold
@@ -60,6 +65,17 @@ _AMPERSAND = '\x01'
 # a scheme-less address with a user part: the end of an email address
 # (alice+www.example.com@example.org), not an address
 _USER_PART_RE = re.compile(r'www\.[^/?#]*@', re.IGNORECASE)
+
+
+# an address, as the inline patterns see it: an ampersand written &amp; is
+# stashed already (entity, 80), as any inline raw HTML, behind a placeholder
+# of the inline patterns (markdown.util.INLINE_PLACEHOLDER); an ampersand is
+# kept in the address (BareUrlTreeprocessor finds the address again with it)
+# (InlineProcessor compiles it without IGNORECASE)
+_INLINE_URL_RE = (
+    rf'(?i:(?<![\w@./:=\-])(?:https?://|www\.)'
+    rf'(?:[^{_END}]|{_PAIR}|{INLINE_PLACEHOLDER_RE.pattern})+)'
+)
 
 
 def bare_url_href(address):
@@ -131,6 +147,44 @@ def _restored(pieces, ampersands):
             piece.text = AtomicString(piece.text.replace(_AMPERSAND, '&'))
         restored.append(piece)
     return restored
+
+
+class BareUrlInlineProcessor(InlineProcessor):
+    """Keep an address written alone from the inline patterns after this one."""
+
+    # its text is given back as it is, out of reach of the emphasis; it is
+    # linked by BareUrlTreeprocessor
+
+    def handleMatch(self, m, data):  # noqa: N802
+        address = m.group(0)
+        # up to a placeholder that is not an ampersand (inline raw HTML, a
+        # node of another pattern), as BareUrlTreeprocessor
+        stashed = self.md.treeprocessors['inline'].stashed_nodes
+        for placeholder in INLINE_PLACEHOLDER_RE.finditer(address):
+            if not self._ampersand(stashed.get(placeholder.group(1))):
+                address = address[: placeholder.start()]
+                break
+        # the end of a sentence, or of an emphasis around the address
+        # (**https://example.com**): its delimiters are left to it
+        address = address.rstrip(_PUNCTUATION + '*_')
+        if not _HOST_RE.match(address) or _USER_PART_RE.match(address):
+            return None, None, None
+        end = m.start(0) + len(address)
+        # the ampersands as the stash of raw HTML has them, for
+        # BareUrlTreeprocessor (a placeholder in a text given back is not
+        # replaced)
+        address = INLINE_PLACEHOLDER_RE.sub(
+            lambda placeholder: stashed[placeholder.group(1)], address
+        )
+        return address, m.start(0), end
+
+    def _ampersand(self, node):
+        """Tell whether a stashed node is an ampersand (&amp;) of the text."""
+        raw = isinstance(node, str) and _RAW_HTML_RE.fullmatch(node)
+        if not raw:
+            return False
+        stashed = self.md.htmlStash.rawHtmlBlocks[int(raw.group(1))]
+        return isinstance(stashed, str) and stashed in _AMPERSANDS
 
 
 class BareUrlTreeprocessor(Treeprocessor):
@@ -209,6 +263,11 @@ class BareUrlTreeprocessor(Treeprocessor):
 
 class C2CBareUrlExtension(Extension):
     def extendMarkdown(self, md):  # noqa: N802
+        # before the emphasis (60, 70) and the emojis (72), after the entities
+        # (80) and the raw HTML (90), the links written (160) and the code (190)
+        md.inlinePatterns.register(
+            BareUrlInlineProcessor(_INLINE_URL_RE, md), 'c2c_bare_urls', 78
+        )
         # after the inline patterns (20: the links written are built), before
         # the collector of the links of the site (1)
         md.treeprocessors.register(BareUrlTreeprocessor(md), 'c2c_bare_urls', 5)
