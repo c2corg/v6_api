@@ -122,6 +122,10 @@ def test_partners_in_the_harvest_status(client, session):
         'sources': 1,
         'failing': 0,
         'last_run': '2026-11-25T10:00:00+00:00',
+        'errors': [],
     }
     assert r.json['harvest']['partners.gulliver']['failing'] == 1
+    assert r.json['harvest']['partners.gulliver']['errors'] == [
+        'partners.gulliver:outings'
+    ]
     assert 'partners' not in r.json
