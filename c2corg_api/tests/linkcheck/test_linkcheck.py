@@ -1027,3 +1027,15 @@ def test_https_upgrade_when_checked(network, session, monkeypatch):
         True,
     )
     assert replace.can_replace(check)
+
+
+def test_site_without_disk_cache(tmp_path, monkeypatch):
+    # the Public Suffix List is read from the package only: nothing written
+    # nor locked in a cache directory another user may own
+    from c2corg_api.linkcheck import classify
+
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path))
+    assert not classify._extract._cache.enabled
+    assert classify.site('a.blogspot.com') != classify.site('b.blogspot.com')
+    assert list(tmp_path.iterdir()) == []
