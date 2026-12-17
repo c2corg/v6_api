@@ -1,25 +1,17 @@
-"""The index of the names of the waypoints and routes, with what the matching needs.
+"""The names of the waypoints and routes, and what the matching needs of them.
 
-Built once by the job and kept in memory: the runs update it target by target
-(see `update_target`). Holds:
-
-- the targets (waypoints and routes): type, waypoint type, titles and route
-  title prefixes by language;
-- the places (a point per document: its geometry's, or its centroid) of the
-  targets and of the documents analysed;
-- the associations between the documents analysed and the targets (not the
-  outings', images'...: 212 000 of 2.4 M on production);
-- the keys: {key: {target: variant}}, the variants being `full` (a waypoint
-  title), `short` (without its leading generic words: "Pointe de la Galise" ->
-  `galise`), `prefixed` (a route title with its prefix, the name of its main
-  waypoint) and `route_title` (a route title alone).
-
-Compact, as the scheduler keeps it (on a VM of 1 GB, with other processes):
-on production, 110 000 targets, 151 000 keys and 212 000 associations take
-about 110 MB (330 MB in plain dicts and sets). The associations are arrays of
-ids, the places complex numbers, the targets of a key packed integers, the
-titles tuples of strings shared between the targets; what derives from the
-targets (their keys, the keys of their titles) is computed again when needed.
+- `Names`: the targets of each key, kept in memory by the job between its
+  runs; the keys being `full` (a waypoint title), `short` (without its leading
+  generic words: "Pointe de la Galise" -> `galise`), `prefixed` (a route title
+  with its prefix, the name of its main waypoint) and `route_title` (a route
+  title alone). Compact, as the scheduler keeps it (on a VM of 1 GB, with other
+  processes): the targets of a key are packed integers; 151 000 keys of
+  110 000 targets take about 20 MB on production.
+- `Index`: the names, with what a batch of texts needs (`load.batch_index`):
+  the targets named (type, waypoint type, titles and route title prefixes by
+  language, as tuples of strings shared between them), the places (a point
+  per document: its geometry's, or its centroid) and the associations between
+  the documents of the batch and the targets around them.
 """
 
 import functools
@@ -194,39 +186,111 @@ def _pack(entries):
     return packed[0] if len(packed) == 1 else packed
 
 
-class Index:
-    """The targets by key, their places and associations (see the module)."""
+class Names:
+    """The targets of each key: what the job keeps in memory between its runs.
+
+    {key: id * 4 + variant code}, or a tuple of them (several targets); about
+    20 MB on production. The rest (the targets, places and associations) is
+    read for each batch of texts (see `load.batch_index`).
+    """
 
     def __init__(self):
+        self.keys = {}
+
+    def __len__(self):
+        return len(self.keys)
+
+    def add(self, doc_id, target):
+        """Add the keys of a target."""
+        for key, variant in target_keys(target).items():
+            known = self.keys.get(key)
+            entries = _unpack(known) if known is not None else []
+            entries.append((doc_id, _CODES[variant]))
+            self.keys[sys.intern(key)] = _pack(entries)
+
+    def remove(self, ids, old_targets=None):
+        """Remove the keys of targets; return those removed.
+
+        old_targets: {id: Target} as they were indexed, when known (their keys
+        are computed, not looked for in all the keys).
+        """
+        ids = set(ids)
+        old_targets = old_targets or {}
+        if ids <= old_targets.keys():
+            keys = {k for i in ids for k in target_keys(old_targets[i])}
+        else:
+            keys = {
+                k for k, p in self.keys.items() if any(e[0] in ids for e in _unpack(p))
+            }
+        for key in keys:
+            rest = [e for e in _unpack(self.keys.get(key, ())) if e[0] not in ids]
+            if rest:
+                self.keys[key] = _pack(rest)
+            else:
+                self.keys.pop(key, None)
+        return keys
+
+    def ids(self, key):
+        """Return the ids of the targets of a key (any variant)."""
+        packed = self.keys.get(key)
+        return () if packed is None else [i for i, _ in _unpack(packed)]
+
+    def candidates(self, key):
+        """Return the targets of a key: {id: variant}."""
+        packed = self.keys.get(key)
+        if packed is None:
+            return {}
+        entries = _unpack(packed)
+        # the key of a waypoint: a route title which is one names the waypoint
+        # ("D'Arolla"), not the route
+        if any(code in _WAYPOINT_CODES for _, code in entries):
+            entries = [e for e in entries if e[1] != _CODES['route_title']]
+        # in a fixed order, whatever the order the targets were indexed in: the
+        # matching keeps the first of those it ranks the same (a full name
+        # before a short one, then the lowest id)
+        entries.sort(key=lambda e: (_RANK[_VARIANTS[e[1]]], e[0]))
+        return {i: _VARIANTS[code] for i, code in entries}
+
+
+class Index:
+    """The targets by key, their places and associations (see the module).
+
+    The names may be shared with others (`Names`): the job keeps them, and
+    builds an index of the documents of each batch of texts around them.
+    """
+
+    def __init__(self, names=None):
+        self.names = Names() if names is None else names
         self.targets = {}  # {id: Target}
-        # {key: id * 4 + variant code}, or a tuple of them (several targets)
-        self.index = {}
         self.types = {}  # {id: type} of the documents analysed and the targets
         self._points = {}  # {id: complex(x, y)}
         self._assoc = {}  # {id: array of ids}
+        # {masked text: [span]}: the names found in the texts of a batch,
+        # looked for once (see `matching.spans`)
+        self.spans = {}
+
+    @property
+    def index(self):
+        """The keys: {key: packed targets} (see `Names`)."""
+        return self.names.keys
 
     def __len__(self):
         return len(self.targets)
 
     def update_target(self, doc_id, target):
-        """Add, replace or (target None) remove a target."""
+        """Add, replace or (target None) remove a target, with its keys."""
         old = self.targets.pop(doc_id, None)
         if old is not None:
-            for key in target_keys(old):
-                rest = [e for e in _unpack(self.index.get(key, ())) if e[0] != doc_id]
-                if rest:
-                    self.index[key] = _pack(rest)
-                else:
-                    self.index.pop(key, None)
+            self.names.remove({doc_id}, {doc_id: old})
         if target is None:
             return
+        self.set_target(doc_id, target)
+        self.names.add(doc_id, target)
+
+    def set_target(self, doc_id, target):
+        """Set a target, not its keys (already in the names)."""
         self.targets[doc_id] = target
         self.types[doc_id] = target.doc_type
-        for key, variant in target_keys(target).items():
-            known = self.index.get(key)
-            entries = _unpack(known) if known is not None else []
-            entries.append((doc_id, _CODES[variant]))
-            self.index[sys.intern(key)] = _pack(entries)
 
     def set_document(self, doc_id, doc_type, point, associated):
         """Set the type, place and associations of a document (None type: removed)."""
@@ -287,19 +351,7 @@ class Index:
 
     def candidates(self, key):
         """Return the targets of a key: {id: variant}."""
-        packed = self.index.get(key)
-        if packed is None:
-            return {}
-        entries = _unpack(packed)
-        # the key of a waypoint: a route title which is one names the waypoint
-        # ("D'Arolla"), not the route
-        if any(code in _WAYPOINT_CODES for _, code in entries):
-            entries = [e for e in entries if e[1] != _CODES['route_title']]
-        # in a fixed order, whatever the order the targets were indexed in: the
-        # matching keeps the first of those it ranks the same (a full name
-        # before a short one, then the lowest id)
-        entries.sort(key=lambda e: (_RANK[_VARIANTS[e[1]]], e[0]))
-        return {i: _VARIANTS[code] for i, code in entries}
+        return self.names.candidates(key)
 
     def neighbours(self, doc_id, hops=2):
         """Return the documents associated with a document: {id: hops}."""

@@ -1,6 +1,7 @@
 """The runs of the job on the test database: full, incremental, feedback."""
 
 import re
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -366,15 +367,17 @@ def test_documents_edited_read_once(session, data, monkeypatch):
     state = runs.State()
     runs.full_run(session, state, T0)
     reads = []
-    refresh = runs.load.refresh_documents
+    iter_targets = runs.load.iter_targets
     monkeypatch.setattr(
         runs.load,
-        'refresh_documents',
-        lambda conn, index, ids: reads.append(set(ids)) or refresh(conn, index, ids),
+        'iter_targets',
+        lambda conn, ids=None: reads.append(set(ids)) or iter_targets(conn, ids),
     )
     monkeypatch.setattr(runs, 'edited_since', lambda *_: {data['far'], data['route']})
     runs.incremental_run(session, state, T1)
-    assert reads == [{data['far'], data['route']}]
+    # compared with the signatures stored (the batches read the targets they
+    # name afterwards)
+    assert reads[0] == {data['far'], data['route']}
 
 
 def test_correction_written_during_a_run(session, data):
@@ -383,6 +386,7 @@ def test_correction_written_during_a_run(session, data):
     runs.full_run(session, state, T0)
     analysed = list(
         runs.analyse(
+            session,
             state,
             runs.read_feedback(session),
             runs.load.read_locales(session, ids={data['route']}),
@@ -411,7 +415,10 @@ def test_decisions_written_during_a_run(session, data):
     feedback = runs.read_feedback(session)
     analysed = list(
         runs.analyse(
-            state, feedback, runs.load.read_locales(session, ids={data['route']})
+            session,
+            state,
+            feedback,
+            runs.load.read_locales(session, ids={data['route']}),
         )
     )
     # meanwhile: a pair dismissed, a name set aside
@@ -486,6 +493,90 @@ def test_run_kinds(session, data, monkeypatch):
     # a week later: still incremental; a month later: the full run again
     assert runs.run(session, state, T0 + timedelta(days=7)) == INCREMENTAL
     assert runs.run(session, state, T0 + timedelta(days=30)) == FULL
+
+
+def test_full_run_killed_not_started_again_at_once(session, data, monkeypatch):
+    """A process killed during the full run (lack of memory) restarts on edits."""
+    state = runs.State()
+    assert runs.run(session, state, T0) == FULL
+
+    def killed(*_):
+        # the record of the start stays, as the kill leaves it
+        session.commit()
+        raise SystemExit
+
+    monkeypatch.setattr(runs, 'RULES_VERSION', runs.RULES_VERSION + 1)
+    monkeypatch.setattr(runs, 'full_run', killed)
+    with pytest.raises(SystemExit):
+        runs.run(session, state, T1)
+    started = session.execute(
+        select(LinkSuggestionRun.kind, LinkSuggestionRun.error).order_by(
+            LinkSuggestionRun.started_at.desc()
+        )
+    ).first()
+    assert started == (FULL, runs.NOT_FINISHED)
+    monkeypatch.undo()
+    monkeypatch.setattr(runs, 'RULES_VERSION', runs.RULES_VERSION + 1)
+    # a new process: the incremental runs until the retry delay
+    later = T1 + timedelta(minutes=10)
+    assert runs.run(session, runs.State(), later) == INCREMENTAL
+    assert runs.run(session, runs.State(), T1 + runs.FULL_RETRY) == FULL
+    assert runs.run(session, runs.State(), T1 + runs.FULL_RETRY * 2) == INCREMENTAL
+
+
+def test_full_run_failed_recorded_once(session, data, monkeypatch):
+    def failed(*_):
+        raise RuntimeError('failed')
+
+    monkeypatch.setattr(runs, 'full_run', failed)
+    with pytest.raises(RuntimeError):
+        runs.run(session, runs.State(), T0)
+    rows = session.execute(
+        select(LinkSuggestionRun.kind, LinkSuggestionRun.error)
+    ).all()
+    assert rows == [(FULL, "RuntimeError('failed')")]
+    assert runs.run(session, runs.State(), T1) == INCREMENTAL
+
+
+def test_full_run_due():
+    done = SimpleNamespace(started_at=T0, rules_version=runs.RULES_VERSION)
+    assert runs.full_run_due(None, T0)
+    assert not runs.full_run_due(done, T1, T0)
+    assert runs.full_run_due(done, T0 + runs.FULL_EVERY, T0)
+    # started again a month later, killed: the retry a day after
+    month = T0 + runs.FULL_EVERY
+    assert not runs.full_run_due(done, month + timedelta(hours=1), month)
+    assert runs.full_run_due(done, month + runs.FULL_RETRY, month)
+    assert not runs.full_run_due(None, T1, T0)
+    assert runs.full_run_due(None, T0 + runs.FULL_RETRY, T0)
+
+
+def test_run_in_a_niced_thread(monkeypatch):
+    niced = []
+    monkeypatch.setattr(
+        job.os, 'setpriority', lambda which, who, nice: niced.append((who, nice))
+    )
+    caller = threading.get_native_id()
+    assert job._low_priority(lambda a, b: (a, b, threading.get_native_id()), 1, 2)[
+        :2
+    ] == (1, 2)
+    [(who, nice)] = niced
+    assert who != caller
+    assert nice == job.NICE
+
+    def failing():
+        raise ValueError('run')
+
+    with pytest.raises(ValueError, match='run'):
+        job._low_priority(failing)
+
+
+def test_run_not_niced_still_runs(monkeypatch):
+    def refused(*_):
+        raise PermissionError
+
+    monkeypatch.setattr(job.os, 'setpriority', refused)
+    assert job._low_priority(lambda: 'done') == 'done'
 
 
 def test_full_run_when_the_rules_change(session, data, monkeypatch):

@@ -11,7 +11,6 @@ for the capitalization rates also include the outings, the accident reports and
 the personal articles: they tell how the names are written.
 """
 
-import collections
 import ctypes
 import gc
 import hashlib
@@ -19,12 +18,16 @@ import itertools
 
 from sqlalchemy import bindparam, text
 
-from c2corg_api.linksuggest.index import Index, Target
+from c2corg_api.linksuggest import matching
+from c2corg_api.linksuggest.index import Index, Names, Target
 from c2corg_api.linksuggest.names import (
     OTHER_TEXT_FIELDS,
     SOURCE_TYPES,
     TARGET_TYPES,
     TEXT_FIELDS,
+    WIKILINK_RE,
+    mask,
+    name_key,
 )
 
 # the locales read at once when streaming the texts
@@ -36,11 +39,14 @@ _TYPES = tuple(sorted(set(SOURCE_TYPES) | set(TARGET_TYPES)))
 _COLLABORATIVE = "(d.type <> 'c' or a.article_type = 'collab')"
 
 _TARGETS_SQL = """
-    select d.document_id, d.type, l.lang, l.title, rl.title_prefix, w.waypoint_type
+    select d.document_id, d.type, l.lang, l.title, rl.title_prefix, w.waypoint_type,
+           ST_X(ST_Centroid(coalesce(g.geom, g.geom_detail))),
+           ST_Y(ST_Centroid(coalesce(g.geom, g.geom_detail)))
     from guidebook.documents d
     join guidebook.documents_locales l on l.document_id = d.document_id
     left join guidebook.routes_locales rl on rl.id = l.id
     left join guidebook.waypoints w on w.document_id = d.document_id
+    left join guidebook.documents_geometries g on g.document_id = d.document_id
     where d.type in :target_types and d.redirects_to is null {ids}
     order by d.document_id
 """
@@ -88,29 +94,34 @@ def _bind(sql, ids):
     return text(sql).bindparams(*(bindparam(n, expanding=True) for n in names))
 
 
-def read_targets(conn, ids=None):
-    """Return {id: Target} of the waypoints and routes (all of them, or `ids`)."""
+def iter_targets(conn, ids=None):
+    """Yield (id, Target, point) of the waypoints and routes (all, or `ids`).
+
+    Streamed: each target built at its last row.
+    """
     if ids is not None and not ids:
-        return {}
+        return
     sql = _TARGETS_SQL.format(ids=_ids_filter('d.document_id', ids))
     rows = _stream(conn, _bind(sql, ids), _params(ids))
-    targets = {}
-    # the rows of a target one after the other: each one built at its last
-    current, doc_type, waypoint_type, titles, prefixes = None, None, None, {}, {}
-    for row in itertools.chain(rows, [(None,) * 6]):
+    current, doc_type, waypoint_type, point, titles, prefixes = (None,) * 4 + ({}, {})
+    for row in itertools.chain(rows, [(None,) * 8]):
         if row[0] != current:
             if current is not None:
-                targets[current] = Target(
-                    doc_type, titles, prefixes, waypoint_type=waypoint_type
-                )
-            current, doc_type, _, _, _, waypoint_type = row
+                target = Target(doc_type, titles, prefixes, waypoint_type=waypoint_type)
+                yield current, target, point
+            current, doc_type, _, _, _, waypoint_type, x, y = row
+            point = (x, y) if x is not None else None
             titles, prefixes = {}, {}
-        _, _, lang, title, prefix, _ = row
+        lang, title, prefix = row[2:5]
         if lang is not None:
             titles[lang] = title
         if prefix:
             prefixes[lang] = prefix
-    return targets
+
+
+def read_targets(conn, ids=None):
+    """Return {id: Target} of the waypoints and routes (all of them, or `ids`)."""
+    return {doc_id: target for doc_id, target, _ in iter_targets(conn, ids)}
 
 
 def read_documents(conn, ids=None):
@@ -130,21 +141,13 @@ def read_documents(conn, ids=None):
     }
 
 
-def read_associations(conn, ids=None):
-    """Return {id: {associated id}} of the documents (all of them, or `ids`)."""
-    associated = collections.defaultdict(set)
-    if ids is not None and not ids:
-        return associated
-    ids_filter = (
-        'and (s.parent_document_id in :ids or s.child_document_id in :ids)'
-        if ids is not None
-        else ''
-    )
+def read_associations(conn, ids):
+    """Return the associations of documents: [(parent, child)]."""
+    if not ids:
+        return []
+    ids_filter = 'and (s.parent_document_id in :ids or s.child_document_id in :ids)'
     sql = _ASSOCIATIONS_SQL.format(ids=ids_filter)
-    for parent, child in conn.execute(_bind(sql, ids), _params(ids)):
-        associated[parent].add(child)
-        associated[child].add(parent)
-    return associated
+    return conn.execute(_bind(sql, ids), _params(ids)).all()
 
 
 def _stream(conn, statement, params):
@@ -152,20 +155,53 @@ def _stream(conn, statement, params):
     yield from conn.execute(statement, params, execution_options={'yield_per': 5000})
 
 
-def load_index(conn):
-    """Build the index of all the targets, with the places and associations.
+def load_names(conn):
+    """Read every target: return the names (`Names`) and {id: signature}.
 
-    The rows streamed into the compact structures of the index (see `index`).
+    What the job keeps between its runs; the rest is read for each batch of
+    texts (`batch_index`).
     """
-    index = Index()
-    sql = _DOCUMENTS_SQL.format(collaborative=_COLLABORATIVE, ids='')
-    for doc_id, doc_type, x, y in _stream(conn, _bind(sql, None), _params()):
-        index.set_document(doc_id, doc_type, (x, y) if x is not None else None, ())
-    sql = _ASSOCIATIONS_SQL.format(ids='')
-    index.load_associations(_stream(conn, _bind(sql, None), _params()))
-    for doc_id, target in read_targets(conn).items():
-        index.update_target(doc_id, target)
+    names, signatures = Names(), {}
+    for doc_id, target, point in iter_targets(conn):
+        names.add(doc_id, target)
+        signatures[doc_id] = signature(target, point)
     release_memory()
+    return names, signatures
+
+
+def batch_index(conn, names, locales):
+    """Build the index of a batch of locales: [(id, type, lang, version, fields)].
+
+    The documents of the locales and those around them (associated, 2 hops),
+    the targets their texts name (found once here: `Index.spans`), with their
+    places and associations; the names are the job's (`Names`).
+    """
+    index = Index(names)
+    ids = {locale[0] for locale in locales}
+    named = set()
+    for *_, fields in locales:
+        for written in fields.values():
+            if not written:
+                continue
+            masked = mask(written)
+            if masked not in index.spans:
+                found = list(matching.spans(index, masked))
+                index.spans[masked] = found
+                for span in found:
+                    named.update(names.ids(span[2]))
+            # the words of the links (another document of the same name)
+            for m in WIKILINK_RE.finditer(written):
+                named.update(names.ids(name_key(m.group('label'))))
+    # the documents associated (1 hop), and theirs (2 hops)
+    pairs = list(read_associations(conn, ids))
+    around = {d for pair in pairs for d in pair} - ids
+    pairs += read_associations(conn, around)
+    everyone = ids | around | {d for pair in pairs for d in pair} | named
+    for doc_id, (doc_type, point) in read_documents(conn, everyone).items():
+        index.set_document(doc_id, doc_type, point, ())
+    index.load_associations(pairs)
+    for doc_id, target in read_targets(conn, ids | around | named).items():
+        index.set_target(doc_id, target)
     return index
 
 
@@ -176,37 +212,6 @@ def release_memory():
         ctypes.CDLL('libc.so.6').malloc_trim(0)
     except OSError, AttributeError:  # not glibc
         pass
-
-
-def refresh_documents(conn, index, ids):
-    """Read again the type, place and associations of some documents.
-
-    The associations of a document are replaced: those of the other documents
-    with it follow.
-    """
-    ids = set(ids)
-    documents = read_documents(conn, ids)
-    associated = read_associations(conn, ids)
-    for doc_id in ids:
-        doc_type, point = documents.get(doc_id, (None, None))
-        # only the associations with documents the index knows
-        others = {
-            o for o in associated.get(doc_id, ()) if o in index.types or o in documents
-        }
-        index.set_document(doc_id, doc_type, point, others)
-
-
-def refresh_targets(conn, index, ids):
-    """Read again some targets (renamed, deleted...); return those changed."""
-    ids = set(ids)
-    targets = read_targets(conn, ids)
-    changed = set()
-    for doc_id in ids:
-        target = targets.get(doc_id)
-        if target != index.targets.get(doc_id):
-            index.update_target(doc_id, target)
-            changed.add(doc_id)
-    return changed
 
 
 def signature(target, point=None):

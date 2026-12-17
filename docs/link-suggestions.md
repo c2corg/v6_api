@@ -160,7 +160,7 @@ Three steps, each useful alone:
 scheduler process (c2corg_api/scripts/jobs/scheduler.py), link_suggestions.enabled, off by default
   every 10 min: incremental run: the locales to analyse again only
   full run:     capitalization rates, every locale: at the first start, when RULES_VERSION changes, monthly
-    -> c2corg_api/linksuggest: index of the names (kept in memory between runs), rules, matching
+    -> c2corg_api/linksuggest: the names (kept in memory between runs), an index per batch of texts, rules, matching
     -> guidebook.link_suggestions             the open suggestions
        guidebook.link_suggestion_decisions    what became of each one: the feedback
        guidebook.link_suggestion_locales      what was analysed (locale versions)
@@ -229,7 +229,16 @@ the incremental runs do not update). It runs:
   with another version runs a full run, at its first run;
 - a month after the last one: a safety net (an edit missed, the capitalization rates drifting slowly).
 
-At a start of the job's process, the index is loaded again (11 s) and every target compared with the signatures
+A full run that does not finish (the process killed, for lack of memory or a deploy, or the run failed) is not
+started again before a day (`FULL_RETRY`): it is recorded at its start, as not finished, and a process restarted
+meanwhile runs the incremental runs. Without it, a process killed during the full run started it again at each
+restart.
+
+The job runs in a thread of its own, niced (`NICE`, 10): the scheduler's other jobs first. The niceness only weighs
+against the threads of the same container (its cgroup); against the other containers of the host (the syncer), the CPU
+shares of the containers decide.
+
+At a start of the job's process, the names are loaded again (7 s) and every target compared with the signatures
 stored: the changes made while no process ran are caught then. Each batch of 500 locales is committed: their
 suggestions replace the old ones, and what became of the old ones is recorded (below). A suggestion about a document
 that does not exist (a dead link in a text) is dropped: the broken links have their own list.
@@ -254,20 +263,20 @@ summer is busier (not measured). So:
 
 - **Incremental runs**: about **1 minute of CPU a day**: the edited texts, under a second; the renamed or moved
   targets, 2.6 s each, a few tens a day at most (estimated: the feed does not tell which edits change a title or a
-  place). Each run otherwise only reads the versions to compare. The index is **kept in the memory of the scheduler
-  process** and updated with the changed targets: reloaded at each run, it would cost 11 s, 144 times a day (26 min).
+  place). Each run otherwise only reads the versions to compare. The names are **kept in the memory of the scheduler
+  process** and updated with the changed targets: reloaded at each run, they would cost 7 s, 144 times a day (17 min).
 - **Full run** (first start, rules changed, monthly): **about 15 minutes of CPU** (the capitalization rates 11, the
   matching 4).
 - **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
   only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts of
-  the full run in batches. Most of its memory is the index, which the scheduler keeps; the full run adds about 65 MB for
-  its duration (the counts of the capitalization rates, the signatures written). In plain dicts and sets, the index took
-  330 MB: the scheduler process grew from 165 MB (its imports) to 514 MB, and was killed for lack of memory on the
-  workers VM (1 GB, shared with the syncer). The index is now compact (`linksuggest/index.py`): the associations arrays
-  of ids, the places complex numbers, the targets of a name packed integers, the titles tuples of strings shared between
-  the targets, and what derives from the targets computed again when needed. **About 110 MB**: the scheduler process
-  **274 MB after the load (peak 288 MB), 306 MB after the full run (peak 339 MB)**, the memory freed handed back to the
-  system (`malloc_trim`).
+  the full run in batches. In plain dicts and sets, the index of the targets, places and associations took 330 MB:
+  the scheduler process grew from 165 MB (its imports) to 514 MB, and was killed for lack of memory on the workers VM
+  (1 GB, shared with the syncer), again at each restart. Now the scheduler keeps **the names only**
+  (`linksuggest/index.py`, `Names`: the targets of each name, as packed integers): the targets, places and associations
+  are read for each batch of 500 texts (`load.batch_index`: the targets named in them and those around them). The
+  scheduler process: **219 MB after loading the names, peak 311 MB during the full run, 261 MB after it** (the
+  capitalization rates kept, and memory Python does not hand back), the memory freed handed back to the system
+  (`malloc_trim`) after each run. The full run takes about as long (16.5 min): the reads of the batches replace the load of the index.
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
@@ -276,8 +285,8 @@ summer is busier (not measured). So:
 (880 s of CPU: the index, the capitalization rates 11 min, the 145 200 locales analysed and written 4.5 min) and
 writes 166 300 suggestions: 146 200 links to add `high` and 18 000 `check` (as the prototype, with the generic words),
 2 000 duplicate links to remove, 59 links to retarget. A run without edits after it: under 0.1 s. The tables: 68 MB,
-without decisions yet. Peak memory: 494 MB with the first index, 339 MB with the compact one (the process, its
-165 MB of imports included).
+without decisions yet. Peak memory: 494 MB with the first index, 339 MB with a compact one, 311 MB with the names
+only (the process, its 165 MB of imports included).
 
 ### Tables
 
@@ -629,7 +638,8 @@ The tab of the moderators serves both: their decisions are the measures.
 - **Organizing the work.** Region by region with the area filter; no count in the pill of the menu (166 000 means
   nothing). Whether a moderator should "take" an area: see [the mock-up](#the-mock-up).
 - **Telling the contributors**, before the links appear in their documents (forum, news).
-- **Production.** The memory of the scheduler process (about 110 MB for the index, see the measures) and the full run
+- **Production.** The memory of the scheduler process (about 50 MB for the names, 311 MB at the peak of a full run,
+  see the measures) and the full run
   (about 15 minutes of CPU, monthly and after a change of the rules): to confirm with those who run the servers before
   the job is switched on. `association_log` is empty in the dump: to check it is filled in production (the code
   writes it).

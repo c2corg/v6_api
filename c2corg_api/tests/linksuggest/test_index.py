@@ -1,6 +1,6 @@
 """The compact index of the names (linksuggest.index)."""
 
-from c2corg_api.linksuggest.index import Index, Target
+from c2corg_api.linksuggest.index import Index, Names, Target
 
 
 def test_target_compared_by_value():
@@ -84,3 +84,19 @@ def test_candidates_in_a_fixed_order():
         (5, 'short'),
         (9, 'short'),
     ]
+
+
+def test_names_removed_with_or_without_the_old_targets():
+    galise = Target('w', {'fr': 'Pointe de la Galise'}, waypoint_type='summit')
+    other = Target('w', {'fr': 'Aiguille de la Galise'}, waypoint_type='summit')
+    names = Names()
+    names.add(1, galise)
+    names.add(2, other)
+    assert names.ids('galise') == [1, 2]
+    # the old target unknown: its keys looked for
+    assert names.remove({1}) == {'pointe de la galise', 'galise'}
+    assert names.ids('galise') == [2]
+    assert names.ids('pointe de la galise') == ()
+    # known: its keys computed
+    assert names.remove({2}, {2: other}) == {'aiguille de la galise', 'galise'}
+    assert len(names) == 0
