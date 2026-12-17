@@ -198,16 +198,26 @@ def post_json_with_contributor(
     return send_json(client, 'post', url, body, headers=headers, status=status).json
 
 
+def take_notification(queue_config):
+    """Take the next sync. notification for ES (None without one)."""
+    queue = queue_config.queue(queue_config.connection)
+    # acknowledged: one taken unacknowledged went back into the queue when
+    # its connection was closed, for a later test to find
+    return queue.get(no_ack=True)
+
+
 def assert_notified_es(queue_config):
     """Check that a sync. notification was sent for ES, and take it."""
-    queue = queue_config.queue(queue_config.connection)
-    assert queue.get() is not None, 'no sync. notification sent for ES'
+    assert take_notification(queue_config) is not None, (
+        'no sync. notification sent for ES'
+    )
 
 
 def assert_not_notified_es(queue_config):
     """Check that no sync. notification was sent for ES."""
-    queue = queue_config.queue(queue_config.connection)
-    assert queue.get() is None, 'unexpected sync. notification sent for ES'
+    assert take_notification(queue_config) is None, (
+        'unexpected sync. notification sent for ES'
+    )
 
 
 def sync_es_queue(session, queue_config):
@@ -473,8 +483,7 @@ def delete_queue():
 
 
 def reset_queue(queue_config):
-    queue = queue_config.queue(queue_config.connection)
-    while queue.get():
+    while take_notification(queue_config):
         pass
 
 
