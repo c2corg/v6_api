@@ -17,9 +17,11 @@ from collections import defaultdict
 from datetime import date
 
 import requests
+import shapely
 from shapely.geometry import shape
 from shapely.ops import unary_union
 from sqlalchemy import func, or_, select, text
+from sqlalchemy.exc import DBAPIError
 
 from c2corg_api.avalanche_bulletins.cache import TIMEOUT, USER_AGENT
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
@@ -333,8 +335,36 @@ def _grouped(features):
             raise ValueError(f'{region_id}: no geometry')
         start = _parsed(properties.get('start_date')) or DEFAULT_START
         end = _parsed(properties.get('end_date'))
-        by_key[(region_id, start, end)].append(shape(geometry))
-    return {key: unary_union(geoms) for key, geoms in by_key.items()}
+        by_key[(region_id, start, end)].append(_polygonal(region_id, geometry))
+    return {
+        key: geoms[0] if len(geoms) == 1 else unary_union(geoms)
+        for key, geoms in by_key.items()
+    }
+
+
+def _polygonal(region_id, geometry):
+    """Return the valid, 2D, polygonal part of a GeoJSON geometry.
+
+    Some files mix 2D and 3D (Z) features, which PostGIS cannot collect in
+    one coverage; a self-intersecting ring is made valid as a polygon plus a
+    line, which no MultiPolygon column takes.
+    """
+    geom = shapely.force_2d(shape(geometry))
+    if not geom.is_valid:
+        geom = shapely.make_valid(geom)
+    polygons = list(_polygon_parts(geom))
+    if not polygons:
+        raise ValueError(f'{region_id}: no polygon left once made valid')
+    return polygons[0] if len(polygons) == 1 else unary_union(polygons)
+
+
+def _polygon_parts(geom):
+    if not geom.is_empty:
+        if geom.geom_type in ('Polygon', 'MultiPolygon'):
+            yield geom
+        elif geom.geom_type == 'GeometryCollection':
+            for part in geom.geoms:
+                yield from _polygon_parts(part)
 
 
 def _parsed(value):
@@ -353,8 +383,8 @@ def _upsert_polygons(session, rows):
     Stages the raw (WGS84) geometries in a temp table, simplifies them
     together (one coverage: the regions of a file tile each other) with
     `ST_CoverageSimplify` when the coverage is valid (PostGIS >= 3.4), else
-    `ST_SimplifyPreserveTopology` on each one; `ST_MakeValid` fixes the few
-    invalid polygons (self-intersections) of the source files.
+    `ST_SimplifyPreserveTopology` on each one; `ST_MakeValid` is a last guard
+    (the polygons are already valid and 2D, see `_grouped`).
     """
     session.execute(
         text(
@@ -375,7 +405,9 @@ def _upsert_polygons(session, rows):
             VALUES (
                 :region_id, :start_date, :end_date, :country, :source,
                 CAST(:names AS jsonb),
-                ST_MakeValid(ST_SetSRID(ST_GeomFromText(:wkt), 4326))
+                ST_CollectionExtract(
+                    ST_MakeValid(ST_Force2D(
+                        ST_SetSRID(ST_GeomFromText(:wkt), 4326))), 3)
             )
             """
         ),
@@ -418,41 +450,61 @@ def _upsert_polygons(session, rows):
 
 
 def _simplify(session):
-    # ST_CoverageInvalidEdges answers unexpected artifacts, not an error
-    # (ST_CoverageSimplify's own doc): checked first, rather than relied on
-    # to raise
-    invalid = session.execute(
+    """Simplify the staged regions: coverage first, per-polygon as a fallback.
+
+    The current regions and the retired ones are separate coverages (they
+    overlap each other by construction). Any PostGIS error, the validity
+    check included, falls back to `ST_SimplifyPreserveTopology` for that
+    group instead of failing the source.
+    """
+    session.execute(
         text(
             """
-            SELECT count(*) FROM (
-                SELECT ST_CoverageInvalidEdges(geom4326) OVER () AS edge
-                FROM avalanche_region_staging
-            ) e WHERE edge IS NOT NULL
+            CREATE TEMP TABLE avalanche_region_simplified ON COMMIT DROP AS
+            SELECT region_id, start_date, geom4326
+            FROM avalanche_region_staging WITH NO DATA
             """
         )
-    ).scalar()
-    if invalid:
-        session.execute(text(_FALLBACK_SQL), {'tol': TOLERANCE_DEGREES})
-        return 'fallback'
+    )
+    methods = {_simplify_group(session, current) for current in (True, False)}
+    return 'fallback' if 'fallback' in methods else 'coverage'
+
+
+def _simplify_group(session, current):
+    params = {'tol': TOLERANCE_DEGREES, 'current': current}
     try:
         with session.begin_nested():
-            session.execute(text(_COVERAGE_SQL), {'tol': TOLERANCE_DEGREES})
-    except Exception:
+            # ST_CoverageInvalidEdges answers unexpected artifacts, not an
+            # error (ST_CoverageSimplify's own doc): checked first, rather
+            # than relied on to raise
+            invalid = session.execute(text(_INVALID_EDGES_SQL), params).scalar()
+            if not invalid:
+                session.execute(text(_COVERAGE_SQL), params)
+                return 'coverage'
+    except DBAPIError:
         log.warning('ST_CoverageSimplify failed, falling back', exc_info=True)
-        session.execute(text(_FALLBACK_SQL), {'tol': TOLERANCE_DEGREES})
-        return 'fallback'
-    return 'coverage'
+    session.execute(text(_FALLBACK_SQL), params)
+    return 'fallback'
 
 
+_INVALID_EDGES_SQL = """
+    SELECT count(*) FROM (
+        SELECT ST_CoverageInvalidEdges(geom4326) OVER () AS edge
+        FROM avalanche_region_staging
+        WHERE (end_date IS NULL) = :current
+    ) e WHERE edge IS NOT NULL
+"""
 _FALLBACK_SQL = """
-    CREATE TEMP TABLE avalanche_region_simplified ON COMMIT DROP AS
+    INSERT INTO avalanche_region_simplified
     SELECT region_id, start_date,
-           ST_SetSRID(ST_SimplifyPreserveTopology(geom4326, :tol), 4326) AS geom4326
+           ST_SetSRID(ST_SimplifyPreserveTopology(geom4326, :tol), 4326)
     FROM avalanche_region_staging
+    WHERE (end_date IS NULL) = :current
 """
 _COVERAGE_SQL = """
-    CREATE TEMP TABLE avalanche_region_simplified ON COMMIT DROP AS
+    INSERT INTO avalanche_region_simplified
     SELECT region_id, start_date,
-           ST_SetSRID(ST_CoverageSimplify(geom4326, :tol) OVER (), 4326) AS geom4326
+           ST_SetSRID(ST_CoverageSimplify(geom4326, :tol) OVER (), 4326)
     FROM avalanche_region_staging
+    WHERE (end_date IS NULL) = :current
 """

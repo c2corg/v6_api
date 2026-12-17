@@ -174,11 +174,18 @@ the API serves these polygons, not `@eaws/pmtiles` (used by the UI for the bulle
   overlap AINEVA's: a documented gap, not a harvested one), plus one per language of `micro-regions_names`: the two
   kinds of sources are fetched and stored independently, so a names file harvested before or after the polygons of
   its regions converges either way (the `UPDATE` of `_store_names` merges into whatever rows already exist). A
-  country file groups its features by `(id, start_date, end_date)` and unions the duplicates (`ST_Union`, a few ids
-  of some files are split in several features of the same validity) before storing, `ST_MakeValid` fixes the few
-  invalid polygons, and `geom_simplified` is `ST_CoverageSimplify` per file (PostGIS >= 3.4: the regions of a file
-  tile each other, so simplifying them together avoids the slivers of a per-polygon simplify) when
-  `ST_CoverageInvalidEdges` finds the coverage valid, else `ST_SimplifyPreserveTopology` (same tolerance, `0.0005°`).
+  country file groups its features by `(id, start_date, end_date)` and unions the duplicates (a few ids of some files
+  are split in several features of the same validity) before storing. Each feature is first normalised in Python
+  (`_polygonal`): `shapely.force_2d` (IT-23, IT-25, IT-36, SI and FR mix 2D and 3D features, which PostGIS cannot
+  collect into one coverage), `make_valid`, then only its polygonal parts are kept (a self-intersecting ring is made
+  valid as a polygon plus a line, which a `MultiPolygon` column refuses); a feature with no polygon left fails the
+  source with a `ValueError`. The staging insert keeps `ST_CollectionExtract(ST_MakeValid(ST_Force2D(...)), 3)` as a
+  last guard. `geom_simplified` is `ST_CoverageSimplify` (PostGIS >= 3.4: the regions of a file tile each other, so
+  simplifying them together avoids the slivers of a per-polygon simplify) when `ST_CoverageInvalidEdges` finds the
+  coverage valid, else `ST_SimplifyPreserveTopology` (same tolerance, `0.0005°`). The current regions
+  (`end_date IS NULL`) and the retired ones are two coverages checked and simplified apart (they overlap each other by
+  construction), and any PostGIS error, the validity check included, falls back for its group instead of failing the
+  source.
   The upsert never deletes a row.
 - **Route**: `GET /avalanche-regions?date=&bbox=&simplified=&lang=` answers the regions valid on `date` (default
   today CET) as a GeoJSON `FeatureCollection` (`ST_Transform` to WGS84, coordinates rounded to 5 decimals); `bbox`

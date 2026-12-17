@@ -112,6 +112,88 @@ def test_store_two_regions(session):
         assert row.names == {}
 
 
+def test_a_file_mixing_2d_and_3d_features_is_stored_and_served(session):
+    flat = feature('TEST-01', [SQUARE_01])
+    # same coverage, but with a Z on every vertex (as IT-23, SI, FR do)
+    raised = feature('TEST-02', [[[x, y, 1200] for x, y in SQUARE_02]], multi=False)
+    region_polygons._store_country(session, 'TEST', collection(flat, raised))
+    session.flush()
+    assert [r.region_id for r in regions(session, 'TEST')] == ['TEST-01', 'TEST-02']
+    dims = session.execute(
+        select(func.ST_NDims(AvalancheRegion.geom)).where(
+            AvalancheRegion.source == 'TEST'
+        )
+    ).scalars()
+    assert set(dims) == {2}
+    served = region_polygons.feature_collection(
+        session, datetime.date(2026, 1, 1), None, True, 'en'
+    )
+    assert {f['id'] for f in served['features']} >= {'TEST-01', 'TEST-02'}
+
+
+def test_a_self_intersecting_polygon_is_stored_as_a_multipolygon(session):
+    # a square with a spike: ST_MakeValid answers a polygon plus a line
+    spiked = [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 1], [-1, 1], [0, 1], [0, 0]]]
+    region_polygons._store_country(
+        session, 'TEST', collection(feature('TEST-01', spiked))
+    )
+    session.flush()
+    types = session.execute(
+        select(
+            func.ST_GeometryType(AvalancheRegion.geom),
+            func.ST_GeometryType(AvalancheRegion.geom_simplified),
+        ).where(AvalancheRegion.source == 'TEST')
+    ).all()
+    assert types == [('ST_MultiPolygon', 'ST_MultiPolygon')]
+    area = session.scalar(
+        select(func.ST_Area(AvalancheRegion.geom)).where(
+            AvalancheRegion.source == 'TEST'
+        )
+    )
+    assert area > 0
+
+
+def test_a_feature_without_any_polygon_fails(session):
+    line = {
+        'type': 'Feature',
+        'properties': {'id': 'TEST-01'},
+        'geometry': {'type': 'LineString', 'coordinates': [[0, 0], [1, 1]]},
+    }
+    with pytest.raises(ValueError, match='TEST-01'):
+        region_polygons._store_country(session, 'TEST', collection(line))
+
+
+def test_nested_geometry_collection_retains_its_polygon(session):
+    flat = feature('TEST-01', [SQUARE_01])
+    flat['geometry'] = {
+        'type': 'GeometryCollection',
+        'geometries': [
+            {
+                'type': 'GeometryCollection',
+                'geometries': [flat['geometry']],
+            }
+        ],
+    }
+    region_polygons._store_country(session, 'TEST', collection(flat))
+    assert [r.region_id for r in regions(session, 'TEST')] == ['TEST-01']
+
+
+def test_failed_coverage_check_does_not_abort_storage(session, monkeypatch):
+    monkeypatch.setattr(
+        region_polygons, '_INVALID_EDGES_SQL', 'SELECT missing_coverage_function()'
+    )
+    region_polygons._store_country(session, 'TEST', TWO_REGIONS)
+    assert [r.region_id for r in regions(session, 'TEST')] == ['TEST-01', 'TEST-02']
+
+
+def test_current_and_retired_regions_are_simplified_apart(session, caplog):
+    # the retired cut overlaps the current one: one coverage for both would
+    # be invalid and fall back
+    with caplog.at_level('INFO', logger=region_polygons.log.name):
+        region_polygons._store_country(session, 'TEST', RECUT)
+    assert 'coverage simplification' in caplog.text
+
+
 def test_store_is_idempotent(session):
     region_polygons._store_country(session, 'TEST', TWO_REGIONS)
     session.flush()
