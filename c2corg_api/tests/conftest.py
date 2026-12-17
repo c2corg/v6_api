@@ -34,12 +34,14 @@ def test_database():
     """Set up the test database and ElasticSearch index once per test run."""
     # This runs before the first test (it used to happen as a side effect
     # of importing ``c2corg_api.tests``).
-    # Like before, nothing is torn down at the end, so the test database can
-    # be inspected after a run; the next run starts by resetting it.
-    from c2corg_api.tests import setup_package
+    # Like before, the database and index are not torn down at the end, so
+    # they can be inspected after a run; the next run starts by resetting
+    # them. The ES sync queue, of this run only, is deleted.
+    from c2corg_api.tests import delete_queue, setup_package
 
     setup_package()
     yield
+    delete_queue()
 
 
 @pytest.fixture(scope='session')
