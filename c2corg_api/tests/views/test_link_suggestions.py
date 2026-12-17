@@ -448,6 +448,8 @@ def test_name(client, session, data):  # noqa: F811
         status=200,
     )
     assert fresh(session, data['route'])[('add', data['carro'])].level == 'check'
+    # the level applied, stored for the next run
+    assert runs.read_key_levels(session) == {'refuge du carro': 'check'}
 
     body = client.post_json(
         '/documents/link-suggestions/name',
@@ -457,6 +459,21 @@ def test_name(client, session, data):  # noqa: F811
     ).json
     assert body == {'key': 'refuge du carro', 'action': 'block'}
     assert ('add', data['carro']) not in fresh(session, data['route'])
+    assert runs.read_key_levels(session) == {'refuge du carro': 'block'}
+    # to check while set aside: still set aside for the next run (none left)
+    client.post_json(
+        '/documents/link-suggestions/name',
+        {'key': 'refuge du carro', 'action': 'check'},
+        headers=moderator(),
+        status=200,
+    )
+    assert runs.read_key_levels(session) == {'refuge du carro': 'block'}
+    client.post_json(
+        '/documents/link-suggestions/name',
+        {'key': 'refuge du carro', 'action': 'block'},
+        headers=moderator(),
+        status=200,
+    )
     runs.full_run(session, runs.State(), T0)
     assert ('add', data['carro']) not in fresh(session, data['route'])
 

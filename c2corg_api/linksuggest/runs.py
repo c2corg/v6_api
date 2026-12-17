@@ -86,6 +86,9 @@ WRITE_BATCH = 500
 SINCE_MARGIN = timedelta(minutes=2)
 # a word of a title looked for in the texts: the longest, at least so long
 SEARCH_MIN_CHARS = 4
+# the stored level of a name while a run analyses its texts again (not a level
+# of the feedback: a run stopped before the end is done again)
+PENDING = 'pending'
 
 _TABLES = {
     'suggestions': LinkSuggestion.__table__,
@@ -525,6 +528,22 @@ def write_key_levels(session, levels, keys=None):
             )
 
 
+def mark_level(session, key, level):
+    """Store the level the moderation applied to the suggestions of a name.
+
+    Set aside (its suggestions removed), or to check unless set aside: the
+    next run then puts them back if the name is allowed again meanwhile.
+    """
+    table = _TABLES['key_levels']
+    stored = session.execute(
+        select(table.c.level).where(table.c.key == key)
+    ).scalar_one_or_none()
+    if level == CHECK and stored in (BLOCK, PENDING):
+        return
+    session.execute(delete(table).where(table.c.key == key))
+    session.execute(insert(table).values(key=key, level=level))
+
+
 def changed_levels(feedback, stored):
     """Return the names whose level changed since the last run: {key: before}."""
     return {
@@ -535,13 +554,15 @@ def changed_levels(feedback, stored):
 
 
 def key_words(keys):
-    """Return the longest word of each key and of its spellings, to look for."""
+    """Return the longest word of each key and of its spellings, to look for.
+
+    The whole spelling for one without a word long enough (col du lac).
+    """
     words = set()
     for key in keys:
         for spelling in [key, *key_variants(key)]:
             long = [w for w in spelling.split() if len(w) >= SEARCH_MIN_CHARS]
-            if long:
-                words.add(max(long, key=len))
+            words.add(max(long, key=len) if long else spelling)
     return words
 
 
@@ -550,7 +571,7 @@ def documents_of_levels(session, changed):
 
     changed: {key: level before}. The documents with a suggestion of the name
     (lowered or set aside, or raised); for a name set aside before, of which no
-    suggestion is left, the documents naming it.
+    suggestion is left, or one a run stopped in, the documents naming it.
     """
     if not changed:
         return set()
@@ -561,7 +582,7 @@ def documents_of_levels(session, changed):
             select(s.document_id).where(s.key.in_(list(changed))).distinct()
         )
     }
-    put_back = [key for key, before in changed.items() if before == BLOCK]
+    put_back = [key for key, before in changed.items() if before in (BLOCK, PENDING)]
     return documents | documents_naming(session, key_words(put_back))
 
 
@@ -624,32 +645,55 @@ def edited_since(session, since):
     return {r[0] for r in rows}
 
 
+def _folded_letters():
+    """Return the letters of the Latin alphabets by what they fold to.
+
+    ({'s': 'śşšș...'}, {'oe': 'œ', ...}), as `fold_word` folds them, for the
+    regexes looking for a folded word in the texts.
+    """
+    single, multi = {}, {}
+    for first, last in ((0xC0, 0x24F), (0x1E00, 0x1EFF)):
+        for code in range(first, last + 1):
+            char = chr(code)
+            folded = fold_word(char)
+            if not char.isalpha() or folded == char.lower() or not folded.isascii():
+                continue
+            letters = single if len(folded) == 1 else multi
+            if char.lower() not in letters.get(folded, ''):
+                letters[folded] = letters.get(folded, '') + char.lower()
+    return single, multi
+
+
+_SINGLE_LETTERS, _MULTI_LETTERS = _folded_letters()
+
+
 def _pattern(word):
-    """Return a case-insensitive regex of a folded word, whatever its accents."""
-    classes = {
-        'a': '[aàáâãäåæ]',
-        'c': '[cç]',
-        'e': '[eèéêë]',
-        'i': '[iìíîï]',
-        'n': '[nñ]',
-        'o': '[oòóôõöøœ]',
-        'u': '[uùúûü]',
-        'y': '[yýÿ]',
-    }
-    # the letters one character stands for once folded (œ -> oe, ß -> ss)
-    multi = {'ae': 'æÆ', 'oe': 'œŒ', 'ss': 'ßẞ', 'ij': 'ĳĲ'}
+    """Return a case-insensitive regex of a folded word, whatever its accents.
+
+    A space stands for any characters between two words (spaces, hyphens,
+    apostrophes).
+    """
     parts = []
     i = 0
     while i < len(word):
         pair = word[i : i + 2]
-        if pair in multi:
-            letters = ''.join(classes.get(c, re.escape(c)) for c in pair)
-            parts.append(f'(?:{letters}|[{multi[pair]}])')
+        if pair in _MULTI_LETTERS:
+            letters = ''.join(_letter(c) for c in pair)
+            parts.append(f'(?:{letters}|[{_MULTI_LETTERS[pair]}])')
             i += 2
+        elif word[i] == ' ':
+            parts.append('[^[:alnum:]]+')
+            i += 1
         else:
-            parts.append(classes.get(word[i], re.escape(word[i])))
+            parts.append(_letter(word[i]))
             i += 1
     return ''.join(parts)
+
+
+def _letter(char):
+    """Return a regex of a folded letter and of the letters folded to it."""
+    others = _SINGLE_LETTERS.get(char)
+    return f'[{char}{others}]' if others else re.escape(char)
 
 
 def search_words(*targets):
@@ -786,6 +830,9 @@ def incremental_run(session, state, now=None):
             if state.index.types.get(n) in SOURCE_TYPES
         }
     result = Counts()
+    if levels:
+        # until the run is done: a run stopped in its batches is done again
+        write_key_levels(session, dict.fromkeys(levels, PENDING), keys=levels)
     if documents:
         locales = load.read_locales(session, ids=documents)
         write(session, analyse(state, feedback, locales), now, result)

@@ -210,12 +210,15 @@ Each incremental run (`c2corg_api/linksuggest/runs.py`) analyses again only:
   An apply is an edit too;
 - **the texts around a target created, renamed or moved** (its signature differs: type, titles, prefixes, place to
   100 m): the texts where the longest word of one of its old or new titles is written (a regular expression on the
-  text fields, any accent), those with a suggestion about it, and the documents associated with it;
+  text fields, any letter the matching folds: é, ś, ł, œ), those with a suggestion about it, and the documents
+  associated with it;
 - **the texts of a name whose level changed** (below, feedback per name: down to `check`, set aside, put back by a
   moderator), compared with the levels stored at the last run (`link_suggestion_key_levels`): those with a suggestion
   of the name and, for a name set aside before, the texts where the longest word of the name is written (the same
-  search). A moderator who sets a name aside or to check sees it at once (the endpoint changes its open suggestions);
-  one who puts it back sees it at the next run.
+  search; the whole name when no word has 4 letters: `col du lac`). A moderator who sets a name aside or to check
+  sees it at once: the endpoint changes its open suggestions and stores the level it applied, so a name set aside then
+  put back before a run is still found again. One who puts it back sees it at the next run. A run stores `pending` for
+  these names before its batches: one stopped before the end leaves them to the next, which searches their texts.
 
 **The full run** analyses every locale again and counts the capitalization rates (a statistic of all the texts, which
 the incremental runs do not update). It runs:
