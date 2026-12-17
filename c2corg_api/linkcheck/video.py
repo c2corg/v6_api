@@ -70,8 +70,13 @@ _random = secrets.SystemRandom()
 # the fields of the API of Dailymotion read
 _DAILYMOTION_FIELDS = (
     'title,owner.screenname,owner.url,thumbnail_480_url,duration,'
-    'allow_embed,private,status'
+    'allow_embed,private,status,aspect_ratio'
 )
+
+# a shape out of these bounds is not kept (a made-up answer): from a very
+# tall video to a very wide one
+MIN_ASPECT_RATIO = 0.2
+MAX_ASPECT_RATIO = 5
 
 
 # the video of a link as the texts store it (markdown.video.canonical): in
@@ -129,12 +134,33 @@ class Info:
     author_url: str | None = None
     thumbnail_url: str | None = None
     duration: int | None = None
+    aspect_ratio: float | None = None
 
 
 def _text(value, length=300):
     if not isinstance(value, str):
         return None
     return ' '.join(value.split())[:length] or None
+
+
+def _aspect_ratio(provider, data):
+    """Return the width / height of a video its site gives, else None."""
+    if provider == YOUTUBE:
+        # its oEmbed gives a vertical video (a Short) the shape of a landscape one
+        return None
+    if provider == DAILYMOTION:
+        ratio = data.get('aspect_ratio')
+    else:
+        # the size of the player of oEmbed (width=640): the shape of the video
+        width, height = data.get('width'), data.get('height')
+        if not all(isinstance(n, int) and n > 0 for n in (width, height)):
+            return None
+        ratio = width / height
+    if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
+        return None
+    if not MIN_ASPECT_RATIO <= ratio <= MAX_ASPECT_RATIO:
+        return None
+    return round(ratio, 4)
 
 
 def _web_url(value):
@@ -193,6 +219,7 @@ def read_answer(provider, answer):
         thumbnail_url=_web_url(data.get(names['thumbnail_url'])),
         # not given by YouTube
         duration=duration if isinstance(duration, int) and duration > 0 else None,
+        aspect_ratio=_aspect_ratio(provider, data),
     )
 
 
@@ -207,6 +234,7 @@ def _forget_answer(video):
     video.author_url = None
     video.thumbnail_url = None
     video.duration = None
+    video.aspect_ratio = None
 
 
 def apply(video, info, answer, now):
@@ -228,6 +256,7 @@ def apply(video, info, answer, now):
         video.author_url = info.author_url
         video.thumbnail_url = info.thumbnail_url
         video.duration = info.duration
+        video.aspect_ratio = info.aspect_ratio
         video.next_check_at = now + _jitter(OK_INTERVAL)
     else:
         _forget_answer(video)
@@ -294,6 +323,7 @@ def expire_answers(session, now):
                 VideoCheck.author_url.is_not(None),
                 VideoCheck.thumbnail_url.is_not(None),
                 VideoCheck.duration.is_not(None),
+                VideoCheck.aspect_ratio.is_not(None),
             )
         )
         .values(
@@ -302,6 +332,7 @@ def expire_answers(session, now):
             author_url=None,
             thumbnail_url=None,
             duration=None,
+            aspect_ratio=None,
         )
     ).rowcount
 

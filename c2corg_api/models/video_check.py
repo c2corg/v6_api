@@ -1,7 +1,7 @@
 """The videos of other sites linked by the texts (see c2corg_api.linkcheck.video)."""
 
 from sqlalchemy.sql.schema import Column, Index
-from sqlalchemy.sql.sqltypes import DateTime, Integer, SmallInteger, String, Text
+from sqlalchemy.sql.sqltypes import DateTime, Float, Integer, SmallInteger, String, Text
 
 from c2corg_api.models import Base, schema
 
@@ -48,6 +48,10 @@ class VideoCheck(Base):
     thumbnail_url = Column(Text)
     # in seconds; not given by YouTube
     duration = Column(Integer)
+    # its width / its height (0.5625: vertical, 9:16), for the box of the
+    # thumbnail and of the player; not given by YouTube (its oEmbed gives a
+    # vertical video the shape of a landscape one)
+    aspect_ratio = Column(Float)
 
     checked_at = Column(DateTime(timezone=True))
     next_check_at = Column(DateTime(timezone=True))

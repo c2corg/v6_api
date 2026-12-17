@@ -46,6 +46,7 @@ class TestVideos:
             author_url='https://vimeo.com/staff',
             thumbnail_url='https://i.vimeocdn.com/video/1.jpg',
             duration=62,
+            aspect_ratio=1.7778,
         )
         response = browser.get('/videos', params={'ids': 'vimeo:76979871'})
         check_snapshot('videos', response)
@@ -59,6 +60,7 @@ class TestVideos:
                     'author_name': 'Vimeo',
                     'author_url': 'https://vimeo.com/staff',
                     'duration': 62,
+                    'aspect_ratio': 1.7778,
                 }
             ]
         }
@@ -89,6 +91,8 @@ class TestVideos:
         assert videos[1]['title'] == 'Big Buck Bunny'
         # YouTube's oEmbed gives no duration
         assert videos[1]['duration'] is None
+        # a video that does not play keeps no shape
+        assert videos[0]['aspect_ratio'] is None
 
     @contract(VIDEOS)
     def test_too_many(self, browser):

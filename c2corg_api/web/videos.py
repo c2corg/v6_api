@@ -143,6 +143,7 @@ def _video(video):
         'author_name': video.author_name if playable else None,
         'author_url': video.author_url if playable else None,
         'duration': video.duration if playable else None,
+        'aspect_ratio': video.aspect_ratio if playable else None,
     }
 
 

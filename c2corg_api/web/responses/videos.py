@@ -27,6 +27,12 @@ class Video(Inline):
         None,
         description='In seconds; `null` for YouTube (its oEmbed does not give it).',
     )
+    aspect_ratio: float | None = Field(
+        None,
+        description='Its width / its height (`0.5625`: vertical, 9:16), to size '
+        'the thumbnail and the player before it plays; `null` for YouTube (its '
+        'oEmbed does not give it right).',
+    )
 
 
 class Videos(ResponseModel):
