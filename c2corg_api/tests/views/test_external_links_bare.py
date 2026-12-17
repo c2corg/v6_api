@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from c2corg_api.linkcheck import checker, rel
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck, LinkHost
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_external_links_field import _checked
@@ -135,7 +135,7 @@ def test_rebuild_reads_uppercase_www(session, docs):  # noqa: F811
     session.flush()
 
     # (the rebuild detaches the documents read)
-    rebuild_image_embeds(session, batch_size=10)
+    rebuild_text_references(session, batch_size=10)
 
     assert [
         link.url

@@ -84,7 +84,9 @@ update_es_synonyms = "c2corg_api.scripts.es.update_synonyms:main"
 c2corg_api_preflight = "c2corg_api.scripts.preflight:main"
 c2corg_api_smoke = "c2corg_api.scripts.smoke:main"
 recompute_outing_quality = "c2corg_api.scripts.outings.recompute_quality:main"
-rebuild_image_embeds = "c2corg_api.scripts.images.rebuild_embeds:main"
+rebuild_text_references = "c2corg_api.scripts.rebuild_text_references:main"
+# its former name, kept for the runbooks and habits
+rebuild_image_embeds = "c2corg_api.scripts.rebuild_text_references:main"
 update_navitia_coverages = "c2corg_api.scripts.navitia.update_coverages:main"
 
 [tool.setuptools]

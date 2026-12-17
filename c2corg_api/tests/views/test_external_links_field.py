@@ -4,7 +4,7 @@ from c2corg_api.linkcheck import checker, rel
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck, LinkHost
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.views.markdown import field_url, update_field_links
@@ -122,7 +122,7 @@ def test_field_links_by_the_api_and_the_rebuild(client, session, docs, user_ids)
     docs.book1.url = 'editions.example'
     session.query(ExternalLink).filter_by(document_id=hut_id).delete()
     session.flush()
-    rebuild_image_embeds(session, batch_size=1)
+    rebuild_text_references(session, batch_size=1)
     assert _fields(session, waypoint2_id) == {
         'url': ('https://sql.example/', None, False)
     }
