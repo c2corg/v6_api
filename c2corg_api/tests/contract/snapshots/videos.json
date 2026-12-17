@@ -2,6 +2,7 @@
   "body": {
     "videos": [
       {
+        "aspect_ratio": "float",
         "author_name": "str",
         "author_url": "str",
         "duration": "int",

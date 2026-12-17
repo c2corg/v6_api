@@ -64,8 +64,39 @@ YOUTUBE_ANSWER = {
         ),
         (
             m.VIMEO,
-            _json({'title': 'Descente', 'author_name': 'Julie B.', 'duration': 118}),
-            v.Info(OK, title='Descente', author_name='Julie B.', duration=118),
+            _json(
+                {
+                    'title': 'Descente',
+                    'author_name': 'Julie B.',
+                    'duration': 118,
+                    'width': 640,
+                    'height': 1138,
+                }
+            ),
+            v.Info(
+                OK,
+                title='Descente',
+                author_name='Julie B.',
+                duration=118,
+                aspect_ratio=0.5624,
+            ),
+        ),
+        # a shape out of bounds, or no size: no shape
+        (
+            m.VIMEO,
+            _json({'title': 'Descente', 'width': 640, 'height': 10}),
+            v.Info(OK, title='Descente'),
+        ),
+        (
+            m.VIMEO,
+            _json({'title': 'Descente', 'width': '640', 'height': 360}),
+            v.Info(OK, title='Descente'),
+        ),
+        # YouTube gives a Short the shape of a landscape video: not kept
+        (
+            m.YOUTUBE,
+            _json({'title': 'Short', 'width': 200, 'height': 113}),
+            v.Info(OK, title='Short'),
         ),
         # an address that is no web page is not kept
         (
@@ -82,6 +113,7 @@ YOUTUBE_ANSWER = {
                     'owner.url': 'https://www.dailymotion.com/antoine',
                     'thumbnail_480_url': 'https://s1.dmcdn.net/v/x/x480',
                     'duration': 2391,
+                    'aspect_ratio': 0.5625,
                     'allow_embed': True,
                     'private': False,
                     'status': 'published',
@@ -94,6 +126,7 @@ YOUTUBE_ANSWER = {
                 author_url='https://www.dailymotion.com/antoine',
                 thumbnail_url='https://s1.dmcdn.net/v/x/x480',
                 duration=2391,
+                aspect_ratio=0.5625,
             ),
         ),
         (m.DAILYMOTION, _json({'private': True}), v.Info(RESTRICTED)),
@@ -127,8 +160,10 @@ def _video(**values):
 
 def test_apply_ok_then_gone():
     video = _video()
-    v.apply(video, v.Info(OK, title='Topo', duration=60), _json({}), NOW)
+    info = v.Info(OK, title='Topo', duration=60, aspect_ratio=1.7778)
+    v.apply(video, info, _json({}), NOW)
     assert (video.status, video.title, video.duration) == (OK, 'Topo', 60)
+    assert video.aspect_ratio == 1.7778
     assert video.checked_at == NOW
     # asked again within the 30 days of the rule of YouTube
     assert NOW + timedelta(days=20) <= video.next_check_at <= NOW + timedelta(days=30)
@@ -136,6 +171,7 @@ def test_apply_ok_then_gone():
     later = NOW + timedelta(days=25)
     v.apply(video, v.Info(GONE), _json({}, status=404), later)
     assert (video.status, video.title, video.duration) == (GONE, None, None)
+    assert video.aspect_ratio is None
     assert video.http_status == 404
 
 
