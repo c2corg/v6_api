@@ -437,7 +437,15 @@ def test_decisions_written_during_a_run(session, data):
 
 
 def test_pattern_ignores_accents():
-    assert runs._pattern('percee') == 'p[eèéêë]r[cç][eèéêë][eèéêë]'
+    assert re.fullmatch(runs._pattern('percee'), 'percée')
+    assert re.fullmatch(runs._pattern('percee'), 'percee')
+    assert not re.fullmatch(runs._pattern('percee'), 'parcee')
+
+
+def test_pattern_matches_the_letters_folded_as_the_matching():
+    for title in ('Świnica', 'Łomnica', 'Ötztal', 'Kõrge'):
+        folded = runs.fold_word(title)
+        assert re.fullmatch(runs._pattern(folded), title, re.IGNORECASE), title
 
 
 def test_pattern_matches_the_letters_folded_in_two():
@@ -452,6 +460,17 @@ def test_documents_naming_a_ligature(session, data):
     assert runs.documents_naming(session, {'coeur'}) >= {data['route']}
 
 
+def test_documents_naming_any_latin_letter(session, data):
+    edit_route(session, data, 'Monter à la Świnica.')
+    assert runs.documents_naming(session, {'swinica'}) >= {data['route']}
+
+
+def test_documents_naming_a_name_of_short_words(session, data):
+    edit_route(session, data, "Passer le Col-du-Lac, puis le col d'Ane.")
+    assert runs.documents_naming(session, {'col du lac'}) >= {data['route']}
+    assert data['route'] not in runs.documents_naming(session, {'col du lin'})
+
+
 def test_run_kinds(session, data, monkeypatch):
     state = runs.State()
     assert runs.run(session, state, T0) == FULL
@@ -464,8 +483,166 @@ def test_run_kinds(session, data, monkeypatch):
         )
     ).all()
     assert kinds[-3:] == [(FULL, None), (INCREMENTAL, None), (INCREMENTAL, None)]
-    # a week later: the full run again
-    assert runs.run(session, state, T0 + timedelta(days=7)) == FULL
+    # a week later: still incremental; a month later: the full run again
+    assert runs.run(session, state, T0 + timedelta(days=7)) == INCREMENTAL
+    assert runs.run(session, state, T0 + timedelta(days=30)) == FULL
+
+
+def test_full_run_when_the_rules_change(session, data, monkeypatch):
+    state = runs.State()
+    assert runs.run(session, state, T0) == FULL
+    assert runs.run(session, state, T1) == INCREMENTAL
+    versions = session.execute(select(LinkSuggestionRun.rules_version)).scalars()
+    assert set(versions) == {runs.RULES_VERSION}
+    # a deploy with other rules: every text analysed again, once
+    monkeypatch.setattr(runs, 'RULES_VERSION', runs.RULES_VERSION + 1)
+    assert runs.run(session, state, T1 + timedelta(minutes=10)) == FULL
+    assert runs.run(session, state, T1 + timedelta(minutes=20)) == INCREMENTAL
+
+
+def carro_decision(data, doc_id, target_id, outcome):
+    return LinkSuggestionDecision(
+        document_id=doc_id,
+        lang='fr',
+        action='add',
+        target_id=target_id,
+        key='refuge du carro',
+        rule='assoc_full',
+        level='high',
+        matched='Refuge du Carro',
+        outcome=outcome,
+    )
+
+
+def test_name_lowered_then_put_back_without_edit(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'high'
+    # nothing edited since: only the feedback changed
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+
+    # dismissed in other texts: the name down to check, in the route too
+    for doc_id in (data['far'], data['personal'], data['galise']):
+        for target_id in (data['galise'], data['carro']):
+            session.add(carro_decision(data, doc_id, target_id, DISMISSED))
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'check'
+    assert runs.read_key_levels(session) == {'refuge du carro': 'check'}
+
+    # a moderator puts it back
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='allow'))
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=20))
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'high'
+    assert runs.read_key_levels(session) == {}
+
+
+def test_name_set_aside_then_put_back_found_again(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    # set aside by a moderator: the endpoint removes its suggestions at once
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='block'))
+    session.execute(
+        LinkSuggestion.__table__.delete().where(LinkSuggestion.key == 'refuge du carro')
+    )
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert ('add', data['carro']) not in suggestions(session, data['route'])
+    assert runs.read_key_levels(session) == {'refuge du carro': 'block'}
+
+    # put back: no suggestion of it is left, the texts naming it are found
+    session.execute(
+        LinkSuggestionKeyOverride.__table__.delete().where(
+            LinkSuggestionKeyOverride.key == 'refuge du carro'
+        )
+    )
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=20))
+    assert ('add', data['carro']) in suggestions(session, data['route'])
+    assert runs.read_key_levels(session) == {}
+
+
+def test_levels_unchanged_analyse_nothing(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    counts = runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert counts.locales == 0
+
+
+def test_key_words():
+    assert runs.key_words(['refuge du carro']) == {'refuge'}
+    # no word long enough: the whole name
+    assert runs.key_words(['col du lac']) == {'col du lac'}
+
+
+def block_now(session, key):
+    """Set a name aside as the endpoint does: its suggestions removed at once."""
+    session.add(LinkSuggestionKeyOverride(key=key, action='block'))
+    session.execute(LinkSuggestion.__table__.delete().where(LinkSuggestion.key == key))
+    runs.mark_level(session, key, 'block')
+    session.flush()
+
+
+def test_name_set_aside_then_to_check_before_a_run(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    block_now(session, 'refuge du carro')
+    # to check, before any run: no suggestion left to mark
+    override = session.get(LinkSuggestionKeyOverride, 'refuge du carro')
+    override.action = 'check'
+    runs.mark_level(session, 'refuge du carro', 'check')
+    session.flush()
+    assert runs.read_key_levels(session) == {'refuge du carro': 'block'}
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'check'
+    assert runs.read_key_levels(session) == {'refuge du carro': 'check'}
+
+
+def test_name_set_aside_then_put_back_before_a_run(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    block_now(session, 'refuge du carro')
+    session.execute(LinkSuggestionKeyOverride.__table__.delete())
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert suggestions(session, data['route'])[('add', data['carro'])].level == 'high'
+    assert runs.read_key_levels(session) == {}
+
+
+def test_run_stopped_is_done_again(session, data, monkeypatch):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    session.add(LinkSuggestionKeyOverride(key='refuge du carro', action='block'))
+    session.flush()
+
+    def stopped(session, *_):
+        # a batch written (its suggestions removed), then the run stops
+        session.execute(
+            LinkSuggestion.__table__.delete().where(
+                LinkSuggestion.key == 'refuge du carro'
+            )
+        )
+        raise RuntimeError('stopped')
+
+    monkeypatch.setattr(runs, 'write', stopped)
+    with pytest.raises(RuntimeError):
+        runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert runs.read_key_levels(session) == {'refuge du carro': 'pending'}
+
+    # put back before the next run: the texts naming it are analysed again
+    monkeypatch.undo()
+    monkeypatch.setattr(runs, 'edited_since', lambda *_: set())
+    session.execute(LinkSuggestionKeyOverride.__table__.delete())
+    session.flush()
+    runs.incremental_run(session, state, T0 + timedelta(minutes=10))
+    assert ('add', data['carro']) in suggestions(session, data['route'])
+    assert runs.read_key_levels(session) == {}
 
 
 def test_job_setting():

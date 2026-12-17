@@ -27,6 +27,7 @@ from c2corg_api.linksuggest.runs import (
     CHECK_DISMISSED,
     CHECK_MIN_DECISIONS,
     lock_decisions,
+    mark_level,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.area import Area
@@ -458,12 +459,14 @@ def set_link_suggestion_name(request):
                 LinkSuggestion.key == key, LinkSuggestion.action == 'add'
             )
         )
+        mark_level(DBSession, key, BLOCK)
     elif action == CHECK:
         DBSession.execute(
             LinkSuggestion.__table__.update()
             .where(LinkSuggestion.key == key, LinkSuggestion.action == 'add')
             .values(level=CHECK)
         )
+        mark_level(DBSession, key, CHECK)
     DBSession.flush()
     return {'key': key, 'action': action}
 

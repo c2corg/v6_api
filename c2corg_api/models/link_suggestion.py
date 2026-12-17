@@ -218,7 +218,7 @@ class LinkSuggestionTarget(Base):
 
 
 class LinkSuggestionCapRate(Base):
-    """How often a name is written capitalized in all the texts (the weekly run)."""
+    """How often a name is written capitalized in all the texts (the full run)."""
 
     __tablename__ = 'link_suggestion_cap_rates'
 
@@ -244,6 +244,20 @@ class LinkSuggestionKeyOverride(Base):
     __table_args__ = ({'schema': schema},)
 
 
+class LinkSuggestionKeyLevel(Base):
+    """The level of a name as the feedback set it at the last run (block, check).
+
+    A name whose level changes since is analysed again in the texts naming it.
+    """
+
+    __tablename__ = 'link_suggestion_key_levels'
+
+    key = Column(String(250), primary_key=True)
+    level = Column(String(10), nullable=False)
+
+    __table_args__ = ({'schema': schema},)
+
+
 class LinkSuggestionRun(Base):
     """A run of the job: what it did and what it cost (monitoring)."""
 
@@ -258,6 +272,9 @@ class LinkSuggestionRun(Base):
     added = Column(Integer)
     removed = Column(Integer)
     error = Column(Text)
+    # the version of the rules (RULES_VERSION) the run applied: a full run again
+    # when it changes
+    rules_version = Column(Integer)
 
     __table_args__ = (
         Index('ix_guidebook_link_suggestion_runs_started_at', 'started_at'),
