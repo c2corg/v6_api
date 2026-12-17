@@ -124,6 +124,13 @@ def info_url(provider, video_id):
     )
 
 
+def player_url(video_id):
+    """Return the address of the player of Vimeo for a video (vimeo.com/ID[/hash])."""
+    number, _, hash_ = video_id.partition('/')
+    query = f'h={hash_}&dnt=1' if hash_ else 'dnt=1'
+    return f'https://player.vimeo.com/video/{quote(number, safe="")}?{query}'
+
+
 @dataclass
 class Info:
     """What the site of a video said of it: its status and, when ok, its credit."""
@@ -266,8 +273,29 @@ def apply(video, info, answer, now):
 def check_video(video, now):
     """Ask the site of a video what it says of it; the number of requests made."""
     answer = fetch(info_url(video.provider, video.video_id))
+    if video.provider == VIMEO and answer.http_status == 404:
+        # the oEmbed of Vimeo answers 404 for a private video, or one its
+        # author refuses the players of other sites, as for a deleted one;
+        # its player tells them apart: 403 ("This video isn't available")
+        # or 404
+        player = fetch(player_url(video.video_id), read_body=False)
+        # its status kept (403, 404...), the one that decided
+        apply(video, read_player_answer(player), player, now)
+        return 2
     apply(video, read_answer(video.provider, answer), answer, now)
     return 1
+
+
+def read_player_answer(answer):
+    """Return what the player of Vimeo says of a video oEmbed does not know."""
+    if answer.error:
+        return None
+    if answer.http_status in (401, 403):
+        return Info(RESTRICTED)
+    if answer.http_status in (404, 410):
+        return Info(GONE)
+    # no answer, or a video it plays that oEmbed does not know: tomorrow
+    return None
 
 
 def sync_videos(session, now):
@@ -381,6 +409,9 @@ def run_in(session, requests_per_run, now=None):
         return 0
     requests = 0
     for video in due_videos(session, start, requests_per_run):
+        if requests >= requests_per_run:
+            # two requests for some videos of Vimeo
+            break
         key = (video.provider, video.video_id)
         if requests:
             # one request per second
