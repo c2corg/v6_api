@@ -70,6 +70,8 @@ def test_proposed_in_the_list(client, dead):
         'review': None,
         'reviewed_at': None,
         'reviewed_by': None,
+        'copy_status': None,
+        'copy_checked_at': None,
     }
 
 
@@ -117,6 +119,19 @@ def test_use(client, session, dead, user_ids):
         dead.route1.document_id,
         dead.waypoint1.document_id,
     }
+
+
+def test_archived_copy_status(client, session, dead):
+    _archive(client, 'use')
+    archive = _list(client, '?archived=true').json['links'][0]['archive']
+    assert (archive['copy_status'], archive['copy_checked_at']) == (None, None)
+    # the archive no longer shows it: dead, to fix by hand
+    _check(session, COPY, 'dead', failures=3)
+    archive = _list(client, '?archived=true').json['links'][0]['archive']
+    assert archive['copy_status'] == 'dead'
+    assert archive['copy_checked_at'] is not None
+    # listed to review as any dead link
+    assert COPY in _urls(_list(client).json)
 
 
 def test_use_another_copy_then_cancel(client, session, dead):

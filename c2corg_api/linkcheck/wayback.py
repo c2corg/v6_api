@@ -21,6 +21,13 @@ months.
 Never for a video (YouTube, Vimeo, Dailymotion: VIDEO_HOST): the archive keeps
 no video that plays, and its address would only tell the archive what the texts
 link.
+
+The copies the texts link (chosen by a moderator, or written by a contributor)
+are checked too, by the checker (checker.check_copies): only that the archive
+still shows them (a capture of the same page, about the same time), never what
+they show, which does not change. Again after COPY_INTERVAL when shown; a copy
+the archive no longer shows (the owner of the site asked to exclude it...) is
+dead after failing a few times, weeks apart, as any link: to fix by hand.
 """
 
 import difflib
@@ -57,6 +64,16 @@ _CDX = 'https://web.archive.org/cdx/search/cdx'
 
 # the address of a copy: https://web.archive.org/web/<14 digits>/<address>
 COPY_RE = re.compile(r'^https?://web\.archive\.org/web/(\d{14})/(https?://.+)$')
+
+# a copy the archive shows is checked again after (5 years): it does not change
+COPY_INTERVAL = timedelta(days=5 * 365)
+# a copy shown by the archive at another time than its address says (the
+# archive sends to the closest capture it has): the same copy if that close
+COPY_NEAR = timedelta(days=90)
+# the copies checked per run of the checker (every 10 minutes): about 140 a day
+COPY_CHECKS_PER_RUN = 1
+# the error of a copy the archive shows at another time only
+OTHER_CAPTURE = 'other_capture'
 
 # links looked up per run of the checker (every 10 minutes): about 400 a day
 LOOKUPS_PER_RUN = 3
@@ -108,10 +125,59 @@ def copy_time(timestamp):
     return datetime.strptime(timestamp, '%Y%m%d%H%M%S').replace(tzinfo=UTC)
 
 
+def _page_key(url):
+    """Return an address as the archive tells pages apart (no scheme, no www.)."""
+    parts = urlsplit(url)
+    host = parts.netloc.lower().removeprefix('www.')
+    return urlunsplit(('', host, parts.path.rstrip('/'), parts.query, ''))
+
+
+def shows_copy(url, answer):
+    """Tell whether the archive shows the copy of an address (fetch.Answer)."""
+    # a capture of the same page (http or https, with www. or not), at about
+    # the time the address says (COPY_NEAR); for an address without its 14
+    # digits (/web/2019/..., /web/*/...), any page of the archive
+    if answer.http_status != 200:
+        return False
+    asked, shown = COPY_RE.match(url), COPY_RE.match(answer.final_url or '')
+    if asked is None:
+        return urlsplit(answer.final_url or '').netloc.lower() == ARCHIVE_HOST
+    if shown is None or _page_key(asked.group(2)) != _page_key(shown.group(2)):
+        return False
+    gap = abs(copy_time(shown.group(1)) - copy_time(asked.group(1)))
+    return gap <= COPY_NEAR
+
+
+def due_copies(session, now, limit):
+    """Return the copies the texts link to check now: never checked first."""
+    return (
+        session.query(LinkCheck)
+        .filter(
+            LinkCheck.host == ARCHIVE_HOST,
+            or_(LinkCheck.next_check_at.is_(None), LinkCheck.next_check_at <= now),
+        )
+        .order_by(LinkCheck.next_check_at.nulls_first(), LinkCheck.url)
+        .limit(limit)
+        .all()
+    )
+
+
+def archive_host(session):
+    """Return the host of the archive (LinkHost), created if needed (committed)."""
+    host = session.get(LinkHost, ARCHIVE_HOST)
+    if host is None:
+        host = LinkHost(host=ARCHIVE_HOST)
+        session.add(host)
+        session.commit()
+    return host
+
+
 def due_condition(now):
     """Return the condition (SQL) of the links whose page is gone."""
+    # not a copy of the archive (a lost copy: no copy of a copy)
     review = func.coalesce(LinkCheck.review, '')
     return and_(
+        LinkCheck.host != ARCHIVE_HOST,
         review != GENUINE,
         LinkCheck.host.op('!~')(VIDEO_HOST),
         func.lower(func.coalesce(LinkCheck.final_url, '')).op('!~')(_VIDEO_URL),
@@ -363,7 +429,7 @@ def look_up(session, archive, check, now):
     check.archive_doubts = ','.join(found) or None
 
 
-def _refused(host, now):
+def refused(host, now):
     """Wait before asking the archive again, longer at each refusal in a row."""
     host.inconclusive = (host.inconclusive or 0) + 1
     wait = min(REFUSED_WAIT * 2 ** min(host.inconclusive - 1, 6), REFUSED_WAIT_MAX)
@@ -374,11 +440,7 @@ def run(session, now, lookups=LOOKUPS_PER_RUN, archive=None):
     """Look up the copies of a few links (each committed); the requests made."""
     if lookups <= 0:
         return 0
-    host = session.get(LinkHost, ARCHIVE_HOST)
-    if host is None:
-        host = LinkHost(host=ARCHIVE_HOST)
-        session.add(host)
-        session.commit()
+    host = archive_host(session)
     if host.next_request_at is not None and host.next_request_at > now:
         return 0
     archive = archive or Archive()
@@ -391,7 +453,7 @@ def run(session, now, lookups=LOOKUPS_PER_RUN, archive=None):
         except Refused as e:
             session.rollback()
             log.warning('Wayback: the archive refused (%s), waiting', e)
-            _refused(host, now)
+            refused(host, now)
             session.commit()
             break
         except Exception:

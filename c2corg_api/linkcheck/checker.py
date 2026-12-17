@@ -8,8 +8,10 @@ times, weeks apart (see apply), at once when it points to a file of a
 computer (http://file:///C:/...). A host that keeps answering nothing
 conclusive (403 to robots...) is asked again later and later. Nothing is
 shown yet: the moderators will review the results, and genuine links will
-lose rel="nofollow ugc". After the checks, the archived copies of a few links
-whose page is gone are looked up (linkcheck.wayback).
+lose rel="nofollow ugc". After the checks, a copy of the Wayback Machine the
+texts link is checked (check_copies: still shown by the archive, again after
+years), and the archived copies of a few links whose page is gone are looked
+up (linkcheck.wayback).
 """
 
 import logging
@@ -93,15 +95,14 @@ def _jitter(interval):
 def sync_link_checks(session, now):
     """Add the URLs newly linked by collaborative documents, forget the old ones."""
     # (added or seen again, forgotten). The documents shown: not merged (a
-    # deleted document has no locale any more, so no link). Not the copies of
-    # the Wayback Machine (linkcheck.wayback): a moderator chose them.
+    # deleted document has no locale any more, so no link). The copies of the
+    # Wayback Machine too: checked apart (check_copies).
     urls = (
         select(ExternalLink.url, func.min(ExternalLink.host).label('host'))
         .join(Document, Document.document_id == ExternalLink.document_id)
         .where(
             Document.redirects_to.is_(None),
             collaborative(Document),
-            ExternalLink.host != wayback.ARCHIVE_HOST,
         )
         .group_by(ExternalLink.url)
     )
@@ -149,12 +150,14 @@ def sync_link_checks(session, now):
 
 def due_checks(session, now, limit):
     """Return the URLs to check now: one per host, the most overdue first."""
-    # asked by a moderator first (RECHECK_AT), then never checked, then by date
+    # asked by a moderator first (RECHECK_AT), then never checked, then by date;
+    # not the copies of the archive (check_copies)
     order = (func.coalesce(LinkCheck.next_check_at, NEVER_CHECKED),)
     per_host = (
         select(LinkCheck.url)
         .join(LinkHost, LinkHost.host == LinkCheck.host)
         .where(
+            LinkCheck.host != wayback.ARCHIVE_HOST,
             or_(LinkCheck.next_check_at.is_(None), LinkCheck.next_check_at <= now),
             or_(LinkHost.next_request_at.is_(None), LinkHost.next_request_at <= now),
         )
@@ -347,6 +350,53 @@ def _wait_with_trusted_host(session, host_row):
     )
 
 
+def check_copy(archive, check, now):
+    """Check that the archive still shows a copy (wayback.Archive); raise Refused."""
+    # what it shows is not looked at: a capture does not change
+    answer = archive.get(check.url)
+    shown = wayback.shows_copy(check.url, answer)
+    apply(check, c.OK if shown else c.FAILURE, answer, now)
+    # the closest capture the archive sent to is no new address to write
+    check.final_url = None
+    check.permanent = None
+    if shown:
+        check.next_check_at = now + _jitter(wayback.COPY_INTERVAL)
+    elif answer.http_status == 200:
+        # another capture of the page, or another page
+        check.error = wayback.OTHER_CAPTURE
+
+
+def check_copies(session, archive, now, limit=wayback.COPY_CHECKS_PER_RUN):
+    """Check a few copies of the archive the texts link (each committed)."""
+    # as the lookups of copies: none while the archive makes us wait
+    host = wayback.archive_host(session)
+    if host.next_request_at is not None and host.next_request_at > now:
+        return
+    for check in wayback.due_copies(session, now, limit):
+        url = check.url
+        try:
+            session.refresh(check)
+            session.commit()
+            check_copy(archive, check, now)
+            host.inconclusive = 0
+            session.commit()
+        except wayback.Refused as e:
+            session.rollback()
+            log.warning('Link checker: the archive refused (%s), waiting', e)
+            wayback.refused(host, now)
+            session.commit()
+            return
+        except Exception:
+            # one odd answer must not stop the runs: this copy waits
+            log.exception('Link checker: checking %s failed', url)
+            session.rollback()
+            session.query(LinkCheck).filter(LinkCheck.url == url).update(
+                {LinkCheck.next_check_at: now + FAILING_INTERVAL},
+                synchronize_session=False,
+            )
+            session.commit()
+
+
 def block_by_robots(session, now, limit=ROBOTS_BLOCKS_PER_RUN):
     """Mark blocked the due URLs their host's robots.txt forbids; return how many."""
     # robots.txt as read by the checks (at most a week old): no request here.
@@ -501,7 +551,10 @@ def run_in(session, requests_per_run, now=None, archive_lookups=0):
     if blocked:
         log.info('Link checker: %d URLs blocked by robots.txt', blocked)
     if archive_lookups:
-        archived = wayback.run(session, now or datetime.now(UTC), archive_lookups)
-        log.info('Link checker: %d requests to the archive', archived)
-        requests += archived
+        # one client: its pause between two requests holds for both
+        archive = wayback.Archive()
+        check_copies(session, archive, now or datetime.now(UTC))
+        wayback.run(session, now or datetime.now(UTC), archive_lookups, archive)
+        log.info('Link checker: %d requests to the archive', archive.requests)
+        requests += archive.requests
     return requests
