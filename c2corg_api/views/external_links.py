@@ -9,7 +9,11 @@ links of a site the checker cannot read (it refuses robots) are checked by
 hand, again after a year (`hand`).
 """
 
+import logging
+import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, case, func, or_, select, tuple_
@@ -986,6 +990,46 @@ def _check_new_address(url, answer, now):
     DBSession.flush()
 
 
+log = logging.getLogger(__name__)
+
+# the time a replacement may spend on the site of the link (its robots.txt,
+# the page, the same page over https), below the 50 s after which HAProxy
+# gives up (a 504): past it, a refusal and no document changed, instead of
+# a replacement done while the moderator is told it failed
+REPLACE_BUDGET = 40
+# a replacement slower than this is logged, with the time of each step
+REPLACE_SLOW = 10
+
+# the requests of the replacements to the sites, in threads, so that a
+# replacement waits for them until its deadline only; one still running then
+# ends by itself (fetch.TOTAL_TIMEOUT), its thread is free again
+_SITE_REQUESTS = ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix='linkcheck-replace'
+)
+
+
+def _before(deadline, url, func, *args):
+    """Return func(*args), run before the deadline; else a 400 (too slow)."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise HTTPBadRequest(replace.TOO_SLOW)
+    request = _SITE_REQUESTS.submit(func, *args)
+    try:
+        return request.result(timeout=left)
+    except FutureTimeoutError as e:
+        request.cancel()
+        log.warning('replacement of %s: the site answers too slowly', url)
+        raise HTTPBadRequest(replace.TOO_SLOW) from e
+
+
+def _fetch_page(url):
+    """Request a page, then the same page over https (Answer.upgraded)."""
+    answer = checker.fetch(url)
+    # the same page over https: its address to write (not waiting: one request)
+    checker.https_upgrade(answer, pause=False)
+    return answer
+
+
 @write(
     validators=[body_validator(ReplaceSchema), _validate_url],
     permission='moderator',
@@ -1008,14 +1052,21 @@ def replace_external_link(request):
         raise HTTPBadRequest('this link cannot be replaced')
     host = DBSession.get(LinkHost, check.host)
     now = datetime.now(UTC)
-    allowed, _ = checker.robots_allow(host, check.url, now)
+    started = time.monotonic()
+    deadline = started + REPLACE_BUDGET
+    robots = None
+    if checker.robots_due(host, now):
+        robots = _before(
+            deadline, check.url, checker.fetch, checker.robots_url(check.url)
+        )
+    allowed = checker.robots_read(host, check.url, robots, now)
     if allowed is None:
         raise HTTPBadRequest(replace.NO_ROBOTS)
     if not allowed:
         raise HTTPBadRequest(replace.NOT_ALLOWED)
-    answer = checker.fetch(check.url)
-    # the same page over https: its address to write (not waiting: one request)
-    checker.https_upgrade(answer, pause=False)
+    robots_at = time.monotonic()
+    answer = _before(deadline, check.url, _fetch_page, check.url)
+    page_at = time.monotonic()
     try:
         url = replace.new_address(check, answer, request.validated['temporary'])
     except ValueError as e:
@@ -1034,6 +1085,15 @@ def replace_external_link(request):
     rel.invalidate(DBSession, credited ^ rel.credited_urls(DBSession, [url], now))
     if changed:
         notify_es_syncer(request.registry.queue_config)
+    done_at = time.monotonic()
+    if done_at - started > REPLACE_SLOW:
+        log.warning(
+            'slow replacement of %s: robots.txt %.1f s, page %.1f s, documents %.1f s',
+            check.url,
+            robots_at - started,
+            page_at - robots_at,
+            done_at - page_at,
+        )
     return {
         'url': check.url,
         'new_url': url,

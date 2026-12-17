@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -17,6 +18,7 @@ from c2corg_api.tests.views.test_external_links_tab import (
     _urls,
     _write,
 )
+from c2corg_api.views import external_links
 
 OLD = 'http://moved.example/old'
 NEW = 'https://moved.example/new'
@@ -236,6 +238,39 @@ def test_replace_robots(client, session, moved):
     session.flush()
     body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
     assert 'refuses the link checker' in str(body)
+
+
+def test_replace_robots_read_again(client, session, moved):
+    # a robots.txt read more than a week ago: requested again
+    host = session.get(LinkHost, 'moved.example')
+    host.robots_fetched_at = None
+    session.flush()
+    moved['http://moved.example/robots.txt'] = f.Answer(
+        url='http://moved.example/robots.txt',
+        urls=['http://moved.example/robots.txt'],
+        statuses=[200],
+        http_status=200,
+        content_type='text/plain',
+        text='User-agent: *\nDisallow: /',
+    )
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
+    assert 'refuses the link checker' in str(body)
+
+
+def test_replace_too_slow(client, session, docs, moved, monkeypatch):  # noqa: F811
+    # a site slower than the time given to a replacement: refused before
+    # HAProxy gives up, no document changed
+    monkeypatch.setattr(external_links, 'REPLACE_BUDGET', 0.2)
+
+    def slow(url, read_body=True):
+        time.sleep(1)
+        return moved[OLD]
+
+    monkeypatch.setattr(checker, 'fetch', slow)
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
+    assert 'answers too slowly' in str(body)
+    session.expire_all()
+    assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
 
 
 def test_replace_reserved_to_the_moderators(client, moved):
