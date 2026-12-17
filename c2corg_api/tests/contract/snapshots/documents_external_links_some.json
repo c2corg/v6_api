@@ -19,7 +19,7 @@
         "archive": {
           "any_of": [
             "\"null\"",
-            "{\"captured_at\": \"str\", \"doubts\": [\"str\"], \"looked_up_at\": \"str\", \"review\": \"str\", \"reviewed_at\": \"str\", \"reviewed_by\": {\"forum_username\": \"str\", \"moderator\": \"bool\", \"name\": \"str\", \"user_id\": \"int\"}, \"title\": \"str\", \"url\": \"str\"}"
+            "{\"captured_at\": \"str\", \"copy_checked_at\": \"null\", \"copy_status\": \"null\", \"doubts\": [\"str\"], \"looked_up_at\": \"str\", \"review\": \"str\", \"reviewed_at\": \"str\", \"reviewed_by\": {\"forum_username\": \"str\", \"moderator\": \"bool\", \"name\": \"str\", \"user_id\": \"int\"}, \"title\": \"str\", \"url\": \"str\"}"
           ]
         },
         "documents": [

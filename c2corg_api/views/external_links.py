@@ -95,8 +95,12 @@ HAND_CHECK_VALID = timedelta(days=365)
 # the status of a link in the list: gone when a moderator said so
 _listed_status = case((LinkCheck.review == GONE, GONE_STATUS), else_=LinkCheck.status)
 
-# a host the checker cannot read: it keeps answering nothing conclusive
-_uncheckable = LinkHost.inconclusive >= HOST_BACKOFF_AFTER
+# a host the checker cannot read: it keeps answering nothing conclusive (not
+# the archive: when it makes us wait, its copies are checked later)
+_uncheckable = and_(
+    LinkHost.inconclusive >= HOST_BACKOFF_AFTER,
+    LinkHost.host != wayback.ARCHIVE_HOST,
+)
 
 # the documents shown per link at most (the others are counted)
 DOCUMENTS_MAX = 20
@@ -289,6 +293,7 @@ def list_external_links(
                 copies.get(row.LinkCheck.archive_url, [])
                 + documents.get(row.LinkCheck.url, [])
             )
+    copies = _copy_checks(rows)
     added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
@@ -326,7 +331,9 @@ def list_external_links(
                     titles,
                 ),
                 'reviewed_by': _user(users, row.LinkCheck.reviewed_by),
-                'archive': _archive(row.LinkCheck, users),
+                'archive': _archive(
+                    row.LinkCheck, users, copies.get(row.LinkCheck.archive_url)
+                ),
                 'host_uncheckable': row.uncheckable,
                 'hand_check_due': row.uncheckable
                 and _is_hand_check_due(row.LinkCheck, now, row.host_review),
@@ -462,9 +469,26 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
-def _archive(check, users):
+def _copy_checks(rows):
+    """Return the checks of the copies the texts link instead of links: {url: check}."""
+    urls = [
+        row.LinkCheck.archive_url
+        for row in rows
+        if row.LinkCheck.archive_review == ARCHIVE_VALIDATED
+        and row.LinkCheck.archive_url
+    ]
+    if not urls:
+        return {}
+    return {
+        check.url: check
+        for check in DBSession.query(LinkCheck).filter(LinkCheck.url.in_(urls))
+    }
+
+
+def _archive(check, users, copy=None):
     """Return the archived copy proposed for a link and its decision, or None."""
-    # None: never looked up; url None: no copy found (looked_up_at)
+    # None: never looked up; url None: no copy found (looked_up_at). copy: the
+    # check of the copy the texts link (validated), None before the first one
     if check.archive_looked_up_at is None and check.archive_review is None:
         return None
     # import here: document_trash imports the views of the documents
@@ -479,6 +503,10 @@ def _archive(check, users):
         'review': check.archive_review,
         'reviewed_at': _iso(check.archive_reviewed_at),
         'reviewed_by': _user(users, check.archive_reviewed_by),
+        # whether the archive still shows the copy the texts link: dead, it
+        # does not any more (to fix by hand)
+        'copy_status': copy.status if copy else None,
+        'copy_checked_at': _iso(copy.last_checked_at) if copy else None,
     }
 
 
@@ -850,6 +878,11 @@ def _check_new_address(url, answer, now):
         check = LinkCheck(url=url, host=host, status=UNCHECKED, failures=0)
         DBSession.add(check)
     check.last_seen_at = now
+    if host == wayback.ARCHIVE_HOST:
+        # a copy of the archive: whether the archive shows it, checked apart
+        # (checker.check_copies), not what it shows
+        DBSession.flush()
+        return
     page = Answer(
         url=url,
         urls=[url],

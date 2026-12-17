@@ -34,6 +34,14 @@ class LinkArchive(ResponseModel):
     review: Literal['validated', 'refused'] | None = None
     reviewed_at: datetime.datetime | None = None
     reviewed_by: UserSummary | None = None
+    copy_status: Literal['unchecked', 'ok', 'failing', 'dead'] | None = Field(
+        None,
+        description='The check of the copy the texts link (review validated): '
+        'whether the archive still shows it, checked again every 5 years once '
+        'fine; dead: it does not any more, to fix by hand. Null: not checked '
+        'yet, or no copy used.',
+    )
+    copy_checked_at: datetime.datetime | None = None
 
 
 class ArchiveDecision(ResponseModel):
