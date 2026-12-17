@@ -8,7 +8,7 @@
 
 import json
 import logging
-import time
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -234,6 +234,33 @@ def _of_known_regions(feed, found):
     return kept
 
 
+def _download(url, headers, opened):
+    with requests.get(
+        url,
+        headers={**headers, 'User-Agent': USER_AGENT},
+        timeout=TIMEOUT,
+        stream=True,
+    ) as response:
+        opened['response'] = response
+        if opened.get('expired'):
+            raise UpstreamError(f'{url} took too long to answer')
+        if response.status_code in (304, 404):
+            return Payload.of(response)
+        if not response.ok:
+            raise UpstreamError(f'{url} answered {response.status_code}')
+        content = bytearray()
+        for chunk in response.iter_content(chunk_size=65536):
+            if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
+                raise UpstreamError(f'{url} answered with an oversized payload')
+            content.extend(chunk)
+        return Payload(
+            bytes(content),
+            response.headers.get('Content-Type'),
+            response.headers.get('ETag'),
+            response.headers.get('Last-Modified'),
+        )
+
+
 class PyAvaCoreHarvester(Harvester):
     """The services read through pyAvaCore (sources: `NO:NO-3011`, `IS`)."""
 
@@ -258,33 +285,33 @@ class PyAvaCoreHarvester(Harvester):
         url = feed.url_for(key)
         # A validator for yesterday's ICGC URL cannot validate today's.
         headers = {} if '{date}' in feed.url_template else state.conditional_headers()
-        try:
-            with requests.get(
-                url,
-                headers={**headers, 'User-Agent': USER_AGENT},
-                timeout=TIMEOUT,
-                stream=True,
-            ) as response:
-                if response.status_code in (304, 404):
-                    return Payload.of(response)
-                if not response.ok:
-                    raise UpstreamError(f'{url} answered {response.status_code}')
-                content = bytearray()
-                deadline = time.monotonic() + MAX_DOWNLOAD_SECONDS
-                for chunk in response.iter_content(chunk_size=65536):
-                    if time.monotonic() > deadline:
-                        raise UpstreamError(f'{url} took too long to answer')
-                    if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
-                        raise UpstreamError(f'{url} answered with an oversized payload')
-                    content.extend(chunk)
-                return Payload(
-                    bytes(content),
-                    response.headers.get('Content-Type'),
-                    response.headers.get('ETag'),
-                    response.headers.get('Last-Modified'),
-                )
-        except requests.exceptions.RequestException as e:
-            raise UpstreamError(str(e)) from e
+        # The deadline must hold while a read is pending (a server sending a
+        # byte per timeout never trips `timeout`): download in a thread, and
+        # close the response from here when time is up.
+        outcome = {}
+        opened = {}
+
+        def download():
+            try:
+                outcome['payload'] = _download(url, headers, opened)
+            except BaseException as e:
+                outcome['error'] = e
+
+        thread = threading.Thread(target=download, daemon=True, name='pyavacore')
+        thread.start()
+        thread.join(MAX_DOWNLOAD_SECONDS)
+        if thread.is_alive():
+            opened['expired'] = True
+            response = opened.get('response')
+            if response is not None:
+                response.close()
+            raise UpstreamError(f'{url} took too long to answer')
+        if 'error' in outcome:
+            e = outcome['error']
+            if isinstance(e, requests.exceptions.RequestException):
+                raise UpstreamError(str(e)) from e
+            raise e
+        return outcome['payload']
 
     def store(self, session, source, payload):
         # no bulletin (404)

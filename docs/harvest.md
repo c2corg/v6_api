@@ -311,8 +311,9 @@ provider of the EAWS metadata when they give none (`caaml._normalized`) and `cus
 "Switching it on").
 
 These services have **no on-demand fallback**: the stored bulletins are their only source (the on-demand fetch of the
-read path knows Météo-France and the native CAAML services). A region with nothing stored, or a database error, answers
-like a region without a service (a 404) until the harvest fills the store again.
+read path knows Météo-France and the native CAAML services). A region with nothing stored answers like a region without a service (a 404) until the
+harvest fills the store again; a database error answers 503 on the region day and ratings endpoints, and may be a 404
+on `/latest`.
 
 A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `parse`, `keys`: one source each, none: a single source named
 as the service). Sources are `<service>:<key>` (`avalanche.pyavacore:NO:NO-3011`) or the service (`avalanche.pyavacore:CZ`).

@@ -488,9 +488,14 @@ def _row(provider, lang, bulletin, source_id):
 
 def _restore_region(session, region_id, day, excluded_id):
     # The rating of a region a correction dropped: the latest of the other
-    # publications still covering it that day, if any.
+    # publications still covering it that day, if any. Locked: a concurrent
+    # correction of that publication waits for this transaction (then drops
+    # the restored row with its own), or has committed before we read it. Two
+    # corrections restoring from each other's publication can deadlock:
+    # PostgreSQL aborts one, which the harvest retries.
     others = session.scalars(
         select(AvalancheBulletin)
+        .with_for_update(of=AvalancheBulletin)
         .where(
             AvalancheBulletin.id != excluded_id,
             AvalancheBulletin.region_ids.contains([region_id]),

@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import threading
+import time
 from datetime import UTC, date, datetime
 from unittest.mock import patch
 
@@ -224,11 +226,30 @@ def test_oversized_download_is_not_stored(monkeypatch):
             PyAvaCoreHarvester().fetch('PL-12', State())
 
 
-def test_slow_download_is_not_stored(monkeypatch):
-    monkeypatch.setattr(pyavacore, 'MAX_DOWNLOAD_SECONDS', -1)
-    with patch(GET, return_value=answer(200, b'[]')):
-        with pytest.raises(UpstreamError, match='too long'):
-            PyAvaCoreHarvester().fetch('PL-12', State())
+def test_slow_download_is_cut_while_a_read_is_pending(monkeypatch):
+    monkeypatch.setattr(pyavacore, 'MAX_DOWNLOAD_SECONDS', 0.2)
+    release = threading.Event()
+    response = answer(200)
+    response._content = False
+    response._content_consumed = False
+
+    def trickle(chunk_size=1, decode_unicode=False):
+        # a server whose every read is within the timeout, but never ends
+        while not release.wait(0.05):
+            yield b'x'
+
+    response.iter_content = trickle
+    closed = []
+    response.close = lambda: (closed.append(True), release.set())
+    started = time.monotonic()
+    try:
+        with patch(GET, return_value=response):
+            with pytest.raises(UpstreamError, match='too long'):
+                PyAvaCoreHarvester().fetch('PL-12', State())
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2
+    assert closed
 
 
 def test_harvest(harvest_session, clock):  # noqa: F811
