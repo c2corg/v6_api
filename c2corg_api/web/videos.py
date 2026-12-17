@@ -181,7 +181,10 @@ def thumbnail(id: Id, referer: Referer = None):
             headers={'Retry-After': THUMBNAIL_RETRY_AFTER, 'Cache-Control': 'no-store'},
         )
     try:
-        answer = fetch(address, image=True, timeout=THUMBNAIL_TIMEOUT)
+        # a redirection too stays on the image servers of the video sites
+        answer = fetch(
+            address, image=True, timeout=THUMBNAIL_TIMEOUT, allowed=_thumbnail_host
+        )
     finally:
         _thumbnail_fetches.release()
     content_type = answer.content_type.split(';')[0].strip().lower()
@@ -197,6 +200,8 @@ def thumbnail(id: Id, referer: Referer = None):
         headers={
             'Cache-Control': THUMBNAIL_CACHE_CONTROL,
             'X-Content-Type-Options': 'nosniff',
+            # the CORS headers depend on the Origin (as /videos)
+            'Vary': 'Origin',
         },
     )
 

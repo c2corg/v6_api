@@ -108,9 +108,11 @@ def cdn(monkeypatch):
     answers = {}
     asked = []
 
-    def fetch(url, read_body=True, image=False, timeout=None):
+    def fetch(url, read_body=True, image=False, timeout=None, allowed=None):
         asked.append(url)
         assert image
+        # the thumbnail hosts only, each redirection too
+        assert allowed is web_videos._thumbnail_host
         return answers.get(url) or Answer(url=url, error='dns')
 
     monkeypatch.setattr(web_videos, 'fetch', fetch)
@@ -132,6 +134,7 @@ class TestThumbnail:
         assert response.content_type == 'image/jpeg'
         assert response.headers['Cache-Control'] == 'public, max-age=86400'
         assert response.headers['X-Content-Type-Options'] == 'nosniff'
+        assert response.headers['Vary'] == 'Origin'
         assert asked == [address]
 
     @contract(THUMBNAIL)

@@ -54,6 +54,9 @@ TLS_CHAIN = 'tls_chain'
 TIMEOUT = 'timeout'
 CONNECTION = 'connection'
 TOO_MANY_REDIRECTS = 'too_many_redirects'
+# an address the caller does not allow (a thumbnail redirected off the image
+# servers of the video sites, web.videos): never stored
+NOT_ALLOWED = 'not_allowed'
 
 _TITLE_RE = re.compile(rb'<title[^>]*>(.*?)</title\s*>', re.IGNORECASE | re.DOTALL)
 _META_CHARSET_RE = re.compile(rb'<meta[^>]+charset=["\']?([\w-]+)', re.IGNORECASE)
@@ -270,7 +273,7 @@ def _resolve_before(host, port, deadline):
         raise FetchError(TIMEOUT) from e
 
 
-def _open(scheme, host, port, path, deadline, watchdog):
+def _open(scheme, host, port, path, deadline, watchdog, image=False):
     """Send a GET to a public address of the host; return the response."""
     address = _resolve_before(host, port, deadline)
     # within the deadline (a thumbnail: 5 s), the connection too: the
@@ -304,6 +307,11 @@ def _open(scheme, host, port, path, deadline, watchdog):
         'Accept-Language': 'fr,en;q=0.8,*;q=0.5',
         'Accept-Encoding': 'gzip, deflate',
     }
+    if image:
+        # not compressed: a compressed stream cut short decodes to a part,
+        # without an error (_read_whole); images are compressed already
+        headers['Accept'] = 'image/*'
+        headers['Accept-Encoding'] = 'identity'
     try:
         return pool.urlopen(
             'GET',
@@ -369,13 +377,16 @@ def _read_whole(response, deadline, watchdog, limit=MAX_BYTES):
         response.release_conn()
     if not complete or watchdog.fired or size > limit:
         return None
-    body = b''.join(chunks)
-    # the length sent counts the bytes on the wire: compared unless compressed
-    length = response.headers.get('Content-Length', '')
+    # compressed though asked not to be (_open): a stream cut short gives a
+    # part without an error, so it is refused; else the length sent is that
+    # of the body
     encoded = response.headers.get('Content-Encoding', '').strip().lower()
-    if length.isdigit() and encoded in ('', 'identity') and int(length) != size:
+    if encoded not in ('', 'identity'):
         return None
-    return body or None
+    length = response.headers.get('Content-Length', '')
+    if length.isdigit() and int(length) != size:
+        return None
+    return b''.join(chunks) or None
 
 
 def _decode(body, content_type):
@@ -403,28 +414,32 @@ def page_title(text):
     return title[:300] or None
 
 
-def fetch(url, read_body=True, image=False, timeout=None):
+def fetch(url, read_body=True, image=False, timeout=None, allowed=None):
     """Request a URL, following the redirections (each one checked); an Answer."""
     # image: read the body of an image too (the thumbnail of a video,
-    # web.videos), whole or not at all
+    # web.videos), whole or not at all; allowed(address): whether an address
+    # may be asked, each redirection too (else the error NOT_ALLOWED)
     answer = Answer(url=url)
     # TOTAL_TIMEOUT read now (the tests change it)
     deadline = time.monotonic() + (TOTAL_TIMEOUT if timeout is None else timeout)
     watchdog = _Watchdog(deadline)
     try:
-        _fetch(answer, url, read_body, deadline, watchdog, image)
+        _fetch(answer, url, read_body, deadline, watchdog, image, allowed)
     finally:
         watchdog.stop()
     return answer
 
 
-def _fetch(answer, url, read_body, deadline, watchdog, image=False):
+def _fetch(answer, url, read_body, deadline, watchdog, image=False, allowed=None):
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         answer.urls.append(current)
+        if allowed is not None and not allowed(current):
+            answer.error = NOT_ALLOWED
+            return
         try:
             scheme, host, port, path = _target(current)
-            response = _open(scheme, host, port, path, deadline, watchdog)
+            response = _open(scheme, host, port, path, deadline, watchdog, image)
         except FetchError as e:
             # the watchdog cut the connection: the deadline is the cause
             answer.error = TIMEOUT if watchdog.fired else e.kind
