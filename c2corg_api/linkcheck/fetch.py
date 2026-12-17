@@ -14,6 +14,7 @@ import re
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -250,12 +251,33 @@ class _WatchedHTTPSConnection(urllib3.connection.HTTPSConnection):
         return sock
 
 
+# the lookups of the names (getaddrinfo has no timeout): in threads, so that
+# a fetch waits for one until its deadline only; a lookup still running then
+# ends by itself (the timeout of the resolver), its thread is free again
+_RESOLVER = ThreadPoolExecutor(max_workers=8, thread_name_prefix='linkcheck-dns')
+
+
+def _resolve_before(host, port, deadline):
+    """Return a public address of a host found before the deadline (resolve_public)."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchError(TIMEOUT)
+    lookup = _RESOLVER.submit(resolve_public, host, port)
+    try:
+        return lookup.result(timeout=left)
+    except TimeoutError as e:
+        lookup.cancel()
+        raise FetchError(TIMEOUT) from e
+
+
 def _open(scheme, host, port, path, deadline, watchdog):
     """Send a GET to a public address of the host; return the response."""
-    address = resolve_public(host, port)
+    address = _resolve_before(host, port, deadline)
     # within the deadline (a thumbnail: 5 s), the connection too: the
     # watchdog only watches a socket once connected
-    left = max(0.5, deadline - time.monotonic())
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchError(TIMEOUT)
     timeout = urllib3.Timeout(connect=min(CONNECT_TIMEOUT, left), read=max(1.0, left))
     if scheme == 'https':
         pool = urllib3.HTTPSConnectionPool(
