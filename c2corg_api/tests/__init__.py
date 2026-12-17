@@ -5,6 +5,7 @@ import re
 import time
 from random import randint
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -22,7 +23,7 @@ from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import UserProfile
 from c2corg_api.scripts import initializedb, initializees
 from c2corg_api.scripts.es.fill_index import fill_index
-from c2corg_api.search import configure_es_from_config
+from c2corg_api.search import configure_es_from_config, get_queue_config
 from c2corg_api.security.roles import add_token, create_claims
 
 load_dotenv()
@@ -48,13 +49,23 @@ def _isolate_worker(settings):
         'elasticsearch.index',
         # also the prefix of the rate limiting counters
         'redis.cache_key_prefix',
-        'redis.exchange',
-        'redis.queue_es_sync',
     ):
         settings[key] = f'{settings[key]}_{worker}'
 
 
+def _isolate_queue(settings):
+    """Give the run its own ES sync queue, deleted at its end."""
+    # The tests take the notifications of this queue, and empty it before
+    # each test: another run on the same Redis (another checkout, or the
+    # dev API, whose queue is the same in a common.ini) took or emptied its
+    # notifications, and the tests checking them failed at random.
+    run = uuid4().hex[:8]
+    for key in ('redis.exchange', 'redis.queue_es_sync'):
+        settings[key] = f'{settings[key]}_{run}'
+
+
 _isolate_worker(settings)
+_isolate_queue(settings)
 
 alembic_scripts_folder = os.path.realpath(
     os.path.join(curdir, '../../alembic_migration')
@@ -449,6 +460,16 @@ def teardown_package():
         alembic_config = _get_alembic_config()
         downgrade(alembic_config, 'base')
         initializees.drop_index()
+
+
+def delete_queue():
+    """Delete the ES sync queue of the run (see _isolate_queue)."""
+    queue_config = get_queue_config(settings)
+    with queue_config.connection:
+        queue = queue_config.queue(queue_config.connection)
+        # declared: kombu deletes the queues of a channel by their bindings
+        queue.declare()
+        queue.delete()
 
 
 def reset_queue(queue_config):
