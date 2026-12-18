@@ -282,8 +282,8 @@ summer is busier (not measured). So:
   hand back), the memory freed handed back to the system (`malloc_trim`) after the full run and the load of the
   names. The full run takes about as long (16 to 22 min on a busy machine): the reads of the batches replace the load
   of the index. Tried without gain: the texts of the capitalization rates read by 500 (9 MB less while counting, the
-  peak unchanged, 5 min longer), and 2 malloc arenas (`MALLOC_ARENA_MAX`: the same figures). 165 MB of the process are its imports, mostly what the other
-  jobs need (the views, FastAPI, Elasticsearch).
+  peak unchanged, 5 min longer), and 2 malloc arenas (`MALLOC_ARENA_MAX`: the same figures). 165 MB of the process
+  are its imports, mostly what the other jobs need (the views, FastAPI, Elasticsearch).
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
