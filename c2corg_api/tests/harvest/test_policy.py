@@ -122,6 +122,14 @@ def test_backoff_never_sooner():
     assert next_run(AVALANCHE_POLICY, now, None, 1) == paris(2026, 7, 16, 7)
 
 
+def test_failed_rare_source_retried_within_backoff_max():
+    weekly = Policy(default_every=7 * 24 * 60, backoff_max=12 * 60)
+    now = paris(2026, 12, 18, 8)
+    assert next_run(weekly, now, None, 1) == paris(2026, 12, 18, 8, 15)
+    assert next_run(weekly, now, None, 50) == paris(2026, 12, 18, 20)
+    assert next_run(weekly, now, None, 0) == paris(2026, 12, 25, 8)
+
+
 def test_jitter():
     now = paris(2026, 11, 24, 8)
     assert next_run(AVALANCHE_POLICY, now, rand=0.5) == paris(
