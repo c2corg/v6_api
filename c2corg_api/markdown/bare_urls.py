@@ -71,10 +71,13 @@ _USER_PART_RE = re.compile(r'www\.[^/?#]*@', re.IGNORECASE)
 # stashed already (entity, 80), as any inline raw HTML, behind a placeholder
 # of the inline patterns (markdown.util.INLINE_PLACEHOLDER); an ampersand is
 # kept in the address (BareUrlTreeprocessor finds the address again with it)
-# (InlineProcessor compiles it without IGNORECASE)
+# (InlineProcessor compiles it without IGNORECASE); in parentheses too, as
+# _PAIR (https://example.com/a(b&amp;c))
+_INLINE_CHARACTER = rf'[^{_END}]|{INLINE_PLACEHOLDER_RE.pattern}'
+_INLINE_PAIR = rf'\((?:{_INLINE_CHARACTER}|\((?:{_INLINE_CHARACTER})*\))*\)'
 _INLINE_URL_RE = (
     rf'(?i:(?<![\w@./:=\-])(?:https?://|www\.)'
-    rf'(?:[^{_END}]|{_PAIR}|{INLINE_PLACEHOLDER_RE.pattern})+)'
+    rf'(?:{_INLINE_CHARACTER}|{_INLINE_PAIR})+)'
 )
 
 
