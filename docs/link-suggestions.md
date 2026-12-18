@@ -277,9 +277,13 @@ summer is busier (not measured). So:
   (1 GB, shared with the syncer), again at each restart. Now the scheduler keeps **the names only**
   (`linksuggest/index.py`, `Names`: the targets of each name, as packed integers): the targets, places and associations
   are read for each batch of 500 texts (`load.batch_index`: the targets named in them and those around them). The
-  scheduler process: **219 MB after loading the names, peak 311 MB during the full run, 261 MB after it** (the
-  capitalization rates kept, and memory Python does not hand back), the memory freed handed back to the system
-  (`malloc_trim`) after each run. The full run takes about as long (16.5 min): the reads of the batches replace the load of the index.
+  capitalization rates, too, are read for each batch (the names written in it). The scheduler process, the job in its
+  thread: **219 MB after loading the names, peak 307 MB during the full run, 266 MB after it** (memory Python does not
+  hand back), the memory freed handed back to the system (`malloc_trim`) after each run. The full run takes about as
+  long (16 to 22 min on a busy machine): the reads of the batches replace the load of the index. Tried without gain:
+  the texts of the capitalization rates read by 500 (9 MB less while counting, the peak unchanged, 5 min longer), and
+  2 malloc arenas (`MALLOC_ARENA_MAX`: the same figures). 165 MB of the process are its imports, mostly what the other
+  jobs need (the views, FastAPI, Elasticsearch).
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).

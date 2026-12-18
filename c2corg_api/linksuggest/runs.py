@@ -120,7 +120,6 @@ class State:
     """What a job process keeps between its runs."""
 
     names: object = None  # index.Names
-    cap_rates: dict = field(default_factory=dict)
     # the start of the last run done (the next looks at the edits since)
     since: datetime | None = None
     # documents to analyse at the next run (around the targets changed while
@@ -270,16 +269,19 @@ def analyse(session, state, feedback, locales):
     """
     for batch in itertools.batched(locales, ANALYSE_BATCH, strict=False):
         index = load.batch_index(session, state.names, batch)
+        # the rates of the names written in the batch only
+        keys = {span[2] for found in index.spans.values() for span in found}
+        rates = read_cap_rates(session, keys)
         for locale in batch:
-            yield _analysed(index, state, feedback, *locale)
+            yield _analysed(index, rates, feedback, *locale)
 
 
-def _analysed(index, state, feedback, doc_id, doc_type, lang, version, fields):
+def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
     # the fields in the order of the page
     ordered = {f: fields[f] for f in _FIELD_ORDER if f in fields}
     suggestions = analyse_locale(
         index,
-        state.cap_rates,
+        rates,
         doc_id,
         lang,
         ordered,
@@ -475,7 +477,7 @@ def _existing_targets(session, rows):
 
 
 def write_cap_rates(session, counts):
-    """Replace the capitalization rates; return {key: rate}."""
+    """Replace the capitalization rates; return their number."""
     table = _TABLES['cap_rates']
     rows = [
         {'key': key[:250], 'capitalized': c, 'total': n}
@@ -486,17 +488,25 @@ def write_cap_rates(session, counts):
         session.execute(delete(table))
         for i in range(0, len(rows), 10000):
             session.execute(insert(table), rows[i : i + 10000])
-    return {r['key']: cap_rate(r['capitalized'], r['total']) for r in rows}
+    return len(rows)
 
 
-def read_cap_rates(session):
+def read_cap_rates(session, keys=None):
+    """Return the capitalization rates {key: rate}, of some keys or all."""
     c = _TABLES['cap_rates'].c
-    return {
+    query = select(c.key, c.capitalized, c.total)
+    if keys is not None:
+        if not keys:
+            return {}
+        query = query.where(c.key.in_({k[:250] for k in keys}))
+    rates = {
         key: cap_rate(capitalized, total)
-        for key, capitalized, total in session.execute(
-            select(c.key, c.capitalized, c.total)
-        )
+        for key, capitalized, total in session.execute(query)
     }
+    if keys is None:
+        return rates
+    # a key longer than the column: stored cut
+    return {k: rates[k[:250]] for k in keys if k[:250] in rates}
 
 
 def write_signatures(session, current, ids=None):
@@ -609,8 +619,9 @@ def full_run(session, state, now=None):
     for fields in load.read_all_texts(session):
         for t in fields.values():
             count_capitalized(names, t, counts)
-    state.cap_rates = write_cap_rates(session, counts)
-    log.info('Link suggestions: %d capitalization rates', len(state.cap_rates))
+    log.info(
+        'Link suggestions: %d capitalization rates', write_cap_rates(session, counts)
+    )
     feedback = read_feedback(session)
     result = Counts()
     locales = load.read_locales(session)
@@ -892,7 +903,6 @@ def start(session, state):
     Return the documents to analyse around them (and their signatures).
     """
     state.names, current = load.load_names(session)
-    state.cap_rates = read_cap_rates(session)
     stored = read_signatures(session)
     ids = current.keys() | stored.keys()
     changed = {i for i in ids if current.get(i) != stored.get(i)}
