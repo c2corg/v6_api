@@ -187,7 +187,9 @@ def test_listed_and_replaced(client, session, docs, user_ids, monkeypatch):  # n
         content_type='text/html',
         title='Refuge',
     )
-    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: answer)
+    monkeypatch.setattr(
+        checker, 'fetch', lambda url, read_body=True, timeout=None: answer
+    )
     result = client.post_json(
         '/documents/external-links/replace',
         {'url': 'http://refuge.example/', 'new_url': 'https://refuge.example/'},
@@ -228,7 +230,9 @@ def test_bare_domain_replaced(client, session, docs, user_ids, monkeypatch):  # 
         content_type='text/html',
         title='Refuge',
     )
-    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: answer)
+    monkeypatch.setattr(
+        checker, 'fetch', lambda url, read_body=True, timeout=None: answer
+    )
     result = client.post_json(
         '/documents/external-links/replace',
         {'url': 'https://refuge.example', 'new_url': 'https://www.refuge.example/'},

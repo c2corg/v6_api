@@ -182,27 +182,39 @@ def due_checks(session, now, limit):
     )
 
 
-def _robots_url(url):
+def robots_url(url):
+    """Return the address of the robots.txt of the site of a URL."""
     parts = urlsplit(url)
     return urlunsplit((parts.scheme, parts.netloc, '/robots.txt', '', ''))
 
 
+def robots_due(host_row, now):
+    """Tell whether the robots.txt of a host is to read (again): after a week."""
+    fetched_at = host_row.robots_fetched_at
+    return fetched_at is None or fetched_at < now - ROBOTS_INTERVAL
+
+
 def robots_allow(host_row, url, now):
     """Tell whether robots.txt lets us check the URL; None: unknown (try later)."""
-    # (allowed, requested): the robots.txt is read again after a week. As
-    # Google: none (4xx) allows everything; unreachable or 5xx: try later.
-    requested = False
-    fetched_at = host_row.robots_fetched_at
-    if fetched_at is None or fetched_at < now - ROBOTS_INTERVAL:
-        answer = fetch(_robots_url(url))
-        requested = True
+    # (allowed, requested): the robots.txt is read again after a week
+    requested = robots_due(host_row, now)
+    answer = fetch(robots_url(url)) if requested else None
+    return robots_read(host_row, url, answer, now), requested
+
+
+def robots_read(host_row, url, answer, now):
+    """Tell whether robots.txt lets us check the URL, from its answer if read now."""
+    # answer: the robots.txt just requested (fetch.Answer), kept for the host;
+    # None: the one kept is read. As Google: none (4xx) allows everything;
+    # unreachable or 5xx: None (unknown, try later).
+    if answer is not None:
         status = answer.http_status
         if c.classify(url, answer) in c.FAILURES and answer.error:
             # no such domain, a private address...: the check of the page
             # will tell (a failure)
-            return True, requested
+            return True
         if answer.error or status is None or status >= 500:
-            return None, requested
+            return None
         content_type = answer.content_type.lower()
         # a robots.txt answered with a page (an error page...) is no robots.txt
         if 200 <= status < 300 and 'html' not in content_type:
@@ -212,7 +224,7 @@ def robots_allow(host_row, url, now):
         host_row.robots_fetched_at = now
     parser = urllib.robotparser.RobotFileParser()
     parser.parse((host_row.robots_txt or '').splitlines())
-    return parser.can_fetch(USER_AGENT, url), requested
+    return parser.can_fetch(USER_AGENT, url)
 
 
 def apply(check, outcome, answer, now):
@@ -443,13 +455,14 @@ def _content_kind(answer):
     return answer.content_type.split(';')[0].strip().lower()
 
 
-def https_upgrade(answer, pause=True):
+def https_upgrade(answer, pause=True, timeout=None):
     """Try the https address of a page that answers over http; whether it does."""
     # Many links are http:// to sites that answer over https too (browsers
     # often go there themselves: HSTS, "https first"). The same page over https
     # (2xx, valid certificate, not redirected, same title, same kind of
     # content) is then the address to write: answer.upgraded. One request
-    # more, after a second (pause), to the same host.
+    # more, after a second (pause), to the same host, of at most timeout
+    # seconds (else fetch.TOTAL_TIMEOUT).
     final = answer.final_url
     if (
         answer.error
@@ -461,7 +474,7 @@ def https_upgrade(answer, pause=True):
     secure = 'https://' + final[len('http://') :]
     if pause:
         time.sleep(1)
-    other = fetch(secure)
+    other = fetch(secure) if timeout is None else fetch(secure, timeout=timeout)
     if (
         other.error
         or other.http_status is None

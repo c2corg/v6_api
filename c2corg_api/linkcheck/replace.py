@@ -48,6 +48,8 @@ UNUSABLE = 'the new address cannot be written in a text'
 ELSEWHERE = 'the link now leads to another address'
 NOT_ALLOWED = 'the site refuses the link checker'
 NO_ROBOTS = 'the site does not answer, try later'
+# (the view) the site took longer than the time given to a replacement
+TOO_SLOW = 'the site answers too slowly, try later'
 
 
 # the short addresses of Google kept as written: they lead to the page, and
