@@ -270,6 +270,59 @@ def test_duplicate_links_in_tables_and_lists_stay():
     assert [s for s in suggest(index, text) if s.action == REMOVE] == []
 
 
+def test_links_to_other_documents_not_retargeted():
+    """A link to an image or an outing named as a waypoint: removed if twice only."""
+    index = make_index(
+        {11: (waypoint('Col des Écrins', 'pass'), at(1), [1])},
+        {1: ('r', at(0), [])},
+    )
+    for link in ('images', 'outings'):
+        text = (
+            f'Voir [[{link}/20|la photo]] du [[{link}/20|Col des Écrins]], '
+            f'puis [[{link}/20|la photo]].'
+        )
+        found = [s for s in suggest(index, text) if s.action != 'add']
+        assert [(s.action, s.target_id) for s in found] == [(REMOVE, 20)]
+
+
+def test_retarget_by_the_type_of_each_link():
+    """The same id linked as a route and as an image: only the route retargeted."""
+    index = make_index(
+        {
+            10: (
+                Target('r', {'fr': 'Versant W'}, {'fr': 'Col des Écrins'}),
+                at(1),
+                [1],
+            ),
+            11: (waypoint('Col des Écrins', 'pass'), at(1), [1]),
+        },
+        {1: ('r', at(0), [])},
+    )
+    for first, last in (('routes', 'images'), ('images', 'routes')):
+        text = (
+            f'Par le [[{first}/10|Versant W]], puis le '
+            f'[[{last}/10|Col des Écrins]], puis le [[{first}/10|Col des Écrins]].'
+        )
+        found = [s for s in suggest(index, text) if s.action == RETARGET]
+        assert [text[s.start : s.end] for s in found] == [
+            '[[routes/10|Col des Écrins]]'
+        ]
+
+
+def test_profiles_linked_twice_left_alone():
+    """The profiles are no source nor target: not their links either."""
+    index = make_index(
+        {11: (waypoint('Col des Écrins', 'pass'), at(1), [1])},
+        {1: ('r', at(0), [])},
+    )
+    for link in ('profiles', 'users'):
+        text = (
+            f'Ouverte par [[{link}/20|Jean]], puis [[{link}/20|Jean]] et '
+            f'[[{link}/20|Col des Écrins]].'
+        )
+        assert [s for s in suggest(index, text) if s.action != 'add'] == []
+
+
 def test_retarget():
     index = make_index(
         {

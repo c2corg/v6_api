@@ -6,8 +6,13 @@
 - The incremental run (every 10 minutes): the documents edited or associated
   since the last run, the texts naming a target renamed or moved, and the
   texts of a name whose level the feedback changed (set aside, to check, put
-  back). The index stays in memory between the runs (`State`); at a start, it
-  is loaded (11 s) and compared with the signatures stored at the last run.
+  back). The names stay in memory between the runs (`State`, about 20 MB); at
+  a start, they are loaded (10 s) and the targets compared with the
+  signatures stored at the last run. The rest (the targets, places and
+  associations) is read for each batch of texts (`load.batch_index`).
+
+A full run killed (lack of memory) or failed is not started again before
+`FULL_RETRY`: the incremental runs go on meanwhile.
 
 The functions take a SQLAlchemy session; each batch of locales is committed.
 
@@ -23,6 +28,7 @@ suggested again; a name often dismissed goes down to `check`, then is set
 aside; a moderator's override wins. See docs/link-suggestions.md.
 """
 
+import itertools
 import logging
 import re
 import time
@@ -41,6 +47,7 @@ from c2corg_api.linksuggest.analyse import (
     RULES_VERSION,
     analyse_locale,
 )
+from c2corg_api.linksuggest.index import Index
 from c2corg_api.linksuggest.matching import cap_rate, count_capitalized, new_counts
 from c2corg_api.linksuggest.names import (
     SOURCE_TYPES,
@@ -73,6 +80,10 @@ log = logging.getLogger(__name__)
 # the full run again, whatever changed: a safety net (an edit missed, the
 # capitalization rates, which the incremental runs do not update)
 FULL_EVERY = timedelta(days=30)
+# a full run started and not finished (killed, failed): not again before
+FULL_RETRY = timedelta(days=1)
+# the error of a full run until it ends
+NOT_FINISHED = 'not finished (stopped, or still running)'
 # the feedback per name (decisions on links to add)
 CHECK_MIN_DECISIONS, CHECK_DISMISSED = 5, 0.5
 BLOCK_MIN_DECISIONS, BLOCK_DISMISSED = 10, 0.8
@@ -82,6 +93,8 @@ OVERRIDES = (BLOCK, CHECK, ALLOW)
 
 # the locales written at once
 WRITE_BATCH = 500
+# the locales analysed with one index (read for them from the database)
+ANALYSE_BATCH = 500
 # an edit committed while a run reads is seen by the next one
 SINCE_MARGIN = timedelta(minutes=2)
 # a word of a title looked for in the texts: the longest, at least so long
@@ -106,8 +119,7 @@ _TABLES = {
 class State:
     """What a job process keeps between its runs."""
 
-    index: object = None
-    cap_rates: dict = field(default_factory=dict)
+    names: object = None  # index.Names
     # the start of the last run done (the next looks at the edits since)
     since: datetime | None = None
     # documents to analyse at the next run (around the targets changed while
@@ -249,47 +261,57 @@ def _row(doc_id, lang, version, s):
     }
 
 
-def analyse(state, feedback, locales):
+def analyse(session, state, feedback, locales):
     """Analyse locales: yield (doc_id, lang, version, rows, linked ids, reverted).
 
+    By batches, each with the index of its documents (`load.batch_index`).
     reverted: the decisions of the pairs applied, then unlinked (suggested again).
     """
-    for doc_id, doc_type, lang, version, fields in locales:
-        # the fields in the order of the page
-        ordered = {f: fields[f] for f in _FIELD_ORDER if f in fields}
-        suggestions = analyse_locale(
-            state.index,
-            state.cap_rates,
-            doc_id,
-            lang,
-            ordered,
-            key_levels=feedback.key_levels,
-            doc_type=doc_type,
-        )
-        linked = set()
-        for t in ordered.values():
-            linked |= linked_targets(t)
-        rows, reverted = [], []
-        seen = set()
-        for s in suggestions:
-            pair = (doc_id, lang, s.action, s.target_id)
-            instead = feedback.corrections.get(pair)
-            if instead in feedback.applied and instead[3] not in linked:
-                # suggested again as before its correction, the document linked
-                # instead no more: the correction reverted (its words may not
-                # name that document)
-                reverted.append(feedback.applied.pop(instead))
-                feedback.excluded.add(instead)
-            if pair in feedback.excluded or pair in seen:
-                continue
-            seen.add(pair)
-            if pair in feedback.applied:
-                # applied, and no more linked: reverted, not suggested again
-                reverted.append(feedback.applied.pop(pair))
-                feedback.excluded.add(pair)
-                continue
-            rows.append(_row(doc_id, lang, version, s))
-        yield doc_id, lang, version, rows, linked, reverted
+    for batch in itertools.batched(locales, ANALYSE_BATCH, strict=False):
+        index = load.batch_index(session, state.names, batch)
+        # the rates of the names written in the batch only
+        keys = {span[2] for found in index.spans.values() for span in found}
+        rates = read_cap_rates(session, keys)
+        for locale in batch:
+            yield _analysed(index, rates, feedback, *locale)
+
+
+def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
+    # the fields in the order of the page
+    ordered = {f: fields[f] for f in _FIELD_ORDER if f in fields}
+    suggestions = analyse_locale(
+        index,
+        rates,
+        doc_id,
+        lang,
+        ordered,
+        key_levels=feedback.key_levels,
+        doc_type=doc_type,
+    )
+    linked = set()
+    for t in ordered.values():
+        linked |= linked_targets(t)
+    rows, reverted = [], []
+    seen = set()
+    for s in suggestions:
+        pair = (doc_id, lang, s.action, s.target_id)
+        instead = feedback.corrections.get(pair)
+        if instead in feedback.applied and instead[3] not in linked:
+            # suggested again as before its correction, the document linked
+            # instead no more: the correction reverted (its words may not
+            # name that document)
+            reverted.append(feedback.applied.pop(instead))
+            feedback.excluded.add(instead)
+        if pair in feedback.excluded or pair in seen:
+            continue
+        seen.add(pair)
+        if pair in feedback.applied:
+            # applied, and no more linked: reverted, not suggested again
+            reverted.append(feedback.applied.pop(pair))
+            feedback.excluded.add(pair)
+            continue
+        rows.append(_row(doc_id, lang, version, s))
+    return doc_id, lang, version, rows, linked, reverted
 
 
 _FIELD_ORDER = [f for fields in TEXT_FIELDS.values() for f in fields]
@@ -455,7 +477,7 @@ def _existing_targets(session, rows):
 
 
 def write_cap_rates(session, counts):
-    """Replace the capitalization rates; return {key: rate}."""
+    """Replace the capitalization rates; return their number."""
     table = _TABLES['cap_rates']
     rows = [
         {'key': key[:250], 'capitalized': c, 'total': n}
@@ -466,27 +488,25 @@ def write_cap_rates(session, counts):
         session.execute(delete(table))
         for i in range(0, len(rows), 10000):
             session.execute(insert(table), rows[i : i + 10000])
-    return {r['key']: cap_rate(r['capitalized'], r['total']) for r in rows}
+    return len(rows)
 
 
-def read_cap_rates(session):
+def read_cap_rates(session, keys=None):
+    """Return the capitalization rates {key: rate}, of some keys or all."""
     c = _TABLES['cap_rates'].c
-    return {
+    query = select(c.key, c.capitalized, c.total)
+    if keys is not None:
+        if not keys:
+            return {}
+        query = query.where(c.key.in_({k[:250] for k in keys}))
+    rates = {
         key: cap_rate(capitalized, total)
-        for key, capitalized, total in session.execute(
-            select(c.key, c.capitalized, c.total)
-        )
+        for key, capitalized, total in session.execute(query)
     }
-
-
-def signatures(index, ids=None):
-    """Return {id: signature} of the targets of the index (all, or `ids`)."""
-    ids = index.targets if ids is None else ids
-    return {
-        i: load.signature(index.targets[i], index.points.get(i))
-        for i in ids
-        if i in index.targets
-    }
+    if keys is None:
+        return rates
+    # a key longer than the column: stored cut
+    return {k: rates[k[:250]] for k in keys if k[:250] in rates}
 
 
 def write_signatures(session, current, ids=None):
@@ -502,9 +522,12 @@ def write_signatures(session, current, ids=None):
             session.execute(insert(table), rows[i : i + 10000])
 
 
-def read_signatures(session):
+def read_signatures(session, ids=None):
     c = _TABLES['targets'].c
-    return dict(session.execute(select(c.document_id, c.signature)).all())
+    query = select(c.document_id, c.signature)
+    if ids is not None:
+        query = query.where(c.document_id.in_(list(ids)))
+    return dict(session.execute(query).all())
 
 
 def read_key_levels(session):
@@ -589,21 +612,27 @@ def documents_of_levels(session, changed):
 def full_run(session, state, now=None):
     """Analyse everything again; return the counts."""
     now = now or datetime.now(UTC)
-    state.index = load.load_index(session)
-    log.info('Link suggestions: index of %d targets loaded', len(state.index))
+    state.names, current = load.load_names(session)
+    log.info('Link suggestions: %d names of %d targets', len(state.names), len(current))
     counts = new_counts()
+    names = Index(state.names)
     for fields in load.read_all_texts(session):
         for t in fields.values():
-            count_capitalized(state.index, t, counts)
-    state.cap_rates = write_cap_rates(session, counts)
-    log.info('Link suggestions: %d capitalization rates', len(state.cap_rates))
+            count_capitalized(names, t, counts)
+    log.info(
+        'Link suggestions: %d capitalization rates', write_cap_rates(session, counts)
+    )
     feedback = read_feedback(session)
     result = Counts()
-    write(session, analyse(state, feedback, load.read_locales(session)), now, result)
+    locales = load.read_locales(session)
+    write(session, analyse(session, state, feedback, locales), now, result)
     _forget_not_analysed(session, now)
-    write_signatures(session, signatures(state.index))
+    write_signatures(session, current)
     write_key_levels(session, feedback.key_levels)
     state.since = now
+    # the counts and batches gone: the process keeps the names only
+    del counts, feedback, current
+    load.release_memory()
     return result
 
 
@@ -761,47 +790,45 @@ def documents_suggesting(session, target_ids):
     return {r[0] for r in rows}
 
 
-def changed_targets(session, state, edited, stored=None):
-    """Refresh the edited targets; return the documents to analyse around them.
+def changed_targets(session, state, edited):
+    """Update the names of the edited targets; return the documents around them.
 
-    stored: the signatures stored ({id: signature}): at a start, every target
-    is compared with them, not only the edited ones.
+    A target changed (renamed, moved, created, deleted) when its signature
+    differs from the one stored. Return (documents, {id: signature or None}).
     """
-    index = state.index
-    if stored is not None:
-        current = signatures(index)
-        changed = {
-            i for i in current.keys() | stored.keys() if current.get(i) != stored.get(i)
-        }
-        old = {}
-    else:
-        candidates = {
-            i
-            for i in edited
-            if index.types.get(i) in ('w', 'r') or i not in index.types
-        }
-        old = {i: index.targets.get(i) for i in candidates}
-        before = signatures(index, candidates)
-        # read once: compared with what the index had (another read could see a
-        # later move, then compared with itself at the next run)
-        load.refresh_documents(session, index, edited)
-        load.refresh_targets(session, index, candidates)
-        current = signatures(index, candidates)
-        changed = {i for i in candidates if current.get(i) != before.get(i)}
+    if not edited:
+        return set(), {}
+    stored = read_signatures(session, edited)
+    targets, current = {}, {}
+    for doc_id, target, point in load.iter_targets(session, edited):
+        targets[doc_id] = target
+        current[doc_id] = load.signature(target, point)
+    changed = {i for i in edited if current.get(i) != stored.get(i)}
     if not changed:
         return set(), {}
-    words = search_words(
-        *(old.get(i) for i in changed), *(index.targets.get(i) for i in changed)
-    )
+    old_keys = state.names.remove(changed)
+    for i in changed & targets.keys():
+        state.names.add(i, targets[i])
+    return around_targets(session, changed, old_keys, targets), {
+        i: current.get(i) for i in changed
+    }
+
+
+def around_targets(session, changed, old_keys, targets):
+    """Return the documents to analyse around targets changed.
+
+    The texts where their names were or are written (old_keys: the keys they
+    had; targets: {id: Target} now), those with a suggestion about them, and
+    the documents associated with them.
+    """
+    words = key_words(old_keys) | search_words(*(targets.get(i) for i in changed))
     documents = documents_naming(session, words) | documents_suggesting(
         session, changed
     )
     # the documents associated with them (the associated mode)
-    for i in changed:
-        documents |= set(index.neighbours(i, hops=1))
-    return documents, {i: current[i] for i in changed if i in current} | {
-        i: None for i in changed if i not in current
-    }
+    for a, b in load.read_associations(session, changed):
+        documents |= {d for d, other in ((a, b), (b, a)) if other in changed}
+    return documents
 
 
 def incremental_run(session, state, now=None):
@@ -817,25 +844,22 @@ def incremental_run(session, state, now=None):
     # the names whose level the feedback changed since the last run
     feedback = read_feedback(session)
     levels = changed_levels(feedback, read_key_levels(session))
+    documents = edited | around | state.pending | documents_of_levels(session, levels)
+    # an association changes the analysis of both ends
+    for pair in load.read_associations(session, edited):
+        documents.update(pair)
     documents = {
         d
-        for d in edited | around | state.pending | documents_of_levels(session, levels)
-        if state.index.types.get(d) in SOURCE_TYPES
+        for d, (doc_type, _) in load.read_documents(session, documents).items()
+        if doc_type in SOURCE_TYPES
     }
-    # an association changes the analysis of both ends
-    for d in list(edited):
-        documents |= {
-            n
-            for n in state.index.neighbours(d, hops=1)
-            if state.index.types.get(n) in SOURCE_TYPES
-        }
     result = Counts()
     if levels:
         # until the run is done: a run stopped in its batches is done again
         write_key_levels(session, dict.fromkeys(levels, PENDING), keys=levels)
     if documents:
         locales = load.read_locales(session, ids=documents)
-        write(session, analyse(state, feedback, locales), now, result)
+        write(session, analyse(session, state, feedback, locales), now, result)
         _forget_locales_of(session, documents, now)
     if changed:
         write_signatures(
@@ -874,17 +898,26 @@ def _forget_locales_of(session, documents, now):
 
 
 def start(session, state):
-    """Load the index at the start of a process, and see the targets changed since.
+    """Load the names at the start of a process, and see the targets changed since.
 
     Return the documents to analyse around them (and their signatures).
     """
-    state.index = load.load_index(session)
-    state.cap_rates = read_cap_rates(session)
-    return changed_targets(session, state, set(), stored=read_signatures(session))
+    state.names, current = load.load_names(session)
+    stored = read_signatures(session)
+    ids = current.keys() | stored.keys()
+    changed = {i for i in ids if current.get(i) != stored.get(i)}
+    if not changed:
+        return set(), {}
+    targets = load.read_targets(session, changed)
+    documents = around_targets(session, changed, set(), targets)
+    return documents, {i: current.get(i) for i in changed}
 
 
 def last_runs(session):
-    """Return the last full run done (start, rules version), and the last start."""
+    """Return the last runs: full and done, done, and full (done or not).
+
+    The full ones as (start, rules version), the other as its start.
+    """
     r = _TABLES['runs'].c
     done = r.error.is_(None)
     last_full = session.execute(
@@ -894,52 +927,96 @@ def last_runs(session):
         .limit(1)
     ).first()
     last = session.execute(select(func.max(r.started_at)).where(done)).scalar()
-    return last_full, last
+    last_attempt = session.execute(
+        select(r.started_at, r.rules_version)
+        .where(r.kind == FULL)
+        .order_by(r.started_at.desc())
+        .limit(1)
+    ).first()
+    return last_full, last, last_attempt
 
 
-def full_run_due(last_full, now):
+def full_run_due(last_full, now, last_attempt=None):
     """Tell whether a full run is due.
 
     At the first start, when the rules changed since the last one, or a month
-    after it.
+    after it; but not again within `FULL_RETRY` of a full run of the same
+    rules started and not finished (killed for lack of memory, or failed): a
+    process killed during it would otherwise start it again at each restart.
+    Rules changed since that run are a full run due at once.
     """
-    return (
+    due = (
         last_full is None
         or last_full.rules_version != RULES_VERSION
         or now - last_full.started_at >= FULL_EVERY
     )
+    failed = (
+        last_attempt is not None
+        and last_attempt.rules_version == RULES_VERSION
+        and (last_full is None or last_attempt.started_at > last_full.started_at)
+    )
+    return due and not (failed and now - last_attempt.started_at < FULL_RETRY)
 
 
-def record_run(session, kind, started_at, duration, cpu, counts=None, error=None):
+def record_run(
+    session, kind, started_at, duration, cpu, counts=None, error=None, run_id=None
+):
+    """Record a run, or update the one recorded at its start (run_id)."""
     counts = counts or Counts()
+    runs = _TABLES['runs']
+    values = dict(
+        kind=kind,
+        started_at=started_at,
+        duration=duration,
+        cpu=cpu,
+        locales=counts.locales,
+        added=counts.added,
+        removed=counts.removed,
+        error=error,
+        rules_version=RULES_VERSION,
+    )
     with _transaction(session):
-        session.execute(
-            insert(_TABLES['runs']).values(
-                kind=kind,
-                started_at=started_at,
-                duration=duration,
-                cpu=cpu,
-                locales=counts.locales,
-                added=counts.added,
-                removed=counts.removed,
-                error=error,
-                rules_version=RULES_VERSION,
-            )
+        if run_id is None:
+            session.execute(insert(runs).values(**values))
+        else:
+            session.execute(update(runs).where(runs.c.id == run_id).values(**values))
+
+
+def record_start(session, kind, started_at):
+    """Record a run at its start, as not finished; return its id.
+
+    Committed at once: a process killed during the run leaves it so, which
+    `full_run_due` reads.
+    """
+    run_id = session.execute(
+        insert(_TABLES['runs'])
+        .values(
+            kind=kind,
+            started_at=started_at,
+            error=NOT_FINISHED,
+            rules_version=RULES_VERSION,
         )
+        .returning(_TABLES['runs'].c.id)
+    ).scalar()
+    session.commit()
+    return run_id
 
 
 def run(session, state, now=None):
     """Run what is due: the full run, or the incremental; return its kind."""
     now = now or datetime.now(UTC)
-    last_full, last = last_runs(session)
-    kind = FULL if full_run_due(last_full, now) else INCREMENTAL
+    last_full, last, last_attempt = last_runs(session)
+    kind = FULL if full_run_due(last_full, now, last_attempt) else INCREMENTAL
+    run_id = record_start(session, kind, now) if kind == FULL else None
     started, cpu = time.monotonic(), time.process_time()
     try:
         if kind == FULL:
             counts = full_run(session, state, now)
         else:
-            if state.index is None:
-                state.since = last
+            if state.names is None:
+                # no run done yet (the first full run killed): the edits since
+                # its start, the rest analysed when it is retried
+                state.since = last or (last_attempt and last_attempt.started_at)
                 documents, changed = start(session, state)
                 # analysed with the edits since the last run (below), their
                 # signatures stored after them
@@ -947,9 +1024,9 @@ def run(session, state, now=None):
                 state.pending_signatures = changed
             counts = incremental_run(session, state, now)
     except Exception as e:
-        # the index may be half updated: loaded again at the next run, whatever
+        # the names may be half updated: loaded again at the next run, whatever
         # happens below
-        state.index = None
+        state.names = None
         state.pending, state.pending_signatures = set(), {}
         session.rollback()
         try:
@@ -960,6 +1037,7 @@ def run(session, state, now=None):
                 time.monotonic() - started,
                 time.process_time() - cpu,
                 error=repr(e)[:2000],
+                run_id=run_id,
             )
         except Exception:
             log.exception('Link suggestions: the failed run could not be recorded')
@@ -972,6 +1050,7 @@ def run(session, state, now=None):
         time.monotonic() - started,
         time.process_time() - cpu,
         counts,
+        run_id=run_id,
     )
     session.commit()
     log.info(

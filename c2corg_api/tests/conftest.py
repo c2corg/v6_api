@@ -166,7 +166,7 @@ def queue_config(client):
 def _navitia_mocked():
     # nor counts its calls in the Navitia budget (tested in test_navitia)
     with (
-        patch('c2corg_api.requests.get', side_effect=_selective_get),
+        patch('requests.get', side_effect=_selective_get),
         patch('c2corg_api.views.navitia.consume_navitia_budget'),
     ):
         yield

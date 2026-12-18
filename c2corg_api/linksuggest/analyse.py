@@ -6,7 +6,7 @@
 - `remove`: a document linked several times in plain text (not in the tables,
   pitch lines and lists, where each row is read alone): the links after the
   one kept;
-- `retarget`: among the links of a document linked several times with
+- `retarget`: among the links of a waypoint or route linked several times with
   different words, one whose words are the name of another document associated
   or near: probably meant that one.
 
@@ -21,6 +21,8 @@ from c2corg_api.linksuggest.index import distance_km
 from c2corg_api.linksuggest.matching import NEAR_KM, match
 from c2corg_api.linksuggest.names import (
     LINK_TYPE_LETTERS,
+    PROFILE_TYPE,
+    TARGET_TYPES,
     WIKILINK_RE,
     fold_word,
     linked_targets,
@@ -31,7 +33,7 @@ from c2corg_api.linksuggest.names import (
 # the version of the rules: raise it with a change of the rules, the matching
 # or the names that changes the suggestions; the job then analyses every text
 # again (a full run), not only those edited since
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 HIGH = 'high'
 CHECK = 'check'
@@ -378,10 +380,13 @@ def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
 def duplicate_links(index, fields, neighbours, points):
     """Return the links to remove (a document linked twice) or retarget."""
     links = {}  # {target: [(field, start, end, label, text)]}
+    types = {}  # {(field, start): type letter} of each link
     for name, text in fields.items():
         for m in WIKILINK_RE.finditer(text):
-            if LINK_TYPE_LETTERS.get(m.group('type')) is None:
+            letter = LINK_TYPE_LETTERS.get(m.group('type'))
+            if letter in (None, PROFILE_TYPE):
                 continue
+            types[(name, m.start())] = letter
             links.setdefault(int(m.group('id')), []).append(
                 (name, m.start(), m.end(), m.group('label'), text)
             )
@@ -390,8 +395,12 @@ def duplicate_links(index, fields, neighbours, points):
         if len(found) < 2:
             continue
         retargeted = set()
+        # only the links to a waypoint or a route: one to an image, an outing...
+        # named as a waypoint is the contributor's choice
         if len({name_key(label) for _, _, _, label, _ in found}) > 1:
             for name, start, end, label, _ in found:
+                if types[(name, start)] not in TARGET_TYPES:
+                    continue
                 other = _named_other(index, label, target_id, neighbours, points)
                 if other is None:
                     continue
@@ -450,7 +459,7 @@ def _named_other(index, label, target_id, neighbours, points):
     for other in candidates:
         if other in neighbours:
             return other
-        dist = distance_km(points, index.points.get(other))
+        dist = distance_km(points, index.point(other))
         if dist is not None and dist <= NEAR_KM and (best is None or dist < best[0]):
             best = (dist, other)
     return best[1] if best else None

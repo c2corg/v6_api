@@ -22,7 +22,7 @@ from c2corg_api.models.es_sync import ESDeletedDocument, ESDeletedLocale
 from c2corg_api.models.favourite import FavouriteLog
 from c2corg_api.models.outing import OUTING_TYPE, Outing
 from c2corg_api.models.route import ROUTE_TYPE, Route
-from c2corg_api.models.user import User
+from c2corg_api.models.user import User, add_load_for_profiles
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.utils import chunked_query, windowed_query
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
@@ -33,7 +33,6 @@ from c2corg_api.search import (
     search_documents,
     sync_status,
 )
-from c2corg_api.views.document_listings import add_load_for_profiles
 
 log = logging.getLogger(__name__)
 

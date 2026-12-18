@@ -30,6 +30,7 @@ from sqlalchemy import create_engine
 
 from c2corg_api.linksuggest import load
 from c2corg_api.linksuggest.analyse import analyse_locale
+from c2corg_api.linksuggest.index import target_keys
 from c2corg_api.linksuggest.matching import (
     cap_rate,
     count_capitalized,
@@ -115,7 +116,7 @@ def recall_of(index, doc_id, lang, fields, cap_rates):
                 outcome = 'wrong_target'
             else:
                 outcome = 'missed'
-            is_name = name_key(label) in index.keys_of.get(target, {})
+            is_name = name_key(label) in target_keys(index.targets[target])
             first = found[0] if found else {}
             yield (
                 field,

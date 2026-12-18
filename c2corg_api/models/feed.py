@@ -19,7 +19,7 @@ from c2corg_api.models import Base, DBSession, enums, schema, users_schema
 from c2corg_api.models.area import AREA_TYPE, Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import ARTICLE_TYPE
-from c2corg_api.models.association import Association
+from c2corg_api.models.association import Association, association_keys
 from c2corg_api.models.book import BOOK_TYPE
 from c2corg_api.models.document import Document, DocumentLocale, UpdateType
 from c2corg_api.models.enums import feed_change_type
@@ -29,7 +29,6 @@ from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.utils import ArrayOfEnum
-from c2corg_api.views.validation import association_keys
 
 log = logging.getLogger(__name__)
 

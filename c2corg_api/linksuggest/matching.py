@@ -11,7 +11,7 @@ The modes, from the most to the least reliable:
 import collections
 import re
 
-from c2corg_api.linksuggest.index import distance_km
+from c2corg_api.linksuggest.index import distance_km, title_key
 from c2corg_api.linksuggest.names import (
     FAR_MAX_KM,
     FEATURE_NOUNS,
@@ -36,10 +36,16 @@ _GENERIC_WORDS = set(places._GENERIC.split())
 
 
 def spans(index, masked):
-    """Yield the names of the index in a text, the longest first.
+    """Return the names of the index in a text, the longest first.
 
     Each one: (start, end, key, capitalized, sentence_start, noun_before, longer).
+    Those found already for the batch of the text, if so (`Index.spans`).
     """
+    found = getattr(index, 'spans', {}).get(masked)
+    return found if found is not None else _spans(index.index, masked)
+
+
+def _spans(keys, masked):
     words = tokens(masked)
     i = 0
     while i < len(words):
@@ -50,7 +56,7 @@ def spans(index, masked):
             if _BREAK_RE.search(masked[span[0][2] : span[-1][1]]):
                 continue
             key = ' '.join(w for w, _, _ in span)
-            if key in index.index:
+            if key in keys:
                 found = (n, key)
                 break
         if not found:
@@ -132,11 +138,12 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
             if target == doc_id:
                 continue
             hop = neighbours.get(target)
-            dist = distance_km(points, index.points.get(target))
+            dist = distance_km(points, index.point(target))
             # a document named so only in another language than the text's
             # loses to one named so in it: "Aiguille du Midi" in a French text
             # is the summit, not the cable car (whose English title is it)
-            own = index.lang_keys.get(target, {}).get(lang)
+            title = index.targets[target].title(lang)
+            own = title_key(title) if title is not None else None
             other_lang = int(
                 bool(lang)
                 and own is not None

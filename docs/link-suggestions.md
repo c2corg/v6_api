@@ -14,6 +14,9 @@ routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the 
 
 - not in the outings, the accident reports nor the personal articles: they are their authors' (the personal
   articles: 2 200 suggestions in 309 of them, out of the counts below);
+- not in the profiles of the users either, public or not: neither their texts analysed nor links to them suggested,
+  and their links in the texts left alone (a profile linked twice is not suggested for removal: 127 such suggestions on
+  the production copy before);
 - the villages and the access points are suggested, and so are the documents already associated;
 - one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
 
@@ -81,7 +84,9 @@ not one. A first count took them for tables; the numbers above are corrected.
 
 Among the different words to a waypoint or route, 51 of 790 are the name of another document associated or within
 10 km: probably a wrong link (`Versant W` and `Col des Écrins`, both to the route, the second meant the col). Those
-are suggested to **retarget** to that document; the others are treated as the same words.
+are suggested to **retarget** to that document; the others are treated as the same words. Only the links to a
+waypoint or a route are retargeted: a link to an image, an outing or a personal article named as a waypoint is the
+contributor's choice (written twice in plain text, its second link is still suggested for removal).
 
 The fix: the link kept is chosen as below; the others become their plain words (`[[routes/123|Tout va mal]]` ->
 `Tout va mal`), a new version by the moderator, as an apply. The same job finds them (a scan of the links of the
@@ -160,7 +165,7 @@ Three steps, each useful alone:
 scheduler process (c2corg_api/scripts/jobs/scheduler.py), link_suggestions.enabled, off by default
   every 10 min: incremental run: the locales to analyse again only
   full run:     capitalization rates, every locale: at the first start, when RULES_VERSION changes, monthly
-    -> c2corg_api/linksuggest: index of the names (kept in memory between runs), rules, matching
+    -> c2corg_api/linksuggest: the names (kept in memory between runs), an index per batch of texts, rules, matching
     -> guidebook.link_suggestions             the open suggestions
        guidebook.link_suggestion_decisions    what became of each one: the feedback
        guidebook.link_suggestion_locales      what was analysed (locale versions)
@@ -229,7 +234,16 @@ the incremental runs do not update). It runs:
   with another version runs a full run, at its first run;
 - a month after the last one: a safety net (an edit missed, the capitalization rates drifting slowly).
 
-At a start of the job's process, the index is loaded again (11 s) and every target compared with the signatures
+A full run that does not finish (the process killed, for lack of memory or a deploy, or the run failed) is not
+started again before a day (`FULL_RETRY`): it is recorded at its start, as not finished, and a process restarted
+meanwhile runs the incremental runs. Without it, a process killed during the full run started it again at each
+restart. Only a full run of the same rules counts: new rules (`RULES_VERSION`) start a full run at once.
+
+The job runs in a thread of its own, niced (`NICE`, 10): the scheduler's other jobs first. The niceness only weighs
+against the threads of the same container (its cgroup); against the other containers of the host (the syncer), the CPU
+shares of the containers decide.
+
+At a start of the job's process, the names are loaded again (7 s) and every target compared with the signatures
 stored: the changes made while no process ran are caught then. Each batch of 500 locales is committed: their
 suggestions replace the old ones, and what became of the old ones is recorded (below). A suggestion about a document
 that does not exist (a dead link in a text) is dropped: the broken links have their own list.
@@ -238,7 +252,7 @@ that does not exist (a dead link in a text) is dropped: the broken links have th
 
 | What | Time | Memory |
 | --- | --- | --- |
-| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB (1) |
+| Index of the names (108 900 targets, 151 300 names), with all the places and associations | 11 s | 1.5 GB, 110 MB (1) |
 | Loading all the texts (495 800 locales, outings included) | 11 s | +1.4 GB |
 | Capitalization rates on them | 10 min 46 s | |
 | Matching of all 145 800 locales | 4 min 05 s | |
@@ -254,13 +268,26 @@ summer is busier (not measured). So:
 
 - **Incremental runs**: about **1 minute of CPU a day**: the edited texts, under a second; the renamed or moved
   targets, 2.6 s each, a few tens a day at most (estimated: the feed does not tell which edits change a title or a
-  place). Each run otherwise only reads the versions to compare. The index is **kept in the memory of the scheduler
-  process** and updated with the changed targets: reloaded at each run, it would cost 11 s, 144 times a day (26 min).
+  place). Each run otherwise only reads the versions to compare. The names are **kept in the memory of the scheduler
+  process** and updated with the changed targets: reloaded at each run, they would cost 7 s, 144 times a day (17 min).
 - **Full run** (first start, rules changed, monthly): **about 15 minutes of CPU** (the capitalization rates 11, the
   matching 4).
 - **Memory** (1): the prototype loads every association (2.4 M) and every place (1.1 M), mostly of outings and images;
-  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts
-  of the full run in batches: **494 MB at its peak**, measured with the package (the prototype peaked at 3 GB).
+  only 212 000 associations join two documents analysed or linked. The package loads those only, and reads the texts of
+  the full run in batches. In plain dicts and sets, the index of the targets, places and associations took 330 MB:
+  the scheduler process grew from 165 MB (its imports) to 514 MB, and was killed for lack of memory on the workers VM
+  (1 GB, shared with the syncer), again at each restart. Now the scheduler keeps **the names only**
+  (`linksuggest/index.py`, `Names`: the targets of each name, as packed integers): the targets, places and associations
+  are read for each batch of 500 texts (`load.batch_index`: the targets named in them and those around them). The
+  capitalization rates, too, are read for each batch (the names written in it). A name is suggested only for a target
+  of the batch which still has it: one merged, deleted or renamed after the load of the names is left out, and the name
+  matched and the place ranked are of the same version. The scheduler process, the job in its
+  thread: **219 MB after loading the names, peak 307 MB during the full run, 266 MB after it** (memory Python does not
+  hand back), the memory freed handed back to the system (`malloc_trim`) after the full run and the load of the
+  names. The full run takes about as long (16 to 22 min on a busy machine): the reads of the batches replace the load
+  of the index. Tried without gain: the texts of the capitalization rates read by 500 (9 MB less while counting, the
+  peak unchanged, 5 min longer), and 2 malloc arenas (`MALLOC_ARENA_MAX`: the same figures). 165 MB of the process
+  are its imports, mostly what the other jobs need (the views, FastAPI, Elasticsearch).
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).
@@ -269,7 +296,8 @@ summer is busier (not measured). So:
 (880 s of CPU: the index, the capitalization rates 11 min, the 145 200 locales analysed and written 4.5 min) and
 writes 166 300 suggestions: 146 200 links to add `high` and 18 000 `check` (as the prototype, with the generic words),
 2 000 duplicate links to remove, 59 links to retarget. A run without edits after it: under 0.1 s. The tables: 68 MB,
-without decisions yet. Peak memory: 494 MB.
+without decisions yet. Peak memory: 494 MB with the first index, 339 MB with a compact one, 311 MB with the names
+only (the process, its 165 MB of imports included).
 
 ### Tables
 
@@ -559,8 +587,8 @@ each keystroke. The inline edit of the moderators (step 2) uses it too, to show 
 
 ### Cost of a call
 
-The API runs 12 workers on each of 3 hosts: an index in the memory of each worker (1.5 GB with the prototype, a few
-hundred MB expected) would be multiplied by 36. So **a call keeps nothing in memory**: it reads from the database the
+The API runs 12 workers on each of 3 hosts: an index in the memory of each worker (1.5 GB with the prototype, 110 MB
+compact) would be multiplied by 36. So **a call keeps nothing in memory**: it reads from the database the
 waypoints and routes within 30 km of the document (or of its associated routes and waypoints) and those associated
 with it, builds their index, and matches. Measured on the production copy (`bench_call.py`, a prototype script
 removed since; 100 documents drawn):
@@ -621,7 +649,9 @@ The tab of the moderators serves both: their decisions are the measures.
 - **Organizing the work.** Region by region with the area filter; no count in the pill of the menu (166 000 means
   nothing). Whether a moderator should "take" an area: see [the mock-up](#the-mock-up).
 - **Telling the contributors**, before the links appear in their documents (forum, news).
-- **Production.** The memory of the scheduler process (a few hundred MB expected for the index) and the full run (about
-  15 minutes, monthly and after a change of the rules): to confirm with those who run the servers before the job is
-  switched on. `association_log` is empty in the dump: to check it is filled in production (the code writes it).
+- **Production.** The memory of the scheduler process (about 50 MB for the names, 311 MB at the peak of a full run,
+  see the measures) and the full run
+  (about 15 minutes of CPU, monthly and after a change of the rules): to confirm with those who run the servers before
+  the job is switched on. `association_log` is empty in the dump: to check it is filled in production (the code
+  writes it).
 - **The editor panel** (step 3): its design.
