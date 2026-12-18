@@ -6,6 +6,9 @@
 [![Codacy Badge](https://app.codacy.com/project/badge/Coverage/323754cf688042688899e6028fdfeff7)](https://app.codacy.com/gh/c2corg/v6_api/dashboard)
 [![Known Vulnerabilities](https://snyk.io/test/github/c2corg/v6_api/badge.svg)](https://snyk.io/test/github/c2corg/v6_api)
 
+Using the API: read the [guide to the API](docs/api.md) (authentication, rate limiting, errors...), and browse its
+routes at <https://api.camptocamp.org/docs>.
+
 ## Architecture
 
 ### Backend (v6_api)
@@ -41,7 +44,7 @@ recommended.
   [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
 
 On Apple Silicon, the published database image runs under amd64 emulation (the Python container
-and Elasticsearch 8 are native): it works, the first start is just slower.
+and Elasticsearch 9 are native): it works, the first start is just slower.
 
 ### With VS Code
 
@@ -146,6 +149,7 @@ make run-background-jobs   # scheduled jobs
 ```
 
 Each one stays in the foreground: use one terminal per command. Check <http://localhost:6543/health>.
+Browse the API documentation (Swagger UI) at <http://localhost:6543/docs>, see [docs/openapi.md](docs/openapi.md). The rules of the API for its clients (authentication, rate limiting, errors, caching...): [docs/api.md](docs/api.md).
 
 ### Code layout
 
@@ -199,9 +203,11 @@ make lint     # ruff check + ruff format --check, as in CI
 make audit    # known vulnerabilities of the locked dependencies (exceptions: AUDIT_IGNORE in the Makefile)
 ```
 
-A git pre-commit hook runs ruff before each commit (installed by the setup). It uses the Python of the
-app container: commit from the dev container (VS Code does), or install `pre-commit` on the host too
-(`uv tool install pre-commit` or `brew install pre-commit`) to commit from a host terminal.
+Git hooks run ruff before each commit and refuse commits authored by Claude and generated `claude/...` or
+`ccr-...` branch names (`scripts/check-authorship.sh`), at commit and at push. The setup installs them; in an
+existing clone, run `pre-commit install` again. They use the Python of the app container: commit from the dev
+container (VS Code does), or install `pre-commit` on the host too (`uv tool install pre-commit` or
+`brew install pre-commit`) to commit from a host terminal.
 
 ### Other
 
@@ -216,8 +222,60 @@ app container: commit from the dev container (VS Code does), or install `pre-com
   then the names of the document types (`c2corg_w`...) are switched to them as aliases, atomically.
   The first time, if they are still real indices, run once with `--replace-index` (short search gap).
   `--keep-old` keeps the previous indices instead of deleting them.
+- What the indices hold for the text search (mapping version 2):
+  - the titles of every language, in three fields (`raw` whole words, `ngram` prefixes, `contentheavy` stemmed). The
+    analyzers of the queries expand the synonyms of `c2corg_api/search/synonyms.py` (`st`/`saint`, `mt`/`mont`,
+    `aig`/`aiguille`...; the orientations `n`/`nord`/`north`... in the `raw` fields only), the index keeps the
+    titles as written. The rules are Elasticsearch synonym sets: once changed, `update_es_synonyms production.ini`
+    applies them to the live indices, without a reindex;
+  - `context` and `context_kind` of the waypoints, routes, outings, books and maps (`c2corg_api/search/context.py`):
+    the titles of their areas, the words of their type and activities (`KIND_WORDS`, in fr, en, it, de, es), the
+    author, editor and ISBN of the books, the code and editor of the maps. They are searched only when the strict
+    search of several words finds fewer than 5 documents of a type (not one word: every keystroke would search
+    twice), never in the strict query;
+  - `content_<lang>` of the articles: their summary and description without bbcodes, Markdown links and URLs,
+    searched after their title;
+  - `popularity` of the waypoints and routes, `1 + 0.02 * log10(1 + number of outings)` (at most 1.05; the outings of
+    a waypoint are those of its routes), a factor of the score. The one of a route is refreshed when an outing is
+    (un)associated; the one of a waypoint when it is indexed for another reason and by `reindex_es`.
+  - Known staleness, until a full reindex: the `context` of a document keeps the old title of an area that was
+    renamed; the popularity is refreshed when a route or a waypoint is indexed and by a full reindex, not when an
+    outing is deleted.
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
+
+## Continuous deployment
+
+The image is deployed alone (the infra repository pulls it): it says what it needs, and CI keeps the
+migrations compatible with the version still serving.
+
+- `c2corg_api_preflight [--check-es-mapping] [config_uri]`, run in the image before `alembic upgrade head`.
+  It lists the environment variables that are missing (`REQUIREMENTS` in `c2corg_api/scripts/preflight.py`:
+  the ones whose default in `config/env.default` is wrong in a deployed API, like `jwt_secret_key` or
+  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets, for the names of
+  `config/env.default`; the container environment then `.env` are read as `scripts/env_replace` does, see
+  `c2corg_api/envfiles.py`). Exit status: 0 ok,
+  1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
+  is not the one of the image. `--check-es-mapping` is the last two checks.
+- `c2corg_api_smoke [--revision SHA] [base_url]`, run by the infra repository after each instance is
+  restarted (in its container, `http://127.0.0.1:8080`): `/health` answers 200 with PostgreSQL, Elasticsearch
+  and Redis `ok` (and, with `--revision`, the build of that commit), `/waypoints?limit=1` returns a document,
+  `/search` answers 200. Read-only, five requests. Exit status 0 ok, 1 a check failed (listed), 2 usage.
+- The mapping of the Elasticsearch indices has a version, `ES_MAPPING_VERSION` in
+  `c2corg_api/search/index_meta.py`, written in the `_meta` of the indices when they are created (next to the
+  progress of the syncer, `c2corg_last_sync`: both are always written by merging into the existing `_meta`,
+  Elasticsearch replaces it entirely otherwise). **Bump it in a PR that changes the mappings in a way that needs
+  a reindex** (field added, removed, new type or analyzer), the deployment then stops until `reindex_es` ran.
+  `es_mapping_version <config_uri>` shows it; `es_mapping_version <config_uri> --bootstrap` records the version
+  of the code in indices that have none (created before), without a reindex (run it while the syncer is
+  stopped, or right before the first deployment: it does not lock against the syncer's writes).
+- `scripts/check_migrations.py --base origin/master` (CI, job `migrations`): a single alembic head, and no
+  drop or rename (`drop_table`, `drop_column`, `rename_table`, `alter_column(new_column_name=...)`, `DROP
+  TABLE|COLUMN|SCHEMA` or `RENAME` in the SQL of `upgrade()`) in the migrations added by the PR. The contract
+  step of an expand/contract change, once no deployed version uses the column, is allowed by a comment in the
+  migration: `# cd: allow-destructive <reason>`. Known limits: only `upgrade()` is read, not the helpers it calls,
+  and the SQL must be in the `execute()`/`text()` call, not in a variable. Changing an enum with `ALTER TYPE ... RENAME` is flagged too
+  and needs that comment (give the reason: the old value is no longer written).
 
 ## Versions
 
@@ -228,14 +286,14 @@ Production and the dev stack run the same versions:
 | Python        | 3.15, dependencies managed with uv                                                            |
 | Web framework | FastAPI, served by uvicorn                                                                    |
 | PostgreSQL    | PostgreSQL 18 + PostGIS 3.6 (dev: image `ghcr.io/c2corg/c2corg-dev-db`, an anonymized extract) |
-| Elasticsearch | 8.19 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally         |
+| Elasticsearch | 9.5 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally          |
 | Redis         | 8.6                                                                                           |
 
 The `prod` job of the CI (`.github/workflows/ci.yml`) runs the tests on these versions; bump them together.
 
 **One source for the dev services.** The dev container (`.devcontainer/docker-compose.yml`) and the manual setup
 (`docker-compose.yml`) use the same database image, published by
-[`scripts/dev-database/publish.sh`](scripts/dev-database/README.md), and the same Elasticsearch 8 image, built from
+[`scripts/dev-database/publish.sh`](scripts/dev-database/README.md), and the same Elasticsearch 9 image, built from
 `docker/Dockerfile.elasticsearch`. There is no prebuilt index: both setups build it from the database
 (`make init-elastic`, about 5 minutes) and keep it in their `es_data` volume.
 

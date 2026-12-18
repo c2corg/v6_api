@@ -324,6 +324,44 @@ class TestImageRest:
             4,
         )
 
+    def test_get_collection_home(self, client, session, docs, user_ids):
+        # an image of a user profile is not in the gallery of the home page
+        scenarios.add_association(
+            session,
+            Association(
+                parent_document_id=user_ids['contributor'],
+                parent_document_type=USERPROFILE_TYPE,
+                child_document_id=docs.image3.document_id,
+                child_document_type=IMAGE_TYPE,
+            ),
+            user_ids['contributor'],
+        )
+        session.flush()
+
+        scenarios.assert_results_equal(
+            scenarios.get_collection(
+                client, session, IMAGES, {'offset': 0, 'limit': 2, 'home': 'true'}
+            ),
+            [docs.image4.document_id, docs.image2.document_id],
+            3,
+        )
+
+        # but it is in the other listings
+        scenarios.assert_results_equal(
+            scenarios.get_collection(
+                client, session, IMAGES, {'offset': 0, 'limit': 2}
+            ),
+            [docs.image4.document_id, docs.image3.document_id],
+            4,
+        )
+        scenarios.assert_results_equal(
+            scenarios.get_collection(
+                client, session, IMAGES, {'offset': 0, 'limit': 2, 'home': 'false'}
+            ),
+            [docs.image4.document_id, docs.image3.document_id],
+            4,
+        )
+
     def test_get_collection_lang(self, client):
         scenarios.get_collection_lang(client, IMAGES)
 
@@ -507,6 +545,14 @@ class TestImageRest:
         body = scenarios.post_error(client, IMAGES, body_post)
         errors = body.get('errors')
         assert errors[0].get('description') == 'Unique'
+
+    def test_post_thumbnail_filename(self, client, docs):
+        # deleting the new image would delete the thumbnail of another one
+        body_post = _post_success_document(docs)
+        body_post['filename'] = '1790000000_123MI.jpg'
+        body = scenarios.post_error(client, IMAGES, body_post)
+        errors = body.get('errors')
+        assert errors[0].get('description') == 'Invalid filename'
 
     def test_post_filename_of_an_older_version(self, client, session, docs, user_ids):
         # the file an image showed before (e.g. before a rotation) is still its own
@@ -734,15 +780,13 @@ class TestImageRest:
             status=200,
         )
 
-    @pytest.mark.parametrize('username', ['contributor', 'moderator'])
-    def test_put_filename_changed(self, client, docs, username):
-        # the file of an image changes only with a rotation
+    def _put_filename(self, client, docs, filename, status):
         body = {
             'message': 'Update',
             'document': {
                 'document_id': docs.image4.document_id,
                 'version': docs.image4.version,
-                'filename': docs.image2.filename,
+                'filename': filename,
                 'activities': ['skitouring'],
                 'image_type': 'personal',
                 'locales': [
@@ -753,15 +797,51 @@ class TestImageRest:
                 ],
             },
         }
-        with patch('c2corg_api.views.image.requests.post') as post:
+        with patch(
+            'c2corg_api.views.image.requests.post', return_value=Mock(status_code=200)
+        ) as post:
             response = send_json(
                 client,
                 'put',
                 IMAGES.prefix + '/' + str(docs.image4.document_id),
                 body,
-                headers=auth_headers(username=username),
-                status=400,
+                headers=auth_headers(username='contributor'),
+                status=status,
             )
+        return response, post
+
+    def test_put_new_version_of_the_file(self, client, session, docs):
+        # "Upload a new version" of the edit form: a new file, published
+        response, post = self._put_filename(client, docs, 'new_version.jpg', 200)
+        post.assert_called_once()
+        assert post.call_args.args[1]['filename'] == 'new_version.jpg'
+        session.expire_all()
+        assert session.get(Image, docs.image4.document_id).filename == (
+            'new_version.jpg'
+        )
+
+    def test_put_thumbnail_filename(self, client, docs):
+        response, post = self._put_filename(client, docs, '1790000000_123MI.jpg', 400)
+        error = response.json['errors'][0]
+        assert error['name'] == 'document.filename'
+        assert error['description'] == 'Invalid filename'
+        post.assert_not_called()
+
+    def test_put_filename_of_another_image(self, client, docs):
+        response, post = self._put_filename(client, docs, docs.image2.filename, 400)
+        assert response.json['errors'][0]['name'] == 'document.filename'
+        post.assert_not_called()
+
+    def test_put_filename_of_an_older_version_of_another_image(
+        self, client, session, docs, user_ids
+    ):
+        # image.jpg stays in the archives of docs.image after a rotation
+        docs.image.filename = 'image_rotated.jpg'
+        session.flush()
+        user_id = user_ids['contributor']
+        update_version(docs.image, user_id, 'turned', [UpdateType.FIGURES], [])
+        session.flush()
+        response, post = self._put_filename(client, docs, 'image.jpg', 400)
         assert response.json['errors'][0]['name'] == 'document.filename'
         post.assert_not_called()
 
@@ -1320,6 +1400,7 @@ class ProxyDocs:
 
     image: Image
     image2: Image
+    image3: Image
 
 
 @pytest.fixture
@@ -1338,8 +1419,15 @@ def proxy_docs(session) -> ProxyDocs:
         image_type='collaborative',
     )
     session.add(image2)
+    image3 = Image(
+        filename='image.avif',
+        activities=['paragliding'],
+        height=1500,
+        image_type='collaborative',
+    )
+    session.add(image3)
     session.flush()
-    return ProxyDocs(image=image, image2=image2)
+    return ProxyDocs(image=image, image2=image2, image3=image3)
 
 
 @pytest.mark.usefixtures('proxy_docs')
@@ -1377,6 +1465,27 @@ def test_svg_with_size(client, proxy_docs):
         f'/images/proxy/{proxy_docs.image2.document_id}?size=BI', status=302
     )
     assert 'imageBI.jpg' in resp.headers['Location']
+
+
+def test_avif_original_without_size(client, proxy_docs):
+    resp = client.get(f'/images/proxy/{proxy_docs.image3.document_id}', status=302)
+    assert 'image.avif' in resp.headers['Location']
+
+
+def test_avif_original_with_size(client, proxy_docs):
+    # the base thumbnails of an AVIF original are JPEG
+    resp = client.get(
+        f'/images/proxy/{proxy_docs.image3.document_id}?size=BI', status=302
+    )
+    assert 'imageBI.jpg' in resp.headers['Location']
+
+
+def test_avif_original_with_avif_thumbnail(client, proxy_docs):
+    resp = client.get(
+        f'/images/proxy/{proxy_docs.image3.document_id}?size=BI&extension=avif',
+        status=302,
+    )
+    assert 'imageBI.avif' in resp.headers['Location']
 
 
 def test_bad_extension(client, proxy_docs):

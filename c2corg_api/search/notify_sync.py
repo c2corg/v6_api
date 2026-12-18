@@ -1,6 +1,5 @@
 import logging
 
-from kombu.pools import producers
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
@@ -33,11 +32,14 @@ def notify_es_syncer(queue_config):
                 queue_config.queue.name, exchange=queue_config.exchange.name
             )
 
-        with producers[queue_config.connection].acquire(
-            block=True, timeout=3
-        ) as producer:
+        # a connection of its own, closed after the message: with the pool of
+        # kombu (kombu.pools.producers) the API workers kept one more
+        # connection to Redis open for each write, until they had no file
+        # descriptors left (2026-12-14). A connection costs one connect to
+        # Redis per write, which is little at the rate of the writes.
+        with queue_config.connection.clone() as connection:
             log.info('Notifying ElasticSearch syncer')
-            producer.publish(
+            connection.Producer().publish(
                 'please sync',
                 exchange=queue_config.exchange,
                 declare=[queue_config.exchange, queue_config.queue],

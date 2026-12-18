@@ -50,6 +50,7 @@ log = logging.getLogger(__name__)
 
 BASE_URL = 'https://www.bivouak.net'
 LIST_URL = f'{BASE_URL}/topos/liste_des_sorties.php'
+TOPO_URL = f'{BASE_URL}/topos/topo-{{}}.html'
 FEED_URL = f'{BASE_URL}/rss/outings/outings.rss'
 # the sports, in the order they are listed and looked up: bit -> code
 SPORTS = {1: 'ski', 2: 'rando', 8: 'raquettes', 4: 'vtt', 16: 'parapente'}
@@ -91,6 +92,7 @@ _DATE = re.compile(r'(\d{2})-(\d{2})-(\d{4})')
 _NUMBER = re.compile(r'^\s*(\d+)')
 _SUMMIT_IN_TITLE = re.compile(r'\s\(([^()]+)\)\s*$')
 _SORTIE = re.compile(r'sortie-(\d+)')
+_TOPO = re.compile(r'/topo-(\d+)-')
 
 CARD = 'article.post_sortie'
 ITEM = 'item'
@@ -154,6 +156,7 @@ class BivouakAdapter:
         'sortie': [
             '.bk-crumbs a[href*="massif-"]',
             '.bk-crumbs a[href*="sommet-"]',
+            '.bk-crumbs a[href*="/topo-"]',
             '.bk-viewer[data-lat][data-lng]',
         ],
     }
@@ -170,6 +173,11 @@ class BivouakAdapter:
         'liste_des_sorties': {CARD: 3},
     }
 
+    @staticmethod
+    def route_url(route_id) -> str | None:
+        """Return the page of a topo, built from its id (the site ignores the slug)."""
+        return TOPO_URL.format(route_id)
+
     def fetch(self, ctx: FetchContext) -> FetchResult:
         result = FetchResult(outings=[], skipped=Counter())
         _Run(ctx, result).harvest()
@@ -178,6 +186,8 @@ class BivouakAdapter:
 
 class _Run:
     def __init__(self, ctx, result):
+        # the cap of a run (the temporary backfill sets its own)
+        self.max_detail_fetches = MAX_DETAIL_FETCHES
         self.ctx = ctx
         self.result = result
         self.seen = set()
@@ -369,7 +379,7 @@ class _Run:
                 values['author_url'] = urljoin(LIST_URL, author['href'])
         rating = kpis.get('Difficulté')
         if rating:
-            values['rating_raw'] = rating[:50]
+            values['rating_raw'] = rating[:32]
             if 'ski' in sports and normalise.ski_rating(rating):
                 values.update(
                     ski_rating_min=rating,
@@ -394,6 +404,12 @@ class _Run:
             if detail.get('massif'):
                 values['region'] = detail['massif']
             lat, lng = detail.get('lat'), detail.get('lng')
+            # the page was read: the outing has this topo, or none. A detail
+            # cached before the topos were read has no `topo` key: unknown, so
+            # None (the stored routes are kept), never "none"
+            if 'topo' in detail:
+                route = _route(detail)
+                values['routes'] = (route,) if route is not None else ()
             if normalise.valid_lonlat(lng, lat):
                 values.update(
                     lon=lng,
@@ -412,7 +428,10 @@ class _Run:
         cached = self.ctx.lookups.get(key)
         if cached is not None:
             return cached
-        if self.detail_fetches >= MAX_DETAIL_FETCHES or not self.requests.available:
+        if (
+            self.detail_fetches >= self.max_detail_fetches
+            or not self.requests.available
+        ):
             return None  # not remembered: nothing was tried
         self.detail_fetches += 1
         response = self.requests.get(url)
@@ -440,9 +459,26 @@ def turns(lists):
         index += 1
 
 
+def _route(detail):
+    """Return the route (the topo of the outing) of a detail dict, or None.
+
+    The breadcrumb names the way only ("Depuis l'Aiguille du Midi."): the title
+    is '<summit> - <way>' when the topo has a summit.
+    """
+    topo = detail.get('topo')
+    if not isinstance(topo, dict):
+        return None
+    summit = detail.get('summit')
+    way = topo.get('title')
+    return normalise.route(
+        topo.get('id'),
+        f'{summit} - {way}' if summit and way else way,
+    )
+
+
 def _extract_detail(text):
-    """Return the dict to cache for a detail page: summit, massif and the map centre."""
-    detail = {'lat': None, 'lng': None, 'summit': None, 'massif': None}
+    """Return the dict to cache for a detail page: summit, massif, topo, map centre."""
+    detail = {'lat': None, 'lng': None, 'summit': None, 'massif': None, 'topo': None}
     if text is None:
         return detail
     soup = htmlparse.parse(text)
@@ -451,6 +487,11 @@ def _extract_detail(text):
     viewer = soup.select_one('.bk-viewer[data-lat][data-lng]')
     detail['summit'] = normalise.clean_text(htmlparse.text_of(summit), 200) or None
     detail['massif'] = normalise.clean_text(htmlparse.text_of(massif), 200) or None
+    topo = soup.select_one('.bk-crumbs a[href*="/topo-"]')
+    match = _TOPO.search(str(topo.get('href', ''))) if topo is not None else None
+    title = normalise.clean_text(htmlparse.text_of(topo), 300) if match else ''
+    if match and title:
+        detail['topo'] = {'id': match.group(1), 'title': title}
     if viewer is not None:
         lat, lng = _float(viewer.get('data-lat')), _float(viewer.get('data-lng'))
         if normalise.valid_lonlat(lng, lat):

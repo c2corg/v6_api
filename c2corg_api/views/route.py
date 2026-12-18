@@ -6,6 +6,7 @@ from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.orm import aliased, load_only
 from sqlalchemy.sql.expression import column, or_, text, union
 
+from c2corg_api.config import asbool
 from c2corg_api.models import DBSession
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
@@ -16,6 +17,7 @@ from c2corg_api.models.common.attributes import (
 )
 from c2corg_api.models.common.fields_route import fields_route
 from c2corg_api.models.document import Document, DocumentGeometry, DocumentLocale
+from c2corg_api.models.hidden_fields import hidden_fields
 from c2corg_api.models.outing import Outing
 from c2corg_api.models.route import (
     ROUTE_TYPE,
@@ -54,7 +56,7 @@ from c2corg_api.views.document_associations import get_first_column
 from c2corg_api.views.document_info import document_info
 from c2corg_api.views.document_listings import get_documents_for_ids
 from c2corg_api.views.document_schemas import (
-    outing_documents_config,
+    recent_outing_documents_config,
     route_documents_config,
     route_schema_adaptor,
 )
@@ -64,6 +66,7 @@ from c2corg_api.views.validation import (
     validate_associations,
     validate_id,
 )
+from c2corg_api.web.responses.users import Null
 
 validate_route_create = make_validator_create(fields_route, 'activities', activities)
 validate_route_update = make_validator_update(fields_route, 'activities', activities)
@@ -196,7 +199,7 @@ def set_recent_outings(route, lang):
     )
 
     route.associations['recent_outings'] = get_documents_for_ids(
-        recent_outing_ids, lang, outing_documents_config, total
+        recent_outing_ids, lang, recent_outing_documents_config, total
     )
 
 
@@ -222,7 +225,7 @@ def get_route_info(request):
 #
 #
 # Parameters:
-# `waypoint_extrapolation=true` (optional)
+# `waypoint_extrapolation=true` (optional; `false`, `no`, `0`... turn it off)
 # extrapolate starting and ending points
 # allows to reset public_transportation_rating values
 # set to true by default
@@ -230,7 +233,10 @@ def get_route_info(request):
 
 @write(permission='moderator', json=False)
 def update_public_transportation_ratings(request):
-    waypoint_extrapolation = request.params.get('waypoint_extrapolation') or True
+    # a query parameter is a string: 'false' must turn the extrapolation off
+    waypoint_extrapolation = asbool(
+        request.params.get('waypoint_extrapolation', 'true')
+    )
     update_all_pt_rating(waypoint_extrapolation)
 
 
@@ -471,6 +477,10 @@ def update_pt_rating(route, waypoint_extrapolation=True):
     public_transportation_rating = _pt_rating(
         starting_waypoints, ending_waypoints, route.route_types
     )
+    # a route that does not show it (slacklining) keeps none, as a save
+    # leaves it (see models.hidden_fields)
+    if 'public_transportation_rating' in hidden_fields(route)[0]:
+        public_transportation_rating = None
 
     DBSession.query(Route).filter(Route.document_id == route.document_id).update(
         {Route.public_transportation_rating: public_transportation_rating},
@@ -794,3 +804,7 @@ def get_routes_reachable_ids():
         route_ids(association.c.parent_document_id, association.c.child_document_id),
     )
     return {route_id for (route_id,) in DBSession.execute(query)}
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+update_public_transportation_ratings.response_schema = Null

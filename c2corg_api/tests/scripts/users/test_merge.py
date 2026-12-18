@@ -21,7 +21,6 @@ from c2corg_api.models.feed import DocumentChange, update_feed_document_create
 from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
-from c2corg_api.models.sso import SsoExternalId
 from c2corg_api.models.token import Token
 from c2corg_api.models.topo_map import TopoMap
 from c2corg_api.models.topo_map_association import TopoMapAssociation
@@ -298,9 +297,6 @@ def test_merge_user_accounts(session, user_ids, queue_config, docs):
     count = session.query(User).filter(User.id == source_id).count()
     assert 0 == count
     count = session.query(Token).filter(Token.userid == source_id).count()
-    count = (
-        session.query(SsoExternalId).filter(SsoExternalId.user_id == source_id).count()
-    )
     assert 0 == count
 
     # Check favourites have been transfered to the target user

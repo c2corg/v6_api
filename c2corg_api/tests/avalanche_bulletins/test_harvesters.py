@@ -57,7 +57,9 @@ def test_sources():
     assert 'AT-07:es' in sources
     assert 'AT-07:ca' in sources
     assert not [s for s in sources if s.endswith((':oc', ':zh'))]
-    assert {'SI:en', 'SI:de', 'SI:it'} == {s for s in sources if s.startswith('SI:')}
+    assert {'SI:en', 'SI:de', 'SI:it', 'SI:sl'} == {
+        s for s in sources if s.startswith('SI:')
+    }
 
 
 def test_hosts():

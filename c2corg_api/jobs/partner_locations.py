@@ -29,6 +29,7 @@ from collections import Counter, defaultdict
 from sqlalchemy import text
 
 from c2corg_api.models import schema
+from c2corg_api.models.partner_outing import PartnerOuting
 from c2corg_api.partners import places, region_map
 
 log = logging.getLogger(__name__)
@@ -49,13 +50,21 @@ class _Hint:
 
     @property
     def cache_key(self):
+        return self._key('resolve:summit:')
+
+    @property
+    def link_key(self):
+        """The key of the waypoints a hint can be (`jobs.partner_waypoints`)."""
+        return self._key('link:summit:')
+
+    def _key(self, prefix):
         name = self.full
         tail = f'|{self.altitude or ""}|{self.country}'
-        room = KEY_LENGTH - len('resolve:summit:') - len(tail)
+        room = KEY_LENGTH - len(prefix) - len(tail)
         if len(name) > room:
             digest = hashlib.sha1(name.encode(), usedforsecurity=False).hexdigest()[:10]
             name = f'{name[: room - 11]}~{digest}'
-        return f'resolve:summit:{name}{tail}'
+        return f'{prefix}{name}{tail}'
 
 
 def resolve_locations(session, lookups, outings):
@@ -164,6 +173,19 @@ def _summits(session, lookups, hints):
 
 def _pick(hint, candidates):
     """Return the one waypoint matching a hint, None when none or several do."""
+    rows = matches(hint, candidates)
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    return {'waypoint_id': row['waypoint_id'], 'lon': row['lon'], 'lat': row['lat']}
+
+
+def matches(hint, candidates):
+    """Return the waypoints (rows of `_candidates`) a hint can be.
+
+    Same folded name, the altitude within the tolerance when the hint has one,
+    the country of the hint when it has one.
+    """
 
     def keep(row):
         if hint.country_area is not None and hint.country_area not in row['countries']:
@@ -181,10 +203,7 @@ def _pick(hint, candidates):
         exact = {
             r['waypoint_id']: r for r in candidates['short'][hint.short] if keep(r)
         }
-    if len(exact) != 1:
-        return None
-    row = next(iter(exact.values()))
-    return {'waypoint_id': row['waypoint_id'], 'lon': row['lon'], 'lat': row['lat']}
+    return list(exact.values())
 
 
 def _candidates(session, hints):
@@ -283,3 +302,29 @@ def _area_centroid(session, lookups, area_id):
     place = {'lon': row.lon, 'lat': row.lat} if row else None
     lookups.put(key, place or {'lon': None})
     return place
+
+
+def assign_areas(session, ids=None, model=PartnerOuting):
+    """Set `area_ids` to the areas containing the point of the rows of `model`.
+
+    `model` is `PartnerOuting` or `PartnerRoute` (a table with `geom`,
+    `geom_quality` and `area_ids`), `ids` its rows: all of them when None.
+    Redirected areas are ignored. The rows placed at the centroid of their region
+    keep the areas of the region (above): the centroid is not where they are.
+    Does not commit.
+    """
+    table = model.__tablename__
+    # ST_Intersects: the predicate of area_association.update_areas_for_document
+    sql = f"""
+        UPDATE {schema}.{table} p SET area_ids = COALESCE((
+            SELECT array_agg(g.document_id ORDER BY g.document_id)
+            FROM {schema}.documents_geometries g
+            JOIN {schema}.areas a ON a.document_id = g.document_id
+            JOIN {schema}.documents d
+              ON d.document_id = a.document_id AND d.redirects_to IS NULL
+            WHERE ST_Intersects(g.geom_detail, p.geom)), '{{}}')
+        WHERE p.geom IS NOT NULL AND p.geom_quality <> 'area_centroid'"""  # nosec B608 (constant SQL)
+    if ids is None:
+        session.execute(text(sql))
+    elif ids:
+        session.execute(text(sql + ' AND p.id = ANY(:ids)'), {'ids': list(ids)})

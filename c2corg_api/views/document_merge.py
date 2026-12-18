@@ -23,6 +23,7 @@ from c2corg_api.views.document_unmerge import keep_merge
 from c2corg_api.views.image import delete_all_files_for_image
 from c2corg_api.views.resource import write
 from c2corg_api.views.waypoint import update_linked_route_titles
+from c2corg_api.web.responses import Empty
 
 
 class MergeSchema(Schema):
@@ -356,3 +357,7 @@ def _remove_feed_entry(source_document_id):
     DBSession.query(DocumentChange).filter(
         DocumentChange.document_id == source_document_id
     ).delete()
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+merge_documents.response_schema = Empty

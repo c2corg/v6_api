@@ -1,0 +1,115 @@
+{
+  "body": {
+    "archived_links": "int",
+    "counts": {
+      "blocked": "int",
+      "dead": "int",
+      "failing": "int",
+      "gone": "int",
+      "moved": "int",
+      "offsite": "int",
+      "ok": "int",
+      "parked": "int",
+      "suspect": "int",
+      "unchecked": "int"
+    },
+    "hand_checks": "int",
+    "links": [
+      {
+        "archive": {
+          "any_of": [
+            "\"null\"",
+            "{\"captured_at\": \"str\", \"copy_checked_at\": \"null\", \"copy_status\": \"null\", \"doubts\": [\"str\"], \"looked_up_at\": \"str\", \"review\": \"str\", \"reviewed_at\": \"str\", \"reviewed_by\": {\"forum_username\": \"str\", \"moderator\": \"bool\", \"name\": \"str\", \"user_id\": \"int\"}, \"title\": \"str\", \"url\": \"str\"}"
+          ]
+        },
+        "documents": [
+          {
+            "added_at": "str",
+            "added_by": {
+              "forum_username": "str",
+              "moderator": "bool",
+              "name": "str",
+              "user_id": "int"
+            },
+            "bare": "bool",
+            "document_id": "int",
+            "document_type": "str",
+            "fields": [],
+            "labels": [
+              "str"
+            ],
+            "langs": [
+              "str"
+            ],
+            "other_site_labels": [],
+            "title": "str",
+            "title_prefix": "str"
+          }
+        ],
+        "documents_count": "int",
+        "error": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "failures": "int",
+        "final_url": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "first_failure_at": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "first_title": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "hand_check_due": "bool",
+        "host": "str",
+        "host_review": "null",
+        "host_uncheckable": "bool",
+        "http_status": {
+          "any_of": [
+            "\"int\"",
+            "\"null\""
+          ]
+        },
+        "last_checked_at": "str",
+        "last_ok_at": {
+          "any_of": [
+            "\"null\"",
+            "\"str\""
+          ]
+        },
+        "last_title": "null",
+        "new": "bool",
+        "next_check_at": "null",
+        "permanent": "null",
+        "replaceable": "bool",
+        "review": "null",
+        "reviewed_at": "null",
+        "reviewed_by": "null",
+        "status": "str",
+        "url": "str",
+        "video": "null"
+      }
+    ],
+    "new_links": "int",
+    "total": "int",
+    "videos_not_playable": "int"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

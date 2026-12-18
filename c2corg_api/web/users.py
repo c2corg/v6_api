@@ -1,4 +1,4 @@
-"""The routes of the users: account, preferences, follows, blocks, login, SSO..."""
+"""The routes of the users: account, preferences, follows, blocks, login..."""
 # The routes call the functions of views/ through web.handlers, as the
 # document routes do (#2365).
 
@@ -8,7 +8,6 @@ from typing import Annotated, Literal
 from fastapi import Depends, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from c2corg_api.views.sso import sso_login, sso_sync
 from c2corg_api.views.user import (
     discourse_redirect,
     login_user,
@@ -40,37 +39,78 @@ from c2corg_api.views.user_preferences import (
     read_preferences,
 )
 from c2corg_api.views.user_removal import (
+    REQUIRED_ROLE as REMOVALS_ROLE,
+)
+from c2corg_api.views.user_removal import (
     read_removal_requests,
     read_removal_requests_count,
 )
+from c2corg_api.views.user_ui_preferences import read_ui_preferences
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
 from c2corg_api.web.handlers import serve_read, typed_values
 from c2corg_api.web.params import Id, Lang, Limit, Offset
+from c2corg_api.web.responses.users import (
+    Account,
+    BlockedUsers,
+    FeedPreferences,
+    FollowedUsers,
+    IsBlocked,
+    IsFollowing,
+    Mailinglists,
+    Partners,
+    RemovalRequests,
+    RemovalRequestsCount,
+    TokenInfo,
+    UiPreferences,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 
 JSON = ['application/json']
 
 
-# the writes: (path, function), POST, with the checks of the function's
-# decorator (see web.documents.include_document_writes); the tokens and the
-# Discourse SSO are the same as with Pyramid
+# the writes: (path, function, summary), POST, with the checks of the
+# function's decorator (see web.documents.include_document_writes); the tokens
+# and the Discourse SSO are the same as with Pyramid
 WRITES = [
-    ('/users/register', register_user),
-    ('/users/validate_register_email/{nonce}', validate_register_email),
-    ('/users/request_password_change', request_password_change),
-    ('/users/validate_new_password/{nonce}', validate_new_password),
-    ('/users/validate_change_email/{nonce}', validate_change_email),
-    ('/users/login', login_user),
-    ('/users/renew', renew_login),
-    ('/users/logout', logout_user),
-    ('/users/account', update_account),
-    ('/users/update_preferred_language', update_preferred_language),
-    ('/users/discourse-redirect', discourse_redirect),
-    ('/sso_sync', sso_sync),
-    ('/sso_login', sso_login),
+    ('/users/register', register_user, 'Create an account'),
+    (
+        '/users/validate_register_email/{nonce}',
+        validate_register_email,
+        'Confirm the email of a new account and log in',
+    ),
+    (
+        '/users/request_password_change',
+        request_password_change,
+        'Send an email to reset a forgotten password',
+    ),
+    (
+        '/users/validate_new_password/{nonce}',
+        validate_new_password,
+        'Set a new password from a reset email and log in',
+    ),
+    (
+        '/users/validate_change_email/{nonce}',
+        validate_change_email,
+        'Confirm a new email address',
+    ),
+    ('/users/login', login_user, 'Log in'),
+    ('/users/renew', renew_login, 'Renew your token'),
+    ('/users/logout', logout_user, 'Log out'),
+    ('/users/account', update_account, 'Update your account'),
+    (
+        '/users/update_preferred_language',
+        update_preferred_language,
+        'Set your preferred language',
+    ),
+    (
+        '/users/discourse-redirect',
+        discourse_redirect,
+        'Get the URL that logs you in to the forum',
+    ),
 ]
 
 
@@ -78,28 +118,78 @@ def include(app):
     """Add the routes of this module to the FastAPI application."""
     methods = ['GET', 'HEAD']
     # a numeric id only, as the document routes (see web.documents)
-    for path, endpoint in (
-        ('/users/account', account),
-        ('/users/token', token),
-        ('/users/preferences', preferences),
-        ('/users/mailinglists', mailinglists),
-        ('/users/following', following),
-        ('/users/following-user/{id:int}', is_following_user),
-        ('/users/partners', partners),
-        ('/users/blocked', blocked_users),
-        ('/users/blocked/{id:int}', is_blocked),
-        ('/users/removals', removals),
-        ('/users/removals/count', removals_count),
+    for path, endpoint, tag, summary in (
+        ('/users/account', account, tags.ACCOUNT, 'Get your account'),
+        ('/users/token', token, tags.ACCOUNT, 'Get the user and expiry of your token'),
+        (
+            '/users/preferences',
+            preferences,
+            tags.ACCOUNT,
+            'Get the filters of your feed',
+        ),
+        (
+            '/users/ui-preferences',
+            ui_preferences,
+            tags.ACCOUNT,
+            'Get your UI preferences',
+        ),
+        (
+            '/users/mailinglists',
+            mailinglists,
+            tags.ACCOUNT,
+            'Get your mailing list subscriptions',
+        ),
+        ('/users/following', following, tags.USERS, 'List the users you follow'),
+        (
+            '/users/following-user/{id:int}',
+            is_following_user,
+            tags.USERS,
+            'Tell whether you follow a user',
+        ),
+        (
+            '/users/partners',
+            partners,
+            tags.USERS,
+            'List the users of your recent outings',
+        ),
+        ('/users/blocked', blocked_users, tags.MODERATION, 'List the blocked users'),
+        (
+            '/users/blocked/{id:int}',
+            is_blocked,
+            tags.MODERATION,
+            'Tell whether a user is blocked',
+        ),
+        (
+            '/users/removals',
+            removals,
+            tags.MODERATION,
+            'List the account removal requests',
+        ),
+        (
+            '/users/removals/count',
+            removals_count,
+            tags.MODERATION,
+            'Count the account removal requests not done yet',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=methods,
             operation_id=f'user_{endpoint.__name__}',
-            tags=['users'],
+            summary=summary,
+            tags=[tag],
         )
-    for path, function in WRITES:
-        include_handler_write(app, path, 'POST', function, *handler_arguments(function))
+    for path, function, summary in WRITES:
+        include_handler_write(
+            app,
+            path,
+            'POST',
+            function,
+            *handler_arguments(function),
+            tag=tags.ACCOUNT,
+            summary=summary,
+        )
 
 
 def account(request: Request, user: User):
@@ -118,6 +208,8 @@ def token(request: Request, user: User):
 
 def _not_cached(response):
     """Answer a read that no cache may keep."""
+    # every read of this module: they answer what only the user (or a
+    # moderator) may see, which no shared cache nor the browser should keep
     if isinstance(response, Response):
         return response
     # http_cache=0 of the Pyramid view
@@ -157,12 +249,25 @@ def preferences(
 ):
     """Return the feed filter preferences of the authenticated user."""
     validated = {'lang': lang}
-    return serve_read(request, user, [typed_values(validated)], read_preferences)
+    return _not_cached(
+        serve_read(request, user, [typed_values(validated)], read_preferences)
+    )
+
+
+def ui_preferences(request: Request, user: User):
+    """Return the UI preferences of the authenticated user, for all their devices."""
+    # cached by the browser, asked again each time with its ETag (see the
+    # view): not _not_cached
+    return serve_read(
+        request, user, [], read_ui_preferences, permission='authenticated'
+    )
 
 
 def mailinglists(request: Request, user: User):
     """Return the mailing list subscriptions of the authenticated user."""
-    return serve_read(request, user, [], read_mailinglists, permission='authenticated')
+    return _not_cached(
+        serve_read(request, user, [], read_mailinglists, permission='authenticated')
+    )
 
 
 def following(
@@ -171,7 +276,7 @@ def following(
     _: _checks('authenticated', JSON),
 ):
     """Return the users the authenticated user follows."""
-    return serve_read(request, user, [], read_following)
+    return _not_cached(serve_read(request, user, [], read_following))
 
 
 def partners(
@@ -180,7 +285,7 @@ def partners(
     _: _checks('authenticated', JSON),
 ):
     """Return the users of the recent outings of the authenticated user."""
-    return serve_read(request, user, [], read_partners)
+    return _not_cached(serve_read(request, user, [], read_partners))
 
 
 def is_following_user(
@@ -191,18 +296,22 @@ def is_following_user(
 ):
     """Tell whether the authenticated user follows a user."""
     validated = {'id': id}
-    return serve_read(request, user, [typed_values(validated)], read_following_user)
+    return _not_cached(
+        serve_read(request, user, [typed_values(validated)], read_following_user)
+    )
 
 
 def blocked_users(request: Request, user: User):
     """Return the blocked users."""
-    return serve_read(
-        request,
-        user,
-        [],
-        read_blocked_users,
-        permission='moderator',
-        content_types=JSON,
+    return _not_cached(
+        serve_read(
+            request,
+            user,
+            [],
+            read_blocked_users,
+            permission='moderator',
+            content_types=JSON,
+        )
     )
 
 
@@ -214,7 +323,9 @@ def is_blocked(
 ):
     """Tell whether a user is blocked."""
     validated = {'id': id}
-    return serve_read(request, user, [typed_values(validated)], read_blocked_user)
+    return _not_cached(
+        serve_read(request, user, [typed_values(validated)], read_blocked_user)
+    )
 
 
 def removals(
@@ -270,21 +381,41 @@ for _endpoint in (
     account,
     token,
     preferences,
+    ui_preferences,
     mailinglists,
     following,
     is_following_user,
     partners,
 ):
     _endpoint.permission = 'authenticated'
-removals.permission = 'authenticated'
-# the view checks the role: a moderator of the forum is not always one of the topoguide
-removals_count.permission = 'authenticated'
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+for _endpoint, _schema in (
+    (account, Account),
+    (token, TokenInfo),
+    (preferences, FeedPreferences),
+    (ui_preferences, UiPreferences),
+    (mailinglists, Mailinglists),
+    (following, FollowedUsers),
+    (is_following_user, IsFollowing),
+    (partners, Partners),
+    (blocked_users, BlockedUsers),
+    (is_blocked, IsBlocked),
+    (removals, RemovalRequests),
+    (removals_count, RemovalRequestsCount),
+):
+    _endpoint.response_schema = _schema
+# the view checks the role: a moderator of the forum is not always one of the
+# topoguide (shown in the OpenAPI document as `required_role`)
+for _endpoint in (removals, removals_count):
+    _endpoint.permission = 'authenticated'
+    _endpoint.required_role = REMOVALS_ROLE
 for _endpoint in (blocked_users, is_blocked):
     _endpoint.permission = 'moderator'
 for _endpoint in (
     account,
     token,
     preferences,
+    ui_preferences,
     mailinglists,
     following,
     is_following_user,

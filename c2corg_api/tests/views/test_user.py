@@ -398,6 +398,24 @@ def test_register_discourse_up(_send_email, client, session):
     del without_password['password']
     body = send_json(client, 'post', url, without_password, status=400).json
     assert_errors_contain(body, 'password', 'Required')
+    # a captcha that is not a string (the schema: 422)
+    body = send_json(
+        client, 'post', url, {**without_password, 'captcha': 1}, status=422
+    )
+    assert_errors_contain(body.json, 'captcha')
+    # a password that is not a string: a 400 that does not answer it back
+    secret = ['Example-passw0rd']
+    body = send_json(
+        client, 'post', url, {**without_password, 'password': secret}, status=400
+    )
+    assert_errors_contain(body.json, 'password', 'Invalid')
+    assert 'Example-passw0rd' not in body.text
+    # a missing key: its 422 does not answer the body back (the password)
+    without_username = {**request_body, 'password': 'Example-passw0rd'}  # nosec B105 (a test password)
+    del without_username['username']
+    body = send_json(client, 'post', url, without_username, status=422)
+    assert_errors_contain(body.json, 'username')
+    assert 'Example-passw0rd' not in body.text
 
     # Usage of utf8 password
     request_utf8 = {
@@ -604,8 +622,8 @@ def test_password_reset_nonce_stored_hashed(_send_email, client, session, user_i
     )
 
 
-def test_nonce_stored_in_clear_before(client, session, user_ids):
-    # the nonces made before the hashed ones, until they expire
+def test_nonce_stored_in_clear_refused(client, session, user_ids):
+    # a nonce stored in clear (as before 2026-12-04) is no longer read
     user = session.get(User, user_ids['contributor'])
     nonce = 'newpass_' + 'ab' * 32
     user.validation_nonce = nonce
@@ -619,7 +637,43 @@ def test_nonce_stored_in_clear_before(client, session, user_ids):
         'post',
         f'/users/validate_new_password/{nonce}',
         {'password': 'New$Password1'},  # nosec - test fixture
+        status=400,
     )
+
+
+def test_password_change_request_body(client):
+    # the schema of the body: an email string (422 else)
+    for body in ({}, {'email': 42}, ['contributor@camptocamp.org']):
+        response = send_json(
+            client, 'post', '/users/request_password_change', body, status=422
+        )
+        assert response.json['detail'][0]['loc'][0] == 'body'
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_new_password_body(_send_email, client, session, user_ids):
+    email = session.get(User, user_ids['contributor']).email
+    send_json(client, 'post', '/users/request_password_change', {'email': email})
+    nonce = extract_nonce(_send_email, 'change_password')
+    url = f'/users/validate_new_password/{nonce}'
+
+    # no password string: 422, the nonce is not even checked, and what was
+    # sent is not answered back
+    secret = 'Secret$Password1'  # nosec B105 (a test password)
+    not_strings = ({'password': 42}, {'password': [secret]})  # nosec B105
+    for body in ({}, *not_strings, [secret]):
+        response = send_json(client, 'post', url, body, status=422)
+        assert secret not in response.text
+        assert all('input' not in error for error in response.json['detail'])
+    send_json(client, 'post', '/users/validate_new_password/unknown', {}, status=422)
+
+    # too short: 400, the password is not answered back
+    short = 'Sh0rt$'  # nosec B105 (a test password)
+    response = send_json(client, 'post', url, {'password': short}, status=400)
+    assert short not in response.text
+
+    # the nonce was not used: it still sets the password
+    send_json(client, 'post', url, {'password': 'New$Password1'})  # nosec - test
 
 
 def _reset_password(client, send_email, email):
@@ -856,9 +910,20 @@ def test_logout_from_forum(settings):
     sleep.assert_called_once_with(purge_expired_tokens.FORUM_LOGOUT_INTERVAL)
 
 
+def test_login_invalid_body_does_not_answer_the_password(client):
+    # the 422 of a missing key held the whole body as its `input`
+    body = {'password': 'Example-passw0rd'}  # nosec B105 (a test password)
+    response = send_json(client, 'post', '/users/login', body, status=422)
+    assert_errors_contain(response.json, 'username')
+    assert 'Example-passw0rd' not in response.text
+    assert all('input' not in error for error in response.json['detail'])
+
+
 def test_login_success_discourse_up(client, settings, passwords):
     body = login(client, settings, passwords, 'moderator', status=200).json
     assert 'token' in body
+    # nothing stored yet (see test_user_ui_preferences)
+    assert body['ui_preferences'] == {}
 
 
 def test_login_success_discourse_down(client, settings, passwords):
@@ -1122,8 +1187,10 @@ def test_login_refused_after_failures(client, settings, passwords, low_limits):
         _failed_login(client, 'contributor')
 
     # the right password too, until the window ends
-    body = login(client, settings, passwords, 'contributor', status=429).json
-    assert_errors_contain(body, 'Too Many Requests', 'Too many failed logins')
+    response = login(client, settings, passwords, 'contributor', status=429)
+    assert_errors_contain(response.json, 'Too Many Requests', 'Too many failed logins')
+    # until the failures are forgotten
+    assert 0 < int(response.headers['Retry-After']) <= 900
     # by email as well: the same account
     _failed_login(client, 'contributor@camptocamp.org', status=429)
     # the other accounts are not concerned
@@ -1187,7 +1254,8 @@ def test_password_reset_emails_are_limited(
     url = '/users/request_password_change'
     for _ in range(2):
         send_json(client, 'post', url, {'email': email})
-    send_json(client, 'post', url, {'email': email}, status=429)
+    response = send_json(client, 'post', url, {'email': email}, status=429)
+    assert 0 < int(response.headers['Retry-After']) <= 3600
     assert _send_email.call_count == 2
 
 
@@ -1412,21 +1480,67 @@ def test_renew_keeps_the_lifetime(client, settings, passwords):
         assert _lifetime(settings, body['token']) == days * 24 * 3600
 
 
-def test_renew_of_a_token_without_iat(client, session, settings, user_ids):
-    # a token issued before the lifetimes (no `iat`): remembered
+@pytest.mark.parametrize('claim', ['exp', 'iat', 'sub', 'jti'])
+def test_a_token_without_a_claim_is_refused(client, session, settings, user_ids, claim):
+    # every token issued has them: one without is not one of the API's
     user = session.get(User, user_ids['contributor'])
-    exp = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=3)
-    claims = create_claims(user, datetime.datetime.now(datetime.UTC), exp)
-    del claims['iat']
-    del claims['auth_time']
+    now = datetime.datetime.now(datetime.UTC)
+    exp = now + datetime.timedelta(days=3)
+    claims = create_claims(user, now, exp)
+    del claims[claim]
     token = jwt.encode(claims, settings['jwt.private_key'], algorithm='HS256')
     add_token(token, exp, user.id)
 
-    body = post_json_with_token(client, '/users/renew', token)
-    assert_expire_almost_equal(body['expire'], 14, 5)
-    # its session counts from now
-    claims = _claims(settings, body['token'])
-    assert claims['auth_time'] == claims['iat']
+    get_json_with_token(client, '/users/account', token, status=403)
+    post_json_with_token(client, '/users/renew', token, status=403)
+
+
+GOOD_SECRET = 'x' * 32  # nosec B105
+
+
+def _secrets():
+    return {
+        'jwt.private_key': GOOD_SECRET,
+        'discourse.sso_secret': GOOD_SECRET,
+        'image_backend.secret_key': GOOD_SECRET,
+    }
+
+
+@pytest.mark.parametrize(
+    'name', ['jwt.private_key', 'discourse.sso_secret', 'image_backend.secret_key']
+)
+def test_a_short_or_placeholder_secret_is_logged(caplog, name):
+    from c2corg_api.security.roles import check_secrets
+
+    check_secrets({**_secrets(), name: 'short'})
+    assert f'{name} is shorter than 32 bytes' in caplog.text
+
+    caplog.clear()
+    # the placeholders of config/env.default are long enough
+    check_secrets({**_secrets(), name: 'CHANGE_ME_TO_A_REAL_SECRET______'})
+    assert f'{name} is a placeholder' in caplog.text
+
+    caplog.clear()
+    settings = _secrets()
+    del settings[name]
+    check_secrets(settings)
+    assert f'{name} is shorter than 32 bytes' in caplog.text
+
+
+def test_good_secrets_are_not_logged(caplog):
+    from c2corg_api.security.roles import check_secrets
+
+    check_secrets(_secrets())
+    assert caplog.text == ''
+
+
+def test_the_forum_secret_is_not_checked_without_a_forum(caplog):
+    from c2corg_api.security.roles import check_secrets
+
+    # no secret without a forum
+    settings = {**_secrets(), 'discourse.sso_secret': '', 'discourse.enabled': 'false'}  # nosec B105
+    check_secrets(settings)
+    assert caplog.text == ''
 
 
 def _claims(settings, token):

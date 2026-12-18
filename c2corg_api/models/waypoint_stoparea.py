@@ -56,6 +56,9 @@ class WaypointStoparea(Base, _WaypointStopareaMixin):
             name='fk_waypoint_stoparea_waypoint_id',
         ),
         nullable=False,
+        # the unique index (stoparea_id, waypoint_id) does not serve a lookup
+        # by waypoint
+        index=True,
     )
 
     distance = Column(Float, nullable=False)

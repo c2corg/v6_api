@@ -584,6 +584,7 @@ def check_image_keeps_a_document(association):
     # an orphan image is lost for the readers (see views.image_orphans): it is
     # deleted instead (by its author during the deletion period, else by a
     # moderator). For everyone, whatever the document: an outing, a route...
+    # A moderator may still leave it orphan: DELETE /associations?allow_orphan=true
     for side in ('parent', 'child'):
         if getattr(association, f'{side}_document_type') != IMAGE_TYPE:
             continue

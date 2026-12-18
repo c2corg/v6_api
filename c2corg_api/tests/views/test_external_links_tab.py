@@ -135,6 +135,38 @@ def test_list_filters(client, links):
     assert _urls(_list(client, '?offset=1&limit=1').json) == ['http://parked.example/']
 
 
+def test_reviewed_but_redirected(client, session, links):
+    """A link reviewed genuine that leads to a new address stays to do."""
+    genuine = session.query(LinkCheck).filter(
+        LinkCheck.url == 'http://genuine.example/x'
+    )
+    genuine.update({LinkCheck.final_url: 'https://other.example/x'})
+    trusted_moved = 'http://trusted.example/z'
+    _write(session, links.waypoint1, f'[t]({trusted_moved})')
+    _check(session, trusted_moved, 'moved', final_url='https://trusted.example/z')
+    session.flush()
+
+    # listed with the links to review, and still with the reviewed ones
+    assert _urls(_list(client).json) == [
+        'http://dead.example/a',
+        'http://genuine.example/x',
+        'http://parked.example/',
+        'http://taken.example/',
+    ]
+    assert _urls(_list(client, '?status=moved').json) == [
+        'http://moved.example/old',
+        trusted_moved,
+    ]
+    reviewed = _list(client, '?reviewed=true&status=offsite,moved').json
+    assert _urls(reviewed) == ['http://genuine.example/x', trusted_moved]
+    assert all(link['replaceable'] for link in reviewed['links'])
+
+    # replaced, or not redirected any more: reviewed only
+    genuine.update({LinkCheck.final_url: None})
+    session.flush()
+    assert 'http://genuine.example/x' not in _urls(_list(client).json)
+
+
 def test_search(client, links):
     every = '&status=' + ','.join(STATUS_ORDER)
     assert _urls(_list(client, '?q=MOVED.example' + every).json) == [
@@ -196,6 +228,16 @@ def test_hand_checks(client, session, links, user_ids):
     assert rel.credited_urls(session, [check.url], datetime.now(UTC)) == {check.url}
 
 
+def test_trusted_host_no_hand_check(client, session, links):
+    _uncheckable_links(session, links)
+    _post(client, 'review-host', {'host': 'gallica.example', 'review': 'trusted'})
+    body = _list(client, '?hand=true').json
+    assert (body['total'], body['hand_checks']) == (0, 0)
+    # still a site the checker cannot read
+    trusted = _list(client, '?reviewed=true&status=unchecked').json['links'][0]
+    assert (trusted['host_uncheckable'], trusted['hand_check_due']) == (True, False)
+
+
 def test_gone(client, session, links):
     _uncheckable_links(session, links)
     _post(client, 'review-host', {'host': 'gallica.example', 'review': 'trusted'})
@@ -230,10 +272,12 @@ def test_review_link(client, session, links, user_ids):
     assert check.first_title == 'parked.example'
     # for sale: never credited, still listed though reviewed
     assert _urls(_list(client).json).count(url) == 1
-    # a moved link reviewed genuine: settled
-    _post(client, 'review', {'url': 'http://moved.example/old', 'review': 'genuine'})
+    # a link reviewed genuine: settled, but one that moved, still to replace
     every = '?status=' + ','.join(STATUS_ORDER)
-    assert 'http://moved.example/old' not in _urls(_list(client, every).json)
+    _post(client, 'review', {'url': 'http://ok.example/', 'review': 'genuine'})
+    assert 'http://ok.example/' not in _urls(_list(client, every).json)
+    _post(client, 'review', {'url': 'http://moved.example/old', 'review': 'genuine'})
+    assert 'http://moved.example/old' in _urls(_list(client, every).json)
 
     _post(client, 'review', {'url': url})
     session.expire_all()
@@ -337,3 +381,20 @@ def test_reserved_to_the_moderators(client, links):
         username='contributor',
         status=403,
     )
+
+
+def test_google_short_address_not_to_replace(client, session, links):
+    """A short address of Google reviewed genuine: done, not to replace."""
+    short = 'https://youtu.be/abc'
+    _write(session, links.waypoint1, f'[v]({short})')
+    _check(
+        session,
+        short,
+        'ok',
+        review='genuine',
+        final_url='https://www.youtube.com/watch?v=abc&feature=youtu.be',
+    )
+    assert short not in _urls(_list(client).json)
+    reviewed = _list(client, '?reviewed=true&status=ok&host=youtu.be').json
+    assert _urls(reviewed) == [short]
+    assert not reviewed['links'][0]['replaceable']

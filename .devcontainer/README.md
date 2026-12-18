@@ -8,7 +8,7 @@ belongs to the [manual setup](../HOWTO-MANUAL-DEV.md): do not start both stacks.
 
 - `devcontainer.json`: the VS Code integration; runs `setup.sh` once the container is created.
 - `docker-compose.yml`: the app container and its services. Only the API port 6543 is published, on
-  `127.0.0.1`; VS Code also forwards the ports of the services. Elasticsearch 8 is built from
+  `127.0.0.1`; VS Code also forwards the ports of the services. Elasticsearch 9 is built from
   `docker/Dockerfile.elasticsearch` (no prebuilt index: `make init-elastic` builds it in the `es_data` volume).
 - `Dockerfile`: Python and the system tools. uv installs the dependencies in `/opt/venv`, outside the
   bind-mounted workspace.

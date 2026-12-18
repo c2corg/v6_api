@@ -22,6 +22,8 @@ from c2corg_api.views.user import (
     is_unused_user_attribute,
     send_account_notice,
 )
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.users import AccountChanges
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +143,7 @@ def update_account(request):
             client = get_discourse_client(request.registry.settings)
             client.sync_sso(user)
         except Exception as e:
-            log.error('Error syncing with discourse', exc_info=True)
+            log.error('Error syncing the account with the forum: %s', e, exc_info=True)
             raise HTTPInternalServerError('Error with Discourse') from e
 
     try:
@@ -180,3 +182,8 @@ def read_account(request):
         'forum_username': user.forum_username,
         'is_profile_public': user.is_profile_public,
     }
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+update_account.response_schema = AccountChanges
+update_preferred_language.response_schema = Empty

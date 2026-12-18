@@ -14,6 +14,7 @@ import re
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -53,6 +54,9 @@ TLS_CHAIN = 'tls_chain'
 TIMEOUT = 'timeout'
 CONNECTION = 'connection'
 TOO_MANY_REDIRECTS = 'too_many_redirects'
+# an address the caller does not allow (a thumbnail redirected off the image
+# servers of the video sites, web.videos): never stored
+NOT_ALLOWED = 'not_allowed'
 
 _TITLE_RE = re.compile(rb'<title[^>]*>(.*?)</title\s*>', re.IGNORECASE | re.DOTALL)
 _META_CHARSET_RE = re.compile(rb'<meta[^>]+charset=["\']?([\w-]+)', re.IGNORECASE)
@@ -73,17 +77,49 @@ class Answer:
     content_type: str = ''
     # the start of the body, decoded (pages only)
     text: str = ''
+    # the body of an image, when asked (fetch(..., image=True)): None when
+    # larger than MAX_BYTES
+    body: bytes | None = None
     title: str | None = None
+    # the https address of the last page (http), answering as it: the address
+    # to write in its place (see checker.https_upgrade)
+    upgraded: str | None = None
 
     @property
     def final_url(self):
-        return self.urls[-1] if self.urls else self.url
+        if self.upgraded:
+            return self.upgraded
+        if not self.urls:
+            return self.url
+        return _without_consent_marker(self.urls[-1], self.urls[:-1])
 
     @property
     def permanently_moved(self):
         """Whether it was redirected, by permanent redirections only (301, 308)."""
+        # the same page over https (upgraded): as permanent as its redirections
         redirections = self.statuses[:-1]
-        return bool(redirections) and all(s in (301, 308) for s in redirections)
+        if not redirections:
+            return bool(self.upgraded)
+        return all(s in (301, 308) for s in redirections)
+
+
+# the cookie consent page of Google (EU), on the way to a page of Google or
+# YouTube: it sends a client without cookies back with ?ucbcb=1 added, a
+# marker of no use to a visitor (not an address to write in a text)
+_CONSENT_HOST_RE = re.compile(r'^consent\.(?:google|youtube)\.[a-z.]+$')
+_CONSENT_MARKER = 'ucbcb=1'
+
+
+def _without_consent_marker(url, before):
+    """Drop the marker the consent page added (before: the urls before it)."""
+    if not any(_CONSENT_HOST_RE.match(urlsplit(u).hostname or '') for u in before):
+        return url
+    parts = urlsplit(url)
+    params = parts.query.split('&')
+    if _CONSENT_MARKER not in params:
+        return url
+    query = '&'.join(p for p in params if p != _CONSENT_MARKER)
+    return urlunsplit(parts._replace(query=query))
 
 
 class FetchError(Exception):
@@ -114,6 +150,18 @@ def resolve_public(host, port):
         raise FetchError(DNS)
     # IPv4 first
     return sorted(addresses)[0][1]
+
+
+def _redirected(url, location):
+    """Return the address a redirection leads to, with the #fragment kept."""
+    # a Location without a fragment keeps the one of the address redirected
+    # (RFC 9110, 10.2.2), as browsers do: #page=187 of a PDF moved to https;
+    # an empty one (/b#) too is a fragment of the Location: no #page=187 kept
+    new = urljoin(url, location)
+    fragment = urlsplit(url).fragment
+    if not fragment or '#' in location:
+        return new
+    return urlunsplit(urlsplit(new)._replace(fragment=fragment))
 
 
 def _target(url):
@@ -206,12 +254,34 @@ class _WatchedHTTPSConnection(urllib3.connection.HTTPSConnection):
         return sock
 
 
-def _open(scheme, host, port, path, deadline, watchdog):
+# the lookups of the names (getaddrinfo has no timeout): in threads, so that
+# a fetch waits for one until its deadline only; a lookup still running then
+# ends by itself (the timeout of the resolver), its thread is free again
+_RESOLVER = ThreadPoolExecutor(max_workers=8, thread_name_prefix='linkcheck-dns')
+
+
+def _resolve_before(host, port, deadline):
+    """Return a public address of a host found before the deadline (resolve_public)."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchError(TIMEOUT)
+    lookup = _RESOLVER.submit(resolve_public, host, port)
+    try:
+        return lookup.result(timeout=left)
+    except TimeoutError as e:
+        lookup.cancel()
+        raise FetchError(TIMEOUT) from e
+
+
+def _open(scheme, host, port, path, deadline, watchdog, image=False):
     """Send a GET to a public address of the host; return the response."""
-    address = resolve_public(host, port)
-    timeout = urllib3.Timeout(
-        connect=CONNECT_TIMEOUT, read=max(1.0, deadline - time.monotonic())
-    )
+    address = _resolve_before(host, port, deadline)
+    # within the deadline (a thumbnail: 5 s), the connection too: the
+    # watchdog only watches a socket once connected
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise FetchError(TIMEOUT)
+    timeout = urllib3.Timeout(connect=min(CONNECT_TIMEOUT, left), read=max(1.0, left))
     if scheme == 'https':
         pool = urllib3.HTTPSConnectionPool(
             address,
@@ -237,6 +307,11 @@ def _open(scheme, host, port, path, deadline, watchdog):
         'Accept-Language': 'fr,en;q=0.8,*;q=0.5',
         'Accept-Encoding': 'gzip, deflate',
     }
+    if image:
+        # not compressed: a compressed stream cut short decodes to a part,
+        # without an error (_read_whole); images are compressed already
+        headers['Accept'] = 'image/*'
+        headers['Accept-Encoding'] = 'identity'
     try:
         return pool.urlopen(
             'GET',
@@ -262,13 +337,13 @@ def _open(scheme, host, port, path, deadline, watchdog):
         raise FetchError(CONNECTION) from e
 
 
-def _read(response, deadline):
-    """Return the start of the body (MAX_BYTES at most), before the deadline."""
+def _read(response, deadline, limit=MAX_BYTES):
+    """Return the start of the body (`limit` bytes at most), before the deadline."""
     chunks = []
     size = 0
     try:
         # read1: what came, not 16 KB (kept if the watchdog cuts the rest)
-        while size < MAX_BYTES and time.monotonic() <= deadline:
+        while size < limit and time.monotonic() <= deadline:
             chunk = response.read1(16 * 1024)
             if not chunk:
                 break
@@ -279,7 +354,39 @@ def _read(response, deadline):
         pass
     finally:
         response.release_conn()
-    return b''.join(chunks)[:MAX_BYTES]
+    return b''.join(chunks)[:limit]
+
+
+def _read_whole(response, deadline, watchdog, limit=MAX_BYTES):
+    """Return the whole body (an image), or None: larger than `limit`, or cut."""
+    # cut: by the deadline, the watchdog or the connection, before its end
+    chunks = []
+    size = 0
+    complete = False
+    try:
+        while size <= limit and time.monotonic() <= deadline:
+            chunk = response.read1(16 * 1024)
+            if not chunk:
+                complete = True
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except ReadTimeoutError, ProtocolError, urllib3.exceptions.HTTPError, OSError:
+        complete = False
+    finally:
+        response.release_conn()
+    if not complete or watchdog.fired or size > limit:
+        return None
+    # compressed though asked not to be (_open): a stream cut short gives a
+    # part without an error, so it is refused; else the length sent is that
+    # of the body
+    encoded = response.headers.get('Content-Encoding', '').strip().lower()
+    if encoded not in ('', 'identity'):
+        return None
+    length = response.headers.get('Content-Length', '')
+    if length.isdigit() and int(length) != size:
+        return None
+    return b''.join(chunks) or None
 
 
 def _decode(body, content_type):
@@ -307,25 +414,32 @@ def page_title(text):
     return title[:300] or None
 
 
-def fetch(url, read_body=True):
+def fetch(url, read_body=True, image=False, timeout=None, allowed=None):
     """Request a URL, following the redirections (each one checked); an Answer."""
+    # image: read the body of an image too (the thumbnail of a video,
+    # web.videos), whole or not at all; allowed(address): whether an address
+    # may be asked, each redirection too (else the error NOT_ALLOWED)
     answer = Answer(url=url)
-    deadline = time.monotonic() + TOTAL_TIMEOUT
+    # TOTAL_TIMEOUT read now (the tests change it)
+    deadline = time.monotonic() + (TOTAL_TIMEOUT if timeout is None else timeout)
     watchdog = _Watchdog(deadline)
     try:
-        _fetch(answer, url, read_body, deadline, watchdog)
+        _fetch(answer, url, read_body, deadline, watchdog, image, allowed)
     finally:
         watchdog.stop()
     return answer
 
 
-def _fetch(answer, url, read_body, deadline, watchdog):
+def _fetch(answer, url, read_body, deadline, watchdog, image=False, allowed=None):
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         answer.urls.append(current)
+        if allowed is not None and not allowed(current):
+            answer.error = NOT_ALLOWED
+            return
         try:
             scheme, host, port, path = _target(current)
-            response = _open(scheme, host, port, path, deadline, watchdog)
+            response = _open(scheme, host, port, path, deadline, watchdog, image)
         except FetchError as e:
             # the watchdog cut the connection: the deadline is the cause
             answer.error = TIMEOUT if watchdog.fired else e.kind
@@ -341,19 +455,23 @@ def _fetch(answer, url, read_body, deadline, watchdog):
         if 300 <= response.status < 400 and location:
             # not read: each connection serves one request only
             response.close()
-            current = urljoin(current, location.strip())
+            current = _redirected(current, location.strip())
             continue
         answer.content_type = response.headers.get('Content-Type', '')
         content_type = answer.content_type.lower()
-        # pages and texts (robots.txt): not images, PDF...
+        # pages, texts (robots.txt) and JSON (what the site of a video says of
+        # it, linkcheck.video): not images, PDF...
         if read_body and (
             not content_type
             or content_type.startswith('text/')
             or 'html' in content_type
+            or 'json' in content_type
         ):
             answer.text = _decode(_read(response, deadline), answer.content_type)
             if 'html' in content_type or not content_type:
                 answer.title = page_title(answer.text)
+        elif image and content_type.startswith('image/'):
+            answer.body = _read_whole(response, deadline, watchdog)
         else:
             response.release_conn()
         return

@@ -3,7 +3,7 @@
 # There is no Elasticsearch image any more: the index is built from the database when the dev container
 # starts (see .devcontainer/setup.sh).
 #
-#   publish.sh <dump made by build.sh> <tag>        e.g. publish.sh c2corg-dev-pg96.dump 2026-07-19
+#   publish.sh <dump made by build.sh> <tag>        e.g. publish.sh c2corg-dev-pg18.dump 2026-07-19
 #
 # 1. builds the database image locally, 2. starts it and runs 60-verify.sql (no personal data left),
 # 3. asks for confirmation, 4. pushes <tag> and `latest`.

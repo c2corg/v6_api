@@ -1,5 +1,6 @@
 {
   "body": {
+    "archived_links": "int",
     "counts": {
       "blocked": "int",
       "dead": "int",
@@ -14,7 +15,9 @@
     },
     "hand_checks": "int",
     "links": [],
-    "total": "int"
+    "new_links": "int",
+    "total": "int",
+    "videos_not_playable": "int"
   },
   "headers": {
     "Access-Control-Allow-Origin": "http://localhost:6553",

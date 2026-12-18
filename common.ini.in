@@ -13,6 +13,10 @@ sqlalchemy.pool_size=5
 # extra connections opened above `pool_size` during bursts, closed again
 # when they are given back to the pool (10 is SQLAlchemy's default)
 sqlalchemy.max_overflow=10
+# close a connection of the pool once it is an hour old: each PostgreSQL
+# backend keeps the memory of its caches until it exits, so connections that
+# stay open for days slowly use up the memory of the database server
+sqlalchemy.pool_recycle=3600
 
 # requests a uvicorn worker serves at once (c2corg_api.asgi), the others
 # wait for one of them to end: more overloads the database and
@@ -20,8 +24,12 @@ sqlalchemy.max_overflow=10
 server.threads = {server_threads}
 
 # serve the OpenAPI document of the routes with typed parameters at
-# /openapi.json (#2512)
-# api.openapi = false
+# /openapi.json, with Swagger UI at /docs and ReDoc at /redoc (#2512, #2878)
+api.openapi = {api_openapi}
+# the public URL of the API in the document (its `servers`), where the "Try it
+# out" of Swagger UI sends the requests, e.g. https://api.camptocamp.org;
+# empty: the server that serves the document
+api.openapi.server_url = {api_openapi_server_url}
 
 elasticsearch.host = {elasticsearch_host}
 elasticsearch.port = {elasticsearch_port}
@@ -49,7 +57,6 @@ redis.db_jobs = {redis_db_jobs}
 # queue configuration
 redis.exchange = {redis_exchange}
 redis.queue_es_sync = {redis_queue_es}
-redis.queue_pool = 20
 
 # cache configuration
 redis.cache_key_prefix = {redis_cache_key_prefix}
@@ -68,6 +75,11 @@ redis.cache_status_refresh_period = {redis_cache_status_refresh_period}
 
 cache_version = {version}
 cache_version_timestamp = False
+# shown by /health next to the version (the commit): git describe --tags
+# --always and the committer date (ISO 8601) of the commit, given by the CI
+# Docker build (see docker/Dockerfile), empty elsewhere
+version.describe = {git_describe}
+version.commit_date = {commit_date}
 
 # User id to use for anonymous contributions in the guidebook
 guidebook.anonymous_user_account = {guidebook_anonymous_user_account}
@@ -97,6 +109,10 @@ harvest.enabled = {harvest_enabled}
 # for one harvester, else (empty) as harvest.enabled
 harvest.avalanche.meteofrance.enabled = {harvest_meteofrance_enabled}
 harvest.avalanche.caaml.enabled = {harvest_caaml_enabled}
+harvest.avalanche.pyavacore.enabled = {harvest_pyavacore_enabled}
+# on by default (env.default), whatever harvest.enabled, like the partner
+# outings below: the EAWS micro-region polygons (#2684)
+harvest.avalanche.regions.enabled = {harvest_regions_enabled}
 
 # partner outings harvester (see jobs/harvest_partner_outings.py): the
 # harvesters `partners.<source>` of c2corg_api.harvest. On or off as switched
@@ -131,6 +147,19 @@ partners.tracks_interval_seconds = {partners_tracks_interval}
 link_checker.enabled = {link_checker_enabled}
 # requests per run (every 10 min, robots.txt included)
 link_checker.requests_per_run = {link_checker_requests_per_run}
+# links whose archived copy (Wayback Machine) is looked up per run, about 3
+# requests each, 5 s apart (0: none)
+link_checker.archive_lookups_per_run = {link_checker_archive_lookups_per_run}
+
+# the scheduler asks the sites of the videos linked by the texts what they say
+# of them (title, author, thumbnail: c2corg_api.linkcheck.video)
+video_checker.enabled = {video_checker_enabled}
+# videos asked per run (every 10 min), one request each
+video_checker.requests_per_run = {video_checker_requests_per_run}
+
+# the scheduler keeps the suggestions of internal links up to date
+# (c2corg_api.linksuggest): a full run weekly, the edits every 10 min
+link_suggestions.enabled = {link_suggestions_enabled}
 
 ui.url = {ui_url}
 
@@ -190,6 +219,8 @@ rate_limiting.limit_moderator = {rate_limiting_limit_moderator}
 rate_limiting.limit_robot = {rate_limiting_limit_robot}
 # Max number of times a user can be rate limited before being blocked:
 rate_limiting.max_times = {rate_limiting_max_times}
+# Seconds without being rate limited after which that count starts again from 0:
+rate_limiting.max_times_reset_after = {rate_limiting_max_times_reset_after}
 # Email address rate limiting alert messages are sent to
 rate_limiting.alert_address = {rate_limiting_alert_address}
 

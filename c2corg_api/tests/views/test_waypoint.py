@@ -17,7 +17,11 @@ from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
-from c2corg_api.models.cache_version import CacheVersion, get_cache_key
+from c2corg_api.models.cache_version import (
+    CacheVersion,
+    get_cache_key,
+    update_cache_version,
+)
 from c2corg_api.models.common.attributes import quality_types
 from c2corg_api.models.document import (
     DOCUMENT_TYPE,
@@ -98,12 +102,12 @@ def docs(session, user_ids) -> Docs:
         lang='en',
         title='Mont Granier',
         description='...',
-        access='yep',
+        summary='yep',
         document_topic=DocumentTopic(topic_id=1),
     )
 
     locale_fr = WaypointLocale(
-        lang='fr', title='Mont Granier', description='...', access='ouai'
+        lang='fr', title='Mont Granier', description='...', summary='ouai'
     )
 
     waypoint.locales.append(locale_en)
@@ -148,7 +152,7 @@ def docs(session, user_ids) -> Docs:
             lang='en',
             title='Mont Granier',
             description='...',
-            access='yep',
+            summary='yep',
             external_resources='https://wikipedia.com/en',
         )
     )
@@ -157,7 +161,7 @@ def docs(session, user_ids) -> Docs:
             lang='fr',
             title='Mont Granier',
             description='...',
-            access='ouai',
+            summary='ouai',
             external_resources='https://wikipedia.com/fr',
         )
     )
@@ -170,7 +174,9 @@ def docs(session, user_ids) -> Docs:
         geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
     )
     waypoint5.locales.append(
-        WaypointLocale(lang='en', title='Mont Granier', description='...', access='yep')
+        WaypointLocale(
+            lang='en', title='Mont Granier', description='...', summary='yep'
+        )
     )
     session.add(waypoint5)
 
@@ -633,9 +639,59 @@ def test_get(client, docs):
         recent_outings['documents'][1].get('document_id'),
     }
     assert 'type' in recent_outings['documents'][0]
+    # no conditions given
+    assert recent_outings['documents'][0]['locales'][0]['conditions'] is None
 
     locale_en = get_locale(body.get('locales'), 'en')
     assert 1 == locale_en.get('topic_id')
+
+
+def _recent_outings_by_id(client, waypoint_id, headers=None):
+    response = client.get(f'/waypoints/{waypoint_id}?l=en', headers=headers or {})
+    outings = response.json['associations']['recent_outings']['documents']
+    return response, {o['document_id']: o['locales'][0] for o in outings}
+
+
+def test_get_recent_outings_conditions(client, session, docs):
+    docs.outing1.locales[0].conditions = 'Hard snow, *crampons* useful.'
+    docs.outing3.locales[0].conditions = 'Powder ' * 100
+    session.flush()
+    update_cache_version(docs.outing1)
+    update_cache_version(docs.outing3)
+
+    _, locales = _recent_outings_by_id(client, docs.waypoint.document_id)
+    assert locales[docs.outing1.document_id]['conditions'] == (
+        'Hard snow, *crampons* useful.'
+    )
+    conditions3 = locales[docs.outing3.document_id]['conditions']
+    assert len(conditions3) <= 501
+    assert conditions3.endswith('Powder…')
+
+
+def test_get_recent_outings_conditions_etag(client, session, docs):
+    """The waypoint changes (ETag) when the conditions of an outing change."""
+    response, locales = _recent_outings_by_id(client, docs.waypoint.document_id)
+    assert locales[docs.outing1.document_id]['conditions'] is None
+    etag = response.headers.get('ETag')
+    assert etag is not None
+
+    client.get(
+        f'/waypoints/{docs.waypoint.document_id}?l=en',
+        headers={'If-None-Match': etag},
+        status=304,
+    )
+
+    docs.outing1.locales[0].conditions = 'Powder'
+    session.flush()
+    # as done when the outing is updated (`put_document`)
+    update_cache_version(docs.outing1)
+
+    response, locales = _recent_outings_by_id(
+        client, docs.waypoint.document_id, headers={'If-None-Match': etag}
+    )
+    assert response.status_code == 200
+    assert response.headers.get('ETag') != etag
+    assert locales[docs.outing1.document_id]['conditions'] == 'Powder'
 
 
 def test_get_with_empty_arrays(client, docs):
@@ -854,7 +910,7 @@ def test_post_missing_geometry(client):
     body = {
         'waypoint_type': 'summit',
         'elevation': 3200,
-        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'access': 'y'}],
+        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'summary': 'y'}],
     }
     scenarios.post_missing_geometry(client, WAYPOINTS, body)
 
@@ -864,7 +920,7 @@ def test_post_missing_geom(client):
         'waypoint_type': 'summit',
         'elevation': 3200,
         'geometry': {},
-        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'access': 'y'}],
+        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'summary': 'y'}],
     }
     scenarios.post_missing_geom(client, WAYPOINTS, body)
 
@@ -885,8 +941,8 @@ def test_post_same_locale_twice(client):
         'elevation': 3200,
         'geometry': {'geom': '{"type": "Point", "coordinates": [1, 1]}'},
         'locales': [
-            {'lang': 'en', 'title': 'Mont Pourri', 'access': 'y'},
-            {'lang': 'en', 'title': 'Mont Pourri', 'access': 'y'},
+            {'lang': 'en', 'title': 'Mont Pourri', 'summary': 'y'},
+            {'lang': 'en', 'title': 'Mont Pourri', 'summary': 'y'},
         ],
     }
     scenarios.post_same_locale_twice(client, WAYPOINTS, body)
@@ -896,7 +952,7 @@ def test_post_missing_elevation(client):
     body = {
         'waypoint_type': 'summit',
         'geometry': {'geom': '{"type": "Point", "coordinates": [1, 1]}'},
-        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'access': 'y'}],
+        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'summary': 'y'}],
     }
     scenarios.post_missing_field(client, WAYPOINTS, body, 'elevation')
 
@@ -907,7 +963,7 @@ def test_post_non_whitelisted_attribute(client, session):
         'elevation': 3779,
         'geometry': {'geom': '{"type": "Point", "coordinates": [1, 1]}'},
         'protected': True,
-        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'access': 'y'}],
+        'locales': [{'lang': 'en', 'title': 'Mont Pourri', 'summary': 'y'}],
     }
     scenarios.post_non_whitelisted_attribute(client, session, WAYPOINTS, body)
 
@@ -948,6 +1004,30 @@ def test_post_url_scheme(client):
     assert_error(errors_of(body), 'url', 'Only http and https URLs')
 
 
+@pytest.mark.parametrize(
+    'waypoint_type', ['paragliding_takeoff', 'paragliding_landing']
+)
+def test_post_paragliding_url(client, waypoint_type):
+    # a take-off or a landing has a website (the page of the site, its club)
+    body_post = {
+        'geometry': {
+            'geom': '{"type": "Point", "coordinates": [635956, 5723604]}',
+        },
+        'waypoint_type': waypoint_type,
+        'elevation': 1500,
+        'url': 'https://site.example/',
+        'locales': [{'lang': 'fr', 'title': 'Planfait'}],
+    }
+    document_id = client.post_json(
+        WAYPOINTS.prefix,
+        body_post,
+        headers=auth_headers(username='contributor'),
+        status=200,
+    ).json['document_id']
+    body = client.get(f'{WAYPOINTS.prefix}/{document_id}', status=200).json
+    assert body['url'] == 'https://site.example/'
+
+
 def test_post_empty_assoc_in_new_w_document(client, session):
     body = {
         'document_id': 0,
@@ -966,7 +1046,7 @@ def test_post_empty_assoc_in_new_w_document(client, session):
                 'version': 4567,
                 'lang': 'en',
                 'title': 'Mont Pourri',
-                'access': 'y',
+                'summary': 'y',
             }
         ],
         'associations': {
@@ -1005,7 +1085,7 @@ def test_post_invalid_association_with_personal_article(client, docs):
                 'version': 4567,
                 'lang': 'en',
                 'title': 'Mont Pourri',
-                'access': 'y',
+                'summary': 'y',
             }
         ],
         'associations': {'articles': [{'document_id': docs.article2.document_id}]},
@@ -1036,7 +1116,7 @@ def test_post_invalid_association_with_redirected_doc(client, docs):
                 'version': 4567,
                 'lang': 'en',
                 'title': 'Mont Pourri',
-                'access': 'y',
+                'summary': 'y',
             }
         ],
         'associations': {'waypoints': [{'document_id': docs.waypoint5.document_id}]},
@@ -1067,7 +1147,7 @@ def test_post_success(client, session, user_ids, docs):
                 'version': 4567,
                 'lang': 'en',
                 'title': 'Mont Pourri',
-                'access': 'y',
+                'summary': 'y',
             }
         ],
         'associations': {
@@ -1095,7 +1175,7 @@ def test_post_success(client, session, user_ids, docs):
     archive_locale = version.document_locales_archive
     assert archive_locale.lang == 'en'
     assert archive_locale.title == 'Mont Pourri'
-    assert archive_locale.access == 'y'
+    assert archive_locale.summary == 'y'
 
     archive_geometry = version.document_geometry_archive
     assert archive_geometry.version == doc.geometry.version
@@ -1159,7 +1239,7 @@ def test_post_wrong_geom_type(client, docs):
                 'version': 4567,
                 'lang': 'en',
                 'title': 'Mont Pourri',
-                'access': 'y',
+                'summary': 'y',
             }
         ],
         'associations': {
@@ -1185,7 +1265,7 @@ def test_put_wrong_document_id(client, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': '...',
-                    'access': 'n',
+                    'summary': 'n',
                 }
             ],
         }
@@ -1205,7 +1285,7 @@ def test_put_wrong_document_version(client, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': '...',
-                    'access': 'n',
+                    'summary': 'n',
                 }
             ],
         }
@@ -1225,7 +1305,7 @@ def test_put_wrong_locale_version(client, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': '...',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': -9999,
                 }
             ],
@@ -1246,7 +1326,7 @@ def test_put_wrong_ids(client, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': 'A.',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': docs.locale_en.version,
                 }
             ],
@@ -1285,7 +1365,7 @@ def test_put_success_all(client, session, user_ids, docs):
                     'lang': 'en',
                     'title': 'Mont Granier!',
                     'description': 'A.',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': docs.locale_en.version,
                 }
             ],
@@ -1314,14 +1394,14 @@ def test_put_success_all(client, session, user_ids, docs):
     assert waypoint.elevation == 1234
     locale_en = waypoint.get_locale('en')
     assert locale_en.description == 'A.'
-    assert locale_en.access == 'n'
+    assert locale_en.summary == 'n'
 
     # version with lang 'en'
     versions = waypoint.versions
     version_en = scenarios.get_latest_version('en', versions)
     archive_locale = version_en.document_locales_archive
     assert archive_locale.title == 'Mont Granier!'
-    assert archive_locale.access == 'n'
+    assert archive_locale.summary == 'n'
 
     archive_document_en = version_en.document_archive
     assert archive_document_en.waypoint_type == 'summit'
@@ -1334,7 +1414,7 @@ def test_put_success_all(client, session, user_ids, docs):
     version_fr = scenarios.get_latest_version('fr', versions)
     archive_locale = version_fr.document_locales_archive
     assert archive_locale.title == 'Mont Granier'
-    assert archive_locale.access == 'ouai'
+    assert archive_locale.summary == 'ouai'
 
     # check that the title_prefix of an associated route (that the wp
     # it the main wp of) was updated
@@ -1397,7 +1477,7 @@ def test_put_success_figures_and_lang_only(client, session, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': 'A.',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': docs.locale_en.version,
                 }
             ],
@@ -1444,14 +1524,14 @@ def test_put_success_figures_and_lang_only(client, session, docs):
     assert waypoint.elevation == 1234
     locale_en = waypoint.get_locale('en')
     assert locale_en.description == 'A.'
-    assert locale_en.access == 'n'
+    assert locale_en.summary == 'n'
 
     # version with lang 'en'
     versions = waypoint.versions
     version_en = scenarios.get_latest_version('en', versions)
     archive_locale = version_en.document_locales_archive
     assert archive_locale.title == 'Mont Granier'
-    assert archive_locale.access == 'n'
+    assert archive_locale.summary == 'n'
 
     archive_document_en = version_en.document_archive
     assert archive_document_en.waypoint_type == 'summit'
@@ -1464,7 +1544,7 @@ def test_put_success_figures_and_lang_only(client, session, docs):
     version_fr = scenarios.get_latest_version('fr', versions)
     archive_locale = version_fr.document_locales_archive
     assert archive_locale.title == 'Mont Granier'
-    assert archive_locale.access == 'ouai'
+    assert archive_locale.summary == 'ouai'
 
     # check that the links to intersecting areas are not updated,
     # because the geometry did not change
@@ -1510,7 +1590,7 @@ def test_put_boolean_default_values(client, session, docs):
             'document_id': docs.waypoint.document_id,
             'version': docs.waypoint.version,
             'quality': quality_types[1],
-            'waypoint_type': 'summit',
+            'waypoint_type': 'shelter',
             'elevation': 1234,
             'blanket_unstaffed': True,
             'matress_unstaffed': False,
@@ -1543,7 +1623,7 @@ def test_put_success_lang_only(client, session, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': '...',
-                    'access': 'no',
+                    'summary': 'no',
                     'version': docs.locale_en.version,
                 }
             ],
@@ -1553,7 +1633,7 @@ def test_put_success_lang_only(client, session, docs):
         client, session, WAYPOINTS, body, docs.waypoint
     )
 
-    assert waypoint.get_locale('en').access == 'no'
+    assert waypoint.get_locale('en').summary == 'no'
 
 
 def test_put_success_new_lang(client, session, docs):
@@ -1573,7 +1653,7 @@ def test_put_success_new_lang(client, session, docs):
                     'lang': 'es',
                     'title': 'Mont Granier',
                     'description': '...',
-                    'access': 'si',
+                    'summary': 'si',
                 }
             ],
         },
@@ -1582,7 +1662,7 @@ def test_put_success_new_lang(client, session, docs):
         client, session, WAYPOINTS, body, docs.waypoint
     )
 
-    assert waypoint.get_locale('es').access == 'si'
+    assert waypoint.get_locale('es').summary == 'si'
     assert waypoint.get_locale('es').version != 2345
     assert waypoint.get_locale('es').id != 1234
 
@@ -1592,7 +1672,7 @@ def test_put_add_geometry(client, session, user_ids):
     # first create a waypoint with no geometry
     waypoint = Waypoint(waypoint_type='summit', elevation=3779)
 
-    locale_en = WaypointLocale(lang='en', title='Mont Pourri', access='y')
+    locale_en = WaypointLocale(lang='en', title='Mont Pourri', summary='y')
     waypoint.locales.append(locale_en)
 
     session.add(waypoint)
@@ -1784,7 +1864,7 @@ def test_put_no_permission_for_association_change(client, docs):
                     'lang': 'en',
                     'title': 'Mont Granier!',
                     'description': 'A.',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': docs.locale_en.version,
                 }
             ],
@@ -1835,7 +1915,7 @@ def test_put_add_new_association(client, session, docs):
                     'lang': 'en',
                     'title': 'Mont Granier!',
                     'description': 'A.',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': docs.locale_en.version,
                 }
             ],
@@ -2012,7 +2092,7 @@ def test_put_success_external_resource(client, session, docs):
                     'lang': 'en',
                     'title': 'Mont Granier',
                     'description': 'A.',
-                    'access': 'n',
+                    'summary': 'n',
                     'version': docs.locale_en.version,
                     'external_resources': external_resources,
                 }
@@ -2051,7 +2131,7 @@ def test_post_success_external_resource(client, session, docs):
                 'version': 4567,
                 'lang': 'en',
                 'title': 'Mont Pourri',
-                'access': 'y',
+                'summary': 'y',
                 'external_resources': external_resources,
             }
         ],

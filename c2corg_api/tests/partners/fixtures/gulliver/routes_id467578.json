@@ -1,0 +1,38 @@
+{
+ "467578": {
+  "title": "Caprie &#8211; Paretine Superiori (Falesia)",
+  "region": {
+   "name": "Piemonte"
+  },
+  "district": "TO",
+  "meta": {
+   "data": {
+    "alt": {
+     "value": "550"
+    },
+    "exposure": {
+     "value": "Sud-Ovest"
+    },
+    "grade_climb_min": {
+     "value": "5a"
+    },
+    "grade_climb_max": {
+     "value": "6c"
+    }
+   },
+   "geo": {
+    "coords": {
+     "value": {
+      "lat": 45.12249048,
+      "lng": 7.327526807
+     }
+    }
+   },
+   "common": {
+    "place_start": {
+     "value": "Caprie"
+    }
+   }
+  }
+ }
+}

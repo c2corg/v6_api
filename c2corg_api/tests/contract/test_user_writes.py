@@ -10,7 +10,6 @@ ANONYMOUS_LIMIT = 'c2corg_api.security.rate_limiting._is_anonymous_request_rate_
 # dummy credentials of the tests, refused or never checked
 WRONG_PASSWORD = 'wrong'  # nosec B105
 NEW_PASSWORD = 'a new password'  # nosec B105
-WRONG_SSO_SECRET = 'wrong'  # nosec B105
 
 
 @pytest.mark.usefixtures('discourse')
@@ -117,17 +116,3 @@ class TestRegistrationWrites:
             body = {'password': NEW_PASSWORD} if 'password' in path else {}
             response = browser.post(path, body, status=400)
             check_snapshot('users_invalid_nonce', response)
-
-
-@pytest.mark.usefixtures('discourse')
-class TestSsoWrites:
-    @contract(('POST', '/sso_sync'), ('POST', '/sso_login'))
-    def test_refused(self, browser):
-        response = browser.post(
-            '/sso_sync',
-            {'sso_key': WRONG_SSO_SECRET, 'external_id': '1'},
-            status=403,
-        )
-        check_snapshot('sso_sync_wrong_key', response)
-        response = browser.post('/sso_login', {'token': WRONG_SSO_SECRET}, status=403)
-        check_snapshot('sso_login_wrong_token', response)

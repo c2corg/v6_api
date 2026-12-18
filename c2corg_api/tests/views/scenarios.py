@@ -25,6 +25,7 @@ from c2corg_api.tests import (
     errors_of,
     get_locale,
     send_json,
+    take_notification,
 )
 
 
@@ -329,9 +330,9 @@ def get_404(client, doc_type, user=None):
 
 def assert_notified_es(client):
     """Check that a sync. notification was sent for ES, and take it."""
-    queue_config = client.registry.queue_config
-    queue = queue_config.queue(queue_config.connection)
-    assert queue.get() is not None, 'no sync. notification sent for ES'
+    assert take_notification(client.registry.queue_config) is not None, (
+        'no sync. notification sent for ES'
+    )
 
 
 def _post(client, doc_type, request_body, user, status):

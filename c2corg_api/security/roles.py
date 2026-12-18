@@ -11,6 +11,7 @@ from c2corg_api.httpexceptions import HTTPForbidden
 from c2corg_api.models import DBSession
 from c2corg_api.models.token import Token
 from c2corg_api.models.user import User
+from c2corg_api.security.discourse_client import discourse_enabled
 
 log = logging.getLogger(__name__)
 
@@ -110,6 +111,42 @@ def revoke_tokens(userid, keep=None):
     DBSession.flush()
 
 
+# the claims every token issued has: a token without one is refused
+REQUIRED_CLAIMS = ['exp', 'iat', 'sub', 'jti']
+# the shortest key for HS256 (RFC 7518, 3.2), and for the other secrets
+MINIMUM_KEY_BYTES = 32
+# the settings checked: the key of the tokens, the one the API shares with the
+# forum (SSO), and the one it shares with the image service. Only their names
+# are logged, never their values
+CHECKED_SETTINGS = (
+    'jwt.private_key',
+    'discourse.sso_secret',
+    'image_backend.secret_key',
+)
+
+
+def check_secrets(settings):
+    """Log an error for each secret that is too short or still a placeholder."""
+    # an error, not a refusal to start: a short key in production keeps working.
+    # The placeholders of config/env.default start with CHANGE_ME; the forum
+    # secret is not used without a forum
+    for setting in CHECKED_SETTINGS:
+        if setting == 'discourse.sso_secret' and not discourse_enabled(settings):
+            continue
+        problem = _weakness(settings.get(setting) or '')
+        if problem:
+            log.error('%s %s', setting, problem)
+
+
+def _weakness(value):
+    # what is wrong with the value of a setting, without the value
+    if value.startswith('CHANGE_ME'):
+        return 'is a placeholder: use a random key'
+    if len(value.encode()) < MINIMUM_KEY_BYTES:
+        return f'is shorter than {MINIMUM_KEY_BYTES} bytes: use a longer random key'
+    return None
+
+
 def create_claims(user, now, exp, auth_time=None, app=False):
     """Return the claims of a new token of the user, issued now."""
     # jti: a random id, so that two tokens issued in the same second differ.
@@ -193,7 +230,7 @@ def renew_token(user, request):
 
     claims = _claims(old_token, request)
     app = claims.get('app') is True
-    auth_time = _auth_time(claims, now)
+    auth_time = _auth_time(claims)
     end = auth_time + (MAX_APP_SESSION_AGE if app else MAX_SESSION_AGE)
     if end <= expire:
         # the token already lasts until the end of the session
@@ -232,25 +269,23 @@ def _claims(token, request):
         token,
         key=request.registry.settings['jwt.private_key'],
         algorithms=['HS256'],
-        options={'verify_exp': False, 'verify_iat': False},
+        options={
+            'verify_exp': False,
+            'verify_iat': False,
+            'require': REQUIRED_CLAIMS,
+        },
     )
 
 
-def _auth_time(claims, now):
+def _auth_time(claims):
     """Return when the session of a token started: its login."""
-    # the tokens issued before auth_time count from their issue, the oldest
-    # ones (no iat either) from now: their maximum age starts with this change
-    started = claims.get('auth_time', claims.get('iat'))
-    if started is None:
-        return now
+    # the tokens issued before auth_time count from their issue
+    started = claims.get('auth_time', claims['iat'])
     return datetime.datetime.fromtimestamp(started, datetime.UTC)
 
 
 def _lifetime(claims):
     """Return the lifetime of a token: remembered or not."""
-    if 'iat' not in claims:
-        # issued before the lifetimes, all remembered
-        return REMEMBERED_LIFETIME
     # a token cut short by the maximum age may look like a session of a day:
     # its renewal is refused anyway, it cannot go further
     issued_for = datetime.timedelta(seconds=claims['exp'] - claims['iat'])

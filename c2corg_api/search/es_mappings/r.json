@@ -1,8 +1,22 @@
 {
 				"properties": {
-					"activities": {
+					"context": {
 						"type": "text",
-						"index": true
+						"analyzer": "index_raw",
+						"search_analyzer": "search_raw",
+						"norms": false
+					},
+					"context_kind": {
+						"type": "text",
+						"analyzer": "index_raw",
+						"search_analyzer": "search_raw",
+						"norms": false
+					},
+					"popularity": {
+						"type": "float"
+					},
+					"activities": {
+						"type": "keyword"
 					},
 					"aid_rating": {
 						"type": "integer"
@@ -11,16 +25,13 @@
 						"type": "long"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"climbing_outdoor_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"configuration": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"description_ca": {
 						"type": "text",
@@ -86,8 +97,7 @@
 						"ignore_malformed": true
 					},
 					"glacier_gear": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"global_rating": {
 						"type": "integer"
@@ -142,8 +152,7 @@
 						"type": "integer"
 					},
 					"orientations": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"quality": {
 						"type": "integer"
@@ -158,15 +167,13 @@
 						"type": "integer"
 					},
 					"rock_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"route_length": {
 						"type": "integer"
 					},
 					"route_types": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"ski_exposition": {
 						"type": "integer"
@@ -175,8 +182,7 @@
 						"type": "integer"
 					},
 					"slackline_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"snowshoe_rating": {
 						"type": "integer"
@@ -232,7 +238,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "catalan_heavy"
+								"analyzer": "catalan_heavy",
+								"search_analyzer": "catalan_heavy_search"
 							}
 						}
 					},
@@ -252,7 +259,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "german_heavy"
+								"analyzer": "german_heavy",
+								"search_analyzer": "german_heavy_search"
 							}
 						}
 					},
@@ -272,7 +280,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "english_heavy"
+								"analyzer": "english_heavy",
+								"search_analyzer": "english_heavy_search"
 							}
 						}
 					},
@@ -292,7 +301,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "spanish_heavy"
+								"analyzer": "spanish_heavy",
+								"search_analyzer": "spanish_heavy_search"
 							}
 						}
 					},
@@ -312,7 +322,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "basque_heavy"
+								"analyzer": "basque_heavy",
+								"search_analyzer": "basque_heavy_search"
 							}
 						}
 					},
@@ -332,7 +343,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "french_heavy"
+								"analyzer": "french_heavy",
+								"search_analyzer": "french_heavy_search"
 							}
 						}
 					},
@@ -352,7 +364,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "italian_heavy"
+								"analyzer": "italian_heavy",
+								"search_analyzer": "italian_heavy_search"
 							}
 						}
 					},
@@ -378,7 +391,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "slovene_heavy"
+								"analyzer": "slovene_heavy",
+								"search_analyzer": "slovene_heavy_search"
 							}
 						}
 					},
@@ -398,7 +412,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "chinois_heavy"
+								"analyzer": "chinois_heavy",
+								"search_analyzer": "chinois_heavy_search"
 							}
 						}
 					}

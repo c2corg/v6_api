@@ -1,25 +1,31 @@
 import logging
 import os
 
-import requests
 from sqlalchemy import engine_from_config, event, exc, text
 from sqlalchemy.pool import Pool
 
-from c2corg_api.caching import configure_caches
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import Route
-from c2corg_api.search import configure_es_from_config, get_queue_config
-from c2corg_api.views import configure_cors_policy
 
 log = logging.getLogger(__name__)
 
 
 def create_app(settings):
     """Return the FastAPI application of the API, configured by `settings`."""
+    # imported here, not with the package: the processes importing it without
+    # serving the API (the scheduler, the syncer, the scripts) keep their
+    # memory (FastAPI, the views, Redis...)
+    from c2corg_api.caching import configure_caches
+    from c2corg_api.search import configure_es_from_config, get_queue_config
+    from c2corg_api.security.roles import check_secrets
+    from c2corg_api.views import configure_cors_policy
+
     # Configure SQLAlchemy
     engine = engine_from_config(settings, 'sqlalchemy.', hide_parameters=True)
     DBSession.configure(bind=engine)
+
+    check_secrets(settings)
 
     # Configure ElasticSearch
     configure_es_from_config(settings)
@@ -96,6 +102,8 @@ NAVITIA_TIMEOUT = 30
 def _counted_navitia_get(url, **kwargs):
     """Call Navitia, counted in the daily budget of the calls (views.navitia)."""
     # imported here: c2corg_api.views imports this package
+    import requests
+
     from c2corg_api.views.navitia import consume_navitia_budget
 
     consume_navitia_budget()

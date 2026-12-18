@@ -19,6 +19,9 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views import get_best_locale
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.favourites import FavouriteFolder as FolderAnswer
+from c2corg_api.web.responses.favourites import FavouriteFolders
 
 log = logging.getLogger(__name__)
 
@@ -499,3 +502,11 @@ def order_folders(request):
         folder.position = position
     DBSession.flush()
     return {'folders': _folders_json(user_id)}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+for function in (add_favourite, remove_favourite, move_favourite, delete_folder):
+    function.response_schema = Empty
+create_folder.response_schema = FolderAnswer
+rename_folder.response_schema = FolderAnswer
+order_folders.response_schema = FavouriteFolders

@@ -7,6 +7,7 @@ left untouched.
 """
 
 import os
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -33,12 +34,14 @@ def test_database():
     """Set up the test database and ElasticSearch index once per test run."""
     # This runs before the first test (it used to happen as a side effect
     # of importing ``c2corg_api.tests``).
-    # Like before, nothing is torn down at the end, so the test database can
-    # be inspected after a run; the next run starts by resetting it.
-    from c2corg_api.tests import setup_package
+    # Like before, the database and index are not torn down at the end, so
+    # they can be inspected after a run; the next run starts by resetting
+    # them. The ES sync queue, of this run only, is deleted.
+    from c2corg_api.tests import delete_queue, setup_package
 
     setup_package()
     yield
+    delete_queue()
 
 
 @pytest.fixture(scope='session')
@@ -159,17 +162,32 @@ def queue_config(client):
     return client.registry.queue_config
 
 
+@contextmanager
+def _navitia_mocked():
+    # nor counts its calls in the Navitia budget (tested in test_navitia)
+    with (
+        patch('requests.get', side_effect=_selective_get),
+        patch('c2corg_api.views.navitia.consume_navitia_budget'),
+    ):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def mock_navitia_requests():
     """Automatically mock ``requests.get`` calls targeting the Navitia API
     (``api.navitia.io``) so that the ``process_new_waypoint`` SQLAlchemy
     event listener never hits the real endpoint.  Non-Navitia requests are
     forwarded to the real ``requests.get``."""
-    # nor counts its calls in the Navitia budget (tested in test_navitia)
-    with (
-        patch('c2corg_api.requests.get', side_effect=_selective_get),
-        patch('c2corg_api.views.navitia.consume_navitia_budget'),
-    ):
+    with _navitia_mocked():
+        yield
+
+
+@pytest.fixture(scope='module')
+def module_navitia_mocked():
+    """The mocks of `mock_navitia_requests`, for a fixture of module scope."""
+    # autouse fixtures of function scope are not set up yet when a fixture of
+    # a wider scope runs: one that inserts waypoints needs this one
+    with _navitia_mocked():
         yield
 
 

@@ -1,0 +1,8 @@
+Hola
+
+%(name)s le ha añadido al informe de incidente / accidente "%(title)s" en Camptocamp.org:
+%(url)s%(comments)s
+
+Si no estuvo implicado en este incidente, puede quitarse de él editando el informe.
+
+El equipo Camptocamp.org

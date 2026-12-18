@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 
 from c2corg_api.jobs import link_checker
-from c2corg_api.linkcheck import checker
+from c2corg_api.linkcheck import checker, replace
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.models import DBSession
@@ -81,7 +81,7 @@ def network(monkeypatch):
             (socket.AF_INET, socket.SOCK_STREAM, 6, '', (a, port)) for a in addresses
         ]
 
-    def _open(scheme, host, port, path, deadline, watchdog):
+    def _open(scheme, host, port, path, deadline, watchdog, image=False):
         f.resolve_public(host, port)
         url = f'{scheme}://{host}{path}'
         if url not in pages:
@@ -147,6 +147,19 @@ def test_fetch_follows_redirections(network):
         'Topo & refuge',
     )
 
+    # the #fragment kept (a page of a PDF), unless the redirection gives one
+    network['http://example.com/c'] = _redirect('https://example.com/c.pdf')
+    network['https://example.com/c.pdf'] = _page('PDF')
+    answer = f.fetch('http://example.com/c#page=187')
+    assert answer.final_url == 'https://example.com/c.pdf#page=187'
+    network['http://example.com/d'] = _redirect('/b#topo')
+    assert f.fetch('http://example.com/d#page=2').final_url == (
+        'http://example.com/b#topo'
+    )
+    # an empty fragment of the Location is a fragment too
+    network['http://example.com/e'] = _redirect('/b#')
+    assert f.fetch('http://example.com/e#page=2').final_url == 'http://example.com/b#'
+
     network['http://example.com/loop'] = _redirect('/loop')
     assert f.fetch('http://example.com/loop').error == f.TOO_MANY_REDIRECTS
 
@@ -204,6 +217,13 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             None,
             c.MOVED,
         ),
+        # a #fragment a redirection kept is no login page, an app route is
+        (
+            _answer('http://a.fr/old', final_url='https://a.fr/new#login'),
+            None,
+            c.MOVED,
+        ),
+        (_answer('http://a.fr/old', final_url='https://a.fr/#/login'), None, c.LOGIN),
         (
             _answer(
                 'http://a.fr/articles/page.php?id=756',
@@ -298,6 +318,86 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             c.OFFSITE,
         ),
         (_answer('https://bit.ly/x', final_url='https://topo.example/'), None, c.OK),
+        # a topic of the forum renamed, or linked by its id: the same topic
+        (
+            _answer(
+                'https://forum.camptocamp.org/t/old-title/302010',
+                final_url='https://forum.camptocamp.org/t/new-title/302010',
+            ),
+            None,
+            c.OK,
+        ),
+        (
+            _answer(
+                'http://forum.camptocamp.org/t/302010/4',
+                final_url='https://forum.camptocamp.org/t/new-title/302010/4',
+            ),
+            None,
+            c.OK,
+        ),
+        # another post, another topic, a category renamed: moved
+        (
+            _answer(
+                'https://forum.camptocamp.org/t/title/302010/4',
+                final_url='https://forum.camptocamp.org/t/title/302010/5',
+            ),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer(
+                'https://forum.camptocamp.org/t/title/302010',
+                final_url='https://forum.camptocamp.org/t/title/302011',
+            ),
+            None,
+            c.MOVED,
+        ),
+        (
+            _answer(
+                'https://forum.camptocamp.org/c/site/v6-suggestions',
+                final_url='https://forum.camptocamp.org/c/site/c2c-suggestions/136',
+            ),
+            None,
+            c.MOVED,
+        ),
+        # the rule is for the forum of the site only
+        (
+            _answer(
+                'https://forum.example/t/old-title/302010',
+                final_url='https://forum.example/t/new-title/302010',
+            ),
+            None,
+            c.MOVED,
+        ),
+        # a shortener to a dead, spam or changed page: as any other link
+        (
+            _answer('https://goo.gl/x', final_url='https://topo.example/', status=404),
+            None,
+            c.FAILURE,
+        ),
+        (
+            _answer(
+                'https://goo.gl/x',
+                final_url='https://casino.example/',
+                title='Best online casino 2026',
+            ),
+            None,
+            c.SUSPECT,
+        ),
+        (
+            _answer('https://bit.ly/x', final_url='https://b.example/', title='Achat'),
+            'Topo du Vercors',
+            c.SUSPECT,
+        ),
+        (
+            _answer(
+                'https://maps.app.goo.gl/x',
+                final_url='https://www.google.fr/maps/@44.3,6.1',
+                title='Google Maps',
+            ),
+            'Google Maps',
+            c.OK,
+        ),
         (_answer('http://a.example/', text='This domain is for sale!'), None, c.PARKED),
         (
             _answer('http://a.example/', text='<a href="https://dan.com/x">'),
@@ -311,6 +411,17 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
             c.SUSPECT,
         ),
         (_answer('http://a.example/', title='Sexten Dolomiten'), None, c.OK),
+        # a spam word already in the title of reference: no takeover
+        (
+            _answer('http://a.example/', title='Coups de poker dans la face nord'),
+            'Coups de poker dans la face nord',
+            c.OK,
+        ),
+        (
+            _answer('http://a.example/', title='Coups de poker, Bionnassay'),
+            'Bionnassay, la face nord',
+            c.SUSPECT,
+        ),
         (
             _answer('http://a.example/', title='Achat rapide'),
             'Topo du Vercors',
@@ -323,6 +434,34 @@ def _answer(url, status=200, title=None, text='', final_url=None, error=None):
         ),
         (_answer('http://a.example/', title=None), 'Topo du Vercors', c.OK),
         (_answer('http://a.example/', title='Page introuvable'), None, c.FAILURE),
+        # a video of YouTube that is not there: 200, titled " - YouTube"
+        (
+            _answer('https://www.youtube.com/watch?v=aaaaaaaaaaa', title=' - YouTube'),
+            'Arête des Cosmiques - YouTube',
+            c.FAILURE,
+        ),
+        (
+            _answer(
+                'https://youtu.be/aaaaaaaaaaa',
+                title=' - YouTube',
+                final_url='https://www.youtube.com/watch?v=aaaaaaaaaaa&feature=youtu.be',
+            ),
+            None,
+            c.FAILURE,
+        ),
+        (
+            _answer(
+                'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                title='Arête des Cosmiques - YouTube',
+            ),
+            'Arête des Cosmiques - YouTube',
+            c.OK,
+        ),
+        # the home page or a channel of YouTube, titled so: no video to miss
+        (_answer('https://www.youtube.com/', title='YouTube'), None, c.OK),
+        (_answer('https://www.youtube.com/@c2corg', title=' - YouTube'), None, c.OK),
+        # " - YouTube" elsewhere is a title as another
+        (_answer('http://a.example/watch', title=' - YouTube'), None, c.OK),
         (_answer('http://a.example/', status=404), None, c.FAILURE),
         (_answer('http://a.example/', status=410), None, c.FAILURE),
         (_answer('http://a.example/', status=None, error=f.DNS), None, c.FAILURE),
@@ -410,6 +549,27 @@ def test_genuine_until_the_page_changes():
     assert check.review == GENUINE
     checker.apply(check, c.SUSPECT, _answer(check.url, title='Casino'), NOW)
     assert (check.status, check.review, check.reviewed_by) == (SUSPECT, None, None)
+    assert check.error == c.TITLE_CHANGED
+
+
+def test_suspect_reason():
+    assert c.suspect_reason('Achat rapide', 'Topo du Vercors') == c.TITLE_CHANGED
+    assert c.suspect_reason('Topo du Vercors, casino', 'Topo du Vercors') == (
+        c.SPAM_TITLE
+    )
+    assert c.suspect_reason('Best online casino', None) == c.SPAM_TITLE
+    assert c.suspect_reason('Coups de poker', 'Coups de poker') is None
+    assert c.suspect_reason('Topo du Vercors', 'Topo du Vercors') is None
+
+
+def test_genuine_spam_word_kept():
+    # a spam word in the title seen at the review: genuine, checked again ok
+    title = 'Coups de poker dans la face nord de Bionnassay'
+    check = _check(first_title=title, review=GENUINE, reviewed_by=1, reviewed_at=NOW)
+    answer = _answer(check.url, title=title)
+    outcome = c.classify(check.url, answer, check.first_title)
+    checker.apply(check, outcome, answer, NOW)
+    assert (check.status, check.review, check.error) == (OK, GENUINE, None)
 
 
 def _robots(network, text, host='example.com'):
@@ -477,15 +637,15 @@ def test_run(network, session, docs, monkeypatch):  # noqa: F811
     assert checker.run_in(DBSession, 10, NOW) == 8
     statuses = _statuses(session)
     assert 'http://example.com/outing' not in statuses
-    assert list(statuses.values()).count(UNCHECKED) == 2
+    # blocked by the robots.txt just read: no request, not one per host
+    assert statuses['http://example.com/private/c'] == BLOCKED
+    assert list(statuses.values()).count(UNCHECKED) == 1
     assert statuses['http://redis/'] == FAILING
 
     # a host waits a minute
     assert checker.run_in(DBSession, 10, NOW) == 0
     later = NOW + timedelta(minutes=2)
     assert checker.run_in(DBSession, 10, later) == 1
-    # blocked by robots.txt (cached): no request
-    assert checker.run_in(DBSession, 10, later + timedelta(minutes=2)) == 0
     assert _statuses(session) == {
         'http://example.com/a': OK,
         'http://example.com/b': OK,
@@ -499,6 +659,69 @@ def test_run(network, session, docs, monkeypatch):  # noqa: F811
     _write(session, docs.route1, '[a](http://example.com/a)')
     checker.sync_link_checks(session, NOW + timedelta(days=91))
     assert list(_statuses(session)) == ['http://example.com/a']
+
+
+def _due(session, host, paths, robots_txt, fetched_at=NOW):
+    session.add(
+        LinkHost(
+            host=host,
+            robots_txt=robots_txt,
+            robots_fetched_at=fetched_at,
+            next_request_at=NOW + timedelta(days=3),
+        )
+    )
+    for path in paths:
+        session.add(
+            LinkCheck(
+                url=f'http://{host}/{path}',
+                host=host,
+                status=UNCHECKED,
+                failures=0,
+                last_seen_at=NOW,
+            )
+        )
+    session.flush()
+
+
+def test_block_by_robots(network, session):
+    # no request at all, even to a host waiting (next_request_at)
+    _due(
+        session,
+        'example.com',
+        ('a', 'private/b', 'private/c'),
+        'User-agent: *\nDisallow: /private/',
+    )
+    # robots.txt more than a week old: the check reads it again first
+    _due(
+        session,
+        'other.example',
+        ('private/d',),
+        'User-agent: *\nDisallow: /private/',
+        NOW - timedelta(days=8),
+    )
+    assert checker.block_by_robots(session, NOW) == 2
+    assert checker.block_by_robots(session, NOW, limit=1) == 0
+    statuses = _statuses(session)
+    assert statuses == {
+        'http://example.com/a': UNCHECKED,
+        'http://example.com/private/b': BLOCKED,
+        'http://example.com/private/c': BLOCKED,
+        'http://other.example/private/d': UNCHECKED,
+    }
+    check = session.get(LinkCheck, 'http://example.com/private/b')
+    assert check.last_checked_at == NOW
+    assert check.next_check_at > NOW + timedelta(days=20)
+
+
+def test_block_by_robots_limit(network, session):
+    _due(
+        session,
+        'example.com',
+        ('private/a', 'private/b', 'private/c'),
+        'User-agent: *\nDisallow: /',
+    )
+    assert checker.block_by_robots(session, NOW, limit=2) == 2
+    assert list(_statuses(session).values()).count(BLOCKED) == 2
 
 
 def test_one_run_at_a_time(db_engine, monkeypatch):
@@ -648,6 +871,32 @@ def test_host_refusing_robots_waits(network, session, docs, monkeypatch):  # noq
     assert set(statuses.values()) == {UNCHECKED}
 
 
+def test_trusted_host_refusing_not_due(network, session, docs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    monkeypatch.setattr(checker, 'network_ok', lambda: True)
+    count = checker.HOST_BACKOFF_AFTER + 3
+    links = ' '.join(f'[{i}](http://example.com/{i})' for i in range(count))
+    _write(session, docs.route1, links)
+    checker.sync_link_checks(session, NOW)
+    session.get(LinkHost, 'example.com').review = 'trusted'
+    session.flush()
+    _robots(network, '')
+    for i in range(count):
+        network[f'http://example.com/{i}'] = FakeResponse(403)
+    now = NOW
+    for _ in range(checker.HOST_BACKOFF_AFTER):
+        checker.run_in(DBSession, 10, now)
+        now += timedelta(minutes=2)
+    # the host waits: its URLs are not due until its next try
+    session.expire_all()
+    host = session.get(LinkHost, 'example.com')
+    assert host.next_request_at > now + timedelta(hours=12)
+    checks = session.query(LinkCheck).filter(LinkCheck.host == 'example.com').all()
+    assert all(check.next_check_at >= host.next_request_at for check in checks)
+    # the next try checks one of them
+    assert checker.run_in(DBSession, 10, host.next_request_at) == 1
+
+
 def test_redirected_home_counts_as_a_failure():
     check = _check()
     answer = _answer(check.url + 'topo', final_url='https://a.example/')
@@ -717,6 +966,76 @@ def test_due_checks_go_round_the_hosts(session):
 )
 def test_requests_per_run_setting(monkeypatch, settings, budget):
     calls = []
-    monkeypatch.setattr(link_checker, 'run', lambda bind, n: calls.append(n))
+    monkeypatch.setattr(
+        link_checker, 'run', lambda bind, n, archive_lookups: calls.append(n)
+    )
     link_checker.check_links(settings)
     assert calls == [budget]
+
+
+def test_https_upgrade(network):
+    # the same page over https: its address to write, as if permanently moved
+    network['http://example.com/a'] = _page('Topo')
+    network['https://example.com/a'] = _page('Topo')
+    answer = f.fetch('http://example.com/a')
+    assert checker.https_upgrade(answer, pause=False)
+    assert answer.final_url == 'https://example.com/a'
+    assert answer.permanently_moved
+
+    # after a temporary redirection: temporary still
+    network['http://example.com/b'] = _redirect('http://example.com/a', status=302)
+    answer = f.fetch('http://example.com/b')
+    assert checker.https_upgrade(answer, pause=False)
+    assert answer.final_url == 'https://example.com/a'
+    assert not answer.permanently_moved
+
+
+@pytest.mark.parametrize(
+    'secure',
+    [
+        None,  # no https: the fake network answers 404
+        _page('Another site'),
+        _redirect('https://other.example/'),
+        FakeResponse(200, {'Content-Type': 'application/pdf'}, b'%PDF'),
+    ],
+)
+def test_no_https_upgrade(network, secure):
+    network['http://example.com/a'] = _page('Topo')
+    if secure is not None:
+        network['https://example.com/a'] = secure
+    answer = f.fetch('http://example.com/a')
+    assert not checker.https_upgrade(answer, pause=False)
+    assert answer.final_url == 'http://example.com/a'
+
+
+def test_https_upgrade_when_checked(network, session, monkeypatch):
+    monkeypatch.setattr(checker.time, 'sleep', lambda s: None)
+    _robots(network, '')
+    network['http://example.com/a'] = _page('Topo')
+    network['https://example.com/a'] = _page('Topo')
+    session.add(LinkHost(host='example.com'))
+    check = _check()
+    check.url, check.host = 'http://example.com/a', 'example.com'
+    session.add(check)
+    session.flush()
+    host = session.get(LinkHost, 'example.com')
+    # robots.txt, the page, its https address
+    assert checker.check_link(session, check, host, NOW) == 3
+    assert (check.status, check.final_url, check.permanent) == (
+        OK,
+        'https://example.com/a',
+        True,
+    )
+    assert replace.can_replace(check)
+
+
+def test_site_without_disk_cache(tmp_path, monkeypatch):
+    # the Public Suffix List is read from the package only: nothing written
+    # nor locked in a cache directory another user may own
+    from c2corg_api.linkcheck import classify
+
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path))
+    assert not classify._extract._cache.enabled
+    assert classify.site('a.blogspot.com') != classify.site('b.blogspot.com')
+    assert list(tmp_path.iterdir()) == []

@@ -7,8 +7,9 @@ import re
 from enum import Enum
 
 import bcrypt
-from sqlalchemy import Boolean, Column, DateTime, Integer, String
-from sqlalchemy.orm import backref, relationship
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import backref, contains_eager, relationship
 from sqlalchemy.sql.functions import func
 from sqlalchemy.sql.schema import ForeignKey, Index
 
@@ -152,6 +153,14 @@ class User(Base):
     # only show updates from followed users in the homepage feed
     feed_followed_only = Column(Boolean, server_default='FALSE', nullable=False)
 
+    # what the UI keeps for the user on all their devices (e.g. the banners
+    # they closed): {key: {"v": value, "t": when the server stored it}}, see
+    # views.user_ui_preferences; replaced, never changed in place (JSONB
+    # changes made in place are not seen)
+    ui_preferences = Column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+
     ratelimit_remaining = Column(Integer)
     ratelimit_reset = Column(DateTime(timezone=True))
     ratelimit_last_blocked_window = Column(DateTime(timezone=True))
@@ -201,3 +210,23 @@ class User(Base):
 Index(
     'ix_users_user_lower_forum_username', func.lower(User.forum_username), unique=True
 )
+
+
+# the queries of the profiles (the views, the search index): here, not in the
+# views, for the processes without them (the syncer)
+def add_load_for_profiles(document_query, clazz):
+    if clazz == UserProfile:
+        # for profiles load names together from the associated user
+        document_query = add_profile_filter(document_query, clazz).options(
+            contains_eager(UserProfile.user).load_only(
+                User.id, User.name, User.forum_username
+            )
+        )
+    return document_query
+
+
+def add_profile_filter(document_query, clazz):
+    if clazz == UserProfile:
+        # make sure only confirmed accounts are returned
+        document_query = document_query.join(User).filter(User.email_validated)
+    return document_query

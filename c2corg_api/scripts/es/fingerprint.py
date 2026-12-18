@@ -39,9 +39,15 @@ from c2corg_api.search import (
 # and kept in sync.
 SOURCES = (
     'search/__init__.py',
+    'search/index_meta.py',
     'search/mapping.py',
     'search/mapping_types.py',
     'search/mappings/*.py',
+    'search/es_mappings/*.json',
+    'search/context.py',
+    'search/synonyms.py',
+    'search/utils.py',
+    'markdown/wikilinks.py',
     'models/association_views.py',
     'models/common/*.py',
     'scripts/initializees.py',

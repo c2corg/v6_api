@@ -2,7 +2,10 @@
 # Built from the queryable fields of the search mappings (search/mappings/),
 # which search.search_filters reads to build the Elasticsearch filters: the
 # description stays in step with the filters. The view still reads them;
-# a value it cannot parse is ignored, not refused.
+# a value it cannot parse is ignored, not refused. The examples of the
+# main filters are in web.examples.
+
+from c2corg_api.web import examples
 
 
 def _list(items):
@@ -83,14 +86,16 @@ def search_filter_parameters(doc_type):
             # a field create_filter does not filter on
             continue
         description, schema, style = kind
-        parameters.append(
-            {
-                'name': name,
-                'in': 'query',
-                'required': False,
-                'description': f'Filter on {_fields(field)}. {description}',
-                'schema': schema,
-                **style,
-            }
-        )
+        parameter = {
+            'name': name,
+            'in': 'query',
+            'required': False,
+            'description': f'Filter on {_fields(field)}. {description}',
+            'schema': schema,
+            **style,
+        }
+        filter_examples = examples.filter_examples(doc_type, name)
+        if filter_examples:
+            parameter['examples'] = filter_examples
+        parameters.append(parameter)
     return parameters

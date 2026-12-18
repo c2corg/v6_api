@@ -47,6 +47,7 @@ from c2corg_api.views.document import update_document
 from c2corg_api.views.resource import write
 from c2corg_api.views.route import update_linked_attributes
 from c2corg_api.views.waypoint import update_linked_route_titles
+from c2corg_api.web.responses import Empty
 
 log = logging.getLogger(__name__)
 
@@ -253,3 +254,7 @@ def _get_after_update(request, document_type):
     if document_type == AREA_TYPE:
         return update_associations
     return None
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+revert_document.response_schema = Empty

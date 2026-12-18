@@ -26,6 +26,8 @@ from c2corg_api.views.document_trash import (
 from c2corg_api.views.document_unmerge import unmerge_document
 from c2corg_api.views.document_version_mask import mask_version, unmask_version
 from c2corg_api.views.external_links import (
+    archive_external_link,
+    read_document_external_links,
     read_external_links,
     recheck_external_link,
     replace_external_link,
@@ -39,6 +41,20 @@ from c2corg_api.views.image_duplicates import (
 from c2corg_api.views.image_embeds import read_broken_embeds
 from c2corg_api.views.image_orphans import read_orphan_images
 from c2corg_api.views.image_rotate import rotate_image
+from c2corg_api.views.link_suggestions import (
+    apply_link_suggestions,
+    dismiss_link_suggestion,
+    read_document_link_suggestions,
+    read_link_suggestion_stats,
+    read_link_suggestions,
+    set_link_suggestion_name,
+)
+from c2corg_api.views.site_addresses import (
+    read_document_link,
+    read_site_addresses,
+    rewrite_site_addresses,
+)
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.documents import handler_arguments, include_handler_write
@@ -47,58 +63,284 @@ from c2corg_api.web.params import (
     DocType,
     Id,
     ImageType,
+    Lang,
     Limit,
     Offset,
     day,
     natural,
 )
+from c2corg_api.web.responses import moderation
+from c2corg_api.web.responses.external_links import (
+    DocumentExternalLinks,
+    ExternalLinks,
+)
+from c2corg_api.web.responses.link_suggestions import (
+    DocumentLinkSuggestions,
+    LinkSuggestions,
+    LinkSuggestionStats,
+)
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
 Moderator = Annotated[None, Depends(permission_check('moderator'))]
 
-# (path, HTTP method, function); a numeric id only, as the document routes
+# (path, HTTP method, function, tag, summary); a numeric id only, as the
+# document routes
 WRITES = [
-    ('/documents/merge', 'POST', merge_documents),
-    ('/documents/protect', 'POST', protect_document),
-    ('/documents/unprotect', 'POST', unprotect_document),
-    ('/documents/revert', 'POST', revert_document),
-    ('/versions/mask', 'POST', mask_version),
-    ('/versions/unmask', 'POST', unmask_version),
-    ('/documents/delete/{id:int}', 'DELETE', delete_document),
-    ('/documents/delete/{id:int}/{lang}', 'DELETE', delete_document_locale),
-    ('/documents/deleted/{id:int}/restore', 'POST', restore_deleted_document),
-    ('/documents/merged/{id:int}/unmerge', 'POST', unmerge_document),
-    ('/images/duplicates/dismiss', 'POST', dismiss_duplicate_images),
-    ('/images/rotate', 'POST', rotate_image),
-    ('/documents/external-links/review', 'POST', review_external_link),
-    ('/documents/external-links/review-host', 'POST', review_external_host),
-    ('/documents/external-links/recheck', 'POST', recheck_external_link),
-    ('/documents/external-links/replace', 'POST', replace_external_link),
+    (
+        '/documents/merge',
+        'POST',
+        merge_documents,
+        tags.MODERATION,
+        'Merge a document into another',
+    ),
+    (
+        '/documents/protect',
+        'POST',
+        protect_document,
+        tags.MODERATION,
+        'Protect a document from editing',
+    ),
+    (
+        '/documents/unprotect',
+        'POST',
+        unprotect_document,
+        tags.MODERATION,
+        'Open a protected document to editing',
+    ),
+    (
+        '/documents/revert',
+        'POST',
+        revert_document,
+        tags.MODERATION,
+        'Revert a document locale to an old version',
+    ),
+    (
+        '/versions/mask',
+        'POST',
+        mask_version,
+        tags.MODERATION,
+        'Mask a version of a document',
+    ),
+    (
+        '/versions/unmask',
+        'POST',
+        unmask_version,
+        tags.MODERATION,
+        'Unmask a version of a document',
+    ),
+    (
+        '/documents/delete/{id:int}',
+        'DELETE',
+        delete_document,
+        tags.DOCUMENTS,
+        'Delete a document',
+    ),
+    (
+        '/documents/delete/{id:int}/{lang}',
+        'DELETE',
+        delete_document_locale,
+        tags.MODERATION,
+        'Delete a locale of a document',
+    ),
+    (
+        '/documents/deleted/{id:int}/restore',
+        'POST',
+        restore_deleted_document,
+        tags.MODERATION,
+        'Restore a deleted document or locale',
+    ),
+    (
+        '/documents/merged/{id:int}/unmerge',
+        'POST',
+        unmerge_document,
+        tags.MODERATION,
+        'Undo a merge',
+    ),
+    (
+        '/images/duplicates/dismiss',
+        'POST',
+        dismiss_duplicate_images,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Dismiss images listed as duplicates',
+    ),
+    (
+        '/images/rotate',
+        'POST',
+        rotate_image,
+        tags.IMAGES,
+        'Rotate an image',
+    ),
+    (
+        '/documents/external-links/review',
+        'POST',
+        review_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Review a link to another site',
+    ),
+    (
+        '/documents/external-links/review-host',
+        'POST',
+        review_external_host,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Trust the links to a host',
+    ),
+    (
+        '/documents/external-links/recheck',
+        'POST',
+        recheck_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Check a link again at the next run',
+    ),
+    (
+        '/documents/external-links/replace',
+        'POST',
+        replace_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Replace a moved link by its new address',
+    ),
+    (
+        '/documents/external-links/archive',
+        'POST',
+        archive_external_link,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Decide on the archived copy of a link',
+    ),
+    (
+        '/documents/link-suggestions/apply',
+        'POST',
+        apply_link_suggestions,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Apply suggested internal links to a text',
+    ),
+    (
+        '/documents/link-suggestions/dismiss',
+        'POST',
+        dismiss_link_suggestion,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Dismiss a suggested internal link',
+    ),
+    (
+        '/documents/link-suggestions/name',
+        'POST',
+        set_link_suggestion_name,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Set how a name is suggested as an internal link',
+    ),
+    (
+        '/documents/site-addresses/rewrite',
+        'POST',
+        rewrite_site_addresses,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Rewrite the addresses of the site as links',
+    ),
 ]
 
 
 def include(app):
     """Add the routes of this module to the FastAPI application."""
-    for path, endpoint in (
-        ('/documents/deleted', deleted_documents),
-        ('/documents/deleted/{id:int}', deleted_document),
-        ('/images/orphans', orphan_images),
-        ('/images/broken-embeds', broken_embeds),
-        ('/documents/broken-links', broken_links),
-        ('/documents/external-links', external_links),
-        ('/images/duplicates', duplicate_images),
-        ('/documents/delete/{id:int}/images', images_of_deletion),
+    for path, endpoint, tag, summary in (
+        (
+            '/documents/deleted',
+            deleted_documents,
+            tags.MODERATION,
+            'List the deletions and merges to undo',
+        ),
+        (
+            '/documents/deleted/{id:int}',
+            deleted_document,
+            tags.MODERATION,
+            'Get a deleted document',
+        ),
+        (
+            '/images/orphans',
+            orphan_images,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the images linked to no document',
+        ),
+        (
+            '/images/broken-embeds',
+            broken_embeds,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the images shown in texts that do not show',
+        ),
+        (
+            '/documents/broken-links',
+            broken_links,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the broken links of the texts',
+        ),
+        (
+            '/documents/site-addresses',
+            site_addresses,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the documents linking to the site by address',
+        ),
+        (
+            '/documents/link/{id:int}',
+            document_link,
+            tags.DOCUMENTS,
+            'Get the link and title of a document',
+        ),
+        (
+            '/documents/external-links',
+            external_links,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the checked links to other sites, by host',
+        ),
+        (
+            '/documents/external-links/{id:int}',
+            document_external_links,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the links of a document that need a look',
+        ),
+        (
+            '/documents/link-suggestions',
+            link_suggestions,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the suggested internal links, by text',
+        ),
+        (
+            '/documents/link-suggestions/stats',
+            link_suggestion_stats,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'Count the decisions on the suggested internal links',
+        ),
+        (
+            '/documents/link-suggestions/{id:int}',
+            document_link_suggestions,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the suggested internal links of a document',
+        ),
+        (
+            '/images/duplicates',
+            duplicate_images,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the sets of duplicate images',
+        ),
+        (
+            '/documents/delete/{id:int}/images',
+            images_of_deletion,
+            tags.DOCUMENTS,
+            'Count the images a deletion takes along',
+        ),
     ):
         app.add_api_route(
             path,
             endpoint,
             methods=['GET', 'HEAD'],
             operation_id=endpoint.__name__,
-            tags=['documents'],
+            summary=summary,
+            tags=[tag],
         )
-    for path, http_method, function in WRITES:
+    for path, http_method, function, tag, summary in WRITES:
         include_handler_write(
-            app, path, http_method, function, *handler_arguments(function)
+            app,
+            path,
+            http_method,
+            function,
+            *handler_arguments(function),
+            tag=tag,
+            summary=summary,
         )
 
 
@@ -235,12 +477,36 @@ def external_links(
         str | None,
         Query(max_length=300, description='The links whose address contains it.'),
     ] = None,
+    new: Annotated[
+        bool | None,
+        Query(
+            description='The links added to collaborative texts in the last 30 days '
+            'by contributors and not reviewed yet, whatever their status, the last '
+            'added first.'
+        ),
+    ] = None,
     hand: Annotated[
         bool | None,
         Query(
             description='The links of the sites the checker cannot read, to '
             'check by hand (never, or more than a year ago), whatever their '
             'status.'
+        ),
+    ] = None,
+    archived: Annotated[
+        bool | None,
+        Query(
+            description='The links replaced by their archived copy (Wayback '
+            'Machine), the last decided first, with the documents linking the '
+            'copy.'
+        ),
+    ] = None,
+    video: Annotated[
+        bool | None,
+        Query(
+            description='The links of the video sites (YouTube, Vimeo, '
+            'Dailymotion), whatever their status, the videos their site says '
+            'removed or not playable on other sites first.'
         ),
     ] = None,
     offset: Annotated[
@@ -257,10 +523,127 @@ def external_links(
         'reviewed': reviewed,
         'q': q,
         'hand': hand,
+        'new': new,
+        'archived': archived,
+        'video': video,
         'offset': offset,
         'limit': limit,
     }
     return serve_read(request, user, [typed_values(validated)], read_external_links)
+
+
+def document_external_links(request: Request, user: User, _: Moderator, id: Id):
+    """Return the links to other sites of a document that need a look, marked."""
+    validated = {'id': id}
+    return serve_read(
+        request, user, [typed_values(validated)], read_document_external_links
+    )
+
+
+def link_suggestions(
+    request: Request,
+    user: User,
+    _: Moderator,
+    level: Annotated[
+        Literal['high', 'check'] | None,
+        Query(description='high: reliable; check: to look at.'),
+    ] = None,
+    rule: Annotated[
+        str | None,
+        Query(
+            max_length=30,
+            description='One rule, e.g. `assoc_full`, `generic_parking`, `duplicate`.',
+        ),
+    ] = None,
+    action: Annotated[
+        Literal['add', 'remove', 'retarget'] | None,
+        Query(description='A link to add, to remove or to retarget.'),
+    ] = None,
+    doc_type: Annotated[
+        DocType | None, Query(description='The texts of one document type.')
+    ] = None,
+    lang: Annotated[
+        Lang | None, Query(description='The texts in one language.')
+    ] = None,
+    area: Annotated[
+        int | None,
+        Query(ge=0, description='The texts of the documents in this area (its id).'),
+    ] = None,
+    offset: Annotated[
+        Offset | None, Query(description='The first text, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the suggested internal links of the texts, the most first."""
+    validated = {
+        'level': level,
+        'rule': rule,
+        'action': action,
+        'doc_type': doc_type,
+        'lang': lang,
+        'area': area,
+        'offset': offset,
+        'limit': limit,
+    }
+    return serve_read(request, user, [typed_values(validated)], read_link_suggestions)
+
+
+def document_link_suggestions(request: Request, user: User, _: Moderator, id: Id):
+    """Return the suggested internal links of a document, with its texts."""
+    validated = {'id': id}
+    return serve_read(
+        request, user, [typed_values(validated)], read_document_link_suggestions
+    )
+
+
+def link_suggestion_stats(
+    request: Request,
+    user: User,
+    _: Moderator,
+    days: Annotated[
+        int | None,
+        Query(ge=1, le=3650, description='The decisions of the last days: 90.'),
+    ] = None,
+):
+    """Return the measures of the rules, the names dismissed and the runs."""
+    validated = {'days': days}
+    return serve_read(
+        request, user, [typed_values(validated)], read_link_suggestion_stats
+    )
+
+
+def site_addresses(
+    request: Request,
+    user: User,
+    _: Moderator,
+    offset: Annotated[
+        Offset | None, Query(description='The first document, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the collaborative documents writing links to the site as addresses."""
+    validated = {'offset': offset, 'limit': limit}
+    return serve_read(request, user, [typed_values(validated)], read_site_addresses)
+
+
+def document_link(
+    request: Request,
+    user: User,
+    id: Id,
+    lang: Annotated[
+        Lang | None, Query(description='The language of the title.')
+    ] = None,
+):
+    """Return a document as a [[type/id|label]] links it: its link and title."""
+    validated = {'id': id, 'lang': lang}
+    return serve_read(request, user, [typed_values(validated)], read_document_link)
+
+
+document_link.described = True
 
 
 def duplicate_images(
@@ -313,8 +696,32 @@ for _endpoint in (
     broken_embeds,
     broken_links,
     external_links,
+    document_external_links,
+    link_suggestions,
+    document_link_suggestions,
+    link_suggestion_stats,
+    site_addresses,
     duplicate_images,
 ):
     _endpoint.permission = 'moderator'
     # described in the OpenAPI document (see web.openapi)
     _endpoint.described = True
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+for _endpoint, _schema in (
+    (deleted_documents, moderation.DeletedDocuments),
+    (deleted_document, moderation.DeletedDocument),
+    (orphan_images, moderation.OrphanImages),
+    (broken_embeds, moderation.BrokenEmbeds),
+    (broken_links, moderation.BrokenLinks),
+    (external_links, ExternalLinks),
+    (document_external_links, DocumentExternalLinks),
+    (link_suggestions, LinkSuggestions),
+    (document_link_suggestions, DocumentLinkSuggestions),
+    (link_suggestion_stats, LinkSuggestionStats),
+    (site_addresses, moderation.SiteAddresses),
+    (document_link, moderation.DocumentLink),
+    (duplicate_images, moderation.DuplicateImages),
+    (images_of_deletion, moderation.DeletionImages),
+):
+    _endpoint.response_schema = _schema

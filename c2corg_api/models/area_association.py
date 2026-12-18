@@ -8,7 +8,6 @@ from c2corg_api.models import Base, DBSession, schema
 from c2corg_api.models.area import AREA_TYPE, Area
 from c2corg_api.models.cache_version import update_cache_version_for_area
 from c2corg_api.models.document import Document, DocumentGeometry, DocumentLocale
-from c2corg_api.views import set_best_locale
 
 
 class AreaAssociation(Base):
@@ -161,6 +160,9 @@ def get_areas(document, lang):
     )
 
     if lang is not None:
+        # imported here: the views import the models
+        from c2corg_api.views import set_best_locale
+
         set_best_locale(areas, lang)
 
     return areas

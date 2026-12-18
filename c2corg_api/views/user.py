@@ -2,8 +2,10 @@ import datetime
 import logging
 from functools import partial
 from types import SimpleNamespace
+from typing import Any
 
 import requests
+from pydantic import BaseModel, Field
 from sqlalchemy.sql.expression import and_, func
 
 from c2corg_api.config import asbool
@@ -11,7 +13,6 @@ from c2corg_api.emails.email_service import get_email_service
 from c2corg_api.httpexceptions import (
     HTTPForbidden,
     HTTPInternalServerError,
-    HTTPTooManyRequests,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.document import DocumentLocale
@@ -23,11 +24,10 @@ from c2corg_api.models.user import (
     hash_nonce,
 )
 from c2corg_api.models.user_profile import UserProfile
-from c2corg_api.schemas.base import Schema, body_validator
+from c2corg_api.schemas.base import DROP, Schema, body_validator
 from c2corg_api.schemas.types import Bool, Str, email_check
 from c2corg_api.schemas.user import (
     UserCreateSchema,
-    forum_username_check,
     user_create_schema,
     user_schema,
 )
@@ -38,8 +38,11 @@ from c2corg_api.search.notify_sync import (
 from c2corg_api.security.discourse_client import get_discourse_client
 from c2corg_api.security.rate_limiting import (
     account_recovery_limited,
+    login_retry_after,
+    rate_limited,
     release_login_attempt,
     reserve_login_attempt,
+    too_many_requests,
 )
 from c2corg_api.security.roles import (
     log_validated_user_i_know_what_i_do,
@@ -56,6 +59,15 @@ from c2corg_api.views.document import create_new_version
 from c2corg_api.views.forum import in_background
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_required_json_string
+from c2corg_api.web import examples
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.users import (
+    DiscourseRedirect,
+    Login,
+    Logout,
+    NewAccount,
+    Null,
+)
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +128,14 @@ def validate_json_password(request, require_strength=True, **kwargs):
         return
 
     password = request.json['password']
+    if not isinstance(password, str):
+        # a 400 without the value, unless the schema of the body answered it
+        # (a 422: login)
+        if not any(
+            list(e.get('loc', ()))[1:2] == ['password'] for e in request.invalid
+        ):
+            request.errors.add('body', 'password', 'Invalid')
+        return
     if require_strength and len(password) < MINIMUM_PASSWORD_LENGTH:
         request.errors.add('body', 'password', 'Password too short')
         return
@@ -150,29 +170,6 @@ def validate_unique_attribute(attrname, request, lowercase=False, **kwargs):
             request.validated[attrname] = value
         else:
             request.errors.add('body', attrname, 'already used ' + attrname)
-
-
-# https://github.com/discourse/discourse/blob/master/app/models/username_validator.rb
-def check_forum_username(value):
-    """Return why a forum username is invalid, or False."""
-    if len(value) < 3:
-        return 'Shorter than minimum length 3'
-    if len(value) > 25:
-        return 'Longer than maximum length 25'
-    return forum_username_check(value) or False
-
-
-def validate_forum_username(request, **kwargs):
-    """Check the forum username given to an SSO sync."""
-    # the other routes check it in their schema (forum_username_check)
-    attrname = 'forum_username'
-    if attrname in request.json:
-        value = request.json[attrname]
-        res = check_forum_username(value)
-        if res is False:
-            request.validated[attrname] = value
-        else:
-            request.errors.add('body', attrname, res)
 
 
 def validate_username(request, **kwargs):
@@ -245,9 +242,31 @@ def validate_captcha(request, **kwargs):
         return
 
 
+class UserRegisterSchema(UserCreateSchema):
+    """The body of POST /users/register: the account, its password, a captcha."""
+
+    # The password and the captcha are checked by their validators
+    # (validate_json_password, validate_captcha): a missing one answers their
+    # 400, as before. The schema lists them, for the OpenAPI document; it
+    # answers a 422 to a captcha that is not a string. The password is not
+    # checked by the schema (any value, a string in the document): a 422
+    # would answer it back (its `input`), the validator answers a 400 without
+    # it.
+    password: Any = Field(
+        DROP,
+        description=f'Required: else 400. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'type': 'string', 'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+    captcha: str = Field(
+        DROP,
+        description='The reCAPTCHA token of the UI. Required, unless the '
+        'server skips the check (`skip.captcha.validation`): else 400.',
+    )
+
+
 @write(
     validators=[
-        body_validator(UserCreateSchema),
+        body_validator(UserRegisterSchema),
         validate_json_password,
         partial(validate_unique_attribute, 'email'),
         partial(validate_unique_attribute, 'forum_username', lowercase=True),
@@ -299,14 +318,11 @@ def validate_user_from_nonce(purpose, request, **kwargs):
         request.errors.add('querystring', 'nonce', 'invalid nonce')
     else:
         now = datetime.datetime.now(datetime.UTC)
-        # the nonces made before 2026-12-04 are stored in clear, and expire
-        # within 3 days: the clear form can go after 2026-12-08
-        stored = (hash_nonce(nonce), nonce)
         user = (
             DBSession.query(User)
             .filter(
                 and_(
-                    User.validation_nonce.in_(stored),
+                    User.validation_nonce == hash_nonce(nonce),
                     User.validation_nonce_expire > now,
                 )
             )
@@ -318,6 +334,31 @@ def validate_user_from_nonce(purpose, request, **kwargs):
             request.errors.add('querystring', 'nonce', 'unexpected purpose')
         else:
             request.validated['user'] = user
+
+
+class NewPassword(BaseModel):
+    """The new password of an account, set with the link of the reset email."""
+
+    # The body of POST /users/validate_new_password/{nonce}: no password
+    # string, 422; validate_json_password then checks its strength (400).
+    # Other keys are ignored. The length is not a constraint of the schema:
+    # its 422 would answer the password back.
+    password: str = Field(
+        description=f'The new password. {PASSWORD_STRENGTH_ERROR}: else 400.',
+        json_schema_extra={'minLength': MINIMUM_PASSWORD_LENGTH},
+    )
+
+
+class PasswordChangeRequest(BaseModel):
+    """The account whose password was forgotten: a reset link is emailed."""
+
+    # The body of POST /users/request_password_change: no email string, 422.
+    # Other keys are ignored.
+    email: str = Field(
+        description='The email address of the account (spaces around it are '
+        'removed). The answer is `{}` whatever the address: an email with a '
+        'link is sent only to an account that can use it.',
+    )
 
 
 # Set a new password for a user who forgot theirs.
@@ -333,6 +374,7 @@ def validate_user_from_nonce(purpose, request, **kwargs):
         validate_json_password,
     ],
     json=True,
+    body=NewPassword,
 )
 def validate_new_password(request):
     user = request.validated['user']
@@ -382,13 +424,19 @@ def validate_new_password(request):
 # again). The email goes once the answer is sent: its time tells nothing either.
 
 
-@write(validators=[partial(validate_required_json_string, 'email')], json=True)
+@rate_limited('account_recovery_email')
+@write(
+    validators=[partial(validate_required_json_string, 'email')],
+    json=True,
+    body=PasswordChangeRequest,
+)
 def request_password_change(request):
     # a pasted address often comes with a leading or trailing space
     email = request.validated['email'].strip()
     settings = request.registry.settings
-    if account_recovery_limited(settings, email):
-        raise HTTPTooManyRequests('Rate limit reached')
+    retry_after = account_recovery_limited(settings, email)
+    if retry_after:
+        raise too_many_requests(retry_after)
 
     user = DBSession.query(User).filter(User.email == email).first()
     if user is None or user.blocked:
@@ -515,7 +563,7 @@ def validate_change_email(request):
         client = get_discourse_client(request.registry.settings)
         client.sync_sso(user)
     except Exception as e:
-        log.error('Error syncing email with discourse', exc_info=True)
+        log.error('Error syncing the email with the forum: %s', e, exc_info=True)
         raise HTTPInternalServerError('Error with Discourse') from e
 
     try:
@@ -548,6 +596,8 @@ def token_to_response(user, token, request):
         'roles': roles,
         'id': user.id,
         'lang': user.lang,
+        # read at sign-in and renewal: no request more (#2694)
+        'ui_preferences': user.ui_preferences,
     }
 
 
@@ -566,6 +616,7 @@ def _matching_password(user, password):
     return password
 
 
+@rate_limited('login_failures')
 @write(
     validators=[
         body_validator(LoginSchema),
@@ -589,7 +640,9 @@ def login_user(request):
     account = f'user:{user.id}' if user is not None else f'name:{username.lower()}'
     # counted before the password is checked, released if it is right
     if not reserve_login_attempt(settings, account):
-        raise HTTPTooManyRequests('Too many failed logins')
+        raise too_many_requests(
+            login_retry_after(settings, account), 'Too many failed logins'
+        )
 
     if user is not None:
         password = _matching_password(user, password)
@@ -713,3 +766,18 @@ def read_token(request):
     # its user blocked. The token was checked before this view (401, 403).
     expire = token_expire(request.authorization.token)
     return {'user': request.authenticated_userid, 'expire': int(expire.timestamp())}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+register_user.response_schema = NewAccount
+validate_register_email.response_schema = Login
+validate_new_password.response_schema = Login
+login_user.response_schema = Login
+renew_login.response_schema = Login
+request_password_change.response_schema = Empty
+validate_change_email.response_schema = Null
+logout_user.response_schema = Logout
+discourse_redirect.response_schema = DiscourseRedirect
+# the examples of their bodies, for the OpenAPI document (web.openapi)
+register_user.body_examples = examples.REGISTER
+login_user.body_examples = examples.LOGIN

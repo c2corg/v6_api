@@ -1,13 +1,17 @@
 """Check the links to other sites of the texts of collaborative documents.
 
 Calmly: a few requests per run (link_checker.requests_per_run), one URL per
-host per run, the robots.txt of the sites respected. A URL is checked again
+host per run, the robots.txt of the sites respected (the URLs it forbids are
+marked blocked without any request, many per run). A URL is checked again
 a month after it was fine, a week after it failed; dead after failing a few
 times, weeks apart (see apply), at once when it points to a file of a
 computer (http://file:///C:/...). A host that keeps answering nothing
 conclusive (403 to robots...) is asked again later and later. Nothing is
 shown yet: the moderators will review the results, and genuine links will
-lose rel="nofollow ugc".
+lose rel="nofollow ugc". After the checks, a copy of the Wayback Machine the
+texts link is checked (check_copies: still shown by the archive, again after
+years), and the archived copies of a few links whose page is gone are looked
+up (linkcheck.wayback).
 """
 
 import logging
@@ -22,7 +26,7 @@ from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session
 
 from c2corg_api.linkcheck import classify as c
-from c2corg_api.linkcheck import rel
+from c2corg_api.linkcheck import rel, wayback
 from c2corg_api.linkcheck.fetch import USER_AGENT, fetch
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -31,6 +35,7 @@ from c2corg_api.models.link_check import (
     DEAD,
     FAILING,
     GENUINE,
+    TRUSTED,
     UNCHECKED,
     LinkCheck,
     LinkHost,
@@ -68,6 +73,10 @@ DEAD_FAILURES = 3
 DEAD_AFTER = timedelta(days=14)
 # a URL no text links any more is forgotten after
 FORGET_AFTER = timedelta(days=90)
+# the due URLs that the robots.txt of their host (read lately) forbids, marked
+# blocked at most that many per run: no request to the site, so not one URL
+# per host per run
+ROBOTS_BLOCKS_PER_RUN = 1000
 
 # a site reachable when the network works, checked before each run: an
 # outage of the network or of the DNS must not count as failures
@@ -86,11 +95,15 @@ def _jitter(interval):
 def sync_link_checks(session, now):
     """Add the URLs newly linked by collaborative documents, forget the old ones."""
     # (added or seen again, forgotten). The documents shown: not merged (a
-    # deleted document has no locale any more, so no link).
+    # deleted document has no locale any more, so no link). The copies of the
+    # Wayback Machine too: checked apart (check_copies).
     urls = (
         select(ExternalLink.url, func.min(ExternalLink.host).label('host'))
         .join(Document, Document.document_id == ExternalLink.document_id)
-        .where(Document.redirects_to.is_(None), collaborative(Document))
+        .where(
+            Document.redirects_to.is_(None),
+            collaborative(Document),
+        )
         .group_by(ExternalLink.url)
     )
     rows = session.execute(urls).all()
@@ -122,9 +135,14 @@ def sync_link_checks(session, now):
             .on_conflict_do_nothing(index_elements=[LinkHost.host])
         )
         seen += len(batch)
+    # but a link with a decision on its archived copy: it holds if the
+    # address is written again
     forgotten = (
         session.query(LinkCheck)
-        .filter(LinkCheck.last_seen_at < now - FORGET_AFTER)
+        .filter(
+            LinkCheck.last_seen_at < now - FORGET_AFTER,
+            LinkCheck.archive_review.is_(None),
+        )
         .delete(synchronize_session=False)
     )
     return seen, forgotten
@@ -132,12 +150,14 @@ def sync_link_checks(session, now):
 
 def due_checks(session, now, limit):
     """Return the URLs to check now: one per host, the most overdue first."""
-    # asked by a moderator first (RECHECK_AT), then never checked, then by date
+    # asked by a moderator first (RECHECK_AT), then never checked, then by date;
+    # not the copies of the archive (check_copies)
     order = (func.coalesce(LinkCheck.next_check_at, NEVER_CHECKED),)
     per_host = (
         select(LinkCheck.url)
         .join(LinkHost, LinkHost.host == LinkCheck.host)
         .where(
+            LinkCheck.host != wayback.ARCHIVE_HOST,
             or_(LinkCheck.next_check_at.is_(None), LinkCheck.next_check_at <= now),
             or_(LinkHost.next_request_at.is_(None), LinkHost.next_request_at <= now),
         )
@@ -162,27 +182,39 @@ def due_checks(session, now, limit):
     )
 
 
-def _robots_url(url):
+def robots_url(url):
+    """Return the address of the robots.txt of the site of a URL."""
     parts = urlsplit(url)
     return urlunsplit((parts.scheme, parts.netloc, '/robots.txt', '', ''))
 
 
+def robots_due(host_row, now):
+    """Tell whether the robots.txt of a host is to read (again): after a week."""
+    fetched_at = host_row.robots_fetched_at
+    return fetched_at is None or fetched_at < now - ROBOTS_INTERVAL
+
+
 def robots_allow(host_row, url, now):
     """Tell whether robots.txt lets us check the URL; None: unknown (try later)."""
-    # (allowed, requested): the robots.txt is read again after a week. As
-    # Google: none (4xx) allows everything; unreachable or 5xx: try later.
-    requested = False
-    fetched_at = host_row.robots_fetched_at
-    if fetched_at is None or fetched_at < now - ROBOTS_INTERVAL:
-        answer = fetch(_robots_url(url))
-        requested = True
+    # (allowed, requested): the robots.txt is read again after a week
+    requested = robots_due(host_row, now)
+    answer = fetch(robots_url(url)) if requested else None
+    return robots_read(host_row, url, answer, now), requested
+
+
+def robots_read(host_row, url, answer, now):
+    """Tell whether robots.txt lets us check the URL, from its answer if read now."""
+    # answer: the robots.txt just requested (fetch.Answer), kept for the host;
+    # None: the one kept is read. As Google: none (4xx) allows everything;
+    # unreachable or 5xx: None (unknown, try later).
+    if answer is not None:
         status = answer.http_status
         if c.classify(url, answer) in c.FAILURES and answer.error:
             # no such domain, a private address...: the check of the page
             # will tell (a failure)
-            return True, requested
+            return True
         if answer.error or status is None or status >= 500:
-            return None, requested
+            return None
         content_type = answer.content_type.lower()
         # a robots.txt answered with a page (an error page...) is no robots.txt
         if 200 <= status < 300 and 'html' not in content_type:
@@ -192,7 +224,7 @@ def robots_allow(host_row, url, now):
         host_row.robots_fetched_at = now
     parser = urllib.robotparser.RobotFileParser()
     parser.parse((host_row.robots_txt or '').splitlines())
-    return parser.can_fetch(USER_AGENT, url), requested
+    return parser.can_fetch(USER_AGENT, url)
 
 
 def apply(check, outcome, answer, now):
@@ -243,11 +275,16 @@ def apply(check, outcome, answer, now):
         check.last_ok_at = now
         if check.first_title is None:
             check.first_title = answer.title
-    elif outcome == c.SUSPECT and check.review == GENUINE:
-        # reviewed genuine until the page changes completely
-        check.review = None
-        check.reviewed_by = None
-        check.reviewed_at = None
+    elif outcome == c.SUSPECT:
+        # why: its title changed completely, or a spam word appeared in it
+        check.error = c.suspect_reason(answer.title, check.first_title)
+        if check.review == GENUINE:
+            # reviewed genuine until the page changes (the title of reference
+            # is the one seen at the review: a spam word already there is no
+            # change)
+            check.review = None
+            check.reviewed_by = None
+            check.reviewed_at = None
 
 
 def check_link(session, check, host_row, now):
@@ -297,9 +334,158 @@ def _check_link(session, check, host_row, now):
     answer = fetch(check.url)
     requests += 1
     outcome = c.classify(check.url, answer, check.first_title)
+    if outcome in (c.OK, c.MOVED) and https_upgrade(answer):
+        requests += 1
     apply(check, outcome, answer, now)
     host_row.next_request_at = host_backoff(host_row, outcome, now)
+    if outcome == c.INCONCLUSIVE:
+        _wait_with_trusted_host(session, host_row)
     return requests
+
+
+def _wait_with_trusted_host(session, host_row):
+    """Check the URLs of a trusted host that keeps refusing at its next try only."""
+    # Gallica behind a bot challenge...: its URLs are not due meanwhile (not
+    # counted as to check), the next try checks one; once it answers again,
+    # its URLs are checked as the others
+    if host_row.review != TRUSTED or (host_row.inconclusive or 0) < HOST_BACKOFF_AFTER:
+        return
+    session.query(LinkCheck).filter(
+        LinkCheck.host == host_row.host,
+        or_(
+            LinkCheck.next_check_at.is_(None),
+            LinkCheck.next_check_at < host_row.next_request_at,
+        ),
+    ).update(
+        {LinkCheck.next_check_at: host_row.next_request_at},
+        synchronize_session=False,
+    )
+
+
+def check_copy(archive, check, now):
+    """Check that the archive still shows a copy (wayback.Archive); raise Refused."""
+    # what it shows is not looked at: a capture does not change
+    answer = archive.copy(check.url)
+    shown = wayback.shows_copy(check.url, answer)
+    apply(check, c.OK if shown else c.FAILURE, answer, now)
+    # the closest capture the archive sent to is no new address to write
+    check.final_url = None
+    check.permanent = None
+    if shown:
+        check.next_check_at = now + _jitter(wayback.COPY_INTERVAL)
+    elif answer.http_status == 200:
+        # another capture of the page, or another page
+        check.error = wayback.OTHER_CAPTURE
+
+
+def check_copies(session, archive, now, limit=wayback.COPY_CHECKS_PER_RUN):
+    """Check a few copies of the archive the texts link (each committed)."""
+    # as the lookups of copies: none while the archive makes us wait
+    host = wayback.archive_host(session)
+    if host.next_request_at is not None and host.next_request_at > now:
+        return
+    for check in wayback.due_copies(session, now, limit):
+        url = check.url
+        try:
+            session.refresh(check)
+            session.commit()
+            check_copy(archive, check, now)
+            host.inconclusive = 0
+            session.commit()
+        except wayback.Refused as e:
+            session.rollback()
+            log.warning('Link checker: the archive refused (%s), waiting', e)
+            wayback.refused(host, now)
+            session.commit()
+            return
+        except Exception:
+            # one odd answer must not stop the runs: this copy waits
+            log.exception('Link checker: checking %s failed', url)
+            session.rollback()
+            session.query(LinkCheck).filter(LinkCheck.url == url).update(
+                {LinkCheck.next_check_at: now + FAILING_INTERVAL},
+                synchronize_session=False,
+            )
+            session.commit()
+
+
+def block_by_robots(session, now, limit=ROBOTS_BLOCKS_PER_RUN):
+    """Mark blocked the due URLs their host's robots.txt forbids; return how many."""
+    # robots.txt as read by the checks (at most a week old): no request here.
+    # A host whose robots.txt forbids nothing is not even looked at.
+    rows = (
+        session.query(LinkCheck, LinkHost)
+        .join(LinkHost, LinkHost.host == LinkCheck.host)
+        .filter(
+            or_(LinkCheck.next_check_at.is_(None), LinkCheck.next_check_at <= now),
+            LinkHost.robots_fetched_at >= now - ROBOTS_INTERVAL,
+            LinkHost.robots_txt.ilike('%disallow%'),
+        )
+        .order_by(LinkCheck.host, LinkCheck.url)
+        .all()
+    )
+    parsers = {}
+    blocked = []
+    changed = []
+    for check, host_row in rows:
+        if len(blocked) >= limit:
+            break
+        parser = parsers.get(host_row.host)
+        if parser is None:
+            parser = urllib.robotparser.RobotFileParser()
+            parser.parse(host_row.robots_txt.splitlines())
+            parsers[host_row.host] = parser
+        if parser.can_fetch(USER_AGENT, check.url):
+            continue
+        # (as check_link) the documents showing it rendered again if its credit
+        # changes
+        when = check.last_checked_at or now
+        credited = rel.is_credited(check, host_row.review, when)
+        apply(check, c.BLOCKED, None, now)
+        if rel.is_credited(check, host_row.review, now) != credited:
+            changed.append(check.url)
+        blocked.append(check.url)
+    session.flush()
+    if changed:
+        rel.invalidate(session, changed)
+    return len(blocked)
+
+
+def _content_kind(answer):
+    return answer.content_type.split(';')[0].strip().lower()
+
+
+def https_upgrade(answer, pause=True, timeout=None):
+    """Try the https address of a page that answers over http; whether it does."""
+    # Many links are http:// to sites that answer over https too (browsers
+    # often go there themselves: HSTS, "https first"). The same page over https
+    # (2xx, valid certificate, not redirected, same title, same kind of
+    # content) is then the address to write: answer.upgraded. One request
+    # more, after a second (pause), to the same host, of at most timeout
+    # seconds (else fetch.TOTAL_TIMEOUT).
+    final = answer.final_url
+    if (
+        answer.error
+        or answer.http_status is None
+        or not 200 <= answer.http_status < 300
+        or not final.lower().startswith('http://')
+    ):
+        return False
+    secure = 'https://' + final[len('http://') :]
+    if pause:
+        time.sleep(1)
+    other = fetch(secure) if timeout is None else fetch(secure, timeout=timeout)
+    if (
+        other.error
+        or other.http_status is None
+        or not 200 <= other.http_status < 300
+        or other.final_url != secure
+        or (other.title or None) != (answer.title or None)
+        or _content_kind(other) != _content_kind(answer)
+    ):
+        return False
+    answer.upgraded = secure
+    return True
 
 
 def _postpone(session, url, host, now):
@@ -318,29 +504,33 @@ def network_ok():
     return fetch(CANARY_URL, read_body=False).http_status is not None
 
 
-def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None):
+def run(bind, requests_per_run=REQUESTS_PER_RUN, now=None, archive_lookups=0):
     """Sync the URLs, check the due ones; return the number of requests made."""
+    # archive_lookups: links whose archived copy is looked up then (wayback)
     # One run at a time (an advisory lock held by a connection of its own);
-    # each URL checked is committed at once.
-    with bind.connect() as lock:
+    # each URL checked is committed at once. The lock belongs to the session
+    # of the connection, not to a transaction: in autocommit, the connection
+    # does not stay "idle in transaction" the whole run.
+    with bind.connect().execution_options(isolation_level='AUTOCOMMIT') as lock:
         if not lock.execute(
             text('select pg_try_advisory_lock(:key)'), {'key': _LOCK_KEY}
         ).scalar():
             log.info('Link checker: another run is going on')
             return 0
         try:
-            return _run(bind, requests_per_run, now)
+            return _run(bind, requests_per_run, now, archive_lookups)
         finally:
             lock.execute(text('select pg_advisory_unlock(:key)'), {'key': _LOCK_KEY})
-            lock.commit()
 
 
-def _run(bind, requests_per_run, now):
-    with Session(bind) as session:
-        return run_in(session, requests_per_run, now)
+def _run(bind, requests_per_run, now, archive_lookups=0):
+    # the objects stay loaded at commit: the commit before the requests of a
+    # URL (see run_in) leaves no transaction open while they go on
+    with Session(bind, expire_on_commit=False) as session:
+        return run_in(session, requests_per_run, now, archive_lookups)
 
 
-def run_in(session, requests_per_run, now=None):
+def run_in(session, requests_per_run, now=None, archive_lookups=0):
     """Sync the URLs and check the due ones in a session (each URL committed)."""
     start = now or datetime.now(UTC)
     seen, forgotten = sync_link_checks(session, start)
@@ -355,7 +545,11 @@ def run_in(session, requests_per_run, now=None):
             break
         url, host = check.url, check.host
         try:
+            # as decided by now (a moderator's review), then no transaction
+            # open during the requests to the site (seconds, a whole run in all)
+            session.refresh(check)
             host_row = session.get(LinkHost, host)
+            session.commit()
             requests += check_link(session, check, host_row, now or datetime.now(UTC))
             session.commit()
         except Exception:
@@ -364,4 +558,16 @@ def run_in(session, requests_per_run, now=None):
             session.rollback()
             _postpone(session, url, host, now or datetime.now(UTC))
     log.info('Link checker: %d requests', requests)
+    # with the robots.txt just read too
+    blocked = block_by_robots(session, now or datetime.now(UTC))
+    session.commit()
+    if blocked:
+        log.info('Link checker: %d URLs blocked by robots.txt', blocked)
+    if archive_lookups:
+        # one client: its pause between two requests holds for both
+        archive = wayback.Archive()
+        check_copies(session, archive, now or datetime.now(UTC))
+        wayback.run(session, now or datetime.now(UTC), archive_lookups, archive)
+        log.info('Link checker: %d requests to the archive', archive.requests)
+        requests += archive.requests
     return requests

@@ -1,9 +1,11 @@
 # Architecture diagrams
 
-Published with GitHub Pages (Settings > Pages > Deploy from a branch: `master`, folder `/docs`): no workflow to maintain.
+Published with GitHub Pages, as they are (`.nojekyll`): from the branch (Settings > Pages > Deploy from a branch:
+`master`, folder `/docs`), or, once the source is "GitHub Actions", by the `pages` job of the CI workflow on master,
+with the OpenAPI document at `openapi.json` (see [`openapi.md`](openapi.md)).
 
 - `index.html`: the landing page.
-- `architecture/<name>.html`: one standalone diagram per subject (preprod infra, legacy production infra, frontend, backend, background jobs
+- `architecture/<name>.html`: one standalone diagram per subject (preprod infra, frontend, backend, background jobs
   and harvesters (`batch`), partner outings (`metaskirando`, linked from `batch`), images, tracker, local development,
   CI/CD).
 - `architecture/src/<name>.json`: the source of each diagram.
@@ -13,6 +15,10 @@ Other documentation:
 
 - [`c2corg_api/avalanche_bulletins/README.md`](../c2corg_api/avalanche_bulletins/README.md): the avalanche
   bulletins feature, its backend, UI and infra pieces.
+- [`api.md`](api.md): the guide to the API (authentication, rate limiting, errors, caching, pagination...), for
+  its clients.
+- [`openapi.md`](openapi.md): the OpenAPI document of the API, browsed with Swagger UI at `/docs`, and how to
+  enable it.
 - [`harvest.md`](harvest.md): the background harvester, the stored avalanche bulletins, and how the partner outings
   run on it ([`partner-outings.md`](partner-outings.md), drawn in `architecture/metaskirando.html`).
 

@@ -7,7 +7,10 @@ from typing import Annotated
 
 from fastapi import Depends, Path, Query, Request
 
+from c2corg_api.security.rate_limiting import write_rate_limits
 from c2corg_api.views.document import LIMIT_DEFAULT, LIMIT_MAX
+from c2corg_api.web import examples
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.checks import permission_check
 from c2corg_api.web.handlers import serve_read, serve_write, typed_values
@@ -19,9 +22,36 @@ from c2corg_api.web.params import (
     PathLang,
     VersionId,
 )
+from c2corg_api.web.responses import Empty
+from c2corg_api.web.responses.document_writes import DocumentCreated
+from c2corg_api.web.responses.documents import (
+    Document,
+    DocumentInfo,
+    Documents,
+    Version,
+)
 from c2corg_api.web.search_parameters import search_filter_parameters
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
+
+# How the summaries of the routes of a type name its documents (one, all), and
+# the tag of the routes (web.openapi_tags)
+TYPES = {
+    'areas': ('an area', 'the areas', tags.AREAS),
+    'articles': ('an article', 'the articles', tags.ARTICLES),
+    'books': ('a book', 'the books', tags.BOOKS),
+    'images': ('an image', 'the images', tags.IMAGES),
+    'maps': ('a topo map', 'the topo maps', tags.MAPS),
+    'outings': ('an outing', 'the outings', tags.OUTINGS),
+    'profiles': ('a user profile', 'the user profiles', tags.USERS),
+    'routes': ('a route', 'the routes', tags.ROUTES),
+    'waypoints': ('a waypoint', 'the waypoints', tags.WAYPOINTS),
+    'xreports': (
+        'an incident report',
+        'the incident reports',
+        tags.XREPORTS,
+    ),
+}
 
 
 def include_document_type(
@@ -32,10 +62,16 @@ def include_document_type(
     get_info=None,
     listing_permission=None,
     doc_type=None,
+    listing_parameters=(),
 ):
-    """Add the read routes of a document type, served by its view classes."""
+    """Add the read routes of a document type, served by its view classes.
+
+    `listing_parameters`: the OpenAPI parameters of the listing of this type
+    only, read by its view.
+    """
     # reads: the functions of the listing and of a document of the type
     list_documents, get_one = reads
+    one, all_, tag = TYPES[prefix]
 
     def listing(
         request: Request,
@@ -45,13 +81,18 @@ def include_document_type(
             Depends(permission_check(listing_permission)),
         ],
         offset: Annotated[
-            Offset | None, Query(description='The first document, from 0.')
+            Offset | None,
+            Query(
+                description='The first document, from 0.',
+                openapi_examples=examples.query_examples('offset'),
+            ),
         ] = None,
         limit: Annotated[
             Limit | None,
             Query(
                 description=f'How many documents: {LIMIT_DEFAULT} by default, '
-                f'{LIMIT_MAX} at most. With `offset`, 10000 at most.'
+                f'{LIMIT_MAX} at most. With `offset`, 10000 at most.',
+                openapi_examples=examples.query_examples('limit'),
             ),
         ] = None,
         lang: Annotated[
@@ -60,17 +101,22 @@ def include_document_type(
                 alias='pl',
                 description='The preferred language: the locale of each document '
                 'in this language if it exists, else in the best other one.',
+                openapi_examples=examples.query_examples('pl'),
             ),
         ] = None,
         q: Annotated[
             str | None,
-            Query(description='Search the titles: in the preferred language if set.'),
+            Query(
+                description='Search the titles: in the preferred language if set.',
+                openapi_examples=examples.query_examples('q', prefix),
+            ),
         ] = None,
         bbox: Annotated[
             str | None,
             Query(
                 description='Only the documents in this box: '
-                '`xmin,ymin,xmax,ymax`, in EPSG:3857.'
+                '`xmin,ymin,xmax,ymax`, in EPSG:3857.',
+                openapi_examples=examples.query_examples('bbox', prefix),
             ),
         ] = None,
         sort: Annotated[
@@ -86,7 +132,7 @@ def include_document_type(
         return serve_read(request, user, [typed_values(validated)], list_documents)
 
     listing.described = True
-    listing.response_schema = 'Documents'
+    listing.response_schema = Documents
 
     def document(
         request: Request,
@@ -117,7 +163,7 @@ def include_document_type(
 
     # described in the OpenAPI document (see web.openapi)
     document.described = True
-    document.response_schema = 'Document'
+    document.response_schema = Document
 
     # read by the route inventory of the contract tests (routes.txt)
     listing.permission = listing_permission
@@ -131,19 +177,23 @@ def include_document_type(
         listing,
         methods=methods,
         operation_id=f'list_{prefix}',
-        summary='A page of documents, with their total.',
-        description='Without search parameters, the latest documents first. '
-        'With any other parameter, a search in Elasticsearch.',
-        tags=[prefix],
-        openapi_extra={'parameters': search_filter_parameters(doc_type)},
+        summary=f'List or search {all_}',
+        description='A page of documents, with their total. Without search '
+        'parameters, the latest documents first. With any other parameter, a '
+        'search in Elasticsearch.',
+        tags=[tag],
+        openapi_extra={
+            'parameters': [*listing_parameters, *search_filter_parameters(doc_type)]
+        },
     )
     app.add_api_route(
         f'/{prefix}/{{id:int}}',
         document,
         methods=methods,
         operation_id=f'get_{prefix}_document',
-        summary='A document, with its locales and associations.',
-        tags=[prefix],
+        summary=f'Get {one}',
+        description='The document, with its locales and associations.',
+        tags=[tag],
     )
 
     if get_info is not None:
@@ -153,16 +203,18 @@ def include_document_type(
             return serve_read(request, user, [typed_values(validated)], get_info)
 
         info.described = True
+        info.response_schema = DocumentInfo
         app.add_api_route(
             f'/{prefix}/{{id:int}}/{{lang}}/info',
             info,
             methods=methods,
             operation_id=f'get_{prefix}_info',
-            summary='The title of a document in a language, for its URL.',
-            description='The locale in this language, else in the best other one. '
-            'For a redirected document: the id and languages of the document it '
+            summary=f'Get the title of {one} in a language',
+            description='The title of the document in a language, for its URL: '
+            'the locale in this language, else in the best other one. For a '
+            'redirected document: the id and languages of the document it '
             'redirects to.',
-            tags=[prefix],
+            tags=[tag],
         )
 
     if get_version is not None:
@@ -180,15 +232,16 @@ def include_document_type(
             return serve_read(request, user, [typed_values(validated)], get_version)
 
         version.described = True
-        version.response_schema = 'Version'
+        version.response_schema = Version
         path = f'/{prefix}/{{id:int}}/{{lang}}/{{version_id:int}}'
         app.add_api_route(
             path,
             version,
             methods=methods,
             operation_id=f'get_{prefix}_version',
-            summary='A version of a document, with the locale of a language.',
-            tags=[prefix],
+            summary=f'Get a version of {one}',
+            description='The version of the document, with its locale in the language.',
+            tags=[tag],
         )
 
 
@@ -206,12 +259,22 @@ def include_handler_write(
     validators,
     permission,
     content_types,
+    *,
+    tag,
+    summary,
     operation_id=None,
+    response_schema=None,
+    body_examples=None,
 ):
     """Add a write route served by a handler of the validated request."""
     # the checks run in this order: rate limiting, content type, permission,
-    # validators (web.handlers.serve_write); `operation_id`: the name of the
-    # handler by default, another one for a second route of the handler
+    # validators (web.handlers.serve_write); `tag` and `summary`: those of the
+    # operation in the OpenAPI document (web.openapi_tags, docs/openapi.md);
+    # `operation_id`: the name of the handler by default, another one for a
+    # second route of the handler; `response_schema`: its answer, the
+    # `response_schema` of the handler by default; `body_examples`: the
+    # examples of its body (web.examples), the `body_examples` of the handler
+    # by default
 
     async def endpoint(request: Request, user: User):
         return await serve_write(
@@ -220,35 +283,78 @@ def include_handler_write(
 
     # read by the route inventory of the contract tests (routes.txt)
     endpoint.permission = permission
-    schema = _body_schema(validators)
-    if schema is not None:
-        # described in the OpenAPI document with its body (see web.openapi)
-        endpoint.described = True
-        endpoint.body_schema = schema
+    # the rate limits it counts in (serve_write), for the OpenAPI document
+    endpoint.rate_limits = write_rate_limits(path, handler)
+    # a role the view checks itself, for the OpenAPI document (web.openapi)
+    endpoint.required_role = getattr(handler, 'required_role', None)
+    # its answer, for the OpenAPI document (web.openapi.document_responses)
+    if response_schema is None:
+        response_schema = getattr(handler, 'response_schema', None)
+    if response_schema is not None:
+        endpoint.response_schema = response_schema
+    # described in the OpenAPI document (see web.openapi), with its body when
+    # it has one: the schema of its body validator; `write`: its path
+    # parameters and its errors are added there, as the view reads them
+    endpoint.described = True
+    endpoint.write = True
+    endpoint.body_schema = _body_schema(validators)
+    if body_examples is None:
+        body_examples = getattr(handler, 'body_examples', None)
+    endpoint.body_examples = body_examples
     app.add_api_route(
         path,
         endpoint,
         methods=[http_method],
         operation_id=operation_id or handler.__name__,
-        tags=[path.strip('/').split('/')[0]],
+        summary=summary,
+        tags=[tag],
     )
 
 
 def _body_schema(validators):
     """Return the schema of the body a route validates, or None."""
-    # set by schemas.base.body_validator
+    # set by schemas.base.body_validator, or by `@write(body=...)`
+    # (views.resource)
     return next((v.schema for v in validators if hasattr(v, 'schema')), None)
 
 
 def include_document_writes(app, prefix, create, update):
     """Add the write routes of a document type, served by its functions."""
     # a numeric id only, as the read routes; no creation route if `create`
-    # is None
-    routes = [(f'/{prefix}', 'POST', create), (f'/{prefix}/{{id:int}}', 'PUT', update)]
-    for path, http_method, function in routes:
+    # is None. Their answers are those of views.document.create_document and
+    # put_document, which the functions of every type return; the examples
+    # of their bodies are in web.examples
+    one, _, tag = TYPES[prefix]
+    routes = [
+        (
+            f'/{prefix}',
+            'POST',
+            create,
+            DocumentCreated,
+            f'Create {one}',
+            examples.document_creation(prefix),
+        ),
+        (
+            f'/{prefix}/{{id:int}}',
+            'PUT',
+            update,
+            Empty,
+            f'Update {one}',
+            examples.document_update(prefix),
+        ),
+    ]
+    for path, http_method, function, response_schema, summary, body_examples in routes:
         if function is not None:
             include_handler_write(
-                app, path, http_method, function, *handler_arguments(function)
+                app,
+                path,
+                http_method,
+                function,
+                *handler_arguments(function),
+                tag=tag,
+                summary=summary,
+                response_schema=response_schema,
+                body_examples=body_examples,
             )
 
 
@@ -320,6 +426,16 @@ def include(app):
         image.get_image_version,
         image.get_image_info,
         doc_type=IMAGE_TYPE,
+        listing_parameters=[
+            {
+                'name': image.HOME_PARAM,
+                'in': 'query',
+                'required': False,
+                'description': '`true`: the images of the home page, without '
+                'those of the user profiles. Without search parameters only.',
+                'schema': {'type': 'boolean'},
+            }
+        ],
     )
     # the personal fields of an xreport are for its author and the moderators
     include_document_type(
@@ -377,6 +493,8 @@ def include(app):
         'POST',
         update_public_transportation_ratings,
         *handler_arguments(update_public_transportation_ratings),
+        tag=tags.PUBLIC_TRANSPORT,
+        summary='Recompute the public transport ratings of the routes',
     )
     # the writes, served by the functions of the views
     include_document_writes(app, 'books', book.create_book, book.update_book)

@@ -1,23 +1,64 @@
 {
 				"properties": {
-					"activities": {
+					"content_ca": {
 						"type": "text",
-						"index": true
+						"analyzer": "catalan_heavy",
+						"search_analyzer": "catalan_heavy_search"
+					},
+					"content_de": {
+						"type": "text",
+						"analyzer": "german_heavy",
+						"search_analyzer": "german_heavy_search"
+					},
+					"content_en": {
+						"type": "text",
+						"analyzer": "english_heavy",
+						"search_analyzer": "english_heavy_search"
+					},
+					"content_es": {
+						"type": "text",
+						"analyzer": "spanish_heavy",
+						"search_analyzer": "spanish_heavy_search"
+					},
+					"content_eu": {
+						"type": "text",
+						"analyzer": "basque_heavy",
+						"search_analyzer": "basque_heavy_search"
+					},
+					"content_fr": {
+						"type": "text",
+						"analyzer": "french_heavy",
+						"search_analyzer": "french_heavy_search"
+					},
+					"content_it": {
+						"type": "text",
+						"analyzer": "italian_heavy",
+						"search_analyzer": "italian_heavy_search"
+					},
+					"content_sl": {
+						"type": "text",
+						"analyzer": "slovene_heavy",
+						"search_analyzer": "slovene_heavy_search"
+					},
+					"content_zh": {
+						"type": "text",
+						"analyzer": "chinois_heavy",
+						"search_analyzer": "chinois_heavy_search"
+					},
+					"activities": {
+						"type": "keyword"
 					},
 					"areas": {
 						"type": "long"
 					},
 					"article_categories": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"article_type": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"available_locales": {
-						"type": "text",
-						"index": true
+						"type": "keyword"
 					},
 					"description_ca": {
 						"type": "text",
@@ -119,7 +160,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "catalan_heavy"
+								"analyzer": "catalan_heavy",
+								"search_analyzer": "catalan_heavy_search"
 							}
 						}
 					},
@@ -139,7 +181,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "german_heavy"
+								"analyzer": "german_heavy",
+								"search_analyzer": "german_heavy_search"
 							}
 						}
 					},
@@ -159,7 +202,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "english_heavy"
+								"analyzer": "english_heavy",
+								"search_analyzer": "english_heavy_search"
 							}
 						}
 					},
@@ -179,7 +223,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "spanish_heavy"
+								"analyzer": "spanish_heavy",
+								"search_analyzer": "spanish_heavy_search"
 							}
 						}
 					},
@@ -199,7 +244,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "basque_heavy"
+								"analyzer": "basque_heavy",
+								"search_analyzer": "basque_heavy_search"
 							}
 						}
 					},
@@ -219,7 +265,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "french_heavy"
+								"analyzer": "french_heavy",
+								"search_analyzer": "french_heavy_search"
 							}
 						}
 					},
@@ -239,7 +286,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "italian_heavy"
+								"analyzer": "italian_heavy",
+								"search_analyzer": "italian_heavy_search"
 							}
 						}
 					},
@@ -259,7 +307,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "slovene_heavy"
+								"analyzer": "slovene_heavy",
+								"search_analyzer": "slovene_heavy_search"
 							}
 						}
 					},
@@ -279,7 +328,8 @@
 							},
 							"contentheavy": {
 								"type": "text",
-								"analyzer": "chinois_heavy"
+								"analyzer": "chinois_heavy",
+								"search_analyzer": "chinois_heavy_search"
 							}
 						}
 					}

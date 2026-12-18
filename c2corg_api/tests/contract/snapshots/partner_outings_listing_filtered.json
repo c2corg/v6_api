@@ -13,15 +13,16 @@
           }
         ],
         "author": {
-          "name": "str",
-          "url": "null"
+          "name": "str"
         },
+        "conditions": "null",
         "credit": {
           "site": "str",
           "site_url": "str"
         },
         "date": "str",
-        "document_id": "null",
+        "date_end": "str",
+        "date_start": "str",
         "elevation_max": "int",
         "geometry": {
           "geom": "str",
@@ -42,6 +43,14 @@
           "system": "str"
         },
         "region": "str",
+        "routes": [
+          {
+            "id": "str",
+            "source": "str",
+            "title": "str",
+            "url": "str"
+          }
+        ],
         "snow": {
           "top_cm": "int"
         },
@@ -49,7 +58,15 @@
         "source_activity": "null",
         "steep": "bool",
         "title": "str",
-        "url": "str"
+        "type": "str",
+        "url": "str",
+        "waypoints": [
+          {
+            "document_id": "int",
+            "position": "int",
+            "role": "str"
+          }
+        ]
       }
     ],
     "sources": [

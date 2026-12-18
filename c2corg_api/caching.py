@@ -38,6 +38,8 @@ cache_sitemap_xml = create_region('sitemap_xml')
 cache_listing_total = create_region('listing_total')
 # the bulletins of Météo-France, and their PDF (see avalanche_bulletins)
 cache_avalanche_bulletin = create_region('avalanche_bulletin')
+# the GeoJSON of the EAWS micro-regions (see avalanche_bulletins.region_polygons)
+cache_avalanche_regions = create_region('avalanche_regions')
 # the sets of duplicate images (see views.image_duplicates)
 cache_image_duplicates = create_region('image_duplicates')
 # the listing of the partner outings (see views.partner_outings)
@@ -58,6 +60,7 @@ caches = [
     cache_sitemap_xml,
     cache_listing_total,
     cache_avalanche_bulletin,
+    cache_avalanche_regions,
     cache_image_duplicates,
     cache_partner_outings,
 ]

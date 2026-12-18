@@ -251,6 +251,7 @@
             },
             "locales": [
               {
+                "conditions": "null",
                 "lang": "str",
                 "summary": "null",
                 "title": "str",

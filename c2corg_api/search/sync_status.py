@@ -14,7 +14,7 @@ import datetime
 
 from elasticsearch import NotFoundError
 
-from c2corg_api.search import elasticsearch_config, index_pattern
+from c2corg_api.search import elasticsearch_config, index_meta, index_pattern
 
 META_KEY = 'c2corg_last_sync'
 
@@ -44,7 +44,6 @@ def set_last_update(when, indices=None):
 
     Default: the served indices.
     """
-    client = elasticsearch_config['client']
-    client.indices.put_mapping(
-        index=indices or index_pattern(), meta={META_KEY: when.isoformat()}
-    )
+    # not a bare put_mapping: it would erase the other keys of the `_meta` (the
+    # version of the mapping, see search/index_meta.py)
+    index_meta.update_meta({META_KEY: when.isoformat()}, indices)

@@ -38,17 +38,17 @@ updates:
   # Held back on purpose; each one is listed with its reason in the stack
   # upgrade tracking issue (#2355). Remove the entry when the reason goes away.
   ignore:
-    # the client major version follows the Elasticsearch server's
+    # the client follows the Elasticsearch servers (v6-docker-compose, es_version):
+    # a client talks to servers of its minor version or newer, so a new minor
+    # only once every server runs it
     - dependency-name: "elasticsearch"
-      update-types: ["version-update:semver-major"]
-    - dependency-name: "elasticsearch-dsl"
-      update-types: ["version-update:semver-major"]
+      update-types: ["version-update:semver-major", "version-update:semver-minor"]
     # APScheduler 4 is a full API rewrite
     - dependency-name: "apscheduler"
       versions: [">=4"]
-    # redis-py >= 7 needs kombu 5.7 (#2358); the kombu 5.7 PR is the signal
-    - dependency-name: "redis"
-      versions: [">=7"]
+    # 3.11.4 made valid links quadratic (19 s on 50 KB of links)
+    - dependency-name: "markdown"
+      versions: ["3.11.4"]
 - package-ecosystem: docker
   # the Dockerfiles are in docker/, not at the root
   directory: "/docker"

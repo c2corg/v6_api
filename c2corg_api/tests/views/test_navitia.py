@@ -219,6 +219,7 @@ def test_running_jobs_are_limited():
         with pytest.raises(HTTPTooManyRequests) as error:
             start_job_background(job, request=None)
         assert f'retry after {JOB_RETRY_AFTER} seconds' in error.value.detail
+        assert error.value.headers['Retry-After'] == str(JOB_RETRY_AFTER)
 
         # an ended job frees its place
         release.set()
@@ -308,7 +309,7 @@ def test_read_result_from_redis_unknown_status():
     response = read_result_from_redis(r, job_id)
 
     r.get.assert_called_once_with(f'job:{job_id}:status')
-    assert response == {'error': 'unknown_status', 'status': 'abcd'}
+    assert response == {'status': 'error', 'message': 'unknown_status'}
 
 
 def test_read_result_from_redis_job_error():
@@ -335,10 +336,11 @@ def test_read_result_from_redis_unknown_job():
 
     r.get.return_value = None
 
-    response = read_result_from_redis(r, job_id)
+    with pytest.raises(HTTPNotFound) as error:
+        read_result_from_redis(r, job_id)
 
     r.get.assert_called_once_with(f'job:{job_id}:status')
-    assert response == {'error': 'unknown_job_id'}
+    assert error.value.detail == 'unknown_job_id'
 
 
 def test_read_result_from_redis_job_running():
@@ -1987,12 +1989,14 @@ def test_navitia_routes_limited_per_client(client, path, bucket):
     # over the limit of its address, a client gets a 429, before any search
     with (
         mock.patch(
-            'c2corg_api.web.navitia.navitia_rate_limited', return_value=True
+            'c2corg_api.web.navitia.navitia_rate_limited', return_value=42
         ) as limited,
         mock.patch('c2corg_api.views.navitia.navitia_get') as mock_get,
         mock.patch('c2corg_api.views.navitia.start_job_background') as start,
     ):
-        client.get(path, status=429)
+        response = client.get(path, status=429)
+    # the seconds until the window of the client ends
+    assert response.headers['Retry-After'] == '42'
     assert limited.call_args.args[2] == bucket
     mock_get.assert_not_called()
     start.assert_not_called()
@@ -2222,7 +2226,7 @@ def test_waypoint_stops_lookup_counted():
             'c2corg_api.views.navitia.consume_navitia_budget',
             side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
         ),
-        mock.patch('c2corg_api.requests.get') as mock_get,
+        mock.patch('requests.get') as mock_get,
         pytest.raises(HTTPServiceUnavailable),
     ):
         c2corg_api._counted_navitia_get('https://api.navitia.io/v1/places/x')

@@ -8,6 +8,7 @@ from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int
 from c2corg_api.views.document import update_version
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses import Empty
 
 log = logging.getLogger(__name__)
 
@@ -79,3 +80,8 @@ def unprotect_document(request):
     update_cache_version_direct(document_id)
 
     return {}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+protect_document.response_schema = Empty
+unprotect_document.response_schema = Empty

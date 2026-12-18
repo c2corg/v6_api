@@ -48,15 +48,23 @@ class DocumentVersion(Base):
 
     lang = Column(String(2), ForeignKey(schema + '.langs.lang'), nullable=False)
 
+    # The archive foreign keys are indexed: deleting a document deletes its
+    # archive rows, and each deleted row is checked against this table.
     document_archive_id = Column(
-        Integer, ForeignKey(schema + '.documents_archives.id'), nullable=False
+        Integer,
+        ForeignKey(schema + '.documents_archives.id'),
+        nullable=False,
+        index=True,
     )
     document_archive = relationship(
         ArchiveDocument, primaryjoin=document_archive_id == ArchiveDocument.id
     )
 
     document_locales_archive_id = Column(
-        Integer, ForeignKey(schema + '.documents_locales_archives.id'), nullable=False
+        Integer,
+        ForeignKey(schema + '.documents_locales_archives.id'),
+        nullable=False,
+        index=True,
     )
     document_locales_archive = relationship(
         ArchiveDocumentLocale,
@@ -64,7 +72,7 @@ class DocumentVersion(Base):
     )
 
     document_geometry_archive_id = Column(
-        Integer, ForeignKey(schema + '.documents_geometries_archives.id')
+        Integer, ForeignKey(schema + '.documents_geometries_archives.id'), index=True
     )
     document_geometry_archive = relationship(
         ArchiveDocumentGeometry,
