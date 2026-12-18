@@ -47,8 +47,7 @@ _TARGETS_SQL = """
     left join guidebook.routes_locales rl on rl.id = l.id
     left join guidebook.waypoints w on w.document_id = d.document_id
     left join guidebook.documents_geometries g on g.document_id = d.document_id
-    where d.type in :target_types and d.redirects_to is null
-      and (w.waypoint_type is null or w.waypoint_type <> 'virtual') {ids}
+    where d.type in :target_types and d.redirects_to is null {ids}
     order by d.document_id
 """
 
