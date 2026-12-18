@@ -40,6 +40,15 @@ def test_route_title_of_a_waypoint_key_not_a_candidate():
     assert index.candidates('arolla') == {1: 'full'}
 
 
+def test_target_renamed_after_the_names_loaded():
+    """The name matched is the one of the target loaded, not an older one."""
+    names = Names()
+    names.add(1, Target('w', {'fr': 'Pointe de la Galise'}, waypoint_type='summit'))
+    index = Index(names)
+    index.set_target(1, Target('w', {'fr': 'Pointe Rousse'}, waypoint_type='summit'))
+    assert index.candidates('pointe de la galise') == {}
+
+
 def test_places_and_associations():
     index = Index()
     index.set_document(1, 'w', (700_000.5, 5_780_000.25), [2, 3])
@@ -112,3 +121,17 @@ def test_candidates_loaded_only():
     index.set_target(1, galise)
     assert index.candidates('pointe de la galise') == {1: 'full'}
     assert names.candidates('pointe de la galise') == {1: 'full', 2: 'full'}
+
+
+def test_stale_waypoint_does_not_hide_a_loaded_route():
+    """A waypoint merged since the names were loaded: the route is a candidate."""
+    names = Names()
+    arolla = Target('w', {'fr': 'Arolla'}, waypoint_type='village')
+    route = Target('r', {'fr': 'Arolla'}, {'fr': 'Pigne'})
+    names.add(1, arolla)
+    names.add(2, route)
+    index = Index(names)
+    index.set_target(2, route)
+    assert index.candidates('arolla') == {2: 'route_title'}
+    index.set_target(1, arolla)
+    assert index.candidates('arolla') == {1: 'full'}

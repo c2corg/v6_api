@@ -285,6 +285,30 @@ def test_links_to_other_documents_not_retargeted():
         assert [(s.action, s.target_id) for s in found] == [(REMOVE, 20)]
 
 
+def test_retarget_by_the_type_of_each_link():
+    """The same id linked as a route and as an image: only the route retargeted."""
+    index = make_index(
+        {
+            10: (
+                Target('r', {'fr': 'Versant W'}, {'fr': 'Col des Écrins'}),
+                at(1),
+                [1],
+            ),
+            11: (waypoint('Col des Écrins', 'pass'), at(1), [1]),
+        },
+        {1: ('r', at(0), [])},
+    )
+    for first, last in (('routes', 'images'), ('images', 'routes')):
+        text = (
+            f'Par le [[{first}/10|Versant W]], puis le '
+            f'[[{last}/10|Col des Écrins]], puis le [[{first}/10|Col des Écrins]].'
+        )
+        found = [s for s in suggest(index, text) if s.action == RETARGET]
+        assert [text[s.start : s.end] for s in found] == [
+            '[[routes/10|Col des Écrins]]'
+        ]
+
+
 def test_profiles_linked_twice_left_alone():
     """The profiles are no source nor target: not their links either."""
     index = make_index(

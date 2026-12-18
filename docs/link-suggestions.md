@@ -279,7 +279,9 @@ summer is busier (not measured). So:
   (1 GB, shared with the syncer), again at each restart. Now the scheduler keeps **the names only**
   (`linksuggest/index.py`, `Names`: the targets of each name, as packed integers): the targets, places and associations
   are read for each batch of 500 texts (`load.batch_index`: the targets named in them and those around them). The
-  capitalization rates, too, are read for each batch (the names written in it). The scheduler process, the job in its
+  capitalization rates, too, are read for each batch (the names written in it). A name is suggested only for a target
+  of the batch which still has it: one merged, deleted or renamed after the load of the names is left out, and the name
+  matched and the place ranked are of the same version. The scheduler process, the job in its
   thread: **219 MB after loading the names, peak 307 MB during the full run, 266 MB after it** (memory Python does not
   hand back), the memory freed handed back to the system (`malloc_trim`) after the full run and the load of the
   names. The full run takes about as long (16 to 22 min on a busy machine): the reads of the batches replace the load

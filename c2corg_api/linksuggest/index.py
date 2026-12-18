@@ -235,12 +235,18 @@ class Names:
         packed = self.keys.get(key)
         return () if packed is None else [i for i, _ in _unpack(packed)]
 
-    def candidates(self, key):
-        """Return the targets of a key: {id: variant}."""
+    def candidates(self, key, loaded=None):
+        """Return the targets of a key: {id: variant}.
+
+        With `loaded`, only those of its ids: a waypoint left out does not
+        hide the route titles of the key.
+        """
         packed = self.keys.get(key)
         if packed is None:
             return {}
         entries = _unpack(packed)
+        if loaded is not None:
+            entries = [e for e in entries if e[0] in loaded]
         # the key of a waypoint: a route title which is one names the waypoint
         # ("D'Arolla"), not the route
         if any(code in _WAYPOINT_CODES for _, code in entries):
@@ -265,6 +271,7 @@ class Index:
         self.types = {}  # {id: type} of the documents analysed and the targets
         self._points = {}  # {id: complex(x, y)}
         self._assoc = {}  # {id: array of ids}
+        self._keys = {}  # {id: keys of the target loaded}, computed when asked
         # {masked text: [span]}: the names found in the texts of a batch,
         # looked for once (see `matching.spans`)
         self.spans = {}
@@ -291,6 +298,7 @@ class Index:
         """Set a target, not its keys (already in the names)."""
         self.targets[doc_id] = target
         self.types[doc_id] = target.doc_type
+        self._keys.pop(doc_id, None)
 
     def set_document(self, doc_id, doc_type, point, associated):
         """Set the type, place and associations of a document (None type: removed)."""
@@ -352,13 +360,22 @@ class Index:
     def candidates(self, key):
         """Return the targets of a key loaded in the index: {id: variant}.
 
-        The names are the job's, loaded at its start: a target merged or
-        deleted since is still in them (until the next run sees it) but no
-        more loaded.
+        The names are the job's, loaded at its start: a target merged,
+        deleted or renamed since is still in them (until the next run sees it).
+        Only the targets loaded with the key in their names are kept, so that
+        the name matched and the place ranked are of the same version.
         """
-        return {
-            i: v for i, v in self.names.candidates(key).items() if i in self.targets
-        }
+        loaded = {i for i in self.names.ids(key) if key in self._target_keys(i)}
+        return self.names.candidates(key, loaded)
+
+    def _target_keys(self, doc_id):
+        target = self.targets.get(doc_id)
+        if target is None:
+            return ()
+        keys = self._keys.get(doc_id)
+        if keys is None:
+            keys = self._keys[doc_id] = target_keys(target)
+        return keys
 
     def neighbours(self, doc_id, hops=2):
         """Return the documents associated with a document: {id: hops}."""
