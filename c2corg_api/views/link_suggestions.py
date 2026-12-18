@@ -49,6 +49,7 @@ from c2corg_api.models.link_suggestion import (
     LinkSuggestionKeyOverride,
     LinkSuggestionRun,
 )
+from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int, OneOf, Seq, Str
 from c2corg_api.search.notify_sync import notify_es_syncer
@@ -161,22 +162,31 @@ def _suggestion(row, texts, titles, with_excerpt=True):
 
 
 def _titled(document_id, titles):
-    document_type, locales, areas = titles
+    document_type, locales, areas, waypoint_types = titles
     return {
         'document_id': document_id,
         'document_type': document_type.get(document_id),
         **title_fields(locales, document_id),
+        'waypoint_type': waypoint_types.get(document_id),
         'areas': areas.get(document_id, []),
     }
 
 
 def _titles(ids):
-    """Return the types, titles and areas of documents (for _titled)."""
+    """Return the types, titles, areas and waypoint types (for _titled)."""
     ids = {i for i in ids if i}
     types = dict(
         DBSession.execute(
             select(Document.document_id, Document.type).where(
                 Document.document_id.in_(list(ids))
+            )
+        ).all()
+    )
+    # a hut, a summit, an access...: the icon and the kind of a waypoint to link
+    waypoint_types = dict(
+        DBSession.execute(
+            select(Waypoint.document_id, Waypoint.waypoint_type).where(
+                Waypoint.document_id.in_([i for i in ids if types.get(i) == 'w'])
             )
         ).all()
     )
@@ -202,7 +212,7 @@ def _titles(ids):
                 'title': area_titles.get(area_id, (None, None))[0],
             }
         )
-    return types, document_locales(ids), areas
+    return types, document_locales(ids), areas, waypoint_types
 
 
 def _ranges(validated):

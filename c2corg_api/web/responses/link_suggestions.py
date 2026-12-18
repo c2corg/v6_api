@@ -32,6 +32,11 @@ class SuggestedDocument(Inline):
         description='The title of the main waypoint of a route, null for the '
         'other types.'
     )
+    waypoint_type: str | None = Field(
+        None,
+        description='The type of a waypoint (hut, summit...), null for the '
+        'other types.',
+    )
     areas: list[SuggestedArea] = Field(
         default_factory=list,
         description='Its areas: ranges first, then administrative limits and '
