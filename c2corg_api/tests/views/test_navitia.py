@@ -2226,7 +2226,7 @@ def test_waypoint_stops_lookup_counted():
             'c2corg_api.views.navitia.consume_navitia_budget',
             side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
         ),
-        mock.patch('c2corg_api.requests.get') as mock_get,
+        mock.patch('requests.get') as mock_get,
         pytest.raises(HTTPServiceUnavailable),
     ):
         c2corg_api._counted_navitia_get('https://api.navitia.io/v1/places/x')
