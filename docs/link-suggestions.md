@@ -14,6 +14,9 @@ routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the 
 
 - not in the outings, the accident reports nor the personal articles: they are their authors' (the personal
   articles: 2 200 suggestions in 309 of them, out of the counts below);
+- not in the profiles of the users either, public or not: neither their texts analysed nor links to them suggested,
+  and their links in the texts left alone (a profile linked twice is not suggested for removal: 127 such suggestions on
+  the production copy before);
 - the villages and the access points are suggested, and so are the documents already associated;
 - one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
 

@@ -59,6 +59,9 @@ OTHER_TEXT_FIELDS = {
 # personal articles), and those linked: waypoints and routes
 SOURCE_TYPES = ('r', 'w', 'c', 'b', 'a')
 TARGET_TYPES = ('w', 'r')
+# the profiles of the users: neither analysed nor linked, nor their links counted
+# twice (the links to remove or retarget)
+PROFILE_TYPE = 'u'
 
 LINK_TYPE_LETTERS = {
     'routes': 'r',

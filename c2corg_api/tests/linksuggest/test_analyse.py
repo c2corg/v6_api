@@ -270,6 +270,20 @@ def test_duplicate_links_in_tables_and_lists_stay():
     assert [s for s in suggest(index, text) if s.action == REMOVE] == []
 
 
+def test_profiles_linked_twice_left_alone():
+    """The profiles are no source nor target: not their links either."""
+    index = make_index(
+        {11: (waypoint('Col des Écrins', 'pass'), at(1), [1])},
+        {1: ('r', at(0), [])},
+    )
+    for link in ('profiles', 'users'):
+        text = (
+            f'Ouverte par [[{link}/20|Jean]], puis [[{link}/20|Jean]] et '
+            f'[[{link}/20|Col des Écrins]].'
+        )
+        assert [s for s in suggest(index, text) if s.action != 'add'] == []
+
+
 def test_retarget():
     index = make_index(
         {

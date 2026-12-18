@@ -21,6 +21,7 @@ from c2corg_api.linksuggest.index import distance_km
 from c2corg_api.linksuggest.matching import NEAR_KM, match
 from c2corg_api.linksuggest.names import (
     LINK_TYPE_LETTERS,
+    PROFILE_TYPE,
     WIKILINK_RE,
     fold_word,
     linked_targets,
@@ -31,7 +32,7 @@ from c2corg_api.linksuggest.names import (
 # the version of the rules: raise it with a change of the rules, the matching
 # or the names that changes the suggestions; the job then analyses every text
 # again (a full run), not only those edited since
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 HIGH = 'high'
 CHECK = 'check'
@@ -380,7 +381,7 @@ def duplicate_links(index, fields, neighbours, points):
     links = {}  # {target: [(field, start, end, label, text)]}
     for name, text in fields.items():
         for m in WIKILINK_RE.finditer(text):
-            if LINK_TYPE_LETTERS.get(m.group('type')) is None:
+            if LINK_TYPE_LETTERS.get(m.group('type')) in (None, PROFILE_TYPE):
                 continue
             links.setdefault(int(m.group('id')), []).append(
                 (name, m.start(), m.end(), m.group('label'), text)
