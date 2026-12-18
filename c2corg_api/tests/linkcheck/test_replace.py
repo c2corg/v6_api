@@ -151,6 +151,9 @@ OLD = 'http://a.example/x'
         ),
         (_check(), _answer([301, 200], [OLD, 'https://a.example/a(b']), r.UNUSABLE),
         (_check(), _answer([301, 200], [OLD, 'https://a.example/a)b']), r.UNUSABLE),
+        # a final period would be read as the end of the sentence
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a_(b).']), r.UNUSABLE),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a.']), r.UNUSABLE),
     ],
 )
 def test_new_address(check, answer, result):

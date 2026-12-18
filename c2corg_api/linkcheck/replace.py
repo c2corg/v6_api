@@ -101,7 +101,8 @@ def new_address(check, answer, temporary=False):
     if outcome not in (OK, MOVED):
         raise ValueError(NOT_THE_PAGE)
     url = _with_fragment(answer.final_url, check.url)
-    if not _WRITABLE_RE.fullmatch(url):
+    # written alone, a final punctuation mark ends the sentence, not the link
+    if not _WRITABLE_RE.fullmatch(url) or url[-1] in _PUNCTUATION:
         raise ValueError(UNUSABLE)
     return url
 
