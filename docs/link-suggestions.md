@@ -84,7 +84,9 @@ not one. A first count took them for tables; the numbers above are corrected.
 
 Among the different words to a waypoint or route, 51 of 790 are the name of another document associated or within
 10 km: probably a wrong link (`Versant W` and `Col des Écrins`, both to the route, the second meant the col). Those
-are suggested to **retarget** to that document; the others are treated as the same words.
+are suggested to **retarget** to that document; the others are treated as the same words. Only the links to a
+waypoint or a route are retargeted: a link to an image, an outing or a personal article named as a waypoint is the
+contributor's choice (written twice in plain text, its second link is still suggested for removal).
 
 The fix: the link kept is chosen as below; the others become their plain words (`[[routes/123|Tout va mal]]` ->
 `Tout va mal`), a new version by the moderator, as an apply. The same job finds them (a scan of the links of the

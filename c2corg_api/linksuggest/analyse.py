@@ -6,7 +6,7 @@
 - `remove`: a document linked several times in plain text (not in the tables,
   pitch lines and lists, where each row is read alone): the links after the
   one kept;
-- `retarget`: among the links of a document linked several times with
+- `retarget`: among the links of a waypoint or route linked several times with
   different words, one whose words are the name of another document associated
   or near: probably meant that one.
 
@@ -22,6 +22,7 @@ from c2corg_api.linksuggest.matching import NEAR_KM, match
 from c2corg_api.linksuggest.names import (
     LINK_TYPE_LETTERS,
     PROFILE_TYPE,
+    TARGET_TYPES,
     WIKILINK_RE,
     fold_word,
     linked_targets,
@@ -379,10 +380,13 @@ def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
 def duplicate_links(index, fields, neighbours, points):
     """Return the links to remove (a document linked twice) or retarget."""
     links = {}  # {target: [(field, start, end, label, text)]}
+    types = {}  # {target: type letter}
     for name, text in fields.items():
         for m in WIKILINK_RE.finditer(text):
-            if LINK_TYPE_LETTERS.get(m.group('type')) in (None, PROFILE_TYPE):
+            letter = LINK_TYPE_LETTERS.get(m.group('type'))
+            if letter in (None, PROFILE_TYPE):
                 continue
+            types[int(m.group('id'))] = letter
             links.setdefault(int(m.group('id')), []).append(
                 (name, m.start(), m.end(), m.group('label'), text)
             )
@@ -391,7 +395,11 @@ def duplicate_links(index, fields, neighbours, points):
         if len(found) < 2:
             continue
         retargeted = set()
-        if len({name_key(label) for _, _, _, label, _ in found}) > 1:
+        # only the links to a waypoint or a route: one to an image, an outing...
+        # named as a waypoint is the contributor's choice
+        if types[target_id] in TARGET_TYPES and (
+            len({name_key(label) for _, _, _, label, _ in found}) > 1
+        ):
             for name, start, end, label, _ in found:
                 other = _named_other(index, label, target_id, neighbours, points)
                 if other is None:

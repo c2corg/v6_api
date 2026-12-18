@@ -270,6 +270,21 @@ def test_duplicate_links_in_tables_and_lists_stay():
     assert [s for s in suggest(index, text) if s.action == REMOVE] == []
 
 
+def test_links_to_other_documents_not_retargeted():
+    """A link to an image or an outing named as a waypoint: removed if twice only."""
+    index = make_index(
+        {11: (waypoint('Col des Écrins', 'pass'), at(1), [1])},
+        {1: ('r', at(0), [])},
+    )
+    for link in ('images', 'outings'):
+        text = (
+            f'Voir [[{link}/20|la photo]] du [[{link}/20|Col des Écrins]], '
+            f'puis [[{link}/20|la photo]].'
+        )
+        found = [s for s in suggest(index, text) if s.action != 'add']
+        assert [(s.action, s.target_id) for s in found] == [(REMOVE, 20)]
+
+
 def test_profiles_linked_twice_left_alone():
     """The profiles are no source nor target: not their links either."""
     index = make_index(
