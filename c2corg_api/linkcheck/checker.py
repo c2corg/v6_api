@@ -455,13 +455,14 @@ def _content_kind(answer):
     return answer.content_type.split(';')[0].strip().lower()
 
 
-def https_upgrade(answer, pause=True):
+def https_upgrade(answer, pause=True, timeout=None):
     """Try the https address of a page that answers over http; whether it does."""
     # Many links are http:// to sites that answer over https too (browsers
     # often go there themselves: HSTS, "https first"). The same page over https
     # (2xx, valid certificate, not redirected, same title, same kind of
     # content) is then the address to write: answer.upgraded. One request
-    # more, after a second (pause), to the same host.
+    # more, after a second (pause), to the same host, of at most timeout
+    # seconds (else fetch.TOTAL_TIMEOUT).
     final = answer.final_url
     if (
         answer.error
@@ -473,7 +474,7 @@ def https_upgrade(answer, pause=True):
     secure = 'https://' + final[len('http://') :]
     if pause:
         time.sleep(1)
-    other = fetch(secure)
+    other = fetch(secure) if timeout is None else fetch(secure, timeout=timeout)
     if (
         other.error
         or other.http_status is None

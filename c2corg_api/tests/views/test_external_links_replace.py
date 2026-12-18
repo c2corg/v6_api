@@ -49,7 +49,9 @@ def moved(session, docs, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         checker,
         'fetch',
-        lambda url, read_body=True: answers.get(url) or f.Answer(url=url, error='dns'),
+        lambda url, read_body=True, timeout=None: (
+            answers.get(url) or f.Answer(url=url, error='dns')
+        ),
     )
     return answers
 
@@ -151,7 +153,9 @@ def test_replace_skips_a_text_written_otherwise(client, session, docs, monkeypat
     session.get(LinkHost, 'moved.example').robots_fetched_at = datetime.now(UTC)
     session.flush()
     answer = _answer([301, 200], [old, NEW])
-    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: answer)
+    monkeypatch.setattr(
+        checker, 'fetch', lambda url, read_body=True, timeout=None: answer
+    )
     body = _post(client, 'replace', {'url': old, 'new_url': NEW}).json
     assert body['documents'] == []
     assert body['skipped'] == [{'document_id': docs.route1.document_id, 'lang': 'en'}]
@@ -262,7 +266,7 @@ def test_replace_too_slow(client, session, docs, moved, monkeypatch):  # noqa: F
     # HAProxy gives up, no document changed
     monkeypatch.setattr(external_links, 'REPLACE_BUDGET', 0.2)
 
-    def slow(url, read_body=True):
+    def slow(url, read_body=True, timeout=None):
         time.sleep(1)
         return moved[OLD]
 
@@ -271,6 +275,21 @@ def test_replace_too_slow(client, session, docs, moved, monkeypatch):  # noqa: F
     assert 'answers too slowly' in str(body)
     session.expire_all()
     assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
+
+
+def test_replace_requests_within_budget(client, docs, moved, monkeypatch):  # noqa: F811
+    # each request to the site ends with the time left: none holds a thread
+    # of the pool after the replacement gave up
+    timeouts = []
+
+    def fetch(url, read_body=True, timeout=None):
+        timeouts.append(timeout)
+        return moved[OLD]
+
+    monkeypatch.setattr(checker, 'fetch', fetch)
+    _post(client, 'replace', {'url': OLD, 'new_url': NEW})
+    assert timeouts
+    assert all(0 < t <= external_links.REPLACE_BUDGET for t in timeouts)
 
 
 def test_replace_reserved_to_the_moderators(client, moved):

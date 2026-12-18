@@ -1009,11 +1009,13 @@ _SITE_REQUESTS = ThreadPoolExecutor(
 
 
 def _before(deadline, url, func, *args):
-    """Return func(*args), run before the deadline; else a 400 (too slow)."""
+    """Return func(*args, deadline), run before the deadline; else a 400."""
+    # func bounds its own requests by the deadline too: one that outlives its
+    # caller would hold a thread of the pool (a running task is not cancelled)
     left = deadline - time.monotonic()
     if left <= 0:
         raise HTTPBadRequest(replace.TOO_SLOW)
-    request = _SITE_REQUESTS.submit(func, *args)
+    request = _SITE_REQUESTS.submit(func, *args, deadline)
     try:
         return request.result(timeout=left)
     except FutureTimeoutError as e:
@@ -1022,11 +1024,22 @@ def _before(deadline, url, func, *args):
         raise HTTPBadRequest(replace.TOO_SLOW) from e
 
 
-def _fetch_page(url):
+def _left(deadline):
+    """Return the seconds left before a deadline, at least a little to try."""
+    return max(0.1, deadline - time.monotonic())
+
+
+def _fetch_robots(url, deadline):
+    """Request the robots.txt of the site of a page."""
+    return checker.fetch(checker.robots_url(url), timeout=_left(deadline))
+
+
+def _fetch_page(url, deadline):
     """Request a page, then the same page over https (Answer.upgraded)."""
-    answer = checker.fetch(url)
+    answer = checker.fetch(url, timeout=_left(deadline))
     # the same page over https: its address to write (not waiting: one request)
-    checker.https_upgrade(answer, pause=False)
+    if deadline > time.monotonic():
+        checker.https_upgrade(answer, pause=False, timeout=_left(deadline))
     return answer
 
 
@@ -1056,9 +1069,7 @@ def replace_external_link(request):
     deadline = started + REPLACE_BUDGET
     robots = None
     if checker.robots_due(host, now):
-        robots = _before(
-            deadline, check.url, checker.fetch, checker.robots_url(check.url)
-        )
+        robots = _before(deadline, check.url, _fetch_robots, check.url)
     allowed = checker.robots_read(host, check.url, robots, now)
     if allowed is None:
         raise HTTPBadRequest(replace.NO_ROBOTS)
