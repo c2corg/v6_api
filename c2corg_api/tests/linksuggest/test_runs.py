@@ -565,17 +565,34 @@ def test_full_run_failed_recorded_once(session, data, monkeypatch):
     assert runs.run(session, runs.State(), T1) == INCREMENTAL
 
 
+def _full(started_at, rules_version=None):
+    if rules_version is None:
+        rules_version = runs.RULES_VERSION
+    return SimpleNamespace(started_at=started_at, rules_version=rules_version)
+
+
 def test_full_run_due():
-    done = SimpleNamespace(started_at=T0, rules_version=runs.RULES_VERSION)
+    done = _full(T0)
     assert runs.full_run_due(None, T0)
-    assert not runs.full_run_due(done, T1, T0)
-    assert runs.full_run_due(done, T0 + runs.FULL_EVERY, T0)
+    assert not runs.full_run_due(done, T1, done)
+    assert runs.full_run_due(done, T0 + runs.FULL_EVERY, done)
     # started again a month later, killed: the retry a day after
-    month = T0 + runs.FULL_EVERY
-    assert not runs.full_run_due(done, month + timedelta(hours=1), month)
-    assert runs.full_run_due(done, month + runs.FULL_RETRY, month)
-    assert not runs.full_run_due(None, T1, T0)
-    assert runs.full_run_due(None, T0 + runs.FULL_RETRY, T0)
+    month = _full(T0 + runs.FULL_EVERY)
+    assert not runs.full_run_due(done, month.started_at + timedelta(hours=1), month)
+    assert runs.full_run_due(done, month.started_at + runs.FULL_RETRY, month)
+    assert not runs.full_run_due(None, T1, _full(T0))
+    assert runs.full_run_due(None, T0 + runs.FULL_RETRY, _full(T0))
+
+
+def test_full_run_due_at_once_for_new_rules():
+    """A full run of the old rules killed: new rules are not delayed by it."""
+    old = runs.RULES_VERSION - 1
+    done = _full(T0, old)
+    killed = _full(T1, old)
+    assert runs.full_run_due(done, T1 + timedelta(minutes=10), killed)
+    assert runs.full_run_due(None, T1 + timedelta(minutes=10), killed)
+    # killed with the new rules: the retry a day after
+    assert not runs.full_run_due(done, T1 + timedelta(minutes=10), _full(T1))
 
 
 def test_run_in_a_niced_thread(monkeypatch):

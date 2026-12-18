@@ -237,7 +237,7 @@ the incremental runs do not update). It runs:
 A full run that does not finish (the process killed, for lack of memory or a deploy, or the run failed) is not
 started again before a day (`FULL_RETRY`): it is recorded at its start, as not finished, and a process restarted
 meanwhile runs the incremental runs. Without it, a process killed during the full run started it again at each
-restart.
+restart. Only a full run of the same rules counts: new rules (`RULES_VERSION`) start a full run at once.
 
 The job runs in a thread of its own, niced (`NICE`, 10): the scheduler's other jobs first. The niceness only weighs
 against the threads of the same container (its cgroup); against the other containers of the host (the syncer), the CPU

@@ -916,7 +916,7 @@ def start(session, state):
 def last_runs(session):
     """Return the last runs: full and done, done, and full (done or not).
 
-    The first as (start, rules version), the others as their start.
+    The full ones as (start, rules version), the other as its start.
     """
     r = _TABLES['runs'].c
     done = r.error.is_(None)
@@ -928,8 +928,11 @@ def last_runs(session):
     ).first()
     last = session.execute(select(func.max(r.started_at)).where(done)).scalar()
     last_attempt = session.execute(
-        select(func.max(r.started_at)).where(r.kind == FULL)
-    ).scalar()
+        select(r.started_at, r.rules_version)
+        .where(r.kind == FULL)
+        .order_by(r.started_at.desc())
+        .limit(1)
+    ).first()
     return last_full, last, last_attempt
 
 
@@ -937,19 +940,22 @@ def full_run_due(last_full, now, last_attempt=None):
     """Tell whether a full run is due.
 
     At the first start, when the rules changed since the last one, or a month
-    after it; but not again within `FULL_RETRY` of a full run started and not
-    finished (killed for lack of memory, or failed): a process killed during
-    it would otherwise start it again at each restart.
+    after it; but not again within `FULL_RETRY` of a full run of the same
+    rules started and not finished (killed for lack of memory, or failed): a
+    process killed during it would otherwise start it again at each restart.
+    Rules changed since that run are a full run due at once.
     """
     due = (
         last_full is None
         or last_full.rules_version != RULES_VERSION
         or now - last_full.started_at >= FULL_EVERY
     )
-    failed = last_attempt is not None and (
-        last_full is None or last_attempt > last_full.started_at
+    failed = (
+        last_attempt is not None
+        and last_attempt.rules_version == RULES_VERSION
+        and (last_full is None or last_attempt.started_at > last_full.started_at)
     )
-    return due and not (failed and now - last_attempt < FULL_RETRY)
+    return due and not (failed and now - last_attempt.started_at < FULL_RETRY)
 
 
 def record_run(
@@ -1010,7 +1016,7 @@ def run(session, state, now=None):
             if state.names is None:
                 # no run done yet (the first full run killed): the edits since
                 # its start, the rest analysed when it is retried
-                state.since = last or last_attempt
+                state.since = last or (last_attempt and last_attempt.started_at)
                 documents, changed = start(session, state)
                 # analysed with the edits since the last run (below), their
                 # signatures stored after them
