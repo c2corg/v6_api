@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 
 from c2corg_api.linksuggest.index import distance_km
-from c2corg_api.linksuggest.matching import NEAR_KM, match
+from c2corg_api.linksuggest.matching import NEAR_KM, VIRTUAL, match
 from c2corg_api.linksuggest.names import (
     LINK_TYPE_LETTERS,
     PROFILE_TYPE,
@@ -33,7 +33,8 @@ from c2corg_api.linksuggest.names import (
 # the version of the rules: raise it with a change of the rules, the matching
 # or the names that changes the suggestions; the job then analyses every text
 # again (a full run), not only those edited since
-RULES_VERSION = 2
+# 3: the virtual waypoints are no longer targets
+RULES_VERSION = 3
 
 HIGH = 'high'
 CHECK = 'check'
@@ -457,6 +458,10 @@ def _named_other(index, label, target_id, neighbours, points):
         return None
     best = None
     for other in candidates:
+        # the name of a virtual waypoint tells the link names it, never
+        # where to move it
+        if index.targets[other].waypoint_type == VIRTUAL:
+            continue
         if other in neighbours:
             return other
         dist = distance_km(points, index.point(other))
