@@ -49,6 +49,18 @@ def test_target_renamed_after_the_names_loaded():
     assert index.candidates('pointe de la galise') == {}
 
 
+def test_variant_of_the_target_loaded():
+    """A name full when loaded, short since a rename: the variant is short."""
+    names = Names()
+    names.add(1, Target('w', {'fr': 'Galise'}, waypoint_type='summit'))
+    index = Index(names)
+    index.set_target(
+        1, Target('w', {'fr': 'Pointe de la Galise'}, waypoint_type='summit')
+    )
+    assert names.candidates('galise') == {1: 'full'}
+    assert index.candidates('galise') == {1: 'short'}
+
+
 def test_places_and_associations():
     index = Index()
     index.set_document(1, 'w', (700_000.5, 5_780_000.25), [2, 3])

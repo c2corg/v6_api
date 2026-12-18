@@ -238,15 +238,15 @@ class Names:
     def candidates(self, key, loaded=None):
         """Return the targets of a key: {id: variant}.
 
-        With `loaded`, only those of its ids: a waypoint left out does not
-        hide the route titles of the key.
+        With `loaded` ({id: variant}), only those ids, with those variants: a
+        waypoint left out does not hide the route titles of the key.
         """
         packed = self.keys.get(key)
         if packed is None:
             return {}
         entries = _unpack(packed)
         if loaded is not None:
-            entries = [e for e in entries if e[0] in loaded]
+            entries = [(i, _CODES[loaded[i]]) for i, _ in entries if i in loaded]
         # the key of a waypoint: a route title which is one names the waypoint
         # ("D'Arolla"), not the route
         if any(code in _WAYPOINT_CODES for _, code in entries):
@@ -362,16 +362,21 @@ class Index:
 
         The names are the job's, loaded at its start: a target merged,
         deleted or renamed since is still in them (until the next run sees it).
-        Only the targets loaded with the key in their names are kept, so that
-        the name matched and the place ranked are of the same version.
+        Only the targets loaded with the key in their names are kept, with
+        its variant in them, so that the name matched and the place ranked are
+        of the same version.
         """
-        loaded = {i for i in self.names.ids(key) if key in self._target_keys(i)}
+        loaded = {}
+        for i in self.names.ids(key):
+            variant = self._target_keys(i).get(key)
+            if variant is not None:
+                loaded[i] = variant
         return self.names.candidates(key, loaded)
 
     def _target_keys(self, doc_id):
         target = self.targets.get(doc_id)
         if target is None:
-            return ()
+            return {}
         keys = self._keys.get(doc_id)
         if keys is None:
             keys = self._keys[doc_id] = target_keys(target)
