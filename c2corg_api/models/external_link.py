@@ -55,7 +55,7 @@ class ExternalLink(Base):
 
     # when and by whom the link was added to this text (the author of the
     # version that added it), kept while the text keeps it; None for the links
-    # added before it was recorded, or found again by rebuild_image_embeds
+    # added before it was recorded, or found again by rebuild_text_references
     added_at = Column(DateTime(timezone=True))
     added_by = Column(
         Integer,

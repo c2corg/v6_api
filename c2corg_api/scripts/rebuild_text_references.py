@@ -1,7 +1,8 @@
-"""Fill again the images shown and the links in the texts of the locales.
+"""Fill again what the texts of the locales refer to: images, documents, links.
 
 The images are the [img=ID] tags, the document links the [[type/id|label]]
-and the full URLs of the site, the external links the other http(s) links.
+and the full URLs of the site, the external links the other http(s) links (the
+videos of YouTube, Vimeo and Dailymotion among them, linkcheck.video).
 The API keeps `guidebook.image_embeds`, `guidebook.document_links` and
 `guidebook.external_links` up to date when a locale is saved. This script
 fills them from the current texts: once after the migrations that create
@@ -36,7 +37,7 @@ log = logging.getLogger(__name__)
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(
-        description='Fill again the images shown and the documents linked in texts.'
+        description='Fill again the images, documents and links the texts refer to.'
     )
     parser.add_argument('config_uri', help='the settings, e.g. production.ini')
     parser.add_argument(
@@ -56,14 +57,16 @@ def main(argv=sys.argv):
     DBSession.configure(bind=engine_from_config(settings, 'sqlalchemy.'))
 
     start = time.monotonic()
-    locales, embeds, links, external = rebuild_image_embeds(DBSession, args.batch_size)
+    locales, embeds, links, external = rebuild_text_references(
+        DBSession, args.batch_size
+    )
     print(
         f'{locales} locales read, {embeds} embeds, {links} document links and '
         f'{external} external links stored, in {time.monotonic() - start:.0f} s'
     )
 
 
-def rebuild_image_embeds(session, batch_size=1000):
+def rebuild_text_references(session, batch_size=1000):
     """Store the embeds and links of every locale; return the counts."""
     # (locales read, embeds, document links and external links stored). The
     # locales read: the ones whose texts have "[img=", "[[", "://" or "www.", and the

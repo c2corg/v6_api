@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck, LinkHost
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.views.markdown import update_text_references
@@ -114,7 +114,7 @@ def test_not_added_by_a_restore_nor_a_rebuild(session, docs, user_ids):  # noqa:
     # found again by the rebuild: the dates kept, a link found now has none
     docs.route1.locales[0].description = '[a](http://a.example/) [c](http://c.example/)'
     session.flush()
-    rebuild_image_embeds(session, batch_size=1)
+    rebuild_text_references(session, batch_size=1)
     added = _added(session, route_id)
     assert added['http://a.example/'] == kept
     assert added['http://c.example/'] == (None, None)

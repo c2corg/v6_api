@@ -93,7 +93,7 @@ _CANONICAL_ID_RE = {
 def video_key_sql(url):
     """Return the (provider, video_id) of a link to a video in SQL, else NULLs."""
     # the addresses as written by the cooker only: an address left as written
-    # (before #2978, until rebuild_image_embeds) has no video
+    # (before #2978, until rebuild_text_references) has no video
     provider = case(
         *(
             (url.op('~')(pattern), provider)
