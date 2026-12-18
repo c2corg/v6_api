@@ -45,8 +45,12 @@ _FAILURE_STATUSES = {404, 410}
 _LOGIN_STATUSES = {401}
 
 # the Public Suffix List of the package (no download), with the private
-# suffixes: two blogs on blogspot.com are two sites
-_extract = tldextract.TLDExtract(suffix_list_urls=(), include_psl_private_domains=True)
+# suffixes: two blogs on blogspot.com are two sites. No disk cache: the
+# snapshot is read in memory, and a cache (~/.cache/python-tldextract) left
+# by a command run as root locked the API (www-data) out: 500 on every call
+_extract = tldextract.TLDExtract(
+    cache_dir=None, suffix_list_urls=(), include_psl_private_domains=True
+)
 
 # hosts whose links redirect to another site by design
 SHORTENERS = {
