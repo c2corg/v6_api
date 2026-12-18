@@ -33,7 +33,8 @@ from c2corg_api.linksuggest.names import (
 # the version of the rules: raise it with a change of the rules, the matching
 # or the names that changes the suggestions; the job then analyses every text
 # again (a full run), not only those edited since
-RULES_VERSION = 2
+# 3: the virtual waypoints are no longer targets
+RULES_VERSION = 3
 
 HIGH = 'high'
 CHECK = 'check'

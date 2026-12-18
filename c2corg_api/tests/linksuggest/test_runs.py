@@ -172,6 +172,14 @@ def test_full_run(session, data):
     assert state.since == T0
 
 
+def test_virtual_waypoint_not_suggested(session, data):
+    virtual = waypoint(session, data['user_id'], 'Aiguille Percée', 'virtual', 1)
+    runs.full_run(session, runs.State(), T0)
+    # named in the text, near the route: a target, were it not virtual
+    assert ('add', virtual.document_id) not in suggestions(session, data['route'])
+    assert session.get(LinkSuggestionTarget, virtual.document_id) is None
+
+
 def test_incremental_linked_by_contributor(session, data):
     state = runs.State()
     runs.full_run(session, state, T0)
