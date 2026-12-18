@@ -13,7 +13,12 @@ from c2corg_api.linksuggest import runs
 from c2corg_api.models import DBSession
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
-from c2corg_api.models.document import DocumentGeometry, DocumentLocale, UpdateType
+from c2corg_api.models.document import (
+    Document,
+    DocumentGeometry,
+    DocumentLocale,
+    UpdateType,
+)
 from c2corg_api.models.link_suggestion import (
     APPLIED,
     CORRECTED,
@@ -378,6 +383,28 @@ def test_documents_edited_read_once(session, data, monkeypatch):
     # compared with the signatures stored (the batches read the targets they
     # name afterwards)
     assert reads[0] == {data['far'], data['route']}
+
+
+def test_target_merged_after_the_names_loaded(session, data):
+    """The names keep it until the next run: the batches go on without it."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    session.execute(
+        Document.__table__.update()
+        .where(Document.document_id == data['galise'])
+        .values(redirects_to=data['carro'])
+    )
+    session.flush()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    targets = {row['target_id'] for *_, rows, _, _ in analysed for row in rows}
+    assert data['galise'] not in targets
 
 
 def test_correction_written_during_a_run(session, data):

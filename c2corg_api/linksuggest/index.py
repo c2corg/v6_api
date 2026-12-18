@@ -350,8 +350,15 @@ class Index:
         return self._assoc.get(doc_id, ())
 
     def candidates(self, key):
-        """Return the targets of a key: {id: variant}."""
-        return self.names.candidates(key)
+        """Return the targets of a key loaded in the index: {id: variant}.
+
+        The names are the job's, loaded at its start: a target merged or
+        deleted since is still in them (until the next run sees it) but no
+        more loaded.
+        """
+        return {
+            i: v for i, v in self.names.candidates(key).items() if i in self.targets
+        }
 
     def neighbours(self, doc_id, hops=2):
         """Return the documents associated with a document: {id: hops}."""

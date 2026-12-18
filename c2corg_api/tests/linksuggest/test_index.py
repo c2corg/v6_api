@@ -100,3 +100,15 @@ def test_names_removed_with_or_without_the_old_targets():
     # known: its keys computed
     assert names.remove({2}, {2: other}) == {'aiguille de la galise', 'galise'}
     assert len(names) == 0
+
+
+def test_candidates_loaded_only():
+    """A target in the names, merged since they were loaded, is no candidate."""
+    names = Names()
+    galise = Target('w', {'fr': 'Pointe de la Galise'}, waypoint_type='summit')
+    names.add(1, galise)
+    names.add(2, galise)
+    index = Index(names)
+    index.set_target(1, galise)
+    assert index.candidates('pointe de la galise') == {1: 'full'}
+    assert names.candidates('pointe de la galise') == {1: 'full', 2: 'full'}
