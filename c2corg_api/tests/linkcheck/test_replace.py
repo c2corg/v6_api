@@ -31,6 +31,21 @@ def test_replace_in_text(text, expected, count):
         assert replaced == text
 
 
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('see http://a.example/A_(b) here', 'see https://b.example/A_(b) here'),
+        ('[topo](http://a.example/A_(b))', '[topo](https://b.example/A_(b))'),
+        ('<http://a.example/A_(b)>', '<https://b.example/A_(b)>'),
+        ('(see http://a.example/A_(b)).', '(see https://b.example/A_(b)).'),
+    ],
+)
+def test_replace_in_text_parentheses(text, expected):
+    # an address with parentheses in pairs (a Wikipedia page), both ways
+    old, new = 'http://a.example/A_(b)', 'https://b.example/A_(b)'
+    assert r.replace_in_text(text, old, new) == (expected, 1)
+
+
 def _check(status='moved', review=None, final_url='https://a.example/y', **kwargs):
     return LinkCheck(
         url='http://a.example/x',
@@ -128,7 +143,17 @@ OLD = 'http://a.example/x'
             _answer([301, 200], [OLD + '#topo', 'https://a.example/y']),
             'https://a.example/y#topo',
         ),
-        (_check(), _answer([301, 200], [OLD, 'https://a.example/a(b)']), r.UNUSABLE),
+        # parentheses in pairs: written whole in a text (a Wikipedia page)
+        (
+            _check(),
+            _answer([301, 200], [OLD, 'https://a.example/a_(b)']),
+            'https://a.example/a_(b)',
+        ),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a(b']), r.UNUSABLE),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a)b']), r.UNUSABLE),
+        # a final period would be read as the end of the sentence
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a_(b).']), r.UNUSABLE),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a.']), r.UNUSABLE),
     ],
 )
 def test_new_address(check, answer, result):

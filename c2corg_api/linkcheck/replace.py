@@ -17,6 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 from sqlalchemy import and_, func, or_
 
 from c2corg_api.linkcheck import classify as c
+from c2corg_api.markdown.bare_urls import URL_PATTERN
 from c2corg_api.markdown.video import HOSTS_RE as VIDEO_HOSTS_RE
 from c2corg_api.models.link_check import (
     GENUINE,
@@ -32,6 +33,10 @@ from c2corg_api.models.link_check import (
 _END = r'\s<>"\'\[\]()|`'
 # punctuation after an address: the end of a sentence, not of the address
 _PUNCTUATION = '.,;:!?'
+# an address that a text can hold: one the texts read whole, written alone,
+# as <address> or as the target of a link (parentheses only in pairs, as
+# https://fr.wikipedia.org/wiki/A_(b))
+_WRITABLE_RE = re.compile(URL_PATTERN, re.IGNORECASE)
 
 # why the address cannot be replaced (the error of the request, translated by the UI)
 NOT_REDIRECTED = 'the link is not redirected any more'
@@ -96,7 +101,8 @@ def new_address(check, answer, temporary=False):
     if outcome not in (OK, MOVED):
         raise ValueError(NOT_THE_PAGE)
     url = _with_fragment(answer.final_url, check.url)
-    if re.search(f'[{_END}]', url):
+    # written alone, a final punctuation mark ends the sentence, not the link
+    if not _WRITABLE_RE.fullmatch(url) or url[-1] in _PUNCTUATION:
         raise ValueError(UNUSABLE)
     return url
 
