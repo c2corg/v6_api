@@ -199,7 +199,8 @@ class RegionsHarvester(Harvester):
     """
 
     name = 'avalanche.regions'
-    policy = Policy(default_every=7 * 24 * 60)
+    # a failed file is retried by the backoff, up to every 12 hours
+    policy = Policy(default_every=7 * 24 * 60, backoff_max=12 * 60)
     keep_payloads_days = 0
 
     def sources(self):
