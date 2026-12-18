@@ -77,6 +77,8 @@ def test_list(client, session, data):  # noqa: F811
     assert carro['matched'] == 'Refuge du Carro'
     assert carro['target']['title'] == 'Refuge du Carro'
     assert carro['target']['document_type'] == 'w'
+    assert carro['target']['waypoint_type'] == 'hut'
+    assert locale['document']['waypoint_type'] is None
     assert carro['excerpt'].startswith('Monter au Refuge du Carro')
     assert carro['stale'] is False
 
