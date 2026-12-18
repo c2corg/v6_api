@@ -142,10 +142,14 @@ def read_documents(conn, ids=None):
 
 
 def read_associations(conn, ids):
-    """Return the associations of documents: [(parent, child)]."""
-    if not ids:
+    """Return the associations of documents (None: all): [(parent, child)]."""
+    if ids is not None and not ids:
         return []
-    ids_filter = 'and (s.parent_document_id in :ids or s.child_document_id in :ids)'
+    ids_filter = (
+        'and (s.parent_document_id in :ids or s.child_document_id in :ids)'
+        if ids is not None
+        else ''
+    )
     sql = _ASSOCIATIONS_SQL.format(ids=ids_filter)
     return conn.execute(_bind(sql, ids), _params(ids)).all()
 
@@ -202,6 +206,21 @@ def batch_index(conn, names, locales):
     index.load_associations(pairs)
     for doc_id, target in read_targets(conn, ids | around | named).items():
         index.set_target(doc_id, target)
+    return index
+
+
+def load_index(conn):
+    """Build the index of all the targets, places and associations at once.
+
+    For the scripts (`scripts/link-suggestions`), on a machine with memory to
+    spare: the job builds one for each batch of texts (`batch_index`).
+    """
+    index = Index()
+    for doc_id, (doc_type, point) in read_documents(conn).items():
+        index.set_document(doc_id, doc_type, point, ())
+    index.load_associations(read_associations(conn, None))
+    for doc_id, target in read_targets(conn).items():
+        index.update_target(doc_id, target)
     return index
 
 
