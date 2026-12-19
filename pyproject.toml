@@ -70,7 +70,7 @@ dev = [
     "jsonschema[format-nongpl]==4.26.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
 ]
 
 [project.scripts]
