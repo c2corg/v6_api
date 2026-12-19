@@ -469,13 +469,20 @@ def _named_other(index, label, target_id, neighbours, points):
         return None
     best = None
     for other in candidates:
-        # the name of a waypoint never linked (`NOT_TARGETS`) tells the link
-        # names it, never where to move it
-        if index.targets[other].waypoint_type in NOT_TARGETS:
-            continue
-        if other in neighbours:
-            return other
-        dist = distance_km(points, index.point(other))
-        if dist is not None and dist <= NEAR_KM and (best is None or dist < best[0]):
-            best = (dist, other)
-    return best[1] if best else None
+        hop = neighbours.get(other)
+        if hop is not None:
+            rank = (0, hop)
+        else:
+            dist = distance_km(points, index.point(other))
+            if dist is None or dist > NEAR_KM:
+                continue
+            rank = (1, dist)
+        if best is None or rank < best[0]:
+            best = (rank, other)
+    if best is None:
+        return None
+    # the words name first a waypoint never linked (`NOT_TARGETS`): the link
+    # names it, it is not moved (nor to a namesake ranked after it)
+    if index.targets[best[1]].waypoint_type in NOT_TARGETS:
+        return None
+    return best[1]

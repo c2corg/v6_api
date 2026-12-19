@@ -220,6 +220,22 @@ def test_link_not_retargeted_to_waypoint_never_targeted(session, data, waypoint_
     assert ('retarget', virtual.document_id) not in suggestions(session, data['route'])
 
 
+@pytest.mark.parametrize('waypoint_type', ['virtual', 'local_product'])
+def test_link_not_moved_past_waypoint_never_targeted(session, data, waypoint_type):
+    waypoint(session, data['user_id'], 'Aiguille Percée', waypoint_type, 1)
+    summit = waypoint(session, data['user_id'], 'Aiguille Percée', 'summit', 3)
+    link = f'waypoints/{data["galise"]}'
+    # the words name first the waypoint never linked: not moved to its
+    # namesake, farther
+    edit_route(
+        session,
+        data,
+        f'Voir [[{link}|Pointe de la Galise]], puis [[{link}|Aiguille Percée]].',
+    )
+    runs.full_run(session, runs.State(), T0)
+    assert ('retarget', summit.document_id) not in suggestions(session, data['route'])
+
+
 def test_incremental_linked_by_contributor(session, data):
     state = runs.State()
     runs.full_run(session, state, T0)
