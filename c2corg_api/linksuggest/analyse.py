@@ -417,6 +417,11 @@ def duplicate_links(index, fields, neighbours, points):
                 if other is None:
                     continue
                 retargeted.add((name, start))
+                # the words name first a waypoint never linked (`NOT_TARGETS`):
+                # the link is neither moved (nor to a namesake ranked after it)
+                # nor removed as a duplicate, it is left as it is
+                if index.targets[other].waypoint_type in NOT_TARGETS:
+                    continue
                 result.append(
                     Suggestion(
                         action=RETARGET,
@@ -463,7 +468,7 @@ def duplicate_links(index, fields, neighbours, points):
 
 
 def _named_other(index, label, target_id, neighbours, points):
-    """Return another document associated or near whose name the words of a link are."""
+    """Return the document associated or nearest whose name the words of a link are."""
     candidates = index.candidates(name_key(label))
     if not candidates or target_id in candidates:
         return None
@@ -479,10 +484,4 @@ def _named_other(index, label, target_id, neighbours, points):
             rank = (1, dist)
         if best is None or rank < best[0]:
             best = (rank, other)
-    if best is None:
-        return None
-    # the words name first a waypoint never linked (`NOT_TARGETS`): the link
-    # names it, it is not moved (nor to a namesake ranked after it)
-    if index.targets[best[1]].waypoint_type in NOT_TARGETS:
-        return None
-    return best[1]
+    return None if best is None else best[1]

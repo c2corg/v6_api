@@ -209,8 +209,8 @@ Each suggestion gets a **rule**, the group whose quality is measured: `assoc_ful
 Two kinds of waypoints are set apart:
 
 - **Never a target**: the virtual waypoints (rarely the place a text means) and the local products. Their names are not
-  linked, nor given to a namesake ranked after them, nor used to move a link (`NOT_TARGETS`,
-  `c2corg_api/linksuggest/matching.py`).
+  linked, nor given to a namesake ranked after them, nor used to move a link: a link whose words name one is left as it
+  is, neither moved nor removed as a duplicate (`NOT_TARGETS`, `c2corg_api/linksuggest/matching.py`).
 - **The climbing sites** (outdoor and indoor) get a rule of their own, `climbing_site`, always `check`: a site is often
   named after the village or the place near it, which a text mostly means.
 

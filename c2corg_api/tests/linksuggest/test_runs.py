@@ -226,14 +226,16 @@ def test_link_not_moved_past_waypoint_never_targeted(session, data, waypoint_typ
     summit = waypoint(session, data['user_id'], 'Aiguille Percée', 'summit', 3)
     link = f'waypoints/{data["galise"]}'
     # the words name first the waypoint never linked: not moved to its
-    # namesake, farther
+    # namesake, farther, nor removed as a duplicate
     edit_route(
         session,
         data,
         f'Voir [[{link}|Pointe de la Galise]], puis [[{link}|Aiguille Percée]].',
     )
     runs.full_run(session, runs.State(), T0)
-    assert ('retarget', summit.document_id) not in suggestions(session, data['route'])
+    found = suggestions(session, data['route'])
+    assert ('retarget', summit.document_id) not in found
+    assert ('remove', data['galise']) not in found
 
 
 def test_incremental_linked_by_contributor(session, data):
