@@ -29,8 +29,9 @@ NEAR_KM = 10
 # a name mostly written in lower case in all the texts (the capitalization
 # rate) is a word of every day (neige, chemin, plan...): never suggested
 MIN_CAP_RATE = 0.5
-# the waypoint type that is never a target (see `match`)
-VIRTUAL = 'virtual'
+# the waypoint types that are never a target (see `match`): a virtual
+# waypoint is rarely the place a text means, a local product never
+NOT_TARGETS = frozenset({'virtual', 'local_product'})
 
 _BREAK_RE = re.compile(r'[.;!?\n()]')
 _SENTENCE_END = '.!?\n:*#-|>'
@@ -194,9 +195,8 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
         if best is None:
             continue
         _, target, variant, mode, dist = best
-        # a virtual waypoint is rarely the place a text means: its name is
-        # not linked, nor given to a namesake ranked after it
-        if index.targets[target].waypoint_type == VIRTUAL:
+        # nor linked to a namesake ranked after it (`NOT_TARGETS`)
+        if index.targets[target].waypoint_type in NOT_TARGETS:
             continue
         result.append(
             {

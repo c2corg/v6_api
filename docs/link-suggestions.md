@@ -203,7 +203,16 @@ only calls the package, to measure precision and recall again after a change of 
 
 Each suggestion gets a **rule**, the group whose quality is measured: `assoc_full`, `assoc_short`,
 `assoc_route_title`, `near_full`, `near_route_title`, `far_full`, `prefixed`, `generic_parking`, `generic_hut`,
-`generic_pass`, `generic_lake`, `generic_summit`, `generic_shelter`; and a **level**, `high` or `check`.
+`generic_pass`, `generic_lake`, `generic_summit`, `generic_shelter`, `climbing_site`; and a **level**, `high` or
+`check`.
+
+Two kinds of waypoints are set apart:
+
+- **Never a target**: the virtual waypoints (rarely the place a text means) and the local products. Their names are not
+  linked, nor given to a namesake ranked after them, nor used to move a link (`NOT_TARGETS`,
+  `c2corg_api/linksuggest/matching.py`).
+- **The climbing sites** (outdoor and indoor) get a rule of their own, `climbing_site`, always `check`: a site is often
+  named after the village or the place near it, which a text mostly means.
 
 ### Updates
 

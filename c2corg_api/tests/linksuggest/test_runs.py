@@ -172,14 +172,24 @@ def test_full_run(session, data):
     assert state.since == T0
 
 
-def test_virtual_waypoint_not_suggested(session, data):
-    virtual = waypoint(session, data['user_id'], 'Aiguille Percée', 'virtual', 1)
+@pytest.mark.parametrize('waypoint_type', ['virtual', 'local_product'])
+def test_waypoint_never_targeted_not_suggested(session, data, waypoint_type):
+    never = waypoint(session, data['user_id'], 'Aiguille Percée', waypoint_type, 1)
     runs.full_run(session, runs.State(), T0)
-    # named in the text, near the route: a target, were it not virtual; nor
-    # is the name given to its namesake, far
+    # named in the text, near the route: a target, were it not of that type;
+    # nor is the name given to its namesake, far
     found = suggestions(session, data['route'])
-    assert ('add', virtual.document_id) not in found
+    assert ('add', never.document_id) not in found
     assert ('add', data['far']) not in found
+
+
+def test_climbing_site_rule_of_its_own(session, data):
+    site = waypoint(session, data['user_id'], 'Aiguille Percée', 'climbing_outdoor', 1)
+    runs.full_run(session, runs.State(), T0)
+    # named after the place near it, which the text mostly means: to check
+    found = suggestions(session, data['route'])[('add', site.document_id)]
+    assert found.rule == 'climbing_site'
+    assert found.level == 'check'
 
 
 def test_link_to_virtual_waypoint_not_retargeted(session, data):
@@ -197,8 +207,9 @@ def test_link_to_virtual_waypoint_not_retargeted(session, data):
     assert not [a for a, _ in suggestions(session, data['route']) if a == 'retarget']
 
 
-def test_link_not_retargeted_to_virtual_waypoint(session, data):
-    virtual = waypoint(session, data['user_id'], 'Aiguille Percée', 'virtual', 1)
+@pytest.mark.parametrize('waypoint_type', ['virtual', 'local_product'])
+def test_link_not_retargeted_to_waypoint_never_targeted(session, data, waypoint_type):
+    virtual = waypoint(session, data['user_id'], 'Aiguille Percée', waypoint_type, 1)
     link = f'waypoints/{data["galise"]}'
     edit_route(
         session,
