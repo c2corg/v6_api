@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 
 from c2corg_api.linksuggest.index import distance_km
-from c2corg_api.linksuggest.matching import NEAR_KM, VIRTUAL, match
+from c2corg_api.linksuggest.matching import NEAR_KM, NOT_TARGETS, match
 from c2corg_api.linksuggest.names import (
     LINK_TYPE_LETTERS,
     PROFILE_TYPE,
@@ -34,7 +34,8 @@ from c2corg_api.linksuggest.names import (
 # or the names that changes the suggestions; the job then analyses every text
 # again (a full run), not only those edited since
 # 3: the virtual waypoints are no longer targets
-RULES_VERSION = 3
+# 4: nor the local products; the climbing sites get a rule of their own
+RULES_VERSION = 4
 
 HIGH = 'high'
 CHECK = 'check'
@@ -209,8 +210,16 @@ def choose(mentions):
     return mentions[0]
 
 
-def rule_of(mode, variant):
+# a climbing site is often named after the village or the place near it, which
+# a text mostly means: its rule of its own, to check
+CLIMBING_SITES = frozenset({'climbing_outdoor', 'climbing_indoor'})
+CLIMBING_RULE = 'climbing_site'
+
+
+def rule_of(mode, variant, waypoint_type=None):
     """Return the rule and the level of a mention of a name."""
+    if waypoint_type in CLIMBING_SITES:
+        return CLIMBING_RULE, CHECK
     level = CHECK if mode == 'far' or variant == 'short' else HIGH
     return f'{mode}_{variant}', level
 
@@ -244,7 +253,9 @@ def analyse_locale(
     named = set()
     for target_id, mentions in by_target.items():
         name, start, end, _, m = choose(mentions)
-        rule, level = rule_of(m['mode'], m['variant'])
+        rule, level = rule_of(
+            m['mode'], m['variant'], index.targets[target_id].waypoint_type
+        )
         override = key_levels.get(m['key'])
         if override == BLOCK:
             continue
@@ -406,6 +417,11 @@ def duplicate_links(index, fields, neighbours, points):
                 if other is None:
                     continue
                 retargeted.add((name, start))
+                # the words name first a waypoint never linked (`NOT_TARGETS`):
+                # the link is neither moved (nor to a namesake ranked after it)
+                # nor removed as a duplicate, it is left as it is
+                if index.targets[other].waypoint_type in NOT_TARGETS:
+                    continue
                 result.append(
                     Suggestion(
                         action=RETARGET,
@@ -452,19 +468,20 @@ def duplicate_links(index, fields, neighbours, points):
 
 
 def _named_other(index, label, target_id, neighbours, points):
-    """Return another document associated or near whose name the words of a link are."""
+    """Return the document associated or nearest whose name the words of a link are."""
     candidates = index.candidates(name_key(label))
     if not candidates or target_id in candidates:
         return None
     best = None
     for other in candidates:
-        # the name of a virtual waypoint tells the link names it, never
-        # where to move it
-        if index.targets[other].waypoint_type == VIRTUAL:
-            continue
-        if other in neighbours:
-            return other
-        dist = distance_km(points, index.point(other))
-        if dist is not None and dist <= NEAR_KM and (best is None or dist < best[0]):
-            best = (dist, other)
-    return best[1] if best else None
+        hop = neighbours.get(other)
+        if hop is not None:
+            rank = (0, hop)
+        else:
+            dist = distance_km(points, index.point(other))
+            if dist is None or dist > NEAR_KM:
+                continue
+            rank = (1, dist)
+        if best is None or rank < best[0]:
+            best = (rank, other)
+    return None if best is None else best[1]
