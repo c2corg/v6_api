@@ -1,5 +1,8 @@
+from datetime import UTC, date, datetime
+
 import pytest
 
+from c2corg_api.models.partner_outing import PartnerOuting, PartnerTrack
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.tests.search.__init__ import reset_search_index
 
@@ -50,6 +53,48 @@ class TestMapOverlays:
             # the most recent ones: all of them
             response = browser.get(f'/{kind}/map/tracks?bbox={AROUND}&recent=5')
             assert len(response.json['documents']) == 1
+
+    @contract(OUTINGS_TRACKS)
+    def test_tracks_with_partners(self, browser, session, documents):
+        # `partners=1` adds the tracks of the partner outings, with an `id`, a
+        # `source` and a `url` instead of a `document_id`
+        session.add(
+            PartnerOuting(
+                source='gulliver',
+                external_id='42',
+                url='https://www.gulliver.it/itinerari/x/42/',
+                title='Gita',
+                date=date(2026, 11, 26),
+                activities=['hiking'],
+                gpx_url='https://www.gulliver.it/x.gpx',
+            )
+        )
+        session.flush()
+        session.add(
+            PartnerTrack(
+                source='gulliver',
+                external_id='42',
+                gpx_url='https://www.gulliver.it/x.gpx',
+                status='ok',
+                last_attempt_at=datetime(2026, 11, 27, tzinfo=UTC),
+                geom='SRID=3857;LINESTRING(635956 5723604, 635966 5723644)',
+            )
+        )
+        session.flush()
+
+        url = f'/outings/map/tracks?bbox={AROUND}&pl=en'
+        # not without the flag
+        (track,) = browser.get(url).json['documents']
+        assert track['document_id'] == documents.ids['outings']
+
+        response = browser.get(url + '&partners=1')
+        check_snapshot('outings_map_tracks_partners', response)
+        track, partner = response.json['documents']
+        assert track['document_id'] == documents.ids['outings']
+        assert 'document_id' not in partner
+        assert partner['id'] == 'gulliver:42'
+        assert partner['source'] == 'gulliver'
+        assert response.json['truncated'] is False
 
     @contract(OUTINGS_HEATMAP, ROUTES_HEATMAP, OUTINGS_TRACKS, ROUTES_TRACKS)
     def test_missing_box(self, browser):
