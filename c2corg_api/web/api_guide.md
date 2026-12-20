@@ -31,6 +31,34 @@ are in the [OpenAPI document](https://api.camptocamp.org/openapi.json), browsed 
   some images are copyrighted. `license.attribution_url` is the history page of the document, which lists its
   authors: link it where you reuse the content.
 
+## Terms of use
+
+Camptocamp.org is run by a non-profit association of volunteers. An application or a service built on the API
+(a web site, a mobile application, a tool of a company...) must first ask the association: see
+[how to use the camptocamp.org API](https://www.camptocamp.org/articles/1975413), which tells how to ask. Access is
+given on these conditions:
+
+1. **Licences and terms of service**: follow the terms of service of camptocamp.org and the
+   licence of each document (see Overview above): [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/)
+   (attribution, share alike) or [CC BY-NC-ND](https://creativecommons.org/licenses/by-nc-nd/3.0/) (attribution,
+   non commercial, no derivatives). The outings and the other documents under CC BY-NC-ND **cannot be reused in a
+   commercial or freemium application** without a specific agreement. Credit the authors, the images and
+   camptocamp.org as the licence asks.
+2. **Annual membership**: to help cover the costs of the infrastructure, a company joins the Camptocamp
+   association every year, as a legal person, on HelloAsso, for as long as its service runs.
+3. **"Edit on camptocamp.org"**: each document shown carries a button or link to the edit page of that document on
+   camptocamp.org (`https://www.camptocamp.org/{path}/edit/{id}/{lang}`, e.g.
+   `https://www.camptocamp.org/routes/edit/56789/fr`), so that its users help improve the collaborative guidebook.
+4. **Identify your application**: send a `User-Agent` or a `Referer` that names the application and how to reach
+   you (see below), so that the association can contact you in case of a problem or a peak of traffic.
+5. **Calls from a browser**: give the association the origins of your site, to be allowed by CORS (see CORS below).
+6. **Reasonable use**: stay within the rate limits (see Rate limiting below).
+7. **Changes**: the association pays for the infrastructure, and may change these conditions.
+
+A non-commercial and collaborative project? The association already works with community projects, such as
+[YETI](https://www.camptocamp.org/yeti) (snow safety) and SERAC (accidents and incidents): get in touch to
+explore a cooperation.
+
 ## Identify your client (`User-Agent`)
 
 Bots, scripts, crawlers, mobile applications, servers and any other program calling the API must send a
@@ -45,9 +73,9 @@ User-Agent: my-topo-app/2.1 (+https://example.org/my-topo-app; contact@example.o
 - Do not send the default `User-Agent` of your HTTP library (`python-requests/…`, `curl/…`, `okhttp/…`…), nor copy
   the one of a browser: a desktop browser `User-Agent` sent without the headers a real browser sends is refused
   (`403`, see Refused requests below), and anonymous clients are the first ones to be limited or blocked.
-- A named client can be told about a problem rather than blocked, and the known partner tools get a rate limit of
-  their own (see Rate limiting below).
-- Code that runs in a browser cannot set `User-Agent`: the browser sends its own (see CORS below).
+- A named client can be told about a problem rather than blocked.
+- Code that runs in a browser cannot set `User-Agent`: the browser sends its own, and the `Referer` of your site
+  identifies it (do not hide it with a `Referrer-Policy` of `no-referrer`; see also CORS below).
 
 ## Authentication
 
@@ -70,60 +98,22 @@ answers `403 Authentication required` without a token, `403 Moderator role requi
 
 ## Rate limiting
 
-Two layers count the requests: the proxy in front of the API, on every route, and the API itself, on writes and a
-few sensitive routes. Both answer `429 Too Many Requests`, with the usual error body. The values below are those of
-production.
+Keep the use reasonable, for the stability of the service. Today the limit is about **100 requests in 10 s per IP
+address or application**; writes (`POST`, `PUT`, `DELETE`) are counted per account, and a few sensitive routes
+(login, password reset, public transport searches...) have stricter limits of their own. These limits **may change
+at any time, without notice**: do not build on their exact values.
 
-### At the proxy (every route)
+- Over a limit, the answer is `429 Too Many Requests`, with the usual error body and a `Retry-After` header (the
+  seconds to wait). It can come on any route.
+- The operations the API itself limits declare their `429`, and their current limits in `x-rate-limit`.
+- An account that keeps going over its write quota can be **blocked**.
 
-The answer carries `Retry-After` (seconds) and `Access-Control-Allow-Origin: *`. Each of the two proxy servers
-counts on its own, so the actual ceiling can be up to about twice these numbers. CORS preflights (`OPTIONS`) are not
-counted.
-
-| Who                                                                       | Counted per                | Limit                                      | `Retry-After` |
-| ------------------------------------------------------------------------- | -------------------------- | ------------------------------------------ | ------------- |
-| any client                                                                | IP address                 | more than 200 requests in 10 s             | 30 s          |
-| the camptocamp.org interface                                              | IP address                 | more than 500 requests in 10 s             | 30 s          |
-| known partner tools (by `User-Agent`)                                     | tool, all its IPs together | 1000 per hour                              | 3600 s        |
-| `HeadlessChrome` clients                                                  | all of them together       | 50 per hour                                | 30 s          |
-| Linux desktop Chrome sending `Accept-Language: en-US,en;q=0.9`            | all of them together       | 300 per hour (the documentation exempt)    | 30 s          |
-
-### In the API
-
-| What                                                                 | Counted per                     | Limit (production)                                                       |
-| -------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------ |
-| writes (`POST`, `PUT`, `DELETE`) with a token                        | account                         | 50 per 15 min; moderators 200; robot accounts 1000                       |
-| `POST /users/login`, `POST /users/request_password_change`           | IP address, with or without token | 20 per 15 min each                                                     |
-| failed logins                                                        | account, from any address       | 10 per 15 min: then the logins of the account are refused until the window ends (`429`); a password reset still works |
-| password reset emails                                                | email address                   | 5 per hour                                                               |
-| public transport searches (`/navitia/journeys`, `/navitia/isochrones…`) | IP address                   | 60 per 15 min                                                            |
-| public transport search jobs (`/navitia/journeyreachable…/start`)    | IP address                      | 10 per 15 min                                                            |
-| breached password ranges (`/users/pwned_range/{prefix}`)             | IP address                      | 20 per 10 min                                                            |
-
-- The write quota counts every write of the account, the Markdown preview (`POST /cooker`) included. The window
-  starts with the first write. An account over its quota in more than 3 windows within 24 hours is **blocked**, and
-  the moderators are told.
-- The `429` of the API carries `Retry-After`: the seconds until the window of the limit reached ends (the
-  window of the account for the write quota).
-- The public transport searches also share a daily budget: once spent, they answer `503` with `Retry-After` (the
-  next day, UTC).
-- Other reads are not limited by the API, only by the proxy: the public transport searches and the
-  breached-password ranges above are the exceptions.
-- The addresses are those the proxy sees: it replaces any `X-Forwarded-For` the client sends.
-- The other settings of a deployment may differ (`rate_limiting.*` in `common.ini.in`).
-- In the routes below, each operation the API limits declares its `429` and lists its limits in `x-rate-limit`: the
-  `bucket`, what it counts by (`key`: `user`, the account of the token; `ip`, the client address; `account`, the
-  account a login tries; `email`, the address a reset is asked for), the `limit` and the `window` (seconds) of the
-  server that serves the document, and the names of their `settings`. The limits of the proxy are not repeated on
-  each operation: its `429` can come on any route (`TooManyRequests` in `components.responses`). The public transport
-  searches also declare the `503` of their daily budget.
-
-### What to do
+What to do:
 
 - On `429`, wait `Retry-After` seconds before retrying, and slow down.
 - Cache what you read (see Caching below), and send a `User-Agent` that names your application and how to
   reach you (see Identify your client above).
-- For heavy automated editing, ask the association for a robot account.
+- For heavy automated editing, or a higher volume, ask the association.
 
 ## Refused requests
 
@@ -236,8 +226,8 @@ route.
   directly (with their own `User-Agent`, see above).
 - **A web site that calls the API from its visitors' browsers** (JavaScript `fetch`, `XMLHttpRequest`, a map
   library loading the API…) is blocked by default: the browser sends the page's `Origin`, and the API refuses it.
-  To be allowed, ask for an exception: open an issue on [c2corg/v6_api](https://github.com/c2corg/v6_api/issues)
-  giving the exact origin(s) (`https://www.example.org`, scheme and host, with the port if not the default one),
+  To be allowed, ask for an exception (see Terms of use above), or open an issue on
+  [c2corg/v6_api](https://github.com/c2corg/v6_api/issues) giving the exact origin(s) (`https://www.example.org`, scheme and host, with the port if not the default one),
   what the site does with the API, and how to reach you. Until it is granted, or instead of it, call the API from
   your own server and serve the result to your pages.
 - Only the proxy's own `429` and `503` answers carry `Access-Control-Allow-Origin: *`. A browser client can read

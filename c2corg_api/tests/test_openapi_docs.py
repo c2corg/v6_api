@@ -149,6 +149,7 @@ class TestGuide:
 
     SECTIONS = (
         'Overview',
+        'Terms of use',
         'Authentication',
         'Rate limiting',
         'Refused requests',
