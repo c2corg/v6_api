@@ -849,9 +849,11 @@ def apply_link_suggestions(request):
         n = len(suggestion.mentions or [0]) if suggestion.action == 'remove' else 1
         counts[suggestion.action] = counts.get(suggestion.action, 0) + n
     user_id = request.authenticated_userid
+    before = locale.version
     texts_before, versions, text_comment, update_types = _write_text(
         request, document, locale, changes, counts
     )
+    _carry(document.document_id, lang, before, locale.version)
 
     applied = corrected = 0
     decisions = []
@@ -867,7 +869,11 @@ def apply_link_suggestions(request):
         )
         decision.version_id = versions['to']
         if suggestion.id in written:
-            decision.restore = {**decision.restore, 'link': written[suggestion.id]}
+            decision.restore = {
+                **decision.restore,
+                'link': written[suggestion.id],
+                'after': locale.version,
+            }
         if outcome == CORRECTED:
             corrected += 1
             # the target as suggested stays: the one linked instead apart
@@ -1009,6 +1015,27 @@ def _level_now(decision):
     if level == BLOCK:
         return None
     return CHECK if level == CHECK else decision.level
+
+
+def _carry(document_id, lang, before, after):
+    """Carry the links applied on the text at `before` to `after`.
+
+    `after` is written by an apply or an undo: their links are still the ones
+    the apply wrote, to undo. An edit by anyone else breaks the chain: undo
+    refuses then, the link found may be a contributor's at the same words.
+    """
+    d = LinkSuggestionDecision
+    for decision in DBSession.execute(
+        select(d).where(
+            d.document_id == document_id,
+            d.lang == lang,
+            d.outcome.in_((APPLIED, CORRECTED)),
+            d.reverted_at.is_(None),
+            d.restore.is_not(None),
+        )
+    ).scalars():
+        if 'link' in decision.restore and decision.restore.get('after') == before:
+            decision.restore = {**decision.restore, 'after': after}
 
 
 def _put_back(decision, locale, near=None):
@@ -1159,6 +1186,10 @@ def undo_link_suggestion(request):
     else:
         if locale.version != request.validated['version']:
             raise HTTPConflict('the text changed: undo it from the history')
+        if decision.restore.get('after') != locale.version:
+            # edited since the apply (not by an apply or an undo): the link
+            # found may be a contributor's, at the same words
+            raise HTTPConflict('the text changed: undo it from the history')
         field, words, *replaced = decision.restore['link']
         linked = decision.corrected_target_id or decision.target_id
         text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
@@ -1206,6 +1237,8 @@ def undo_link_suggestion(request):
             others = [s for s in others if s.target_id != decision.current_target_id]
         _follow(others, _shifts(changes), before, locale.version)
         DBSession.delete(decision)
+        DBSession.flush()
+        _carry(document.document_id, lang, before, locale.version)
         DBSession.flush()
         restored = _put_back(
             decision,

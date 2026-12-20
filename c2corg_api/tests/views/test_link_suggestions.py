@@ -830,24 +830,50 @@ def test_apply_a_suggestion_to_a_document_merged_since(client, session, data):  
     assert route_text(session, data) == (version, text)
 
 
-def test_undo_apply_not_a_link_in_code(client, session, data):  # noqa: F811
+def test_plain_links_not_in_code():
+    link = '[[waypoints/1|Refuge du Carro]]'
+    text = f'Monter au {link}. `{link}`'
+
+    assert [m.start() for m in views._plain_links(text)] == [text.index(link)]
+
+
+def test_undo_apply_refused_after_an_edit(client, session, data):  # noqa: F811
     carro = suggested(session, data)[('add', data['carro'])]
     carro_id = carro.id
     version, _ = route_text(session, data)
     applied = apply(client, data, version, [{'id': carro_id}]).json
     decision = applied['decisions'][0]['decision']
-    # a contributor quotes the link in code
-    locale = session.get(Route, data['route']).get_locale('fr')
-    quoted = f'`[[waypoints/{data["carro"]}|Refuge du Carro]]`'
-    locale.description += f'\n\n{quoted}'
+    # a contributor writes the link again elsewhere, the moderator's removed
+    _, text = route_text(session, data)
+    link = f'[[waypoints/{data["carro"]}|Refuge du Carro]]'
+    edit_route(
+        session, data, f'Partir du {link}. ' + text.replace(link, 'Refuge du Carro')
+    )
     session.commit()
-    version, _ = route_text(session, data)
+    version, text = route_text(session, data)
 
-    undo(client, decision, version)
+    undo(client, decision, version, status=409)
+
+    assert route_text(session, data) == (version, text)
+
+
+def test_undo_apply_after_other_applies(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro_id = stored_now[('add', data['carro'])].id
+    galise_id = stored_now[('add', data['galise'])].id
+    version, _ = route_text(session, data)
+    carro = apply(client, data, version, [{'id': carro_id}]).json
+    version, _ = route_text(session, data)
+    galise = apply(client, data, version, [{'id': galise_id}]).json
+
+    # the first apply, under the second; then the second, after an undo
+    version, _ = route_text(session, data)
+    undo(client, carro['decisions'][0]['decision'], version)
+    version, _ = route_text(session, data)
+    undo(client, galise['decisions'][0]['decision'], version)
 
     _, text = route_text(session, data)
-    assert 'Monter au Refuge du Carro puis' in text
-    assert text.endswith(quoted)
+    assert '[[' not in text
 
 
 def test_words_at_in_plain_text_only():
