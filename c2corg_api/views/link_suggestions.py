@@ -415,6 +415,13 @@ def restore_of(suggestion):
         'capitalized': suggestion.capitalized,
         'mentions': suggestion.mentions,
         'locale_version': suggestion.locale_version,
+        # its locale: one deleted and written again starts at version 1 again
+        'locale': DBSession.execute(
+            select(DocumentLocale.id).where(
+                DocumentLocale.document_id == suggestion.document_id,
+                DocumentLocale.lang == suggestion.lang,
+            )
+        ).scalar(),
     }
 
 
@@ -873,7 +880,6 @@ def apply_link_suggestions(request):
                 **decision.restore,
                 'link': written[suggestion.id],
                 'after': locale.version,
-                'locale': locale.id,
             }
         if outcome == CORRECTED:
             corrected += 1
@@ -1096,7 +1102,11 @@ def _put_back(decision, locale, near=None):
     ):
         return None  # linked meanwhile
     mentions = []
-    if near is None and restore['locale_version'] == locale.version:
+    if (
+        near is None
+        and restore['locale_version'] == locale.version
+        and restore.get('locale') == locale.id
+    ):
         place, mentions = (restore['start'], restore['end']), restore['mentions']
     elif decision.action == 'add':
         place = _words_at(

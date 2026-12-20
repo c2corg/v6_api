@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from c2corg_api.linksuggest import runs
 from c2corg_api.models.area import Area
@@ -761,6 +761,30 @@ def set_name(client, key, action):
         headers=moderator(),
         status=200,
     )
+
+
+def test_undo_dismissal_on_another_locale(client, session, data):  # noqa: F811
+    carro = suggested(session, data)[('add', data['carro'])]
+    start = carro.start_pos
+    decision_id = dismiss(client, carro.id)
+    # deleted and written again since, at the same version: words elsewhere
+    _, text = route_text(session, data)
+    locale_id = session.get(Route, data['route']).get_locale('fr').id
+    session.execute(
+        update(DocumentLocale)
+        .where(DocumentLocale.id == locale_id)
+        .values(description=f'Au départ. {text}')
+    )
+    decision = session.get(LinkSuggestionDecision, decision_id)
+    decision.restore = {**decision.restore, 'locale': locale_id + 1}
+    session.commit()
+    session.expire_all()
+
+    restored = undo(client, decision_id).json['restored']
+
+    found = fresh(session, data['route'])[('add', data['carro'])]
+    assert found.id == restored
+    assert found.start_pos == start + len('Au départ. ')
 
 
 def test_undo_dismissal_follows_the_name_as_set_now(client, session, data):  # noqa: F811

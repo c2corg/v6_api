@@ -486,20 +486,20 @@ links, then a dismissal per line dismissed), and a mark is cancelled before that
 **Undo**, `POST /documents/link-suggestions/undo` `{"decision": 12, "version": 46}`, for the moderator's own
 decisions (the ids are in the answers of apply and dismiss):
 
-- **A dismissal**: the decision is deleted, no version; the suggestion is back, at its place if the text did not
-  change since, else (its other mentions left to the next run): an `add` at the same words in plain text (not in a
-  link, a URL or code), the nearest; a `retarget` on the nearest link to the document linked then with the same label
-  (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, the pair suggested
-  meanwhile, an `add` whose target is linked meanwhile, a target merged since (applied as suggested, it would link the
-  retired id), or an `add` whose name a moderator (or the feedback) set aside since: the answer has `restored: null`,
-  nothing back until a run analyses the text again (its next edit, a change of the level of its names, or the full
-  run: the undo itself does not queue it). A name lowered to check since puts the
-  suggestion back at `check`. A run that read the decisions before the undo reads them again under the lock before it
-  writes, so it does not drop the suggestion back; and it leaves the suggestions of a text written since it read it
-  (an edit, an apply, an undo), analysed again by the next run. Such a run may still write the same suggestion again
-  under a new id: an apply of the id the undo returned then answers 400 (not a suggestion of this text), to reload. A
-  target merged since is checked for an `add` or a `retarget`, and for a `remove` too (a duplicate of any type: an
-  article, an image...): gone or a redirect, nothing back.
+- **A dismissal**: the decision is deleted, no version; the suggestion is back, at its place if the text (the same
+  locale) did not change since, else (its other mentions left to the next run): an `add` at the same words in plain text
+  (not in a link, a URL or code), the nearest; a `retarget` on the nearest link to the document linked then with the
+  same label (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, the pair
+  suggested meanwhile, an `add` whose target is linked meanwhile, a target merged since (applied as suggested, it would
+  link the retired id), or an `add` whose name a moderator (or the feedback) set aside since: the answer has `restored:
+  null`, nothing back until a run analyses the text again (its next edit, a change of the level of its names, or the
+  full run: the undo itself does not queue it). A name lowered to check since puts the suggestion back at `check`. A run
+  that read the decisions before the undo reads them again under the lock before it writes, so it does not drop the
+  suggestion back; and it leaves the suggestions of a text written since it read it (an edit, an apply, an undo),
+  analysed again by the next run. Such a run may still write the same suggestion again under a new id: an apply of the
+  id the undo returned then answers 400 (not a suggestion of this text), to reload. A target merged since is checked for
+  an `add` or a `retarget`, and for a `remove` too (a duplicate of any type: an article, an image...): gone or a
+  redirect, nothing back.
 - **A link applied**: refused (409) unless the locale is at `version`, the version the moderator saw, and has not been
   edited since the apply but by other applies or undos (`restore.after`, the version the apply wrote, and
   `restore.locale`, its locale: a locale deleted and written again starts at version 1; carried along by an apply or an
