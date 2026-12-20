@@ -572,6 +572,41 @@ def test_dismissal_undone_during_a_run(session, data):
     assert pair in suggestions(session, data['route'])
 
 
+def test_text_written_during_a_run(session, data):
+    """A run leaves the suggestions of a text written since it read it."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    route = session.get(Route, data['route'])
+    text = route.locales[0].description
+    pair = ('add', data['galise'])
+    assert pair in suggestions(session, data['route'])
+    # read linked (an apply), then written without the link (its undo, the
+    # suggestion put back) before the run writes
+    linked = text.replace(
+        'Pointe de la Galise', f'[[waypoints/{data["galise"]}|Pointe de la Galise]]'
+    )
+    assert linked != text
+    edit_route(session, data, linked)
+    session.commit()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    edit_route(session, data, text)
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    assert pair in suggestions(session, data['route'])
+    assert decisions(session, data['route']) == []
+    # seen by the run: not forgotten as a locale gone
+    assert session.get(LinkSuggestionLocale, (data['route'], 'fr')).analysed_at == T1
+
+
 def test_pattern_ignores_accents():
     assert re.fullmatch(runs._pattern('percee'), 'percée')
     assert re.fullmatch(runs._pattern('percee'), 'percee')

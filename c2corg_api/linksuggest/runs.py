@@ -58,6 +58,7 @@ from c2corg_api.linksuggest.names import (
     linked_targets,
     name_key,
 )
+from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.link_suggestion import (
     APPLIED,
     CORRECTED,
@@ -337,13 +338,36 @@ def write(session, analysed, now, counts):
         _write_batch(session, batch, now, counts)
 
 
+def _current(session, batch):
+    """Keep the locales of a batch still at the version analysed (under the lock).
+
+    One written since (an edit, an apply or its undo) keeps its suggestions:
+    replaced from the text before, they would lose one put back by an undo, or
+    record a link removed since as written by a contributor. The run after
+    analyses it again (an edited document).
+    """
+    dl = DocumentLocale.__table__.c
+    keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
+    versions = dict(
+        ((doc_id, lang), version)
+        for doc_id, lang, version in session.execute(
+            select(dl.document_id, dl.lang, dl.version).where(
+                tuple_(dl.document_id, dl.lang).in_(keys)
+            )
+        )
+    )
+    return [item for item in batch if versions.get(item[:2]) == item[2]]
+
+
 def _write_batch(session, batch, now, counts):
     suggestions = _TABLES['suggestions']
     s = suggestions.c
-    keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
-    linked = {(doc_id, lang): ids for doc_id, lang, _, _, ids, _ in batch}
+    analysed = batch
     with _transaction(session):
         lock_decisions(session)
+        batch = _current(session, batch)
+        keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
+        linked = {(doc_id, lang): ids for doc_id, lang, _, _, ids, _ in batch}
         old = session.execute(
             select(
                 s.document_id,
@@ -398,7 +422,7 @@ def _write_batch(session, batch, now, counts):
         statement = pg_insert(locales).values(
             [
                 {'document_id': d, 'lang': lang, 'version': v, 'analysed_at': now}
-                for d, lang, v, *_ in batch
+                for d, lang, v, *_ in analysed
             ]
         )
         session.execute(
