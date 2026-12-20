@@ -5,7 +5,7 @@ apply wrote. The decisions before have none: they are not undone. See
 docs/link-suggestions.md.
 
 Revision ID: e5b2d8f1a4c6
-Revises: d7a3e9b2c5f1
+Revises: a9c4e7f2b6d1
 Create Date: 2026-12-20 08:00:00.000000
 
 """
@@ -16,7 +16,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = 'e5b2d8f1a4c6'
-down_revision = 'd7a3e9b2c5f1'
+down_revision = 'a9c4e7f2b6d1'
 branch_labels = None
 depends_on = None
 
