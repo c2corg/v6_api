@@ -1011,11 +1011,17 @@ def _put_back(decision, locale, near=None):
     (add: outside a link; retarget: the link to the document linked then) the
     nearest to `near`, its other mentions left to the next run. Return the
     suggestion, or None: not in the text any more, or suggested again
-    meanwhile, or its name set aside since (the next run decides).
+    meanwhile, or its name set aside since, or its document merged since
+    (the next run decides).
     """
     level = _level_now(decision)
     if level is None:
         return None
+    if decision.target_id is not None:
+        # merged since: apply as suggested would link the retired id
+        target = DBSession.get(Document, decision.target_id)
+        if target is None or target.redirects_to or target.type not in TARGET_TYPES:
+            return None
     restore = decision.restore
     field = restore['field']
     text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None

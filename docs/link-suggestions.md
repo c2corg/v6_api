@@ -489,9 +489,10 @@ decisions (the ids are in the answers of apply and dismiss):
   change since, else (its other mentions left to the next run): an `add` at the same words in plain text (not in a
   link, a URL or code), the nearest; a `retarget` on the nearest link to the document linked then with the same label
   (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, the pair suggested
-  meanwhile, an `add` whose target is linked meanwhile, or an `add` whose name a moderator (or the feedback) set aside
-  since: the answer has `restored: null`, nothing back until a run analyses the text again (its next edit, a change of
-  the level of its names, or the full run: the undo itself does not queue it). A name lowered to check since puts the
+  meanwhile, an `add` whose target is linked meanwhile, a target merged since (applied as suggested, it would link the
+  retired id), or an `add` whose name a moderator (or the feedback) set aside since: the answer has `restored: null`,
+  nothing back until a run analyses the text again (its next edit, a change of the level of its names, or the full
+  run: the undo itself does not queue it). A name lowered to check since puts the
   suggestion back at `check`. A run that read the decisions before the undo reads them again under the lock before it
   writes, so it does not drop the suggestion back; and it leaves the suggestions of a text written since it read it
   (an edit, an apply, an undo), analysed again by the next run.

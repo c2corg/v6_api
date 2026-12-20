@@ -7,7 +7,7 @@ from sqlalchemy import select
 from c2corg_api.linksuggest import runs
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
-from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.link_suggestion import (
     LinkSuggestion,
@@ -782,6 +782,17 @@ def test_undo_dismissal_follows_the_name_as_set_now(client, session, data):  # n
     assert ('add', data['carro']) not in restored
     assert restored[('add', data['galise'])].id == body['restored']
     assert restored[('add', data['galise'])].level == 'check'
+
+
+def test_undo_dismissal_of_a_document_merged_since(client, session, data):  # noqa: F811
+    carro = suggested(session, data)[('add', data['carro'])]
+    decision = dismiss(client, carro.id)
+    # merged into another waypoint since
+    session.get(Document, data['carro']).redirects_to = data['galise']
+    session.commit()
+
+    assert undo(client, decision).json['restored'] is None
+    assert ('add', data['carro']) not in fresh(session, data['route'])
 
 
 def test_undo_apply_not_a_link_in_code(client, session, data):  # noqa: F811
