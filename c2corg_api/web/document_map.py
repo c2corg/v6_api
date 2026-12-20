@@ -61,6 +61,19 @@ Recent = Annotated[
     ),
 ]
 
+# read by the view (`wants_partners`), like the box
+Partners = Annotated[
+    described({'type': 'boolean'}),
+    Query(
+        description='`1`: add the tracks of the partner outings (skitour, gulliver) '
+        'that cross the box, after those of c2c: they have no `document_id` but '
+        'an `id`, a `source` and a `url`. They fill what is left under the limit '
+        'of tracks, and never make the answer `truncated`. Of the filters, only '
+        '`act`, `date` and `a` apply to them: any other one is ignored. Ignored '
+        'with `ids` and `recent`.'
+    ),
+]
+
 FILTERS = 'The search filters of the documents listing apply as well.'
 
 
@@ -147,6 +160,7 @@ def outings_tracks(
     bbox: Bbox = None,
     lang: PreferredLang = None,
     recent: Recent = None,
+    partners: Partners = None,
 ):
     """Return the tracks of the outings in a box."""
     return serve_read(

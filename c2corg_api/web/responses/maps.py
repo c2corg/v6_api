@@ -42,12 +42,24 @@ class MapTrack(ResponseModel):
             'description': (
                 'The track of a document, its title and, to tell the tracks '
                 'apart, its activities, dates and ratings: those the document '
-                'has and sets.'
+                'has and sets. The track of a partner outing (`partners=1`) has '
+                'an `id`, a `source` and a `url` instead of a `document_id`.'
             ),
         }
     )
 
-    document_id: int
+    document_id: int = Field(None, description='Not for a partner outing.')
+    id: str = Field(
+        None,
+        description='Of a partner outing only: `<source>:<id on the source>`, as '
+        'in the listing of the partner outings.',
+    )
+    source: str = Field(
+        None, description='Of a partner outing only: `skitour`, `gulliver`...'
+    )
+    url: str = Field(
+        None, description='Of a partner outing only: its report on the partner site.'
+    )
     type: Literal['o', 'r'] = Field(description='An outing or a route.')
     title: str | None = Field(
         description='In the language asked (`pl`), else in the best other one, '

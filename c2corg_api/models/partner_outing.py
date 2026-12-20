@@ -332,6 +332,8 @@ class PartnerTrack(Base):
         CheckConstraint(
             _in_list('status', TRACK_STATUSES), name='partner_tracks_status_check'
         ),
+        # the tracks in the box of the map (`&&`), see views/partner_map_tracks.py
+        Index('partner_tracks_geom_idx', 'geom', postgresql_using='gist'),
         {'schema': schema},
     )
 

@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 import pytest
@@ -7,6 +7,7 @@ import pytest
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.outing import Outing, OutingLocale
+from c2corg_api.models.partner_outing import PartnerOuting, PartnerTrack
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.search.search_filters import build_query
@@ -19,6 +20,7 @@ from c2corg_api.views.document_map import (
     tracks_limit,
     tracks_overlay_enabled,
 )
+from c2corg_api.views.partner_map_tracks import get_partner_tracks
 
 BBOX = '635000,5723000,637000,5724000'
 
@@ -570,6 +572,267 @@ def test_outings_tracks_do_not_search_without_filters(client, tracks):
 
         client.get(f'/outings/map/tracks?bbox={BBOX}&act=hiking', status=200)
         search.assert_called_once()
+
+
+def _partner_track(session, external_id, day, line, **fields):
+    """Add a partner outing of January `day` with its GPX track (`line`)."""
+    gpx_url = f'https://gulliver.example/{external_id}.gpx'
+    track_gpx_url = fields.pop('track_gpx_url', gpx_url)
+    session.add(
+        PartnerOuting(
+            source=fields.pop('source', 'gulliver'),
+            external_id=external_id,
+            url=f'https://gulliver.example/{external_id}',
+            title=f'Gita {external_id}',
+            date=date(2016, 1, day),
+            activities=fields.pop('activities', ['hiking']),
+            gpx_url=gpx_url,
+            **fields,
+        )
+    )
+    session.flush()
+    session.add(
+        PartnerTrack(
+            source='gulliver',
+            external_id=external_id,
+            gpx_url=track_gpx_url,
+            status='ok',
+            last_attempt_at=datetime(2016, 1, day, tzinfo=UTC),
+            geom=f'SRID=3857;{line}',
+        )
+    )
+    session.flush()
+
+
+@pytest.fixture
+def partner_tracks(session, tracks):
+    """Add partner outings in the box, with and without a usable track."""
+    _partner_track(
+        session,
+        'p1',
+        5,
+        'MULTILINESTRING((635960 5723610, 635970 5723650))',
+        activities=['skitouring'],
+        area_ids=[7],
+    )
+    _partner_track(
+        session, 'p2', 6, 'LINESTRING(635950 5723600, 635980 5723660)', area_ids=[8]
+    )
+    # far away from the box
+    _partner_track(session, 'far', 7, 'LINESTRING(0 0, 10 10)')
+    # the file of the track is not the one the outing links to any more
+    _partner_track(
+        session,
+        'stale',
+        8,
+        'LINESTRING(635950 5723600, 635980 5723660)',
+        track_gpx_url='https://gulliver.example/old.gpx',
+    )
+    # no track yet
+    session.add(
+        PartnerOuting(
+            source='gulliver',
+            external_id='none',
+            url='https://gulliver.example/none',
+            title='No track',
+            date=date(2016, 1, 9),
+            activities=['hiking'],
+            gpx_url='https://gulliver.example/none.gpx',
+        )
+    )
+    session.flush()
+    return tracks
+
+
+def _ids(body):
+    return [d.get('id', d.get('document_id')) for d in body['documents']]
+
+
+def test_outings_tracks_without_the_partners_flag(client, partner_tracks):
+    body = client.get(f'/outings/map/tracks?bbox={BBOX}', status=200).json
+
+    assert all('id' not in d and 'source' not in d for d in body['documents'])
+    assert len(body['documents']) == 3
+
+
+@pytest.mark.parametrize('flag', ['0', 'false', '', 'yes'])
+def test_outings_tracks_partners_flag_must_be_truthy(client, partner_tracks, flag):
+    body = client.get(f'/outings/map/tracks?bbox={BBOX}&partners={flag}', status=200)
+
+    assert len(body.json['documents']) == 3
+
+
+def test_outings_tracks_with_partners(client, partner_tracks):
+    body = client.get(f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200).json
+
+    assert not body['truncated']
+    assert 'count' not in body
+    # the tracks of c2c first, then the partner ones, the most recent first;
+    # not the one far away, the stale one nor the outing without a track
+    assert [d.get('id') for d in body['documents']] == [
+        None,
+        None,
+        None,
+        'gulliver:p2',
+        'gulliver:p1',
+    ]
+    c2c, partner = body['documents'][0], body['documents'][3]
+    assert c2c['document_id']
+    assert partner == {
+        'id': 'gulliver:p2',
+        'source': 'gulliver',
+        'type': 'o',
+        'title': 'Gita p2',
+        'url': 'https://gulliver.example/p2',
+        'activities': ['hiking'],
+        'date_start': '2016-01-06',
+        'date_end': '2016-01-06',
+        'geometry': {'geom_detail': partner['geometry']['geom_detail']},
+    }
+    line = json.loads(partner['geometry']['geom_detail'])
+    assert line['type'] == 'LineString'
+    assert line['coordinates'][0] == [635950, 5723600]
+
+
+def test_outings_tracks_partners_multilinestring(client, partner_tracks):
+    body = client.get(f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200).json
+
+    (p1,) = [d for d in body['documents'] if d.get('id') == 'gulliver:p1']
+    assert json.loads(p1['geometry']['geom_detail'])['type'] in (
+        'MultiLineString',
+        'LineString',
+    )
+
+
+def test_outings_tracks_partners_are_not_searched(client, partner_tracks):
+    with patch(
+        'c2corg_api.views.document_map.build_query', wraps=build_query
+    ) as search:
+        client.get(f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200)
+        # `partners` is no search filter
+        search.assert_not_called()
+
+
+def test_outings_tracks_partners_filtered_by_activity(client, partner_tracks):
+    body = client.get(
+        f'/outings/map/tracks?bbox={BBOX}&partners=1&act=skitouring', status=200
+    ).json
+
+    assert [d['title'] for d in body['documents']] == ['Ski tour', 'Gita p1']
+
+
+def test_outings_tracks_partners_filtered_by_date(client, partner_tracks):
+    url = f'/outings/map/tracks?bbox={BBOX}&partners=1&date='
+
+    def partners(date_filter):
+        body = client.get(url + date_filter, status=200).json
+        return [d['id'] for d in body['documents'] if 'id' in d]
+
+    assert partners('2016-01-06') == ['gulliver:p2']
+    assert partners('2016-01-01,2016-01-05') == ['gulliver:p1']
+    assert partners('2016-01-06,') == ['gulliver:p2']
+    assert partners(',2016-01-05') == ['gulliver:p1']
+    assert partners('2017-01-01,2017-01-31') == []
+
+
+def test_outings_tracks_partners_filtered_by_area(client, partner_tracks):
+    body = client.get(
+        f'/outings/map/tracks?bbox={BBOX}&partners=1&a=8', status=200
+    ).json
+
+    assert [d['id'] for d in body['documents'] if 'id' in d] == ['gulliver:p2']
+
+
+@pytest.mark.parametrize(
+    'params',
+    [
+        {'act': 'hiking,swimming'},
+        {'date': 'yesterday'},
+        {'date': '2016-01-05,2016-01-01'},
+        {'date': ','},
+        {'a': 'x'},
+    ],
+)
+def test_partner_tracks_with_an_invalid_filter(partner_tracks, params):
+    # no partner track, and no error: the filters are those of c2c
+    bbox = [float(value) for value in BBOX.split(',')]
+
+    assert get_partner_tracks({}, bbox, 1, 0, 10)
+    assert get_partner_tracks(params, bbox, 1, 0, 10) == []
+
+
+def test_outings_tracks_partners_ignore_the_other_filters(client, partner_tracks):
+    body = client.get(
+        f'/outings/map/tracks?bbox={BBOX}&partners=1&r=999999', status=200
+    ).json
+
+    # nothing of c2c matches the route, all the partner tracks of the box do
+    assert _ids(body) == ['gulliver:p2', 'gulliver:p1']
+
+
+def test_outings_tracks_partners_fill_the_room_left(client, partner_tracks):
+    with patch('c2corg_api.views.document_map.TRACKS_LIMIT_MAX', 4):
+        body = client.get(
+            f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200
+        ).json
+
+    # 3 tracks of c2c, then the most recent partner one: never `truncated`
+    assert not body['truncated']
+    assert _ids(body)[3:] == ['gulliver:p2']
+
+    with patch('c2corg_api.views.document_map.TRACKS_LIMIT_MAX', 3):
+        body = client.get(
+            f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200
+        ).json
+
+    assert not body['truncated']
+    assert len(body['documents']) == 3
+    assert all('id' not in d for d in body['documents'])
+
+
+def test_outings_tracks_partners_not_added_to_a_truncated_answer(
+    client, partner_tracks
+):
+    with patch('c2corg_api.views.document_map.TRACKS_LIMIT_MAX', 1):
+        body = client.get(
+            f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200
+        ).json
+
+    assert body['truncated']
+    assert body['documents'] == []
+    assert (body['count'], body['count_capped']) == (3, False)
+
+
+def test_outings_tracks_partners_ignored_with_ids(client, partner_tracks):
+    outing, route = partner_tracks
+    body = client.get(
+        f'/outings/map/tracks?bbox={BBOX}&partners=1&ids={outing.document_id}',
+        status=200,
+    ).json
+
+    assert _ids(body) == [outing.document_id]
+
+    assert all('id' not in d for d in body['documents'])
+
+
+def test_outings_tracks_partners_ignored_with_recent(client, partner_tracks):
+    body = client.get(
+        f'/outings/map/tracks?bbox={BBOX}&partners=1&recent=10', status=200
+    ).json
+
+    assert all('id' not in d for d in body['documents'])
+
+
+def test_routes_tracks_ignore_partners(client, partner_tracks):
+    body = client.get(f'/routes/map/tracks?bbox={BBOX}&partners=1', status=200).json
+
+    assert all('id' not in d for d in body['documents'])
+
+
+def test_outings_tracks_partners_turned_off(client, partner_tracks, monkeypatch):
+    monkeypatch.setenv('TRACKS_OVERLAY_ENABLED', 'false')
+
+    client.get(f'/outings/map/tracks?bbox={BBOX}&partners=1', status=503)
 
 
 def test_outings_tracks_found_by_their_track_not_by_their_point(client, tracks):
