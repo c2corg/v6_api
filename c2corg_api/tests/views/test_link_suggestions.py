@@ -583,6 +583,54 @@ def test_undo_retarget(client, session, data):  # noqa: F811
     assert (back.start_pos, back.end_pos) == (10, 10 + len(link))
 
 
+def test_undo_retarget_of_a_link_written_twice(client, session, data):  # noqa: F811
+    link = f'[[waypoints/{data["galise"]}|Refuge du Carro]]'
+    text = f'Monter au {link}, puis au {link}.'
+    version = edit_route(session, data, text)
+    suggested(session, data)
+    second = text.rindex(link)
+    retarget = LinkSuggestion(
+        document_id=data['route'],
+        lang='fr',
+        locale_version=version,
+        action='retarget',
+        field='description',
+        start_pos=second,
+        end_pos=second + len(link),
+        matched='Refuge du Carro',
+        key='refuge du carro',
+        target_id=data['carro'],
+        current_target_id=data['galise'],
+        rule='retarget',
+        level='check',
+        capitalized=True,
+    )
+    session.add(retarget)
+    session.commit()
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': retarget.id}]).json
+
+    undo(client, applied['decisions'][0]['decision'], applied['version'])
+
+    # back on the link it was about, not the first one of the same words
+    assert route_text(session, data)[1] == text
+    back = fresh(session, data['route'])[('retarget', data['carro'])]
+    assert (back.start_pos, back.end_pos) == (second, second + len(link))
+
+
+def test_words_at_in_plain_text_only():
+    text = (
+        'Le [Refuge du Carro](https://example.org), `Refuge du Carro`, Refuge du Carro'
+    )
+    assert views._words_at(text, 'Refuge du Carro', 0) == (
+        text.rindex('Refuge du Carro'),
+        len(text),
+    )
+    assert (
+        views._words_at('[[waypoints/1|Refuge du Carro]]', 'Refuge du Carro', 0) is None
+    )
+
+
 def test_undo_refused(client, session, data):  # noqa: F811
     stored_now = suggested(session, data)
     carro, galise = (
@@ -608,10 +656,12 @@ def test_undo_refused(client, session, data):  # noqa: F811
 
     # not a decision of the moderator
     other = dismiss(client, galise.id)
+    moderator = session.get(LinkSuggestionDecision, other).user_id
     session.get(LinkSuggestionDecision, other).user_id = data['user_id']
     session.commit()
     undo(client, other, status=400)
-    # a decision of the job
+    # a decision recorded before restore: the moderator's, nothing to undo with
+    session.get(LinkSuggestionDecision, other).user_id = moderator
     session.get(LinkSuggestionDecision, other).restore = None
     session.commit()
     undo(client, other, status=400)

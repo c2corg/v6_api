@@ -536,6 +536,42 @@ def test_decisions_written_during_a_run(session, data):
     assert suggestions(session, data['route']) == {}
 
 
+def test_dismissal_undone_during_a_run(session, data):
+    """A run keeps a suggestion whose dismissal was undone since it read them."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    pair = ('add', data['galise'])
+    assert pair in suggestions(session, data['route'])
+    dismissal = LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['galise'],
+        key='pointe de la galise',
+        rule='assoc_full',
+        level='high',
+        matched='Pointe de la Galise',
+        outcome=DISMISSED,
+    )
+    session.add(dismissal)
+    session.commit()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    # meanwhile: the dismissal undone
+    session.delete(dismissal)
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    assert pair in suggestions(session, data['route'])
+
+
 def test_pattern_ignores_accents():
     assert re.fullmatch(runs._pattern('percee'), 'percée')
     assert re.fullmatch(runs._pattern('percee'), 'percee')

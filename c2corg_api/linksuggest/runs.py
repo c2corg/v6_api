@@ -302,9 +302,14 @@ def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
             # name that document)
             reverted.append(feedback.applied.pop(instead))
             feedback.excluded.add(instead)
-        if pair in feedback.excluded or pair in seen:
+        if pair in seen:
             continue
         seen.add(pair)
+        if pair in feedback.excluded:
+            # kept for the decisions read again under the lock: one undone
+            # since the feedback was read is suggested again (_decided_since)
+            rows.append(_row(doc_id, lang, version, s))
+            continue
         if pair in feedback.applied:
             # applied, and no more linked: reverted, not suggested again
             reverted.append(feedback.applied.pop(pair))
@@ -411,7 +416,7 @@ def _write_batch(session, batch, now, counts):
 
 
 def _decided_since(session, keys, rows):
-    """Follow the decisions written since the feedback was read (under the lock).
+    """Follow the decisions as they are now (under the lock), not as read before.
 
     A pair dismissed, or a name set aside, is dropped; a name to check is lowered.
     """

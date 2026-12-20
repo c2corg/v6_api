@@ -20,6 +20,7 @@ from c2corg_api.linksuggest import load
 from c2corg_api.linksuggest.analyse import BLOCK, CHECK, HIGH
 from c2corg_api.linksuggest.comments import UNDO, comment
 from c2corg_api.linksuggest.names import (
+    NOT_TEXT_RE,
     TARGET_TYPES,
     TEXT_FIELDS,
     WIKILINK_RE,
@@ -941,8 +942,12 @@ def _validate_undo(request, **kwargs):
 
 
 def _words_at(text, words, near):
-    """Return the place of these words outside a link, the nearest to `near`."""
-    links = [(m.start(), m.end()) for m in WIKILINK_RE.finditer(text)]
+    """Return the place of these words in plain text, the nearest to `near`.
+
+    Not in a link (wikilink or Markdown), a URL, an image or code: what the
+    analysis does not read either.
+    """
+    links = [(m.start(), m.end()) for m in NOT_TEXT_RE.finditer(text)]
     found = []
     start = text.find(words)
     while start >= 0:
@@ -994,15 +999,14 @@ def _put_back(decision, locale, near=None):
             text, decision.matched, restore['start'] if near is None else near
         )
     elif decision.action == 'retarget':
-        place = next(
-            (
-                (m.start(), m.end())
-                for m in WIKILINK_RE.finditer(text)
-                if int(m.group('id')) == decision.current_target_id
-                and m.group('label') == decision.matched
-            ),
-            None,
-        )
+        at = restore['start'] if near is None else near
+        found = [
+            (abs(m.start() - at), m.start(), m.end())
+            for m in WIKILINK_RE.finditer(text)
+            if int(m.group('id')) == decision.current_target_id
+            and m.group('label') == decision.matched
+        ]
+        place = min(found)[1:] if found else None
     else:
         place = None  # links removed: their places are for the next run
     if place is None:
@@ -1044,8 +1048,11 @@ def undo_link_suggestion(request):
     """
     # `POST` `/documents/link-suggestions/undo` {'decision': 1, 'version': 4}
     lock_decisions(DBSession)
-    decision = DBSession.get(LinkSuggestionDecision, request.validated['decision'])
-    if decision is None:
+    # read again under the lock: a run may have reverted it meanwhile
+    decision = DBSession.get(
+        LinkSuggestionDecision, request.validated['decision'], populate_existing=True
+    )
+    if decision is None or decision.reverted_at is not None:
         raise HTTPConflict('undone already: reload the text')
     document = DBSession.get(Document, decision.document_id)
     lang = decision.lang
