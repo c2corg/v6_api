@@ -818,6 +818,18 @@ def test_undo_dismissal_of_a_duplicate_article(client, session, data):  # noqa: 
     assert fresh(session, data['route'])[('remove', article.document_id)].id == restored
 
 
+def test_apply_a_suggestion_to_a_document_merged_since(client, session, data):  # noqa: F811
+    carro = suggested(session, data)[('add', data['carro'])]
+    carro_id = carro.id
+    version, text = route_text(session, data)
+    session.get(Document, data['carro']).redirects_to = data['galise']
+    session.commit()
+
+    apply(client, data, version, [{'id': carro_id}], status=400)
+
+    assert route_text(session, data) == (version, text)
+
+
 def test_undo_apply_not_a_link_in_code(client, session, data):  # noqa: F811
     carro = suggested(session, data)[('add', data['carro'])]
     carro_id = carro.id

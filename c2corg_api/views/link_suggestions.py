@@ -595,6 +595,13 @@ def _validate_apply(request, **kwargs):
                 request.errors.add(
                     'body', 'items', f'{item["id"]}: not a waypoint nor a route'
                 )
+        elif suggestion.action != 'remove':
+            # the target suggested, merged since the run (or the undo) wrote it
+            target = DBSession.get(Document, suggestion.target_id)
+            if target is None or target.redirects_to:
+                request.errors.add(
+                    'body', 'items', f'{item["id"]}: its document is merged: reload'
+                )
 
 
 def _link(target_type, target_id, words):

@@ -467,7 +467,8 @@ suggestions first, with an excerpt per suggestion.
   measures need it.
 - **Checks**, any failing refuses the whole call: the locale is at `version` (else 409: the UI reloads the box), each
   suggestion belongs to that locale, the words at its positions are still the ones suggested, no position inside an
-  existing link, a target that exists and is not merged, a collaborative document.
+  existing link, a target that exists and is not merged (the one given, else the one suggested: merged since the run
+  or the undo wrote the suggestion, 400 to reload), a collaborative document.
 - **Writes**, in one transaction: the fields, **one version of that locale** (`update_version(..., [lang])`) by the
   moderator, with the comment in its language; the decisions (with the version id: the job finds a revert from it);
   the suggestions done are deleted. As the site addresses rewrite (`views/site_addresses.py`): cache version, search
