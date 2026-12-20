@@ -45,7 +45,8 @@ given on these conditions:
    commercial or freemium application** without a specific agreement. Credit the authors, the images and
    camptocamp.org as the licence asks.
 2. **Annual membership**: to help cover the costs of the infrastructure, a company joins the Camptocamp
-   association every year, as a legal person, on HelloAsso, for as long as its service runs.
+   association every year, as a legal person, on
+   [HelloAsso](https://www.helloasso.com/associations/camptocamp-association), for as long as its service runs.
 3. **"Edit on camptocamp.org"**: each document shown carries a button or link to the edit page of that document on
    camptocamp.org (`https://www.camptocamp.org/{path}/edit/{id}/{lang}`, e.g.
    `https://www.camptocamp.org/routes/edit/56789/fr`), so that its users help improve the collaborative guidebook.
