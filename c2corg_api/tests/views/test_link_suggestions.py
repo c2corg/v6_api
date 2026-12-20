@@ -857,6 +857,45 @@ def test_undo_apply_refused_after_an_edit(client, session, data):  # noqa: F811
     assert route_text(session, data) == (version, text)
 
 
+def test_undo_apply_refused_on_another_locale(client, session, data):  # noqa: F811
+    carro_id = suggested(session, data)[('add', data['carro'])].id
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': carro_id}]).json
+    decision_id = applied['decisions'][0]['decision']
+    # deleted and written again since: a new locale, its versions from 1
+    decision = session.get(LinkSuggestionDecision, decision_id)
+    decision.restore = {**decision.restore, 'locale': decision.restore['locale'] + 1}
+    session.commit()
+    version, text = route_text(session, data)
+
+    undo(client, decision_id, version, status=409)
+
+    assert route_text(session, data) == (version, text)
+
+
+def test_undo_apply_refused_after_its_link_removed(client, session, data):  # noqa: F811
+    galise = f'[[waypoints/{data["carro"]}|Pointe de la Galise]]'
+    _, text = route_text(session, data)
+    edit_route(session, data, f'Voir {galise}. {text}')
+    session.commit()
+    galise_id = suggested(session, data)[('add', data['galise'])].id
+    version, _ = route_text(session, data)
+    # corrected: the document linked before, at the same words
+    item = {'id': galise_id, 'target_id': data['carro']}
+    decision = apply(client, data, version, [item]).json['decisions'][0]['decision']
+    # the link written removed as a duplicate, by another apply
+    remove_id = suggested(session, data)[('remove', data['carro'])].id
+    version, _ = route_text(session, data)
+    apply(client, data, version, [{'id': remove_id}])
+    version, text = route_text(session, data)
+    assert text.count(galise) == 1
+
+    # the link left is the contributor's
+    undo(client, decision, version, status=409)
+
+    assert route_text(session, data) == (version, text)
+
+
 def test_undo_apply_after_other_applies(client, session, data):  # noqa: F811
     stored_now = suggested(session, data)
     carro_id = stored_now[('add', data['carro'])].id

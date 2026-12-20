@@ -501,15 +501,17 @@ decisions (the ids are in the answers of apply and dismiss):
   target merged since is checked for an `add` or a `retarget`, and for a `remove` too (a duplicate of any type: an
   article, an image...): gone or a redirect, nothing back.
 - **A link applied**: refused (409) unless the locale is at `version`, the version the moderator saw, and has not been
-  edited since the apply but by other applies or undos (`restore.after`, the version the apply wrote, carried along by
-  them): edited by someone else since, the link found could be theirs, at the same words; it is reverted from the
-  history, as any other (the job sees the pair unlinked again and records the revert). Else a new version without the
-  link (an `add`: its words; a `retarget`: the link replaced, as it was, with its language and section), commented
-  `Liens internes annulés : 1`; the other suggestions follow the new text (after a `retarget` undone, an `add` of the
-  document linked again is deleted, as after an apply), the decision is deleted (no revert: the measures count nothing)
-  and the suggestion is back at its words, as for a dismissal (`restored: null` when the words of the suggestion are not
-  in plain text any more, e.g. after a correction to other words). The link undone is the only one to that document with
-  those words in the field of the decision, a link in code not counted: several, or none, is a 409.
+  edited since the apply but by other applies or undos (`restore.after`, the version the apply wrote, and
+  `restore.locale`, its locale: a locale deleted and written again starts at version 1; carried along by an apply or an
+  undo unless it touched a link to that document with those words, e.g. a duplicate removed): edited by someone else
+  since, the link found could be theirs, at the same words; it is reverted from the history, as any other (the job sees
+  the pair unlinked again and records the revert). Else a new version without the link (an `add`: its words; a
+  `retarget`: the link replaced, as it was, with its language and section), commented `Liens internes annulés : 1`; the
+  other suggestions follow the new text (after a `retarget` undone, an `add` of the document linked again is deleted, as
+  after an apply), the decision is deleted (no revert: the measures count nothing) and the suggestion is back at its
+  words, as for a dismissal (`restored: null` when the words of the suggestion are not in plain text any more, e.g.
+  after a correction to other words). The link undone is the only one to that document with those words in the field of
+  the decision, a link in code not counted: several, or none, is a 409.
 - **Either** is refused (409) on a document merged or made personal since: its row is locked first, so a merge waits
   for the undo, or is seen by it.
 - A duplicate removed is not undone (its links are back from the history); nor the decisions recorded before

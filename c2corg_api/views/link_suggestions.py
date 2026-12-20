@@ -853,7 +853,7 @@ def apply_link_suggestions(request):
     texts_before, versions, text_comment, update_types = _write_text(
         request, document, locale, changes, counts
     )
-    _carry(document.document_id, lang, before, locale.version)
+    _carry(locale, before, changes, texts_before)
 
     applied = corrected = 0
     decisions = []
@@ -873,6 +873,7 @@ def apply_link_suggestions(request):
                 **decision.restore,
                 'link': written[suggestion.id],
                 'after': locale.version,
+                'locale': locale.id,
             }
         if outcome == CORRECTED:
             corrected += 1
@@ -1017,25 +1018,38 @@ def _level_now(decision):
     return CHECK if level == CHECK else decision.level
 
 
-def _carry(document_id, lang, before, after):
-    """Carry the links applied on the text at `before` to `after`.
+def _carry(locale, before, changes, texts_before):
+    """Carry the links applied on the text at `before` to the version now.
 
-    `after` is written by an apply or an undo: their links are still the ones
-    the apply wrote, to undo. An edit by anyone else breaks the chain: undo
-    refuses then, the link found may be a contributor's at the same words.
+    The version now is written by an apply or an undo: a link applied stays
+    to undo unless that write touched a link like it (same document, same
+    words), maybe its own (a duplicate removed). An edit by anyone else
+    breaks the chain: undo refuses then, the link found may be a
+    contributor's at the same words.
     """
     d = LinkSuggestionDecision
     for decision in DBSession.execute(
         select(d).where(
-            d.document_id == document_id,
-            d.lang == lang,
+            d.document_id == locale.document_id,
+            d.lang == locale.lang,
             d.outcome.in_((APPLIED, CORRECTED)),
             d.reverted_at.is_(None),
             d.restore.is_not(None),
         )
     ).scalars():
-        if 'link' in decision.restore and decision.restore.get('after') == before:
-            decision.restore = {**decision.restore, 'after': after}
+        restore = decision.restore
+        if 'link' not in restore or restore.get('after') != before:
+            continue
+        field, words = restore['link'][:2]
+        linked = decision.corrected_target_id or decision.target_id
+        touched = any(
+            start < m.end() and m.start() < end
+            for m in _plain_links(texts_before.get(field) or '')
+            if int(m.group('id')) == linked and m.group('label') == words
+            for start, end, _ in changes.get(field, ())
+        )
+        if not touched:
+            decision.restore = {**restore, 'after': locale.version}
 
 
 def _put_back(decision, locale, near=None):
@@ -1186,7 +1200,10 @@ def undo_link_suggestion(request):
     else:
         if locale.version != request.validated['version']:
             raise HTTPConflict('the text changed: undo it from the history')
-        if decision.restore.get('after') != locale.version:
+        if (
+            decision.restore.get('after') != locale.version
+            or decision.restore.get('locale') != locale.id
+        ):
             # edited since the apply (not by an apply or an undo): the link
             # found may be a contributor's, at the same words
             raise HTTPConflict('the text changed: undo it from the history')
@@ -1219,7 +1236,7 @@ def undo_link_suggestion(request):
             )
         before = locale.version
         changes = {field: [(link.start(), link.end(), new)]}
-        _, versions, text_comment, update_types = _write_text(
+        texts_before, versions, text_comment, update_types = _write_text(
             request, document, locale, changes, {UNDO: 1}
         )
         others = _others(document.document_id, lang)
@@ -1238,7 +1255,7 @@ def undo_link_suggestion(request):
         _follow(others, _shifts(changes), before, locale.version)
         DBSession.delete(decision)
         DBSession.flush()
-        _carry(document.document_id, lang, before, locale.version)
+        _carry(locale, before, changes, texts_before)
         DBSession.flush()
         restored = _put_back(
             decision,
