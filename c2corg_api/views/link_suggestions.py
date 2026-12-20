@@ -1099,9 +1099,17 @@ def undo_link_suggestion(request):
     )
     if decision is None or decision.reverted_at is not None:
         raise HTTPConflict('undone already: reload the text')
-    # locked as a save locks them, the locale then the document (FOR NO KEY
-    # UPDATE: a save's version still refers to it): a merge (or a change to
-    # personal) waits for the undo, or is seen
+    # locked: the document (FOR NO KEY UPDATE), then the locale. A save of
+    # the figures and the text updates them in that order; a save of the text
+    # only locks its locale, then key-shares the document (its version), which
+    # FOR NO KEY UPDATE lets through: no cycle with either. A merge (or a
+    # change to personal) waits for the undo, or is seen.
+    document = DBSession.get(
+        Document,
+        decision.document_id,
+        with_for_update={'key_share': True},
+        populate_existing=True,
+    )
     DBSession.execute(
         select(DocumentLocale.id)
         .where(
@@ -1109,12 +1117,6 @@ def undo_link_suggestion(request):
             DocumentLocale.lang == decision.lang,
         )
         .with_for_update()
-    )
-    document = DBSession.get(
-        Document,
-        decision.document_id,
-        with_for_update={'key_share': True},
-        populate_existing=True,
     )
     # merged or personal since: not to be written any more, as apply refuses it
     if (
