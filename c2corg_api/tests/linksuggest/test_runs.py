@@ -536,6 +536,115 @@ def test_decisions_written_during_a_run(session, data):
     assert suggestions(session, data['route']) == {}
 
 
+def test_dismissal_undone_during_a_run(session, data):
+    """A run keeps a suggestion whose dismissal was undone since it read them."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    pair = ('add', data['galise'])
+    assert pair in suggestions(session, data['route'])
+    dismissal = LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['galise'],
+        key='pointe de la galise',
+        rule='assoc_full',
+        level='high',
+        matched='Pointe de la Galise',
+        outcome=DISMISSED,
+    )
+    session.add(dismissal)
+    session.commit()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    # meanwhile: the dismissal undone
+    session.delete(dismissal)
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    assert pair in suggestions(session, data['route'])
+
+
+def test_apply_undone_during_a_run(session, data):
+    """A run keeps a suggestion whose apply was undone since it read them."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    pair = ('add', data['carro'])
+    # applied, then undone: the link removed from the text (as now), the
+    # decision deleted after the run read the feedback
+    applied = LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['carro'],
+        key='refuge du carro',
+        rule='assoc_full',
+        level='high',
+        matched='Refuge du Carro',
+        outcome=APPLIED,
+    )
+    session.add(applied)
+    session.commit()
+    feedback = runs.read_feedback(session)
+    session.delete(applied)
+    session.commit()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            feedback,
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    # not taken for a revert: the moderator withdrew the decision
+    assert pair in suggestions(session, data['route'])
+
+
+def test_text_written_during_a_run(session, data):
+    """A run leaves the suggestions of a text written since it read it."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    route = session.get(Route, data['route'])
+    text = route.locales[0].description
+    pair = ('add', data['galise'])
+    assert pair in suggestions(session, data['route'])
+    # read linked (an apply), then written without the link (its undo, the
+    # suggestion put back) before the run writes
+    linked = text.replace(
+        'Pointe de la Galise', f'[[waypoints/{data["galise"]}|Pointe de la Galise]]'
+    )
+    assert linked != text
+    edit_route(session, data, linked)
+    session.commit()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            runs.read_feedback(session),
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+    edit_route(session, data, text)
+    session.commit()
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    assert pair in suggestions(session, data['route'])
+    assert decisions(session, data['route']) == []
+    # seen by the run: not forgotten as a locale gone
+    assert session.get(LinkSuggestionLocale, (data['route'], 'fr')).analysed_at == T1
+
+
 def test_pattern_ignores_accents():
     assert re.fullmatch(runs._pattern('percee'), 'percée')
     assert re.fullmatch(runs._pattern('percee'), 'percee')

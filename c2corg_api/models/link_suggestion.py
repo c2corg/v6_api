@@ -162,6 +162,10 @@ class LinkSuggestionDecision(Base):
     # the link written was removed from the text afterwards (the job sees
     # the pair unlinked again): a negative signal, not suggested again
     reverted_at = Column(DateTime(timezone=True))
+    # what a moderator's decision needs to be undone: the suggestion as it
+    # was (field, start, end, associated, distance_km, capitalized, mentions,
+    # locale_version), and an apply's link written ('link': [field, words])
+    restore = Column(JSONB)
 
     __table_args__ = (
         # a pair dismissed is never suggested again

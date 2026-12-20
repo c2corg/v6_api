@@ -48,6 +48,7 @@ from c2corg_api.views.link_suggestions import (
     read_link_suggestion_stats,
     read_link_suggestions,
     set_link_suggestion_name,
+    undo_link_suggestion,
 )
 from c2corg_api.views.site_addresses import (
     read_document_link,
@@ -218,6 +219,13 @@ WRITES = [
         dismiss_link_suggestion,
         tags.LINK_AND_IMAGE_CHECKS,
         'Dismiss a suggested internal link',
+    ),
+    (
+        '/documents/link-suggestions/undo',
+        'POST',
+        undo_link_suggestion,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Undo a decision on a suggested internal link',
     ),
     (
         '/documents/link-suggestions/name',
