@@ -612,10 +612,9 @@ The principle: **what is offered is pertinent enough to be linked as it is.** So
   textarea).
 - **A Missing links button** in the toolbar, with the count of the field, opens a panel (where the images and emojis
   panels open): a row per suggestion, its excerpt, the document, **Link**, **Change…**, **Show** (selects the words in
-  the text). The keyboard and screen reader path, and the main one on phones. A switch turns the underlines off (kept
-  on the device).
-- **A line by Save** sums up the language edited (the count per field, each a link to its field); it never blocks
-  saving.
+  the text). The keyboard and screen reader path, and the main one on phones. A switch turns the underlines off: a
+  preference of the user, kept on all their devices as the other UI preferences (`/users/ui-preferences`, the
+  welcome tour seen...).
 - **Change…** opens the link dialog (below) on the suggestion: the document (the suggested one marked, the others of
   the name, the documents associated, a search), the words (a tap widens or narrows them, as the moderators' Correct
   dialog) and the place (the other mentions of the name, when there are some).
@@ -671,9 +670,9 @@ inline edit of the moderators (step 2) can use it too.
 ### Steps
 
 1. **The link dialog** (UI only).
-2. **The endpoint, then the panel**: the button, the count, the list, **Change…**, the line by Save.
+2. **The endpoint, then the panel**: the button, the count, the list, **Change…**.
 3. **The underlines and the card**, the bar of the phones.
-4. Later, maybe: a list of documents when `[[` is typed, placed by the overlay.
+4. **Autocomplete on `[[`**, a later step: a list of documents at the cursor when `[[` is typed, placed by the overlay.
 
 ### Cost of a call
 
