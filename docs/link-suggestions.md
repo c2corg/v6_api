@@ -643,7 +643,7 @@ The link button of the editor opens a dialog with two tabs:
   edited), with type filters. The label is the selected words, or the title of the document. It writes
   `[[type/id|label]]` and shows it before.
 - **Web address**: a camptocamp.org address of a document (as the paste rule, `parseSiteDocumentAddress`) is written
-  `[[type/id#anchor|label]]`, its title read from `GET /documents/{id}/link`; other addresses `[text](url)`.
+  `[[type/id#anchor|label]]`, its title read from `GET /documents/link/{id}`; other addresses `[text](url)`.
 
 It needs no new API route: it can come first.
 
