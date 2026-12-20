@@ -1063,8 +1063,19 @@ def undo_link_suggestion(request):
     if decision is None or decision.reverted_at is not None:
         raise HTTPConflict('undone already: reload the text')
     document = DBSession.get(Document, decision.document_id)
+    # merged or personal since: not to be written any more, as apply refuses it
+    if (
+        document is None
+        or document.redirects_to
+        or not DBSession.execute(
+            select(Document.document_id).where(
+                Document.document_id == document.document_id, collaborative(Document)
+            )
+        ).first()
+    ):
+        raise HTTPConflict('the document is merged or not collaborative any more')
     lang = decision.lang
-    locale = document.get_locale(lang) if document is not None else None
+    locale = document.get_locale(lang)
     if locale is None:
         raise HTTPConflict('the text is gone')
     versions = text_comment = None

@@ -670,6 +670,18 @@ def test_undo_retarget_dismissed_not_in_code(client, session, data):  # noqa: F8
     assert back.start_pos == text.rindex(link)
 
 
+def test_undo_refused_on_a_merged_document(client, session, data):  # noqa: F811
+    galise = suggested(session, data)[('add', data['galise'])]
+    decision = dismiss(client, galise.id)
+    session.get(Route, data['route']).redirects_to = data['personal']
+    session.commit()
+
+    undo(client, decision, status=409)
+
+    # kept: nothing written to the document merged
+    assert session.get(LinkSuggestionDecision, decision) is not None
+
+
 def test_words_at_in_plain_text_only():
     text = (
         'Le [Refuge du Carro](https://example.org), `Refuge du Carro`, Refuge du Carro'
