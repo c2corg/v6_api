@@ -148,20 +148,19 @@ class TestGuide:
     """The guide to the API heads the document (#2878, phase 6)."""
 
     SECTIONS = (
-        'Overview',
         'Terms of use',
+        'Stability',
+        'Overview',
         'Authentication',
         'Rate limiting',
-        'Refused requests',
-        'Timeouts and limits',
         'Errors',
+        'When a request fails',
         'Editing documents',
         'Languages',
         'Pagination',
         'Caching',
         'CORS',
         'Search filters',
-        'Stability',
     )
 
     def test_description(self):

@@ -4,6 +4,72 @@ The rules every route follows: authentication, rate limits, errors, caching, pag
 are in the [OpenAPI document](https://api.camptocamp.org/openapi.json), browsed with
 [Swagger UI](https://api.camptocamp.org/docs) or [ReDoc](https://api.camptocamp.org/redoc). This guide heads both.
 
+## Terms of use
+
+Camptocamp.org is a collaborative guidebook run by a non-profit association of volunteers. Before you build an
+application or a service on the API, read [Use of Camptocamp's API](https://www.camptocamp.org/articles/1975413):
+it tells how to ask the association. In short:
+
+- **Ask first**, and **identify your application** on every request.
+- **Respect the licences**: credit the authors and camptocamp.org, and reuse no personal content in a commercial
+  application without an agreement.
+- **Give back**: link each document you show to camptocamp.org, where your users can correct it.
+
+The conditions:
+
+1. **Licences and terms of service**: follow the [terms of service](https://www.camptocamp.org/articles/106731) of
+   camptocamp.org and the [licence](https://www.camptocamp.org/articles/106728) of each document (`license`, see
+   Overview below):
+   - [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) (attribution, share alike): the collaborative
+     documents, which can be reused and adapted, crediting their authors and camptocamp.org and sharing the
+     changes under the same licence;
+   - [CC BY-NC-ND](https://creativecommons.org/licenses/by-nc-nd/3.0/) (attribution, non commercial, no
+     derivatives): the personal documents, among them the outings and many images. They **cannot be reused in a
+     commercial or freemium application** without a specific agreement;
+   - the copyrighted images cannot be reused at all.
+
+   In all cases, credit the authors and the images, and link to the document on camptocamp.org
+   (`license.attribution_url`, the history page of the document, lists its authors).
+2. **Annual membership**: running the servers has a cost. A professional or commercial project, or a third-party
+   application with a regular traffic, joins the Camptocamp association every year, as a legal person (a company,
+   an organisation), on [HelloAsso](https://www.helloasso.com/associations/camptocamp-association), for as long as
+   its service uses the API. A purely volunteer, academic, research or non-profit project: contact the association
+   to discuss it.
+3. **"Edit on camptocamp.org"**: each document shown carries a clear button or link to camptocamp.org, so that
+   your users can correct what they see there, rather than errors lingering in your application. For the
+   collaborative documents, link their edit page: `https://www.camptocamp.org/{path}/edit/{id}/{lang}`, e.g.
+   `https://www.camptocamp.org/routes/edit/56789/fr`. The personal documents (outings, profiles, incident reports,
+   personal articles and images) can only be changed by their authors: link their page instead,
+   `https://www.camptocamp.org/{path}/{id}/{lang}`.
+4. **Identify your application**: send a `User-Agent` or a `Referer` that names the application and how to reach
+   you (see Identify your client below), so that the association can contact you about a problem or a peak of
+   traffic before limiting or blocking it.
+5. **Calls from a browser**: give the association the origins of your site, to be allowed by CORS (see CORS below).
+6. **Reasonable use**: stay within the rate limits, and cache what you read (see Rate limiting below).
+7. **Changes**: the association pays for the infrastructure and the moderation, and may change these conditions,
+   the limits and the technical rules at any time.
+
+Also:
+
+- **No guarantee**: the content is written by the community, about a dangerous activity. It can be incomplete,
+  out of date or wrong, and is given without any guarantee; nor is the API's availability guaranteed. Tell your
+  users so, and show the date of the information and its source.
+- **Personal data**: the profiles, outings and other personal documents hold data about their authors, who can
+  change, mask or delete them, and remove their account. Do not keep copies of them longer than needed: read them
+  again, and drop what is no longer served.
+- **Your users' accounts**: see Authentication below.
+
+A non-commercial, open source or collaborative project? The association already works with community and
+scientific projects, such as [YETI](https://www.camptocamp.org/yeti) (snow safety) and SERAC (accidents and
+incidents): get in touch to explore a cooperation.
+
+## Stability
+
+The API is not versioned: it changes with the camptocamp.org interface, which is its main client. New fields and
+routes are added without notice; removals and changes of behaviour are rare and are announced in the
+[changelog](https://github.com/c2corg/v6_api/wiki/Changelog). Ignore the fields you do not know, and follow the
+[source](https://github.com/c2corg/v6_api) for the details.
+
 ## Overview
 
 - **Base URL**: `https://api.camptocamp.org`, with no path prefix (`https://api.camptocamp.org/routes/56789`). For
@@ -22,43 +88,14 @@ are in the [OpenAPI document](https://api.camptocamp.org/openapi.json), browsed 
   | `/images`     | `i`  | `/maps`      | `m`  |
   | `/xreports`   | `x`  | `/profiles`  | `u`  |
 
-  `GET /{path}` lists them, `GET /{path}/{id}` reads one, `POST /{path}` creates one (not for `profiles`: a profile is created with its account, at
-   registration), `PUT /{path}/{id}` changes it.
+  `GET /{path}` lists them, `GET /{path}/{id}` reads one, `POST /{path}` creates one (not for `profiles`: a profile
+  is created with its account, at registration), `PUT /{path}/{id}` changes it.
 - **Licence of the content**: given in each document read (`license`). The collaborative documents (waypoints,
   routes, books, areas, collaborative articles and images) are under
   [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), the personal ones (outings, profiles, incident
   reports, personal articles and images) under [CC BY-NC-ND 3.0](https://creativecommons.org/licenses/by-nc-nd/3.0/);
   some images are copyrighted. `license.attribution_url` is the history page of the document, which lists its
-  authors: link it where you reuse the content.
-
-## Terms of use
-
-Camptocamp.org is run by a non-profit association of volunteers. An application or a service built on the API
-(a web site, a mobile application, a tool of a company...) must first ask the association: see
-[how to use the camptocamp.org API](https://www.camptocamp.org/articles/1975413), which tells how to ask. Access is
-given on these conditions:
-
-1. **Licences and terms of service**: follow the [terms of service](https://www.camptocamp.org/articles/106731) of
-   camptocamp.org and the [licence](https://www.camptocamp.org/articles/106728) of each document (see Overview
-   above): [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) (attribution, share alike) or [CC BY-NC-ND](https://creativecommons.org/licenses/by-nc-nd/3.0/) (attribution,
-   non commercial, no derivatives). The outings and the other documents under CC BY-NC-ND **cannot be reused in a
-   commercial or freemium application** without a specific agreement. Credit the authors, the images and
-   camptocamp.org as the licence asks.
-2. **Annual membership**: to help cover the costs of the infrastructure, a company joins the Camptocamp
-   association every year, as a legal person, on
-   [HelloAsso](https://www.helloasso.com/associations/camptocamp-association), for as long as its service runs.
-3. **"Edit on camptocamp.org"**: each document shown carries a button or link to the edit page of that document on
-   camptocamp.org (`https://www.camptocamp.org/{path}/edit/{id}/{lang}`, e.g.
-   `https://www.camptocamp.org/routes/edit/56789/fr`), so that its users help improve the collaborative guidebook.
-4. **Identify your application**: send a `User-Agent` or a `Referer` that names the application and how to reach
-   you (see below), so that the association can contact you in case of a problem or a peak of traffic.
-5. **Calls from a browser**: give the association the origins of your site, to be allowed by CORS (see CORS below).
-6. **Reasonable use**: stay within the rate limits (see Rate limiting below).
-7. **Changes**: the association pays for the infrastructure, and may change these conditions.
-
-A non-commercial and collaborative project? The association already works with community projects, such as
-[YETI](https://www.camptocamp.org/yeti) (snow safety) and SERAC (accidents and incidents): get in touch to
-explore a cooperation.
+  authors: link it where you reuse the content (see Terms of use above).
 
 ## Identify your client (`User-Agent`)
 
@@ -73,7 +110,7 @@ User-Agent: my-topo-app/2.1 (+https://example.org/my-topo-app; contact@example.o
 
 - Do not send the default `User-Agent` of your HTTP library (`python-requests/…`, `curl/…`, `okhttp/…`…), nor copy
   the one of a browser: a desktop browser `User-Agent` sent without the headers a real browser sends is refused
-  (`403`, see Refused requests below), and anonymous clients are the first ones to be limited or blocked.
+  (`403`, see When a request fails below), and anonymous clients are the first ones to be limited or blocked.
 - A named client can be told about a problem rather than blocked.
 - Code that runs in a browser cannot set `User-Agent`: the browser sends its own, and the `Referer` of your site
   identifies it (do not hide it with a `Referrer-Policy` of `no-referrer`; see also CORS below).
@@ -93,6 +130,10 @@ data, the moderation). Writing needs an account.
    installed application), renewals included: then log in again.
 4. `POST /users/logout` revokes the token. `GET /users/token` tells whether a token is still valid, and its expiry.
 
+**An application that signs its users in** sends their username and password to the API only, over HTTPS, at
+login: never store the password, nor log it, keep the token instead. Use the account only for what the user asked.
+For automated writes, ask the association for a robot account.
+
 A token that is unknown, expired or revoked is refused (`401 Invalid token`) **on every route, public ones
 included**: drop it and retry without, or log in again. A blocked account gets `403`. A route that needs an account
 answers `403 Authentication required` without a token, `403 Moderator role required` without the role.
@@ -106,7 +147,8 @@ at any time, without notice**: do not build on their exact values.
 
 - Over a limit, the answer is `429 Too Many Requests`, with the usual error body and a `Retry-After` header (the
   seconds to wait). It can come on any route.
-- The operations the API itself limits declare their `429`, and their current limits in `x-rate-limit`.
+- The operations the API itself limits declare their `429`, and their limits in `x-rate-limit`: the values of the
+  moment, which may change too.
 - An account that keeps going over its write quota can be **blocked**.
 
 What to do:
@@ -115,20 +157,6 @@ What to do:
 - Cache what you read (see Caching below), and send a `User-Agent` that names your application and how to
   reach you (see Identify your client above).
 - For heavy automated editing, or a higher volume, ask the association.
-
-## Refused requests
-
-The proxy answers some requests `403`, with an HTML page rather than JSON: requests from some cloud provider ranges,
-some bots, scanner paths (`/wp-…`, `/.git`, `/.env`, `*.php`…), and fake browsers. A desktop Chrome `User-Agent`
-sent without the `sec-ch-ua` and `sec-fetch-mode` headers a real browser sends is refused: a script should send its
-own `User-Agent`, not a browser's (see Identify your client above). `robots.txt` is served by the proxy.
-
-## Timeouts and limits
-
-- The request headers must arrive within 10 s.
-- An answer that takes more than 50 s becomes `504`.
-- When every API server is busy, requests wait up to 10 s, then get `503`. `503` also during maintenance.
-- No limit on the size of the body at the proxy; the API limits the length of the texts of a document.
 
 ## Errors
 
@@ -156,7 +184,15 @@ One exception: an invalid parameter or body (wrong type, missing field, not JSON
 | 429    | rate limited (see above)                                                                                |
 | 500    | an error of the API                                                                                     |
 | 503    | the search (Elasticsearch) or another service is unavailable, a budget is spent, maintenance            |
-| 504    | timeout at the proxy                                                                                    |
+| 504    | timeout (see When a request fails)                                                                      |
+
+## When a request fails
+
+- **`403` with an HTML page** (not JSON): the request was refused before reaching the API, as some automated
+  traffic is, and the programs that pretend to be a browser. Send your own `User-Agent` (see Identify your client
+  above); if you are refused all the same, contact the association.
+- **`504`**: the answer took more than 50 s. Ask for less (a smaller `limit`, fewer filters).
+- **`503`**: the API or a service it uses is overloaded, unavailable or in maintenance. Retry later, slowly.
 
 ## Editing documents
 
@@ -219,20 +255,18 @@ answers `400` (`invalid limit`): keep it within the maximum.
 
 ## CORS
 
-The API, not the proxy, answers CORS, for the origins of its settings only (the camptocamp.org interface): there is
-no `*`. A request sent with an `Origin` header that is not allowed is refused (`400`, `Origin … not allowed`), on any
+CORS is allowed for the origins of the settings of the API only (the camptocamp.org interface): there is no `*`. A request sent with an `Origin` header that is not allowed is refused (`400`, `Origin … not allowed`), on any
 route.
 
 - **Servers, scripts and native applications**, which send no `Origin`, are not concerned: they can call the API
   directly (with their own `User-Agent`, see above).
 - **A web site that calls the API from its visitors' browsers** (JavaScript `fetch`, `XMLHttpRequest`, a map
   library loading the API…) is blocked by default: the browser sends the page's `Origin`, and the API refuses it.
-  To be allowed, ask for an exception (see Terms of use above), or open an issue on
-  [c2corg/v6_api](https://github.com/c2corg/v6_api/issues) giving the exact origin(s) (`https://www.example.org`, scheme and host, with the port if not the default one),
-  what the site does with the API, and how to reach you. Until it is granted, or instead of it, call the API from
+  To be allowed, ask the association (see Terms of use above), giving the exact origin(s) (`https://www.example.org`,
+  scheme and host, with the port if not the default one), what the site does with the API, and how to reach you. Until it is granted, or instead of it, call the API from
   your own server and serve the result to your pages.
-- Only the proxy's own `429` and `503` answers carry `Access-Control-Allow-Origin: *`. A browser client can read
-  `Content-Type`, and `Retry-After` on the answers that carry it (`Access-Control-Expose-Headers`).
+- A browser client can read `Content-Type`, and `Retry-After` on the answers that carry it
+  (`Access-Control-Expose-Headers`).
 
 ## Search filters
 
@@ -244,10 +278,3 @@ Examples:
 - `GET /waypoints?wtyp=summit&walt=4000,`: summits of 4000 m or more.
 - `GET /outings?act=snow_ice_mixed&date=2026-01-01,2026-01-31`: outings of January 2026.
 - `GET /search?q=mont%20blanc&t=w,r&pl=en`: a word in the titles of waypoints and routes.
-
-## Stability
-
-The API is not versioned: it changes with the camptocamp.org interface, which is its main client. New fields and
-routes are added without notice; removals and changes of behaviour are rare and are announced in the
-[changelog](https://github.com/c2corg/v6_api/wiki/Changelog). Ignore the fields you do not know, and follow the
-[source](https://github.com/c2corg/v6_api) for the details.
