@@ -52,6 +52,7 @@ from c2corg_api.models.link_suggestion import (
     REASONS,
     LinkSuggestion,
     LinkSuggestionDecision,
+    LinkSuggestionKeyLevel,
     LinkSuggestionKeyOverride,
     LinkSuggestionRun,
 )
@@ -963,6 +964,46 @@ def _words_at(text, words, near):
     return min(found)[1:] if found else None
 
 
+def _plain_links(text):
+    """Return the wikilinks of a text, not those in code.
+
+    Nor in other markup the analysis does not read.
+    """
+    masked = [
+        (m.start(), m.end())
+        for m in NOT_TEXT_RE.finditer(text)
+        if not m.group().startswith('[[')
+    ]
+    return [
+        m
+        for m in WIKILINK_RE.finditer(text)
+        if not any(a <= m.start() and m.end() <= b for a, b in masked)
+    ]
+
+
+def _level_now(decision):
+    """Return the level of a suggestion put back, as the name is set now.
+
+    A moderator may have set the name aside or lowered it since the decision
+    (an add): None when set aside, else the level to check, or as it was.
+    """
+    if decision.action != 'add':
+        return decision.level
+    override = DBSession.get(LinkSuggestionKeyOverride, decision.key)
+    if override is not None:
+        level = None if override.action == ALLOW else override.action
+    else:
+        # as the feedback set it at the last run, or a moderator since
+        level = DBSession.execute(
+            select(LinkSuggestionKeyLevel.level).where(
+                LinkSuggestionKeyLevel.key == decision.key
+            )
+        ).scalar_one_or_none()
+    if level == BLOCK:
+        return None
+    return CHECK if level == CHECK else decision.level
+
+
 def _put_back(decision, locale, near=None):
     """Put the suggestion of a decision undone back, as it is in the text now.
 
@@ -970,8 +1011,11 @@ def _put_back(decision, locale, near=None):
     (add: outside a link; retarget: the link to the document linked then) the
     nearest to `near`, its other mentions left to the next run. Return the
     suggestion, or None: not in the text any more, or suggested again
-    meanwhile (the next run decides).
+    meanwhile, or its name set aside since (the next run decides).
     """
+    level = _level_now(decision)
+    if level is None:
+        return None
     restore = decision.restore
     field = restore['field']
     text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
@@ -1001,18 +1045,11 @@ def _put_back(decision, locale, near=None):
         )
     elif decision.action == 'retarget':
         at = restore['start'] if near is None else near
-        # not a link in code (or other markup the analysis does not read)
-        masked = [
-            (m.start(), m.end())
-            for m in NOT_TEXT_RE.finditer(text)
-            if not m.group().startswith('[[')
-        ]
         found = [
             (abs(m.start() - at), m.start(), m.end())
-            for m in WIKILINK_RE.finditer(text)
+            for m in _plain_links(text)
             if int(m.group('id')) == decision.current_target_id
             and m.group('label') == decision.matched
-            and not any(a <= m.start() and m.end() <= b for a, b in masked)
         ]
         place = min(found)[1:] if found else None
     else:
@@ -1032,7 +1069,7 @@ def _put_back(decision, locale, near=None):
         target_id=decision.target_id,
         current_target_id=decision.current_target_id,
         rule=decision.rule,
-        level=decision.level,
+        level=level,
         associated=restore['associated'],
         distance_km=restore['distance_km'],
         capitalized=restore['capitalized'],
@@ -1062,7 +1099,10 @@ def undo_link_suggestion(request):
     )
     if decision is None or decision.reverted_at is not None:
         raise HTTPConflict('undone already: reload the text')
-    document = DBSession.get(Document, decision.document_id)
+    # locked: a merge (or a change to personal) waits for the undo, or is seen
+    document = DBSession.get(
+        Document, decision.document_id, with_for_update=True, populate_existing=True
+    )
     # merged or personal since: not to be written any more, as apply refuses it
     if (
         document is None
@@ -1089,9 +1129,10 @@ def undo_link_suggestion(request):
         field, words, *replaced = decision.restore['link']
         linked = decision.corrected_target_id or decision.target_id
         text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
+        # not a link in code: a contributor may have quoted it there
         links = [
             m
-            for m in WIKILINK_RE.finditer(text or '')
+            for m in _plain_links(text or '')
             if int(m.group('id')) == linked and m.group('label') == words
         ]
         if len(links) != 1:

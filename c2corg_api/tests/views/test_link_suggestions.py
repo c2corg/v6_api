@@ -682,6 +682,58 @@ def test_undo_refused_on_a_merged_document(client, session, data):  # noqa: F811
     assert session.get(LinkSuggestionDecision, decision) is not None
 
 
+def set_name(client, key, action):
+    client.post_json(
+        '/documents/link-suggestions/name',
+        {'key': key, 'action': action},
+        headers=moderator(),
+        status=200,
+    )
+
+
+def test_undo_dismissal_follows_the_name_as_set_now(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro, galise = (
+        stored_now[('add', data['carro'])],
+        stored_now[('add', data['galise'])],
+    )
+    carro_key, galise_key = carro.key, galise.key
+    assert (carro.level, galise.level) == ('high', 'high')
+    carro_decision = dismiss(client, carro.id)
+    galise_decision = dismiss(client, galise.id)
+    # set aside, and lowered, by a moderator since
+    set_name(client, carro_key, 'block')
+    set_name(client, galise_key, 'check')
+
+    assert undo(client, carro_decision).json['restored'] is None
+    body = undo(client, galise_decision).json
+
+    restored = fresh(session, data['route'])
+    assert ('add', data['carro']) not in restored
+    assert restored[('add', data['galise'])].id == body['restored']
+    assert restored[('add', data['galise'])].level == 'check'
+
+
+def test_undo_apply_not_a_link_in_code(client, session, data):  # noqa: F811
+    carro = suggested(session, data)[('add', data['carro'])]
+    carro_id = carro.id
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': carro_id}]).json
+    decision = applied['decisions'][0]['decision']
+    # a contributor quotes the link in code
+    locale = session.get(Route, data['route']).get_locale('fr')
+    quoted = f'`[[waypoints/{data["carro"]}|Refuge du Carro]]`'
+    locale.description += f'\n\n{quoted}'
+    session.commit()
+    version, _ = route_text(session, data)
+
+    undo(client, decision, version)
+
+    _, text = route_text(session, data)
+    assert 'Monter au Refuge du Carro puis' in text
+    assert text.endswith(quoted)
+
+
 def test_words_at_in_plain_text_only():
     text = (
         'Le [Refuge du Carro](https://example.org), `Refuge du Carro`, Refuge du Carro'
