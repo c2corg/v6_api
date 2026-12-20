@@ -486,15 +486,16 @@ links, then a dismissal per line dismissed), and a mark is cancelled before that
 decisions (the ids are in the answers of apply and dismiss):
 
 - **A dismissal**: the decision is deleted, no version; the suggestion is back, at its place if the text did not
-  change since, else at the same words in plain text (not in a link, a URL or code), the nearest (its other mentions
-  left to the next run). Words gone from the text, or the pair suggested or linked meanwhile: the answer has
+  change since, else (its other mentions left to the next run): an `add` at the same words in plain text (not in a
+  link, a URL or code), the nearest; a `retarget` on the nearest link to the document linked then with the same label
+  (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, or the pair suggested or linked meanwhile: the answer has
   `restored: null`, nothing back until the next run analyses the text. A run that read the decisions before the undo
   reads them again under the lock before it writes, so it does not drop the suggestion back; and it leaves the
   suggestions of a text written since it read it (an edit, an apply, an undo), analysed again by the next run.
 - **A link applied**: refused (409) unless the locale is at `version`, the version the moderator saw: someone else
   edited it since, it is reverted from the history, as any other (the job sees the pair unlinked again and records
-  the revert). Else a new version without the link (an `add`: its words; a `retarget`: the link to the document
-  linked before), commented `Liens internes annulés : 1`; the other suggestions follow the new text, the decision is
+  the revert). Else a new version without the link (an `add`: its words; a `retarget`: the link replaced, as it
+  was, with its language and section), commented `Liens internes annulés : 1`; the other suggestions follow the new text, the decision is
   deleted (no revert: the measures count nothing) and the suggestion is back at its words.
 - A duplicate removed is not undone (its links are back from the history); nor the decisions recorded before
   `link_suggestion_decisions.restore`, which keeps what a decision needs to be undone: the suggestion as it was, and

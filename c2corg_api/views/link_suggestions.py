@@ -825,14 +825,15 @@ def apply_link_suggestions(request):
         for field, start, end, new in edits:
             changes.setdefault(field, []).append((start, end, new))
         if suggestion.action != 'remove':
-            # the link written, to undo it: its field and words
+            # the link written, to undo it: its field and words (a retarget:
+            # and the link replaced, with its language or section)
             field, start, end, _ = edits[0]
-            words = (
-                getattr(locale, field)[start:end]
+            original = getattr(locale, field)[start:end]
+            written[suggestion.id] = (
+                [field, original]
                 if suggestion.action == 'add'
-                else suggestion.matched
+                else [field, suggestion.matched, original]
             )
-            written[suggestion.id] = [field, words]
 
     # the links written or removed, by action
     counts = {}
@@ -1000,11 +1001,18 @@ def _put_back(decision, locale, near=None):
         )
     elif decision.action == 'retarget':
         at = restore['start'] if near is None else near
+        # not a link in code (or other markup the analysis does not read)
+        masked = [
+            (m.start(), m.end())
+            for m in NOT_TEXT_RE.finditer(text)
+            if not m.group().startswith('[[')
+        ]
         found = [
             (abs(m.start() - at), m.start(), m.end())
             for m in WIKILINK_RE.finditer(text)
             if int(m.group('id')) == decision.current_target_id
             and m.group('label') == decision.matched
+            and not any(a <= m.start() and m.end() <= b for a, b in masked)
         ]
         place = min(found)[1:] if found else None
     else:
@@ -1067,7 +1075,7 @@ def undo_link_suggestion(request):
     else:
         if locale.version != request.validated['version']:
             raise HTTPConflict('the text changed: undo it from the history')
-        field, words = decision.restore['link']
+        field, words, *replaced = decision.restore['link']
         linked = decision.corrected_target_id or decision.target_id
         text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
         links = [
@@ -1087,7 +1095,12 @@ def undo_link_suggestion(request):
                 or linked_before.type not in LINK_PATHS
             ):
                 raise HTTPConflict('the document linked before is gone')
-            new = _link(linked_before.type, linked_before.document_id, words)
+            # the link as it was (its language, its section), else rebuilt
+            new = (
+                replaced[0]
+                if replaced
+                else _link(linked_before.type, linked_before.document_id, words)
+            )
         before = locale.version
         changes = {field: [(link.start(), link.end(), new)]}
         _, versions, text_comment, update_types = _write_text(

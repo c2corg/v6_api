@@ -618,6 +618,58 @@ def test_undo_retarget_of_a_link_written_twice(client, session, data):  # noqa: 
     assert (back.start_pos, back.end_pos) == (second, second + len(link))
 
 
+def _retarget(session, data, version, start, link):  # noqa: F811
+    retarget = LinkSuggestion(
+        document_id=data['route'],
+        lang='fr',
+        locale_version=version,
+        action='retarget',
+        field='description',
+        start_pos=start,
+        end_pos=start + len(link),
+        matched='Refuge du Carro',
+        key='refuge du carro',
+        target_id=data['carro'],
+        current_target_id=data['galise'],
+        rule='retarget',
+        level='check',
+        capitalized=True,
+    )
+    session.add(retarget)
+    session.commit()
+    return retarget
+
+
+def test_undo_retarget_keeps_the_link_as_it_was(client, session, data):  # noqa: F811
+    link = f'[[waypoints/{data["galise"]}/fr#acces|Refuge du Carro]]'
+    version = edit_route(session, data, f'Monter au {link}.')
+    suggested(session, data)
+    retarget = _retarget(session, data, version, 10, link)
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': retarget.id}]).json
+
+    undo(client, applied['decisions'][0]['decision'], applied['version'])
+
+    # its language and section back, not only the document
+    assert route_text(session, data)[1] == f'Monter au {link}.'
+
+
+def test_undo_retarget_dismissed_not_in_code(client, session, data):  # noqa: F811
+    link = f'[[waypoints/{data["galise"]}|Refuge du Carro]]'
+    version = edit_route(session, data, f'Monter au {link}.')
+    suggested(session, data)
+    decision = dismiss(client, _retarget(session, data, version, 10, link).id)
+    # a copy in code now nearer the place it had
+    text = f'Monter au `{link}`, puis plus loin au {link}.'
+    edit_route(session, data, text)
+    session.commit()
+
+    undo(client, decision)
+
+    back = fresh(session, data['route'])[('retarget', data['carro'])]
+    assert back.start_pos == text.rindex(link)
+
+
 def test_words_at_in_plain_text_only():
     text = (
         'Le [Refuge du Carro](https://example.org), `Refuge du Carro`, Refuge du Carro'
