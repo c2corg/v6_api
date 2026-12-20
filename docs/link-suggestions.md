@@ -191,7 +191,7 @@ Done on the branch `feat/link-suggestions` (switched off by default, `link_sugge
 | `GET /documents/link-suggestions/{id}` | Those of a document, with its texts and versions (to edit inline) |
 | `POST /documents/link-suggestions/apply` | Write suggestions into a text (step 2): one version of the locale, commented in its language; the rest of the text at its new positions |
 | `POST /documents/link-suggestions/dismiss` | Dismiss one (`id`, optional `reason`): the pair is not suggested again |
-| `POST /documents/link-suggestions/undo` | Undo a decision of the moderator: a dismissal, or a link applied (a new version, refused once the text changed) |
+| `POST /documents/link-suggestions/undo` | Undo a decision of the moderator: a dismissal, or a link applied (a new version, refused unless the text is at the version given) |
 | `POST /documents/link-suggestions/name` | Set aside (`block`), lower (`check`), allow (`allow`) a name, or back to the decisions (`null`) |
 | `GET /documents/link-suggestions/stats` | Per rule: open suggestions, decisions by outcome, reverts, moderators, `automatic_ready`; the names dismissed; the last runs |
 
@@ -498,11 +498,12 @@ decisions (the ids are in the answers of apply and dismiss):
 - **A link applied**: refused (409) unless the locale is at `version`, the version the moderator saw: someone else
   edited it since, it is reverted from the history, as any other (the job sees the pair unlinked again and records the
   revert). Else a new version without the link (an `add`: its words; a `retarget`: the link replaced, as it was, with
-  its language and section), commented `Liens internes annulés : 1`; the other suggestions follow the new text, the
-  decision is deleted (no revert: the measures count nothing) and the suggestion is back at its words, as for a
-  dismissal (`restored: null` when the words of the suggestion are not in plain text any more, e.g. after a correction
-  to other words). The link undone is the only one to that document with those words, a link in code not counted:
-  several, or none, is a 409.
+  its language and section), commented `Liens internes annulés : 1`; the other suggestions follow the new text (after
+  a `retarget` undone, an `add` of the document linked again is deleted, as after an apply), the decision is deleted
+  (no revert: the measures count nothing) and the suggestion is back at its words, as for a dismissal (`restored:
+  null` when the words of the suggestion are not in plain text any more, e.g. after a correction to other words). The
+  link undone is the only one to that document with those words in the field of the decision, a link in code not
+  counted: several, or none, is a 409.
 - **Either** is refused (409) on a document merged or made personal since: its row is locked first, so a merge waits
   for the undo, or is seen by it.
 - A duplicate removed is not undone (its links are back from the history); nor the decisions recorded before

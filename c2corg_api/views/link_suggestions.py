@@ -40,7 +40,7 @@ from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.common.attributes import area_types
-from c2corg_api.models.document import Document
+from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.models.feed import update_feed_document_update
 from c2corg_api.models.link_suggestion import (
@@ -1099,9 +1099,22 @@ def undo_link_suggestion(request):
     )
     if decision is None or decision.reverted_at is not None:
         raise HTTPConflict('undone already: reload the text')
-    # locked: a merge (or a change to personal) waits for the undo, or is seen
+    # locked as a save locks them, the locale then the document (FOR NO KEY
+    # UPDATE: a save's version still refers to it): a merge (or a change to
+    # personal) waits for the undo, or is seen
+    DBSession.execute(
+        select(DocumentLocale.id)
+        .where(
+            DocumentLocale.document_id == decision.document_id,
+            DocumentLocale.lang == decision.lang,
+        )
+        .with_for_update()
+    )
     document = DBSession.get(
-        Document, decision.document_id, with_for_update=True, populate_existing=True
+        Document,
+        decision.document_id,
+        with_for_update={'key_share': True},
+        populate_existing=True,
     )
     # merged or personal since: not to be written any more, as apply refuses it
     if (
@@ -1158,12 +1171,20 @@ def undo_link_suggestion(request):
         _, versions, text_comment, update_types = _write_text(
             request, document, locale, changes, {UNDO: 1}
         )
-        _follow(
-            _others(document.document_id, lang),
-            _shifts(changes),
-            before,
-            locale.version,
-        )
+        others = _others(document.document_id, lang)
+        if decision.action == 'retarget':
+            # linked again: an ADD of it is done, a retarget to it stale, as
+            # after an apply
+            for suggestion in list(others):
+                if (
+                    suggestion.target_id == decision.current_target_id
+                    and suggestion.action == 'add'
+                    and suggestion.locale_version == before
+                ):
+                    others.remove(suggestion)
+                    DBSession.delete(suggestion)
+            others = [s for s in others if s.target_id != decision.current_target_id]
+        _follow(others, _shifts(changes), before, locale.version)
         DBSession.delete(decision)
         DBSession.flush()
         restored = _put_back(
