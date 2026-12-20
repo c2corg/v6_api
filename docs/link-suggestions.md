@@ -585,14 +585,95 @@ The moderators' feedback is gathered on the forum. To discuss there:
 
 ## Step 3: help in the editor
 
-A panel of the document editor shows the suggestions of the text being edited; a click writes the link. Not the
-moderators' list: no dismissal is stored (a contributor ignoring one is no signal), and the links written this way
-are seen by the job as `linked_by_contributor`.
+Designed, nothing implemented yet: [the mock-ups](https://claude.ai/artifact/DcF3XKPsSKFPUkNy6Pef6C) (real production
+texts, light and dark themes, desktop and phone). The suggestions of the text being edited, for every contributor,
+and a link dialog that writes wikilinks. Not the moderators' list: the suggestions are offered to everyone, so they
+are not handled like the moderators' ones.
 
-**Everything in the API**, generic words included: `POST /documents/link-suggestions/match` (the text of the fields,
-the language, the document id) returns the suggestions, by the same package as the job: one implementation, the same
-rules, the same measures. The UI calls it on a click ("Find the missing links") or after a pause in typing, never at
-each keystroke. The inline edit of the moderators (step 2) uses it too, to show the suggestions of the edited text.
+The principle: **what is offered is pertinent enough to be linked as it is.** So:
+
+- **Links to add only**: no duplicate to remove, no link to retarget (they stay in the moderators' list).
+- **No rule, no level, no reason shown**: the contributor sees the words and the document (its type, elevation and
+  range). The `check` suggestions are shown like the `high` ones, without a mark.
+- **Left out**: the names the moderators set aside, and the pairs (document, language, target) they dismissed.
+- **Two actions**: **Link** (as suggested), and **Change…**: another document, other words, or another place (another
+  mention of the name, one link per document). No dismissal, no **Link all**: each link is written by the
+  contributor, one at a time.
+- **Nothing recorded**: the editor calls no moderation route (no apply, no dismiss, no decision); a link written is an
+  ordinary version of the document. The job counts it as `linked_by_contributor`, as for any edit.
+
+### In the editor
+
+- **Underlines in the text**, for everyone by default: the textarea stays a plain textarea (undo, IME, spell check,
+  screen readers, the toolbar and the paste rule unchanged). A copy of its text is drawn behind it, with the same font,
+  padding, wrapping and scrollbar gutter and a transparent text, the words of the suggestions underlined (dotted). A
+  click or a tap on underlined words opens a small card: the document, **Link**, **Change…**. Rejected: CodeMirror or
+  a `contenteditable` (a new editor, phone IME bugs, 150 kB), the CSS Custom Highlight API (does not reach a
+  textarea).
+- **A Missing links button** in the toolbar, with the count of the field, opens a panel (where the images and emojis
+  panels open): a row per suggestion, its excerpt, the document, **Link**, **Change…**, **Show** (selects the words in
+  the text). The keyboard and screen reader path, and the main one on phones. A switch turns the underlines off (kept
+  on the device).
+- **A line by Save** sums up the language edited (the count per field, each a link to its field); it never blocks
+  saving.
+- **Change…** opens the link dialog (below) on the suggestion: the document (the suggested one marked, the others of
+  the name, the documents associated, a search), the words (a tap widens or narrows them, as the moderators' Correct
+  dialog) and the place (the other mentions of the name, when there are some).
+- **Never in the way**: the API is called when the editor opens, then 2 s after the last keystroke (one call for all
+  the fields of the language, at most one in flight, a keystroke cancels it, at most one per 5 s; not while the tab is
+  hidden nor in preview). The underlines move with the text being typed (an edit inside one removes it until the next
+  answer). The card opens on a click, a tap or **Alt+Enter** only, and a keystroke closes it; the panel never opens by
+  itself. A link is written with the native undo. An error is silent (a grey badge, Retry in the panel).
+- **Accessibility**: the overlay is `aria-hidden`; the button is named with the count; **Alt+Enter** with the caret in
+  underlined words opens the card, focus on **Link**, **Esc** back to the caret; a polite live region after a link
+  ("Linked to Barre des Écrins, 3 left"), nothing while typing.
+- **On a phone**: a tap keeps the native caret and keyboard, and a bar pinned above the keyboard (VisualViewport)
+  replaces the card; the panel and the dialog take the whole width.
+- Not shown for the documents the job does not analyse (outings, accident reports, personal articles, profiles).
+
+### The link dialog
+
+The link button of the editor opens a dialog with two tabs:
+
+- **Camptocamp document** (by default): a search filled with the selected words, the documents associated with the
+  edited one first (from the editor, without a call), then the search of the site (`GET /search`, in the language
+  edited), with type filters. The label is the selected words, or the title of the document. It writes
+  `[[type/id|label]]` and shows it before.
+- **Web address**: a camptocamp.org address of a document (as the paste rule, `parseSiteDocumentAddress`) is written
+  `[[type/id#anchor|label]]`, its title read from `GET /documents/{id}/link`; other addresses `[text](url)`.
+
+It needs no new API route: it can come first.
+
+### The endpoint
+
+`POST /documents/link-suggestions/match`, logged-in users, by the same package as the job (`analyse_locale`, the
+generic words included): one implementation, the same rules. The UI calls it as above, never at each keystroke. The
+inline edit of the moderators (step 2) can use it too.
+
+```json
+{
+  "document_id": 53811, "document_type": "r", "lang": "fr",
+  "fields": {"summary": "...", "description": "...", "remarks": "..."},
+  "associations": [37978, 38093, 104115, 104143, 106737, 53820],
+  "point": [711852.2, 5604640.9]
+}
+```
+
+- `document_id` null for a document being created; `associations` and `point` (EPSG:3857) are the editor's, saved or
+  not: a waypoint just associated already counts.
+- Returns `{"analysed": true, "suggestions": [...]}` (`analysed` false for a type the job skips); each suggestion:
+  `field`, `start`, `end` (code points, as the moderators' routes), `matched`, `mentions` (the other places of the
+  name), and `target` (`document_id`, `document_type`, `waypoint_type`, `title`, `title_prefix`, `elevation`, the
+  range): what the card shows, without another call. No `action`, `rule`, `level` nor reason.
+- Writes nothing. Limits: 200 kB of text (413), about 20 calls a minute per user (429, which the UI treats as
+  silence).
+
+### Steps
+
+1. **The link dialog** (UI only).
+2. **The endpoint, then the panel**: the button, the count, the list, **Change…**, the line by Save.
+3. **The underlines and the card**, the bar of the phones.
+4. Later, maybe: a list of documents when `[[` is typed, placed by the overlay.
 
 ### Cost of a call
 
@@ -611,7 +692,8 @@ removed since; 100 documents drawn):
 | **The call** | **150 ms** | **580 ms** | **2.0 s** |
 
 - The capitalization rates of the names of the index are read from `link_suggestion_cap_rates` (one query by key
-  list), the dismissals are not needed; the generic words add a query of the associated waypoints (milliseconds).
+  list), the pairs dismissed for the document and the names set aside by one query each; the generic words add a
+  query of the associated waypoints (milliseconds).
 - The slowest calls are documents with many associated routes and waypoints spread out (articles, books, large
   areas): many points to search around. To keep them short: merge the points closer than a few km, cap their number,
   and reuse the targets read for the same document for a few minutes (the next calls of an editing session).
@@ -638,7 +720,9 @@ The tab of the moderators serves both: their decisions are the measures.
   The likely first one: a document **directly** associated, its **full name**, written **capitalized**: 56 000
   suggestions (routes 52 300, waypoints 3 200, books 600, articles 200), 50/50 correct on the validation page.
 - **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): everything by an
-  endpoint of the API, generic words included; about 150 ms a call.
+  endpoint of the API, generic words included; about 150 ms a call. Links to add only, without rule nor reason,
+  Link or Change… (another document, other words, another place), the moderators' dismissals left out, nothing
+  recorded.
 - **One link per document, routes included**, on the first mention outside the headings and the summary when there
   is one ([Which mention](#which-mention-gets-the-link)); the other mentions shown to the moderator, who can move it.
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
@@ -663,4 +747,3 @@ The tab of the moderators serves both: their decisions are the measures.
   (about 15 minutes of CPU, monthly and after a change of the rules): to confirm with those who run the servers before
   the job is switched on. `association_log` is empty in the dump: to check it is filled in production (the code
   writes it).
-- **The editor panel** (step 3): its design.
