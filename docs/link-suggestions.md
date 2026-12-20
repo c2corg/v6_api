@@ -664,8 +664,12 @@ inline edit of the moderators (step 2) can use it too.
   `field`, `start`, `end` (code points, as the moderators' routes), `matched`, `mentions` (the other places of the
   name), and `target` (`document_id`, `document_type`, `waypoint_type`, `title`, `title_prefix`, `elevation`, the
   range): what the card shows, without another call. No `action`, `rule`, `level` nor reason.
-- Writes nothing. Limits: 200 kB of text (413), about 20 calls a minute per user (429, which the UI treats as
-  silence).
+- Writes nothing. Limits: 200 000 characters of text and 500 associations (400); a rate limit of its own, 200 calls
+  in 15 minutes per account by default (`rate_limiting.link_suggestions_match_limit`, a 429 the UI treats as
+  silence), not the write quota of the account, which a call after each pause in typing would use up.
+- Built (`feature/link-suggestions-match`): `load.call_index` builds the index of the call, `runs.read_feedback`
+  reads the decisions of the locale only and `runs.name_levels` the levels of the names suggested; on the demo
+  database, 60 to 110 ms a call.
 
 ### Steps
 
