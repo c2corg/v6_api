@@ -4,7 +4,7 @@ The names of waypoints and routes written in the texts of the documents but not 
 as `[[waypoints/ID|name]]` links. The analysis started as a prototype
 ([scripts/link-suggestions](../scripts/link-suggestions/README.md), which now calls the package); this page plans
 the rest ([plan](#plan)): computing them on the site (step 1, built, switched off), showing them to the moderators
-(step 2, designed), then helping in the editor (step 3). Issue:
+(step 2, designed), then helping in the editor (step 3, built, in review). Issue:
 [c2corg/c2c_ui#5337](https://github.com/c2corg/c2c_ui/issues/5337).
 
 ## What there is to show
@@ -585,8 +585,12 @@ The moderators' feedback is gathered on the forum. To discuss there:
 
 ## Step 3: help in the editor
 
-Designed, nothing implemented yet: [the mock-ups](https://claude.ai/artifact/DcF3XKPsSKFPUkNy6Pef6C) (real production
-texts, light and dark themes, desktop and phone). The suggestions of the text being edited, for every contributor,
+Built, in review: the endpoint ([#3011](https://github.com/c2corg/v6_api/pull/3011)), the link dialog
+([c2c_ui#5711](https://github.com/c2corg/c2c_ui/pull/5711)), the Missing links panel
+([c2c_ui#5712](https://github.com/c2corg/c2c_ui/pull/5712)), the underlines and the card
+([c2c_ui#5713](https://github.com/c2corg/c2c_ui/pull/5713)). Designed on
+[the mock-ups](https://claude.ai/artifact/DcF3XKPsSKFPUkNy6Pef6C) (real production texts, light and dark themes,
+desktop and phone). The suggestions of the text being edited, for every contributor,
 and a link dialog that writes wikilinks. Not the moderators' list: the suggestions are offered to everyone, so they
 are not handled like the moderators' ones.
 
@@ -673,9 +677,9 @@ inline edit of the moderators (step 2) can use it too.
 
 ### Steps
 
-1. **The link dialog** (UI only).
-2. **The endpoint, then the panel**: the button, the count, the list, **Change…**.
-3. **The underlines and the card**, the bar of the phones.
+1. **The link dialog** (UI only), built: c2c_ui#5711.
+2. **The endpoint, then the panel**: the button, the count, the list, **Change…**, built: #3011, c2c_ui#5712.
+3. **The underlines and the card**, the bar of the phones, built: c2c_ui#5713.
 4. **Autocomplete on `[[`**, a later step: a list of documents at the cursor when `[[` is typed, placed by the overlay.
 
 ### Cost of a call
