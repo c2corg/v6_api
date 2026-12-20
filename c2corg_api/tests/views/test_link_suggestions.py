@@ -169,10 +169,14 @@ def test_dismiss(client, session, data):  # noqa: F811
         status=200,
     ).json
 
-    assert body == {'id': suggestion_id, 'outcome': 'dismissed'}
     session.expire_all()
     assert session.get(LinkSuggestion, suggestion_id) is None
     decision = session.execute(select(LinkSuggestionDecision)).scalars().one()
+    assert body == {
+        'id': suggestion_id,
+        'outcome': 'dismissed',
+        'decision': decision.id,
+    }
     assert decision.target_id == data['galise']
     assert decision.reason == 'not_useful'
     assert decision.user_id is not None
@@ -438,6 +442,186 @@ def test_apply_retarget_to_the_document_linked(client, session, data):  # noqa: 
     body = apply(client, data, version, [item], status=400).json
     assert 'already linked to it' in body['errors'][0]['description']
     assert route_text(session, data) == (version, text)
+
+
+def undo(client, decision, version=None, status=200):
+    body = {'decision': decision}
+    if version is not None:
+        body['version'] = version
+    return client.post_json(
+        '/documents/link-suggestions/undo', body, headers=moderator(), status=status
+    )
+
+
+def dismiss(client, suggestion_id):
+    return client.post_json(
+        '/documents/link-suggestions/dismiss',
+        {'id': suggestion_id},
+        headers=moderator(),
+        status=200,
+    ).json['decision']
+
+
+def test_undo_dismissal(client, session, data):  # noqa: F811
+    galise = suggested(session, data)[('add', data['galise'])]
+    place = (galise.field, galise.start_pos, galise.end_pos, galise.mentions)
+    level = galise.level
+    decision = dismiss(client, galise.id)
+    version, text = route_text(session, data)
+
+    body = undo(client, decision).json
+
+    # no version: the dismissal forgotten, the suggestion back as it was
+    assert route_text(session, data) == (version, text)
+    assert (body['versions'], body['comment']) == (None, None)
+    assert session.get(LinkSuggestionDecision, decision) is None
+    back = fresh(session, data['route'])[('add', data['galise'])]
+    assert body['restored'] == back.id
+    assert (back.field, back.start_pos, back.end_pos, back.mentions) == place
+    assert (back.locale_version, back.level) == (version, level)
+    returned = next(s for s in body['suggestions'] if s['id'] == back.id)
+    assert returned['stale'] is False
+    # suggested by the job again
+    runs.full_run(session, runs.State(), T0)
+    assert ('add', data['galise']) in fresh(session, data['route'])
+    # undone already
+    undo(client, decision, status=400)
+
+
+def test_undo_dismissal_after_an_apply(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro_id = stored_now[('add', data['carro'])].id
+    decision = dismiss(client, stored_now[('add', data['galise'])].id)
+    version, _ = route_text(session, data)
+    # the text written since: the place of the name moved
+    apply(client, data, version, [{'id': carro_id}])
+    version, text = route_text(session, data)
+
+    body = undo(client, decision).json
+
+    back = fresh(session, data['route'])[('add', data['galise'])]
+    assert text[back.start_pos : back.end_pos] == 'Pointe de la Galise'
+    assert back.locale_version == version and body['restored'] == back.id
+    # applied at once
+    apply(client, data, version, [{'id': back.id}])
+    assert f'[[waypoints/{data["galise"]}|' in route_text(session, data)[1]
+
+
+def test_undo_apply(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro, galise = (
+        stored_now[('add', data['carro'])],
+        stored_now[('add', data['galise'])],
+    )
+    carro_id, galise_id = carro.id, galise.id
+    version, before = route_text(session, data)
+    applied = apply(client, data, version, [{'id': carro_id}, {'id': galise_id}]).json
+    decisions = {d['suggestion']: d['decision'] for d in applied['decisions']}
+
+    body = undo(client, decisions[carro_id], applied['version']).json
+
+    # a new version, without the link to Carro; the one to Galise kept
+    new_version, text = route_text(session, data)
+    assert new_version == applied['version'] + 1 == body['version']
+    assert 'Monter au Refuge du Carro puis' in text
+    assert f'[[waypoints/{data["galise"]}|Pointe de la Galise]]' in text
+    assert body['comment'] == 'Liens internes annulés : 1'
+    last = session.get(DocumentVersion, body['versions']['to'])
+    assert session.get(HistoryMetaData, last.history_metadata_id).comment == (
+        'Liens internes annulés : 1'
+    )
+    assert session.get(LinkSuggestionDecision, decisions[carro_id]) is None
+    assert session.get(LinkSuggestionDecision, decisions[galise_id]) is not None
+    # the suggestion back, up to date
+    back = fresh(session, data['route'])[('add', data['carro'])]
+    assert body['restored'] == back.id
+    assert text[back.start_pos : back.end_pos] == 'Refuge du Carro'
+    assert back.locale_version == new_version
+    # the other link undone too: the text as before
+    undo(client, decisions[galise_id], new_version)
+    assert route_text(session, data)[1] == before
+    # the job sees no revert: suggested again
+    runs.full_run(session, runs.State(), T0)
+    assert {('add', data['carro']), ('add', data['galise'])} <= set(
+        fresh(session, data['route'])
+    )
+
+
+def test_undo_retarget(client, session, data):  # noqa: F811
+    link = f'[[waypoints/{data["galise"]}|Refuge du Carro]]'
+    version = edit_route(session, data, f'Monter au {link}.')
+    suggested(session, data)
+    # the words name Carro (as the job would find them)
+    retarget = LinkSuggestion(
+        document_id=data['route'],
+        lang='fr',
+        locale_version=version,
+        action='retarget',
+        field='description',
+        start_pos=10,
+        end_pos=10 + len(link),
+        matched='Refuge du Carro',
+        key='refuge du carro',
+        target_id=data['carro'],
+        current_target_id=data['galise'],
+        rule='retarget',
+        level='check',
+        capitalized=True,
+    )
+    session.add(retarget)
+    session.commit()
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': retarget.id}]).json
+    assert (
+        f'[[waypoints/{data["carro"]}|Refuge du Carro]]' in route_text(session, data)[1]
+    )
+
+    undo(client, applied['decisions'][0]['decision'], applied['version'])
+
+    assert route_text(session, data)[1] == f'Monter au {link}.'
+    back = fresh(session, data['route'])[('retarget', data['carro'])]
+    assert (back.start_pos, back.end_pos) == (10, 10 + len(link))
+
+
+def test_undo_refused(client, session, data):  # noqa: F811
+    stored_now = suggested(session, data)
+    carro, galise = (
+        stored_now[('add', data['carro'])],
+        stored_now[('add', data['galise'])],
+    )
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': carro.id}]).json
+    decision = applied['decisions'][0]['decision']
+
+    # the version of the text is needed, and must be the one now
+    undo(client, decision, status=400)
+    undo(client, decision, applied['version'] - 1, status=409)
+    # the text changed since, by a contributor
+    edit_route(session, data, route_text(session, data)[1] + ' Bonne course.')
+    session.commit()
+    undo(client, decision, applied['version'], status=409)
+    # the link changed: undone from the history only
+    new_version = edit_route(session, data, 'Monter au Refuge du Carro.')
+    session.commit()
+    undo(client, decision, new_version, status=409)
+    assert route_text(session, data) == (new_version, 'Monter au Refuge du Carro.')
+
+    # not a decision of the moderator
+    other = dismiss(client, galise.id)
+    session.get(LinkSuggestionDecision, other).user_id = data['user_id']
+    session.commit()
+    undo(client, other, status=400)
+    # a decision of the job
+    session.get(LinkSuggestionDecision, other).restore = None
+    session.commit()
+    undo(client, other, status=400)
+    # only the moderators
+    client.post_json(
+        '/documents/link-suggestions/undo',
+        {'decision': decision},
+        headers=auth_headers(username='contributor'),
+        status=403,
+    )
 
 
 def test_name(client, session, data):  # noqa: F811

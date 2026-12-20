@@ -131,6 +131,13 @@ class VersionRange(Inline):
     to: int | None = Field(description='The version written.')
 
 
+class AppliedDecision(Inline):
+    """The decision recording a suggestion applied."""
+
+    suggestion: int
+    decision: int
+
+
 class LinkSuggestionsApplied(ResponseModel):
     document_id: int
     lang: str
@@ -139,6 +146,9 @@ class LinkSuggestionsApplied(ResponseModel):
     comment: str = Field(description='The comment of the version written.')
     applied: int = Field(description='As suggested.')
     corrected: int = Field(description='Another document, other words or place.')
+    decisions: list[AppliedDecision] = Field(
+        description='The decision of each suggestion applied, to undo it.'
+    )
     suggestions: list[Suggestion] = Field(
         description='The suggestions left in this text, at their new positions.'
     )
@@ -147,6 +157,26 @@ class LinkSuggestionsApplied(ResponseModel):
 class LinkSuggestionDismissed(ResponseModel):
     id: int
     outcome: Literal['dismissed']
+    decision: int | None = Field(
+        description='The decision, to undo it; null: the pair was dismissed before.'
+    )
+
+
+class LinkSuggestionUndone(ResponseModel):
+    document_id: int
+    lang: str
+    version: int = Field(description='The version of the locale now.')
+    versions: VersionRange | None = Field(
+        description='An apply undone: the version written; null: a dismissal.'
+    )
+    comment: str | None = Field(description='The comment of the version written.')
+    restored: int | None = Field(
+        description='The suggestion back; null: not in the text any more (the '
+        'next run decides).'
+    )
+    suggestions: list[Suggestion] = Field(
+        description='The suggestions of this text, at their new positions.'
+    )
 
 
 class LinkSuggestionName(ResponseModel):

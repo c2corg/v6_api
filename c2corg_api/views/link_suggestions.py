@@ -18,8 +18,13 @@ from sqlalchemy.orm.exc import StaleDataError
 from c2corg_api.httpexceptions import HTTPConflict
 from c2corg_api.linksuggest import load
 from c2corg_api.linksuggest.analyse import BLOCK, CHECK, HIGH
-from c2corg_api.linksuggest.comments import comment
-from c2corg_api.linksuggest.names import TARGET_TYPES, TEXT_FIELDS, WIKILINK_RE
+from c2corg_api.linksuggest.comments import UNDO, comment
+from c2corg_api.linksuggest.names import (
+    TARGET_TYPES,
+    TEXT_FIELDS,
+    WIKILINK_RE,
+    linked_targets,
+)
 from c2corg_api.linksuggest.runs import (
     ALLOW,
     BLOCK_DISMISSED,
@@ -66,6 +71,7 @@ from c2corg_api.web.responses.link_suggestions import (
     LinkSuggestionDismissed,
     LinkSuggestionName,
     LinkSuggestionsApplied,
+    LinkSuggestionUndone,
 )
 
 ACTIONS = ('add', 'remove', 'retarget')
@@ -392,7 +398,22 @@ def decision_of(suggestion, outcome, user_id, reason=None, text=None):
         outcome=outcome,
         reason=reason,
         user_id=user_id,
+        restore=restore_of(suggestion),
     )
+
+
+def restore_of(suggestion):
+    """Return what puts a suggestion back, when its decision is undone."""
+    return {
+        'field': suggestion.field,
+        'start': suggestion.start_pos,
+        'end': suggestion.end_pos,
+        'associated': suggestion.associated,
+        'distance_km': suggestion.distance_km,
+        'capitalized': suggestion.capitalized,
+        'mentions': suggestion.mentions,
+        'locale_version': suggestion.locale_version,
+    }
 
 
 @write(
@@ -420,18 +441,22 @@ def dismiss_link_suggestion(request):
         )
     ).first()
     if already is None:
-        DBSession.add(
-            decision_of(
-                suggestion,
-                DISMISSED,
-                request.authenticated_userid,
-                reason=request.validated.get('reason'),
-                text=fields.get(suggestion.field),
-            )
+        decision = decision_of(
+            suggestion,
+            DISMISSED,
+            request.authenticated_userid,
+            reason=request.validated.get('reason'),
+            text=fields.get(suggestion.field),
         )
+        DBSession.add(decision)
     DBSession.delete(suggestion)
     DBSession.flush()
-    return {'id': request.validated['id'], 'outcome': DISMISSED}
+    return {
+        'id': request.validated['id'],
+        'outcome': DISMISSED,
+        # to undo it (none: dismissed before)
+        'decision': None if already is not None else decision.id,
+    }
 
 
 class NameSchema(Schema):
@@ -639,6 +664,117 @@ def _change(suggestion, item, locale, targets):
     return [(field, start, end, new)], CORRECTED if corrected else APPLIED
 
 
+def _write_text(request, document, locale, changes, counts):
+    """Write changes {field: [(start, end, new text)]} into a locale: a new version.
+
+    Return (the texts before, the versions {from, to}, the comment, the
+    update types).
+    """
+    lang = locale.lang
+    texts_before = {}
+    old_versions = document.get_versions()
+    for field, field_changes in changes.items():
+        field_changes.sort(key=lambda c: c[0])
+        for (_, end, *_), (start, *_) in zip(
+            field_changes, field_changes[1:], strict=False
+        ):
+            if start < end:
+                raise HTTPConflict('two suggestions on the same words')
+        text = texts_before[field] = getattr(locale, field)
+        for start, end, new, *_ in reversed(field_changes):
+            text = text[:start] + new + text[end:]
+        setattr(locale, field, text)
+    try:
+        DBSession.flush()
+    except StaleDataError as e:
+        # a contributor saved the text since it was read
+        raise HTTPConflict('the text changed: reload it') from e
+    update_types, changed_langs = document.get_update_type(old_versions)
+    version_from = _last_version(document.document_id, lang)
+    text_comment = comment(lang, counts)
+    update_version(
+        document,
+        request.authenticated_userid,
+        text_comment,
+        update_types,
+        changed_langs,
+    )
+    DBSession.flush()
+    versions = {'from': version_from, 'to': _last_version(document.document_id, lang)}
+    return texts_before, versions, text_comment, update_types
+
+
+def _published(request, document, update_types):
+    """Publish the version written: the feed, the caches, the search index."""
+    update_feed_document_update(document, request.authenticated_userid, update_types)
+    update_cache_version(document)
+    DBSession.flush()
+    notify_es_syncer(request.registry.queue_config)
+
+
+def _shifts(changes):
+    """Return the shifts {field: [(start, end, length added)]} of changes."""
+    return {
+        field: [(start, end, len(new) - (end - start)) for start, end, new in fc]
+        for field, fc in changes.items()
+    }
+
+
+def _follow(suggestions, edits, before, after):
+    """Move the suggestions of the version `before` to the version `after`.
+
+    Their positions follow the edits ({field: [(start, end, length added)]});
+    one whose words changed stays as it was, stale until the next run.
+    """
+
+    def touched(f, a, b):
+        return any(c < b and a < e for c, e, _ in edits.get(f, []))
+
+    def moved(f, a):
+        return a + sum(d for _, e, d in edits.get(f, []) if e <= a)
+
+    for suggestion in suggestions:
+        if suggestion.locale_version != before:
+            continue
+        if touched(suggestion.field, suggestion.start_pos, suggestion.end_pos):
+            continue  # its words changed: stale until the next run
+        if suggestion.action == 'remove' and any(
+            touched(*m) for m in suggestion.mentions
+        ):
+            continue  # one of the links to remove changed: stale
+        shift = moved(suggestion.field, suggestion.start_pos) - suggestion.start_pos
+        suggestion.start_pos += shift
+        suggestion.end_pos += shift
+        # the other mentions of a name, but those now in a link written
+        suggestion.mentions = [
+            [f, moved(f, a), b + moved(f, a) - a]
+            for f, a, b in suggestion.mentions
+            if not touched(f, a, b)
+        ]
+        suggestion.locale_version = after
+
+
+def _others(document_id, lang, done=()):
+    """Return the suggestions of a locale, but those done."""
+    query = select(LinkSuggestion).where(
+        LinkSuggestion.document_id == document_id, LinkSuggestion.lang == lang
+    )
+    if done:
+        query = query.where(LinkSuggestion.id.not_in(done))
+    return DBSession.execute(query).scalars().all()
+
+
+def _answer(document_id, lang, suggestions):
+    """Return the suggestions given, with the titles of their documents."""
+    texts = _texts({(document_id, lang)})
+    titles = _titles(
+        {document_id}
+        | {r.target_id for r in suggestions}
+        | {r.current_target_id for r in suggestions}
+    )
+    return [_suggestion(r, texts, titles) for r in suggestions]
+
+
 @write(
     validators=[body_validator(ApplySchema), _validate_apply],
     permission='moderator',
@@ -680,25 +816,22 @@ def apply_link_suggestions(request):
     # the changes, by field; never two on the same words
     changes = {}
     outcomes = {}
+    written = {}
     for suggestion in suggestions:
         edits, outcomes[suggestion.id] = _change(
             suggestion, items[suggestion.id], locale, targets
         )
         for field, start, end, new in edits:
             changes.setdefault(field, []).append((start, end, new))
-    texts_before = {}
-    old_versions = document.get_versions()
-    for field, field_changes in changes.items():
-        field_changes.sort(key=lambda c: c[0])
-        for (_, end, *_), (start, *_) in zip(
-            field_changes, field_changes[1:], strict=False
-        ):
-            if start < end:
-                raise HTTPConflict('two suggestions on the same words')
-        text = texts_before[field] = getattr(locale, field)
-        for start, end, new, *_ in reversed(field_changes):
-            text = text[:start] + new + text[end:]
-        setattr(locale, field, text)
+        if suggestion.action != 'remove':
+            # the link written, to undo it: its field and words
+            field, start, end, _ = edits[0]
+            words = (
+                getattr(locale, field)[start:end]
+                if suggestion.action == 'add'
+                else suggestion.matched
+            )
+            written[suggestion.id] = [field, words]
 
     # the links written or removed, by action
     counts = {}
@@ -706,19 +839,12 @@ def apply_link_suggestions(request):
         n = len(suggestion.mentions or [0]) if suggestion.action == 'remove' else 1
         counts[suggestion.action] = counts.get(suggestion.action, 0) + n
     user_id = request.authenticated_userid
-    try:
-        DBSession.flush()
-    except StaleDataError as e:
-        # a contributor saved the text since it was read
-        raise HTTPConflict('the text changed: reload it') from e
-    update_types, changed_langs = document.get_update_type(old_versions)
-    version_from = _last_version(document.document_id, lang)
-    text_comment = comment(lang, counts)
-    update_version(document, user_id, text_comment, update_types, changed_langs)
-    DBSession.flush()
-    version_to = _last_version(document.document_id, lang)
+    texts_before, versions, text_comment, update_types = _write_text(
+        request, document, locale, changes, counts
+    )
 
     applied = corrected = 0
+    decisions = []
     for suggestion in suggestions:
         outcome = outcomes[suggestion.id]
         decision = decision_of(
@@ -729,7 +855,9 @@ def apply_link_suggestions(request):
                 suggestion.field, getattr(locale, suggestion.field, None)
             ),
         )
-        decision.version_id = version_to
+        decision.version_id = versions['to']
+        if suggestion.id in written:
+            decision.restore = {**decision.restore, 'link': written[suggestion.id]}
         if outcome == CORRECTED:
             corrected += 1
             # the target as suggested stays: the one linked instead apart
@@ -739,25 +867,11 @@ def apply_link_suggestions(request):
         else:
             applied += 1
         DBSession.add(decision)
+        decisions.append((suggestion.id, decision))
         DBSession.delete(suggestion)
 
     # the rest of the text stays usable: its positions follow the new text
-    done = set(items)
-    edits = {
-        field: [(start, end, len(new) - (end - start)) for start, end, new in fc]
-        for field, fc in changes.items()
-    }
-    remaining = (
-        DBSession.execute(
-            select(LinkSuggestion).where(
-                LinkSuggestion.document_id == document.document_id,
-                LinkSuggestion.lang == lang,
-                LinkSuggestion.id.not_in(done),
-            )
-        )
-        .scalars()
-        .all()
-    )
+    remaining = _others(document.document_id, lang, set(items))
     # the documents linked by this apply: an ADD to one of them is done, a
     # retarget to one would link it twice (stale until the next run)
     linked_now = {
@@ -766,61 +880,237 @@ def apply_link_suggestions(request):
         if s.action != 'remove'
     }
     for suggestion in list(remaining):
-        if suggestion.locale_version != validated['version']:
-            continue
-        if suggestion.target_id in linked_now:
-            if suggestion.action == 'add':
-                remaining.remove(suggestion)
-                DBSession.delete(suggestion)
-            continue
-        field_edits = edits.get(suggestion.field, [])
-        if any(
-            a < suggestion.end_pos and suggestion.start_pos < b
-            for a, b, _ in field_edits
+        if (
+            suggestion.locale_version == validated['version']
+            and suggestion.target_id in linked_now
+            and suggestion.action == 'add'
         ):
-            continue  # its words changed: stale until the next run
-
-        def touched(f, a, b):
-            return any(c < b and a < e for c, e, _ in edits.get(f, []))
-
-        if suggestion.action == 'remove' and any(
-            touched(*m) for m in suggestion.mentions
-        ):
-            continue  # one of the links to remove changed: stale
-        shift = sum(d for _, b, d in field_edits if b <= suggestion.start_pos)
-        suggestion.start_pos += shift
-        suggestion.end_pos += shift
-        # the other mentions of a name, but those now in a link written
-        suggestion.mentions = [
-            [
-                f,
-                a + sum(d for _, e, d in edits.get(f, []) if e <= a),
-                b + sum(d for _, e, d in edits.get(f, []) if e <= a),
-            ]
-            for f, a, b in suggestion.mentions
-            if not touched(f, a, b)
-        ]
-        suggestion.locale_version = locale.version
-    update_feed_document_update(document, user_id, update_types)
-    update_cache_version(document)
-    DBSession.flush()
-    notify_es_syncer(request.registry.queue_config)
-
-    texts = _texts({(document.document_id, lang)})
-    titles = _titles(
-        {document.document_id}
-        | {r.target_id for r in remaining}
-        | {r.current_target_id for r in remaining}
+            remaining.remove(suggestion)
+            DBSession.delete(suggestion)
+    _follow(
+        [s for s in remaining if s.target_id not in linked_now],
+        _shifts(changes),
+        validated['version'],
+        locale.version,
     )
+    _published(request, document, update_types)
     return {
         'document_id': document.document_id,
         'lang': lang,
         'version': locale.version,
-        'versions': {'from': version_from, 'to': version_to},
+        'versions': versions,
         'comment': text_comment,
         'applied': applied,
         'corrected': corrected,
-        'suggestions': [_suggestion(r, texts, titles) for r in remaining],
+        'decisions': [
+            {'suggestion': suggestion_id, 'decision': decision.id}
+            for suggestion_id, decision in decisions
+        ],
+        'suggestions': _answer(document.document_id, lang, remaining),
+    }
+
+
+class UndoSchema(Schema):
+    decision: Int
+    # an apply undone: the version of the text the moderator saw
+    version: Int = None
+
+
+def _validate_undo(request, **kwargs):
+    """Check that the decision is the moderator's own, and can be undone."""
+    decision_id = request.validated.get('decision')
+    if decision_id is None:
+        return
+    decision = DBSession.get(LinkSuggestionDecision, decision_id)
+    if (
+        decision is None
+        or decision.user_id != request.authenticated_userid
+        or decision.outcome not in (APPLIED, CORRECTED, DISMISSED)
+        or decision.restore is None
+        or decision.reverted_at is not None
+    ):
+        request.errors.add('body', 'decision', 'not a decision of yours to undo')
+        return
+    if decision.outcome != DISMISSED:
+        if 'link' not in decision.restore:
+            request.errors.add(
+                'body', 'decision', 'links removed: undo it from the history'
+            )
+        if request.validated.get('version') is None:
+            request.errors.add('body', 'version', 'the version of the text')
+
+
+def _words_at(text, words, near):
+    """Return the place of these words outside a link, the nearest to `near`."""
+    links = [(m.start(), m.end()) for m in WIKILINK_RE.finditer(text)]
+    found = []
+    start = text.find(words)
+    while start >= 0:
+        end = start + len(words)
+        if (
+            not (start and text[start - 1].isalnum())
+            and not (end < len(text) and text[end].isalnum())
+            and not any(a < end and start < b for a, b in links)
+        ):
+            found.append((abs(start - near), start, end))
+        start = text.find(words, start + 1)
+    return min(found)[1:] if found else None
+
+
+def _put_back(decision, locale, near=None):
+    """Put the suggestion of a decision undone back, as it is in the text now.
+
+    At its place if the text is the one it was made on; else at the same words
+    (add: outside a link; retarget: the link to the document linked then) the
+    nearest to `near`, its other mentions left to the next run. Return the
+    suggestion, or None: not in the text any more, or suggested again
+    meanwhile (the next run decides).
+    """
+    restore = decision.restore
+    field = restore['field']
+    text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
+    if text is None:
+        return None
+    s = LinkSuggestion
+    if DBSession.execute(
+        select(s.id).where(
+            s.document_id == decision.document_id,
+            s.lang == decision.lang,
+            s.action == decision.action,
+            s.target_id == decision.target_id,
+        )
+    ).first():
+        return None
+    if decision.action == 'add' and any(
+        decision.target_id in linked_targets(getattr(locale, f, None) or '')
+        for f in ALL_TEXT_FIELDS
+    ):
+        return None  # linked meanwhile
+    mentions = []
+    if near is None and restore['locale_version'] == locale.version:
+        place, mentions = (restore['start'], restore['end']), restore['mentions']
+    elif decision.action == 'add':
+        place = _words_at(
+            text, decision.matched, restore['start'] if near is None else near
+        )
+    elif decision.action == 'retarget':
+        place = next(
+            (
+                (m.start(), m.end())
+                for m in WIKILINK_RE.finditer(text)
+                if int(m.group('id')) == decision.current_target_id
+                and m.group('label') == decision.matched
+            ),
+            None,
+        )
+    else:
+        place = None  # links removed: their places are for the next run
+    if place is None:
+        return None
+    suggestion = LinkSuggestion(
+        document_id=decision.document_id,
+        lang=decision.lang,
+        locale_version=locale.version,
+        action=decision.action,
+        field=field,
+        start_pos=place[0],
+        end_pos=place[1],
+        matched=decision.matched,
+        key=decision.key,
+        target_id=decision.target_id,
+        current_target_id=decision.current_target_id,
+        rule=decision.rule,
+        level=decision.level,
+        associated=restore['associated'],
+        distance_km=restore['distance_km'],
+        capitalized=restore['capitalized'],
+        mentions=mentions,
+    )
+    DBSession.add(suggestion)
+    return suggestion
+
+
+@write(
+    validators=[body_validator(UndoSchema), _validate_undo],
+    permission='moderator',
+    json=True,
+)
+def undo_link_suggestion(request):
+    """Undo a decision of the moderator: a dismissal, or the link of an apply.
+
+    The decision is forgotten, and the suggestion is back. An apply is undone
+    by a new version of the text, without the link written (with the link as
+    it was, retargeted), refused once the text changed since.
+    """
+    # `POST` `/documents/link-suggestions/undo` {'decision': 1, 'version': 4}
+    lock_decisions(DBSession)
+    decision = DBSession.get(LinkSuggestionDecision, request.validated['decision'])
+    if decision is None:
+        raise HTTPConflict('undone already: reload the text')
+    document = DBSession.get(Document, decision.document_id)
+    lang = decision.lang
+    locale = document.get_locale(lang) if document is not None else None
+    if locale is None:
+        raise HTTPConflict('the text is gone')
+    versions = text_comment = None
+    if decision.outcome == DISMISSED:
+        DBSession.delete(decision)
+        DBSession.flush()
+        restored = _put_back(decision, locale)
+    else:
+        if locale.version != request.validated['version']:
+            raise HTTPConflict('the text changed: undo it from the history')
+        field, words = decision.restore['link']
+        linked = decision.corrected_target_id or decision.target_id
+        text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
+        links = [
+            m
+            for m in WIKILINK_RE.finditer(text or '')
+            if int(m.group('id')) == linked and m.group('label') == words
+        ]
+        if len(links) != 1:
+            raise HTTPConflict('the link changed: undo it from the history')
+        link = links[0]
+        new = words
+        if decision.action == 'retarget':
+            linked_before = DBSession.get(Document, decision.current_target_id)
+            if (
+                linked_before is None
+                or linked_before.redirects_to
+                or linked_before.type not in LINK_PATHS
+            ):
+                raise HTTPConflict('the document linked before is gone')
+            new = _link(linked_before.type, linked_before.document_id, words)
+        before = locale.version
+        changes = {field: [(link.start(), link.end(), new)]}
+        _, versions, text_comment, update_types = _write_text(
+            request, document, locale, changes, {UNDO: 1}
+        )
+        _follow(
+            _others(document.document_id, lang),
+            _shifts(changes),
+            before,
+            locale.version,
+        )
+        DBSession.delete(decision)
+        DBSession.flush()
+        restored = _put_back(
+            decision,
+            locale,
+            near=link.start() if field == decision.restore['field'] else None,
+        )
+        _published(request, document, update_types)
+    DBSession.flush()
+    return {
+        'document_id': document.document_id,
+        'lang': lang,
+        'version': locale.version,
+        'versions': versions,
+        'comment': text_comment,
+        'restored': restored.id if restored is not None else None,
+        'suggestions': _answer(
+            document.document_id, lang, _others(document.document_id, lang)
+        ),
     }
 
 
@@ -957,4 +1247,5 @@ def read_link_suggestion_stats(request):
 
 dismiss_link_suggestion.response_schema = LinkSuggestionDismissed
 apply_link_suggestions.response_schema = LinkSuggestionsApplied
+undo_link_suggestion.response_schema = LinkSuggestionUndone
 set_link_suggestion_name.response_schema = LinkSuggestionName
