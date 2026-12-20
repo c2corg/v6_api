@@ -244,8 +244,9 @@ class MatchedSuggestion(Inline):
 
 class LinkSuggestionsMatched(ResponseModel):
     analysed: bool = Field(
-        description='false: a document the suggestions skip (an outing, a '
-        'personal article...), without suggestions.'
+        description='false: a document the suggestions skip (an article not '
+        'collaborative, a document deleted or merged), without suggestions. '
+        'The types never analysed (an outing...) are refused (422).'
     )
     suggestions: list[MatchedSuggestion] = Field(
         description='The links to add, in the order of the fields and of the text.'

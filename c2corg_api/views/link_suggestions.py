@@ -27,6 +27,7 @@ from c2corg_api.linksuggest.names import (
     mask,
 )
 from c2corg_api.linksuggest.runs import (
+    _FIELD_ORDER,
     ALLOW,
     BLOCK_DISMISSED,
     BLOCK_MIN_DECISIONS,
@@ -974,6 +975,8 @@ def read_link_suggestion_stats(request):
 MATCH_MAX_CHARS = 200_000
 # the associations of a call at most
 MATCH_MAX_ASSOCIATIONS = 500
+# the extent of EPSG:3857, in metres
+MATCH_MAX_COORDINATE = 20_037_508.34
 _MATCH_FIELDS = {f for fields in TEXT_FIELDS.values() for f in fields}
 
 
@@ -986,7 +989,8 @@ class MatchSchema(Schema):
     lang: OneOf(default_langs)
     # {field: text}: the texts of the locale being edited, as they are
     fields: dict[str, str | None]
-    # the documents associated in the editor, saved or not
+    # all the documents associated in the editor, saved or not: those saved
+    # are not read (null or [] for none)
     associations: Seq(Int) = None
     # the point of the document in the editor (EPSG:3857), new or moved
     point: Seq(FiniteFloat) = None
@@ -1005,16 +1009,22 @@ def _validate_match(request, **kwargs):
     if len(validated.get('associations') or ()) > MATCH_MAX_ASSOCIATIONS:
         request.errors.add('body', 'associations', 'too many associations')
     point = validated.get('point')
-    if point is not None and (len(point) != 2 or None in point):
+    if point is not None and (
+        len(point) != 2
+        or None in point
+        or any(abs(c) > MATCH_MAX_COORDINATE for c in point)
+    ):
         request.errors.add('body', 'point', 'two coordinates (EPSG:3857)')
 
 
 def _match_source(validated):
     """Return (id, type, point) of the document analysed, or None if not analysed.
 
-    Its id is 0 when it is being created. Its type, point and whether it is
-    analysed (a collaborative article) are the database's for a saved document;
-    the point and the article type sent win (the editor's).
+    Its id is 0 when it is being created. For a saved document, its type and
+    whether it is analysed (a collaborative article) are the database's: an
+    article saved as personal is not analysed until saved as collaborative.
+    The point sent wins (the editor's), and an article type sent other than
+    collaborative is not analysed.
     """
     document_id = validated.get('document_id')
     doc_type = validated['document_type']
@@ -1066,6 +1076,8 @@ def match_link_suggestions(validated):
     # shown to the contributors: a name to check is suggested as the others)
     levels = name_levels(DBSession, {r['key'] for r in rows})
     rows = [r for r in rows if levels.get(r['key'][:250]) != BLOCK]
+    # in the order of the fields and of the text (the generic words come last)
+    rows.sort(key=lambda r: (_FIELD_ORDER.index(r['field']), r['start_pos']))
     targets = {r['target_id'] for r in rows}
     types, _, areas, waypoint_types = _titles(targets)
     elevations = (
@@ -1104,7 +1116,8 @@ def match_link_suggestions(validated):
                 'field': r['field'],
                 'start': r['start_pos'],
                 'end': r['end_pos'],
-                'matched': r['matched'],
+                # the words written (stored rows cut them at 250 characters)
+                'matched': fields[r['field']][r['start_pos'] : r['end_pos']],
                 'mentions': r['mentions'],
                 'target': target(r['target_id']),
             }

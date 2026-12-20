@@ -106,6 +106,10 @@ def test_match_the_text_and_associations_of_the_editor(client, session, data):  
     body = match(client, route_body(data, fields={'description': text})).json
     hut = by_target(body)[data['carro']]
     assert hut['matched'] == 'refuge'
+    # in the order of the text, the generic word first
+    starts = [s['start'] for s in body['suggestions']]
+    assert starts == sorted(starts) and starts[0] == hut['start']
+    assert all(text[s['start'] : s['end']] == s['matched'] for s in body['suggestions'])
 
     # without it, no hut to name
     body = match(
@@ -255,6 +259,8 @@ def test_match_refused(client, session, data):  # noqa: F811
     match(client, route_body(data, fields={'participants': 'x'}), status=400)
     match(client, route_body(data, fields={'description': 'x' * 200_001}), status=400)
     match(client, route_body(data, point=[1.0]), status=400)
+    # beyond the extent of EPSG:3857
+    match(client, route_body(data, point=[0, 1e10]), status=400)
     match(client, route_body(data, associations=list(range(1, 502))), status=400)
 
 
@@ -271,3 +277,19 @@ def test_match_a_target_far_away_is_not_read(client, session, data, user_ids):  
     text = 'Vue sur le Petit Pic Voisin.'
     body = match(client, route_body(data, fields={'description': text})).json
     assert set(by_target(body)) == {near.document_id}
+
+
+def test_match_a_target_near_a_merged_point(client, session, data, user_ids):  # noqa: F811
+    # a book being created 4 km of Web Mercator from its associated hut (searched
+    # around once): a summit 40 km from the hut (about 28 km), 44 km from the
+    # book (about 31 km), is near the hut, so read
+    summit = waypoint(session, user_ids['contributor'], 'Pic du Bout', 'summit', 42)
+    body = {
+        'document_id': None,
+        'document_type': 'b',
+        'lang': 'fr',
+        'fields': {'description': 'Vue sur le Pic du Bout.'},
+        'associations': [data['carro']],
+        'point': [X - 2000, Y],
+    }
+    assert summit.document_id in by_target(match(client, body).json)

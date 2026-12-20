@@ -269,8 +269,11 @@ def read_near_targets(conn, points):
     if not points:
         return set()
     # the radius in Web Mercator units, at the point the farthest from the
-    # equator: the matching measures the real distances again
-    radius = FAR_MAX_KM * 1000 * max(_mercator_scale(p) for p in points)
+    # equator, widened by the merge distance so that the targets near a point
+    # merged into another are read too: the matching measures the real
+    # distances again
+    km = FAR_MAX_KM + POINTS_MERGE_KM
+    radius = km * 1000 * max(_mercator_scale(p) for p in points)
     wkt = 'MULTIPOINT(' + ', '.join(f'({x} {y})' for x, y in points) + ')'
     statement = text(_NEAR_SQL).bindparams(bindparam('target_types', expanding=True))
     rows = conn.execute(
