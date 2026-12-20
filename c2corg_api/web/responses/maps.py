@@ -57,6 +57,11 @@ class MapTrack(ResponseModel):
     source: str = Field(
         None, description='Of a partner outing only: `skitour`, `gulliver`...'
     )
+    author: str = Field(
+        None,
+        description='Of a partner outing only: its author on the partner site '
+        '(the credit of the track is the author and the `source`).',
+    )
     url: str = Field(
         None, description='Of a partner outing only: its report on the partner site.'
     )

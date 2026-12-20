@@ -4,6 +4,7 @@ import os
 import re
 
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
+from c2corg_api.models import DBSession
 from c2corg_api.models.document_map_queries import (
     get_most_recent_ids,
     get_peaks,
@@ -459,7 +460,15 @@ def _with_partner_tracks(answer, params, bbox):
     documents = answer['documents']
     tolerance, decimals = _simplification(bbox)
     room = tracks_limit() - len(documents)
-    documents.extend(get_partner_tracks(params, bbox, tolerance, decimals, room))
+    # an extra: whatever goes wrong with it, the tracks of c2c are returned. The
+    # savepoint keeps the transaction usable after a failed statement
+    try:
+        with DBSession.begin_nested():
+            partner = get_partner_tracks(params, bbox, tolerance, decimals, room)
+    except Exception:
+        log.exception('the partner tracks of the map failed')
+        return
+    documents.extend(partner)
 
 
 def _tracks_answer(

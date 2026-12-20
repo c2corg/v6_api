@@ -23,6 +23,8 @@ from c2corg_api.views.partner_common import (
 from c2corg_api.views.partner_outings import _a
 
 _TRUE = ('1', 'true')
+# the largest id of a PostgreSQL integer: the areas are `integer[]`
+MAX_INTEGER = 2**31 - 1
 
 
 def wants_partners(request):
@@ -59,7 +61,10 @@ def _conditions(params):
             binds['act'] = array_literal(parse_act(params['act']))
             conditions.append('p.activities && CAST(:act AS guidebook.activity_type[])')
         if params.get('a'):
-            binds['a'] = array_literal(_a(params['a']))
+            ids = _a(params['a'])
+            if any(area_id > MAX_INTEGER for area_id in ids):
+                raise InvalidParam('a')
+            binds['a'] = array_literal(ids)
             conditions.append('p.area_ids && CAST(:a AS integer[])')
         if params.get('date'):
             start, end = _date_range(params['date'])
@@ -104,7 +109,7 @@ def get_partner_tracks(params, bbox_3857, tolerance, decimals, limit):
         DBSession.execute(
             text(
                 f"""
-                SELECT p.source, p.external_id, p.url, p.title, p.date,
+                SELECT p.source, p.external_id, p.url, p.title, p.date, p.author,
                        p.activities::text[] AS activities,
                        ST_AsGeoJSON(
                            COALESCE(
@@ -135,7 +140,7 @@ def _entry(row):
     """Return the entry of a track: that of a c2c outing, with `id` and `source`."""
     day = row['date']
     day = day.isoformat() if isinstance(day, datetime.date) else day
-    return {
+    entry = {
         'id': f'{row["source"]}:{row["external_id"]}',
         'source': row['source'],
         'type': 'o',
@@ -146,3 +151,7 @@ def _entry(row):
         'date_end': day,
         'geometry': {'geom_detail': row['geojson']},
     }
+    # the credit of the track is the author on the site (`source`)
+    if row['author']:
+        entry['author'] = row['author']
+    return entry

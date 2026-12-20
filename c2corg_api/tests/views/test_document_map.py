@@ -3,7 +3,9 @@ from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import text
 
+from c2corg_api.models import DBSession
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.outing import Outing, OutingLocale
@@ -616,7 +618,12 @@ def partner_tracks(session, tracks):
         area_ids=[7],
     )
     _partner_track(
-        session, 'p2', 6, 'LINESTRING(635950 5723600, 635980 5723660)', area_ids=[8]
+        session,
+        'p2',
+        6,
+        'LINESTRING(635950 5723600, 635980 5723660)',
+        area_ids=[8],
+        author='Bob',
     )
     # far away from the box
     _partner_track(session, 'far', 7, 'LINESTRING(0 0, 10 10)')
@@ -684,6 +691,7 @@ def test_outings_tracks_with_partners(client, partner_tracks):
         'type': 'o',
         'title': 'Gita p2',
         'url': 'https://gulliver.example/p2',
+        'author': 'Bob',
         'activities': ['hiking'],
         'date_start': '2016-01-06',
         'date_end': '2016-01-06',
@@ -826,6 +834,20 @@ def test_outings_tracks_partners_ignored_with_recent(client, partner_tracks):
 def test_routes_tracks_ignore_partners(client, partner_tracks):
     body = client.get(f'/routes/map/tracks?bbox={BBOX}&partners=1', status=200).json
 
+    assert all('id' not in d for d in body['documents'])
+
+
+def test_outings_tracks_partners_failure_keeps_the_c2c_tracks(
+    client, partner_tracks, monkeypatch
+):
+    def fail(*args, **kwargs):
+        DBSession.execute(text('SELECT 1 / 0'))
+
+    monkeypatch.setattr('c2corg_api.views.document_map.get_partner_tracks', fail)
+
+    body = client.get(f'/outings/map/tracks?bbox={BBOX}&partners=1', status=200).json
+
+    assert len(body['documents']) == 3
     assert all('id' not in d for d in body['documents'])
 
 
