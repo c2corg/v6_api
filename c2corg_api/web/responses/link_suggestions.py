@@ -204,3 +204,49 @@ class LinkSuggestionStats(ResponseModel):
     rules: list[RuleMeasures]
     names: list[NameMeasures] = Field(description='The most dismissed first.')
     runs: list[RunMeasures] = Field(description='The last ones first.')
+
+
+class MatchedDocument(Inline):
+    """The document of a link to add in a text being edited."""
+
+    document_id: int
+    document_type: str | None = Field(description='The document type, e.g. `w`.')
+    waypoint_type: str | None = Field(
+        description='The type of a waypoint (hut, summit...), null for the other types.'
+    )
+    title: str | None = Field(
+        description='The title, in the language of the text, else in the first '
+        'of the default languages it has.'
+    )
+    title_prefix: str | None = Field(
+        description='The title of the main waypoint of a route, null for the '
+        'other types.'
+    )
+    elevation: int | None = Field(description='The elevation of a waypoint.')
+    areas: list[SuggestedArea] = Field(
+        description='Its areas: ranges first, then administrative limits and countries.'
+    )
+
+
+class MatchedSuggestion(Inline):
+    """A name without a link in a text being edited."""
+
+    field: str = Field(description='The field of the locale, e.g. `description`.')
+    start: int = Field(description='The offset of the name, in characters.')
+    end: int
+    matched: str = Field(description='The words, as written.')
+    mentions: list[list[str | int]] = Field(
+        description='The other mentions of the name, where the link may go '
+        'instead (one link per document). [field, start, end]'
+    )
+    target: MatchedDocument = Field(description='The document to link.')
+
+
+class LinkSuggestionsMatched(ResponseModel):
+    analysed: bool = Field(
+        description='false: a document the suggestions skip (an outing, a '
+        'personal article...), without suggestions.'
+    )
+    suggestions: list[MatchedSuggestion] = Field(
+        description='The links to add, in the order of the fields and of the text.'
+    )

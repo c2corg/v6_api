@@ -16,24 +16,34 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm.exc import StaleDataError
 
 from c2corg_api.httpexceptions import HTTPConflict
-from c2corg_api.linksuggest import load
-from c2corg_api.linksuggest.analyse import BLOCK, CHECK, HIGH
+from c2corg_api.linksuggest import load, matching
+from c2corg_api.linksuggest.analyse import ADD, BLOCK, CHECK, HIGH
 from c2corg_api.linksuggest.comments import comment
-from c2corg_api.linksuggest.names import TARGET_TYPES, TEXT_FIELDS, WIKILINK_RE
+from c2corg_api.linksuggest.names import (
+    SOURCE_TYPES,
+    TARGET_TYPES,
+    TEXT_FIELDS,
+    WIKILINK_RE,
+    mask,
+)
 from c2corg_api.linksuggest.runs import (
     ALLOW,
     BLOCK_DISMISSED,
     BLOCK_MIN_DECISIONS,
     CHECK_DISMISSED,
     CHECK_MIN_DECISIONS,
+    _analysed,
     lock_decisions,
     mark_level,
+    name_levels,
+    read_cap_rates,
+    read_feedback,
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.cache_version import update_cache_version
-from c2corg_api.models.common.attributes import area_types
+from c2corg_api.models.common.attributes import area_types, default_langs
 from c2corg_api.models.document import Document
 from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.models.feed import update_feed_document_update
@@ -51,7 +61,7 @@ from c2corg_api.models.link_suggestion import (
 )
 from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.schemas.base import Schema, body_validator
-from c2corg_api.schemas.types import Int, OneOf, Seq, Str
+from c2corg_api.schemas.types import FiniteFloat, Int, OneOf, Seq, Str
 from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.document import update_version
 from c2corg_api.views.document_links import collaborative
@@ -66,6 +76,7 @@ from c2corg_api.web.responses.link_suggestions import (
     LinkSuggestionDismissed,
     LinkSuggestionName,
     LinkSuggestionsApplied,
+    LinkSuggestionsMatched,
 )
 
 ACTIONS = ('add', 'remove', 'retarget')
@@ -955,6 +966,165 @@ def read_link_suggestion_stats(request):
     return link_suggestion_stats(request.validated.get('days') or STATS_DAYS)
 
 
+# The suggestions of a text being edited, for every contributor (the editor,
+# docs/link-suggestions.md, step 3): the links to add only, without rule nor
+# level, nothing stored.
+
+# the text of a call at most (all its fields), in characters
+MATCH_MAX_CHARS = 200_000
+# the associations of a call at most
+MATCH_MAX_ASSOCIATIONS = 500
+_MATCH_FIELDS = {f for fields in TEXT_FIELDS.values() for f in fields}
+
+
+class MatchSchema(Schema):
+    # null: a document being created
+    document_id: Int = None
+    document_type: OneOf(list(SOURCE_TYPES))
+    # an article: only the collaborative ones are analysed
+    article_type: Str(max_length=20) = None
+    lang: OneOf(default_langs)
+    # {field: text}: the texts of the locale being edited, as they are
+    fields: dict[str, str | None]
+    # the documents associated in the editor, saved or not
+    associations: Seq(Int) = None
+    # the point of the document in the editor (EPSG:3857), new or moved
+    point: Seq(FiniteFloat) = None
+
+
+def _validate_match(request, **kwargs):
+    validated = request.validated
+    fields = validated.get('fields') or {}
+    unknown = set(fields) - _MATCH_FIELDS
+    if unknown:
+        request.errors.add('body', 'fields', f'unknown fields: {sorted(unknown)}')
+    if sum(len(text or '') for text in fields.values()) > MATCH_MAX_CHARS:
+        request.errors.add(
+            'body', 'fields', f'longer than {MATCH_MAX_CHARS} characters'
+        )
+    if len(validated.get('associations') or ()) > MATCH_MAX_ASSOCIATIONS:
+        request.errors.add('body', 'associations', 'too many associations')
+    point = validated.get('point')
+    if point is not None and (len(point) != 2 or None in point):
+        request.errors.add('body', 'point', 'two coordinates (EPSG:3857)')
+
+
+def _match_source(validated):
+    """Return (id, type, point) of the document analysed, or None if not analysed.
+
+    Its id is 0 when it is being created. Its type, point and whether it is
+    analysed (a collaborative article) are the database's for a saved document;
+    the point and the article type sent win (the editor's).
+    """
+    document_id = validated.get('document_id')
+    doc_type = validated['document_type']
+    point = validated.get('point')
+    if validated.get('article_type') not in (None, 'collab'):
+        return None
+    if document_id is None:
+        if doc_type == 'c' and validated.get('article_type') is None:
+            return None
+        return 0, doc_type, tuple(point) if point else None
+    saved = load.read_documents(DBSession, {document_id}).get(document_id)
+    if saved is None:
+        # not a collaborative document analysed, deleted or merged
+        return None
+    saved_type, saved_point = saved
+    return document_id, saved_type, tuple(point) if point else saved_point
+
+
+def match_link_suggestions(validated):
+    """Return the links to add in a text being edited (see MatchSchema)."""
+    source = _match_source(validated)
+    if source is None:
+        return {'analysed': False, 'suggestions': []}
+    document_id, doc_type, point = source
+    lang = validated['lang']
+    fields = {f: t for f, t in validated['fields'].items() if t}
+    index = load.call_index(
+        DBSession, document_id, doc_type, point, validated.get('associations') or []
+    )
+    # the names written, found once: their capitalization rates
+    keys = set()
+    for written in fields.values():
+        masked = mask(written)
+        found = index.spans.setdefault(masked, list(matching.spans(index, masked)))
+        keys |= {span[2] for span in found}
+    feedback = read_feedback(DBSession, document_id, lang, with_levels=False)
+    *_, rows, _, _ = _analysed(
+        index,
+        read_cap_rates(DBSession, keys),
+        feedback,
+        document_id,
+        doc_type,
+        lang,
+        None,
+        fields,
+    )
+    rows = [r for r in rows if r['action'] == ADD]
+    # the names the moderators set aside, or the decisions (the levels are not
+    # shown to the contributors: a name to check is suggested as the others)
+    levels = name_levels(DBSession, {r['key'] for r in rows})
+    rows = [r for r in rows if levels.get(r['key'][:250]) != BLOCK]
+    targets = {r['target_id'] for r in rows}
+    types, _, areas, waypoint_types = _titles(targets)
+    elevations = (
+        dict(
+            DBSession.execute(
+                select(Waypoint.document_id, Waypoint.elevation).where(
+                    Waypoint.document_id.in_(list(targets))
+                )
+            ).all()
+        )
+        if targets
+        else {}
+    )
+    fallback = document_locales(targets)
+
+    def target(target_id):
+        indexed = index.targets.get(target_id)
+        title = indexed.title(lang) if indexed else None
+        default_title, default_prefix = fallback.get(target_id, (None, None))
+        prefix = indexed.prefixes.get(lang) if indexed and title else default_prefix
+        return {
+            'document_id': target_id,
+            'document_type': types.get(target_id),
+            'waypoint_type': waypoint_types.get(target_id),
+            # in the language of the text, else in the first of the default ones
+            'title': title or default_title,
+            'title_prefix': prefix or None,
+            'elevation': elevations.get(target_id),
+            'areas': areas.get(target_id, []),
+        }
+
+    return {
+        'analysed': True,
+        'suggestions': [
+            {
+                'field': r['field'],
+                'start': r['start_pos'],
+                'end': r['end_pos'],
+                'matched': r['matched'],
+                'mentions': r['mentions'],
+                'target': target(r['target_id']),
+            }
+            for r in rows
+        ],
+    }
+
+
+@write(
+    validators=[body_validator(MatchSchema), _validate_match],
+    permission='authenticated',
+    json=True,
+)
+def match_link_suggestions_view(request):
+    """Return the links to add in a text being edited: nothing is stored."""
+    # `POST` `/documents/link-suggestions/match`
+    return match_link_suggestions(request.validated)
+
+
 dismiss_link_suggestion.response_schema = LinkSuggestionDismissed
 apply_link_suggestions.response_schema = LinkSuggestionsApplied
 set_link_suggestion_name.response_schema = LinkSuggestionName
+match_link_suggestions_view.response_schema = LinkSuggestionsMatched
