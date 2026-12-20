@@ -38,9 +38,9 @@ Camptocamp.org is run by a non-profit association of volunteers. An application 
 [how to use the camptocamp.org API](https://www.camptocamp.org/articles/1975413), which tells how to ask. Access is
 given on these conditions:
 
-1. **Licences and terms of service**: follow the terms of service of camptocamp.org and the
-   licence of each document (see Overview above): [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/)
-   (attribution, share alike) or [CC BY-NC-ND](https://creativecommons.org/licenses/by-nc-nd/3.0/) (attribution,
+1. **Licences and terms of service**: follow the [terms of service](https://www.camptocamp.org/articles/106731) of
+   camptocamp.org and the [licence](https://www.camptocamp.org/articles/106728) of each document (see Overview
+   above): [CC BY-SA](https://creativecommons.org/licenses/by-sa/3.0/) (attribution, share alike) or [CC BY-NC-ND](https://creativecommons.org/licenses/by-nc-nd/3.0/) (attribution,
    non commercial, no derivatives). The outings and the other documents under CC BY-NC-ND **cannot be reused in a
    commercial or freemium application** without a specific agreement. Credit the authors, the images and
    camptocamp.org as the licence asks.
