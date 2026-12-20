@@ -7,6 +7,7 @@ from sqlalchemy import select
 from c2corg_api.linksuggest import runs
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.article import Article
 from c2corg_api.models.document import Document, DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.link_suggestion import (
@@ -24,6 +25,7 @@ from c2corg_api.tests.linksuggest.test_runs import (  # noqa: F401
 )
 from c2corg_api.tests.linksuggest.test_runs import suggestions as stored
 from c2corg_api.views import link_suggestions as views
+from c2corg_api.views.document import create_new_version
 
 
 def moderator():
@@ -793,6 +795,27 @@ def test_undo_dismissal_of_a_document_merged_since(client, session, data):  # no
 
     assert undo(client, decision).json['restored'] is None
     assert ('add', data['carro']) not in fresh(session, data['route'])
+
+
+def test_undo_dismissal_of_a_duplicate_article(client, session, data):  # noqa: F811
+    article = Article(
+        categories=['mountain_environment'],
+        activities=['skitouring'],
+        article_type='collab',
+        locales=[DocumentLocale(lang='fr', title='Neige', description='Neige.')],
+    )
+    session.add(article)
+    session.flush()
+    create_new_version(article, data['user_id'])
+    session.commit()
+    link = f'[[articles/{article.document_id}|neige]]'
+    edit_route(session, data, f'Voir la {link}. Encore la {link}.')
+    remove = suggested(session, data)[('remove', article.document_id)]
+    decision = dismiss(client, remove.id)
+
+    restored = undo(client, decision).json['restored']
+
+    assert fresh(session, data['route'])[('remove', article.document_id)].id == restored
 
 
 def test_undo_apply_not_a_link_in_code(client, session, data):  # noqa: F811

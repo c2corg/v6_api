@@ -1018,9 +1018,14 @@ def _put_back(decision, locale, near=None):
     if level is None:
         return None
     if decision.target_id is not None:
-        # merged since: apply as suggested would link the retired id
+        # merged since: apply as suggested would link the retired id (a
+        # duplicate removed may be of any type: an article, an image...)
         target = DBSession.get(Document, decision.target_id)
-        if target is None or target.redirects_to or target.type not in TARGET_TYPES:
+        if (
+            target is None
+            or target.redirects_to
+            or (decision.action != 'remove' and target.type not in TARGET_TYPES)
+        ):
             return None
     restore = decision.restore
     field = restore['field']
