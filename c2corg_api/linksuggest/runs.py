@@ -312,10 +312,12 @@ def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
             rows.append(_row(doc_id, lang, version, s))
             continue
         if pair in feedback.applied:
-            # applied, and no more linked: reverted, not suggested again
+            # applied, and no more linked: reverted, not suggested again. Kept
+            # for the decisions read again under the lock: marked reverted
+            # there, it is dropped; undone since (the decision deleted, its
+            # link removed by the undo), it is suggested again (_decided_since)
             reverted.append(feedback.applied.pop(pair))
             feedback.excluded.add(pair)
-            continue
         rows.append(_row(doc_id, lang, version, s))
     return doc_id, lang, version, rows, linked, reverted
 

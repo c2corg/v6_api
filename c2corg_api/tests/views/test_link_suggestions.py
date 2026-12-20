@@ -689,6 +689,41 @@ def test_undo_retarget_drops_an_add_of_the_document_linked_again(client, session
     assert ('add', data['galise']) not in fresh(session, data['route'])
 
 
+def test_undo_retarget_drops_an_older_add(client, session, data):  # noqa: F811
+    link = f'[[waypoints/{data["galise"]}|Refuge du Carro]]'
+    version = edit_route(session, data, f'Monter au {link}. Vue sur la Galise.')
+    suggested(session, data)
+    retarget = _retarget(session, data, version, 10, link)
+    version, _ = route_text(session, data)
+    applied = apply(client, data, version, [{'id': retarget.id}]).json
+    # an add of Galise left from an older version (a text edited since)
+    _, text = route_text(session, data)
+    start = text.index('Galise.')
+    session.add(
+        LinkSuggestion(
+            document_id=data['route'],
+            lang='fr',
+            locale_version=version,
+            action='add',
+            field='description',
+            start_pos=start,
+            end_pos=start + len('Galise'),
+            matched='Galise',
+            key='galise',
+            target_id=data['galise'],
+            rule='assoc_full',
+            level='check',
+            capitalized=True,
+        )
+    )
+    session.commit()
+
+    undo(client, applied['decisions'][0]['decision'], applied['version'])
+
+    # linked again by the undo: not to be linked twice
+    assert ('add', data['galise']) not in fresh(session, data['route'])
+
+
 def test_undo_retarget_dismissed_not_in_code(client, session, data):  # noqa: F811
     link = f'[[waypoints/{data["galise"]}|Refuge du Carro]]'
     version = edit_route(session, data, f'Monter au {link}.')

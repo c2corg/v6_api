@@ -1175,13 +1175,13 @@ def undo_link_suggestion(request):
         )
         others = _others(document.document_id, lang)
         if decision.action == 'retarget':
-            # linked again: an ADD of it is done, a retarget to it stale, as
-            # after an apply
+            # linked again: an ADD of it is done (one of an older version too:
+            # the next run would take it for a link written by a contributor),
+            # a retarget to it stale, as after an apply
             for suggestion in list(others):
                 if (
                     suggestion.target_id == decision.current_target_id
                     and suggestion.action == 'add'
-                    and suggestion.locale_version == before
                 ):
                     others.remove(suggestion)
                     DBSession.delete(suggestion)

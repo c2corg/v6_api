@@ -572,6 +572,44 @@ def test_dismissal_undone_during_a_run(session, data):
     assert pair in suggestions(session, data['route'])
 
 
+def test_apply_undone_during_a_run(session, data):
+    """A run keeps a suggestion whose apply was undone since it read them."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    pair = ('add', data['carro'])
+    # applied, then undone: the link removed from the text (as now), the
+    # decision deleted after the run read the feedback
+    applied = LinkSuggestionDecision(
+        document_id=data['route'],
+        lang='fr',
+        action='add',
+        target_id=data['carro'],
+        key='refuge du carro',
+        rule='assoc_full',
+        level='high',
+        matched='Refuge du Carro',
+        outcome=APPLIED,
+    )
+    session.add(applied)
+    session.commit()
+    feedback = runs.read_feedback(session)
+    session.delete(applied)
+    session.commit()
+    analysed = list(
+        runs.analyse(
+            session,
+            state,
+            feedback,
+            runs.load.read_locales(session, ids={data['route']}),
+        )
+    )
+
+    runs.write(session, analysed, T1, runs.Counts())
+
+    # not taken for a revert: the moderator withdrew the decision
+    assert pair in suggestions(session, data['route'])
+
+
 def test_text_written_during_a_run(session, data):
     """A run leaves the suggestions of a text written since it read it."""
     state = runs.State()
