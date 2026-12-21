@@ -414,34 +414,35 @@ def _find_public_transports(connection, geometry):
 def calculate_route_duration(mapper, connection, route):
     """Calculate the estimated duration of a route after an insert or update.
 
-    Calcule la durée estimée d'un itinéraire
-    après son insertion ou sa mise à jour,
-    en intégrant les règles métier mises à
-    jour du script bash.
+    The same computation as the command compute_route_durations, which
+    initializes the durations of all the routes.
     """
-    route_id = route.document_id
-    log.info('Calculating duration for route ID: %d', route_id)
+    log.info('Calculating duration for route ID: %d', route.document_id)
+    _update_route_duration(connection, route.document_id, compute_route_duration(route))
 
-    # Récupération des activités et normalisation des dénivelés
+
+def compute_route_duration(route):
+    """Return the estimated duration of a route, in days, or None.
+
+    `route` has the attributes document_id, activities, route_length,
+    height_diff_up, height_diff_down and height_diff_difficulties.
+    """
     activities = route.activities if route.activities is not None else []
     height_diff_up, height_diff_down = _normalize_height_differences(route)
 
-    # Calcul pour toutes les activités et prendre le minimum
+    # the shortest duration over the activities
     min_duration = _calculate_min_duration_for_activities(
-        route, activities, height_diff_up, height_diff_down, route_id
+        route, activities, height_diff_up, height_diff_down, route.document_id
     )
-
-    # Validation et mise à jour
-    final_duration = _validate_and_convert_duration(min_duration, route_id)
-    _update_route_duration(connection, route_id, final_duration)
+    return _validate_and_convert_duration(min_duration, route.document_id)
 
 
 def _normalize_height_differences(route):
-    """Égalise les dénivelés si l'un est NULL et l'autre non."""
+    """Make the elevations equal when only one of them is set."""
     height_diff_up = route.height_diff_up
     height_diff_down = route.height_diff_down
 
-    # Règle: si dénivelé négatif absent, égaler au positif
+    # a missing elevation equals the other one
     if height_diff_down is None and height_diff_up is not None:
         height_diff_down = height_diff_up
     elif height_diff_up is None and height_diff_down is not None:
@@ -451,7 +452,7 @@ def _normalize_height_differences(route):
 
 
 def _get_climbing_activities():
-    """Retourne la liste des activités considérées comme grimpantes."""
+    """Return the activities considered as climbing."""
     return [
         'rock_climbing',
         'ice_climbing',
@@ -466,10 +467,7 @@ def _get_climbing_activities():
 def _calculate_min_duration_for_activities(
     route, activities, height_diff_up, height_diff_down, route_id
 ):
-    """Calculate the minimum duration over all activities.
-
-    Calcule la durée minimale parmi toutes les activités.
-    """
+    """Calculate the minimum duration over all activities."""
     min_duration = None
     climbing_activities = _get_climbing_activities()
 
@@ -492,7 +490,7 @@ def _calculate_min_duration_for_activities(
 def _calculate_climbing_duration(
     route, height_diff_up, height_diff_down, route_id, activity
 ):
-    """Compute duration for climbing activities according to bash script."""
+    """Compute the duration of a climbing activity."""
     v_diff = 50.0  # Climbing ascent speed for difficulties (m/h)
 
     h = float(route.route_length if route.route_length is not None else 0) / 1000  # km

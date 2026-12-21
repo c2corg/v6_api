@@ -88,6 +88,7 @@ rebuild_text_references = "c2corg_api.scripts.rebuild_text_references:main"
 # its former name, kept for the runbooks and habits
 rebuild_image_embeds = "c2corg_api.scripts.rebuild_text_references:main"
 update_navitia_coverages = "c2corg_api.scripts.navitia.update_coverages:main"
+compute_route_durations = "c2corg_api.scripts.routes.compute_durations:main"
 
 [tool.setuptools]
 zip-safe = false
