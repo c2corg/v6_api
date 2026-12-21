@@ -11,17 +11,21 @@ Only what changed is written, and only those waypoints get a new cache
 version: about 120 changes in 7 weeks over the whole file (autumn 2026).
 """
 
+import hashlib
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import requests
 from sqlalchemy import delete, select, text
+from sqlalchemy.orm import Session
 
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
+from c2corg_api.models import DBSession
 from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.waypoint_restriction import WaypointRestriction
 
@@ -70,13 +74,39 @@ class FfvlRestrictionsHarvester(Harvester):
         dataset = _get(DATASET_URL).json()
         # the runner skips a file of the same content: no conditional GET (the
         # address of the file changes each night)
-        return Payload.of(_get(file_url(dataset)))
+        payload = Payload.of(_get(file_url(dataset)))
+        with Session(DBSession.get_bind()) as session:
+            links = links_sha256(session)
+        return LinkedPayload(
+            payload.content,
+            payload.content_type,
+            payload.etag,
+            payload.last_modified,
+            links=links,
+        )
 
     def store(self, session, source, payload):
         if not payload.content:
-            return Stored()
+            # an empty answer is a failed download, not a file without sites
+            raise ValueError('FFVL sites: empty file')
         sites = parse(payload.content)
         return Stored(published=save(session, sites, datetime.now(UTC)))
+
+
+@dataclass(frozen=True)
+class LinkedPayload(Payload):
+    """The FFVL file, and the waypoint links to the FFVL it is matched with.
+
+    The runner stores a payload only when its sha256 changed: with the links in
+    it, a url a contributor changed is matched again on the next run even when
+    the file is the same (save still writes only the rows that changed).
+    """
+
+    links: bytes = b''
+
+    @property
+    def sha256(self):
+        return hashlib.sha256(self.content + self.links).digest()
 
 
 def _get(url):
@@ -98,8 +128,13 @@ def suid_of(url):
     """Return the id of the FFVL site a URL is the page of, else None."""
     if not url:
         return None
-    parts = urlsplit(url.strip())
-    host = (parts.hostname or '').lower()
+    try:
+        parts = urlsplit(url.strip())
+        host = (parts.hostname or '').lower()
+    except ValueError:
+        # a malformed url a contributor saved ('https://[ffvl.fr/...'): no
+        # site, and the other waypoints are still matched
+        return None
     if host != 'ffvl.fr' and not host.endswith('.ffvl.fr'):
         return None
     query = parse_qs(parts.query)
@@ -117,8 +152,8 @@ def parse(content):
         data = json.loads(content)
     except json.JSONDecodeError as e:
         raise ValueError(f'FFVL sites: invalid JSON ({e})') from e
-    if not isinstance(data, list) or len(data) < MIN_SITES:
-        raise ValueError('FFVL sites: not a list of sites, or too short')
+    if not isinstance(data, list):
+        raise ValueError('FFVL sites: not a list of sites')
     sites = {}
     for site in data:
         if not isinstance(site, dict) or site.get('suid') is None:
@@ -128,20 +163,37 @@ def parse(content):
             **{column: _text(site.get(key)) for column, key in TEXTS.items()},
             'source_updated_at': _datetime(site.get('last_modification_datetime')),
         }
+    # counted once read: entries without a suid or twice the same do not count
+    if len(sites) < MIN_SITES:
+        raise ValueError(f'FFVL sites: {len(sites)} sites, too few')
     return sites
 
 
-def save(session, sites, now):
-    """Write what changed for the waypoints linked to a site, return if any."""
-    linked = session.execute(
-        select(Waypoint.document_id, Waypoint.url).where(
+def linked_waypoints(session):
+    """Return the (id, url) of the take-offs and landings that may link the FFVL."""
+    return session.execute(
+        select(Waypoint.document_id, Waypoint.url)
+        .where(
             Waypoint.waypoint_type.in_(PARAGLIDING_TYPES),
             Waypoint.redirects_to.is_(None),
             Waypoint.url.ilike('%ffvl.fr%'),
         )
+        .order_by(Waypoint.document_id)
     ).all()
+
+
+def links_sha256(session):
+    """Return a digest of the waypoint links to the FFVL, to notice a change."""
+    digest = hashlib.sha256()
+    for waypoint_id, url in linked_waypoints(session):
+        digest.update(f'{waypoint_id}\t{suid_of(url)}\n'.encode())
+    return digest.digest()
+
+
+def save(session, sites, now):
+    """Write what changed for the waypoints linked to a site, return if any."""
     wanted = {}
-    for waypoint_id, url in linked:
+    for waypoint_id, url in linked_waypoints(session):
         suid = suid_of(url)
         if suid in sites:
             wanted[waypoint_id] = {'source_ref': suid, **sites[suid]}

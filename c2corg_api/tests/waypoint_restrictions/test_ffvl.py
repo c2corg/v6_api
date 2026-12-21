@@ -88,6 +88,8 @@ def few_sites(monkeypatch):
         ('https://ffvl.fr.example/sites_pratique/voir/1447', None),
         ('https://example.org/ffvl.fr/1447', None),
         ('https://cdvl74.fr/', None),
+        # malformed (urlsplit raises): no site, not an error of the harvest
+        ('https://[ffvl.fr/sites_pratique/voir/1447', None),
         ('', None),
         (None, None),
     ],
@@ -115,7 +117,8 @@ def test_file_url():
         file_url({'resources': []})
 
 
-def test_fetch():
+def test_fetch(monkeypatch):
+    monkeypatch.setattr(ffvl, 'links_sha256', lambda session: b'links')
     dataset = Mock(ok=True, status_code=200)
     resource = {'title': 'terrains.json', 'url': 'https://static.example/t.json'}
     dataset.json.return_value = {'resources': [resource]}
@@ -127,7 +130,20 @@ def test_fetch():
         ffvl.DATASET_URL,
         'https://static.example/t.json',
     ]
-    assert 'camptocamp.org' in get.call_args.kwargs['headers']['User-Agent']
+    assert get.call_args.kwargs['headers']['User-Agent'] == ffvl.USER_AGENT
+    # the links are in the digest the runner compares: a changed link is
+    # matched again even when the file is the same
+    assert payload.links == b'links'
+    assert payload.sha256 != Payload(b'[]').sha256
+
+
+def test_links_sha256(session):
+    takeoff = waypoint(session)
+    before = ffvl.links_sha256(session)
+    assert ffvl.links_sha256(session) == before
+    takeoff.url = 'https://federation.ffvl.fr/sites_pratique/voir/1950'
+    session.flush()
+    assert ffvl.links_sha256(session) != before
 
 
 def test_parse(few_sites):
@@ -158,6 +174,16 @@ def test_parse_a_broken_file():
         parse(content(site(1447)))
     with pytest.raises(ValueError):
         parse(b'{"suid": 1447}')
+
+
+def test_parse_counts_the_sites_read(monkeypatch):
+    monkeypatch.setattr(ffvl, 'MIN_SITES', 2)
+    # entries without a suid, or twice the same site, are not sites
+    with pytest.raises(ValueError):
+        parse(content({}, {}, {}))
+    with pytest.raises(ValueError):
+        parse(content(site(1447), site(1447)))
+    assert set(parse(content(site(1447), site(19)))) == {'1447', '19'}
 
 
 def test_save(session, few_sites):
@@ -224,7 +250,9 @@ def test_save(session, few_sites):
 def test_store(session, few_sites):
     takeoff = waypoint(session)
     harvester = FfvlRestrictionsHarvester()
-    assert not harvester.store(session, 'terrains', Payload(b'')).published
+    # an empty answer is a failed download: an error of the source, retried
+    with pytest.raises(ValueError):
+        harvester.store(session, 'terrains', Payload(b''))
     stored = harvester.store(session, 'terrains', Payload(content(site(1447))))
     assert stored.published
     assert [r.waypoint_id for r in rows(session)] == [takeoff.document_id]
