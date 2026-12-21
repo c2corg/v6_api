@@ -1,5 +1,7 @@
 """The airspace tiles (GET /airspaces/tiles/{z}/{x}/{y}.mvt, c2c_ui#5359)."""
 
+import hashlib
+
 import pytest
 
 from c2corg_api.airspaces.openaip import OpenAipAirspacesHarvester
@@ -27,7 +29,9 @@ class TestAirspaceTiles:
         assert response.content_type == MEDIA_TYPE
         assert b'ANNECY CTR' in response.body
         assert response.headers['Cache-Control'] == 'public, max-age=86400'
-        assert 'ETag' in response.headers
+        # the tag of the bytes answered
+        digest = hashlib.sha256(response.body).hexdigest()[:32]
+        assert response.headers['ETag'] == f'"{digest}"'
 
     @contract(TILE)
     def test_empty_tile(self, browser, session):

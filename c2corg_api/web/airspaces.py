@@ -65,7 +65,10 @@ def airspace_tile(request: Request, z: Zoom, x: Column, y: Row):
     except SQLAlchemyError:
         log.exception('Reading the airspaces failed')
         return http_error(HTTPServiceUnavailable('the airspaces are not available'))
-    etag = f'"{hashlib.sha256(key.encode()).hexdigest()[:32]}"'
+    # the tag of the bytes answered, not of the key: a harvest committed
+    # between reading the version and drawing the tile cannot give one tag
+    # to two tiles
+    etag = f'"{hashlib.sha256(content).hexdigest()[:32]}"'
     headers = {'ETag': etag, 'Cache-Control': CACHE_CONTROL}
     if etag.strip('"') in parse_if_none_match(request.headers.get('If-None-Match')):
         return Response(status_code=304, headers=headers)
