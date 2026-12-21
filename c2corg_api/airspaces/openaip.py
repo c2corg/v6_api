@@ -15,6 +15,8 @@ deleted, what did not change is not written.
 import json
 import logging
 import os
+import threading
+import time
 from datetime import UTC, datetime
 
 import requests
@@ -29,6 +31,9 @@ API_URL = 'https://api.core.openaip.net/api/airspaces'
 KEY_HEADER = 'x-openaip-api-key'
 USER_AGENT = 'camptocamp.org airspaces (+https://www.camptocamp.org)'
 TIMEOUT = (5, 60)
+# the whole of the pages of a country: TIMEOUT only bounds each read, so an
+# answer trickling in could otherwise hold the tick for many minutes
+FETCH_SECONDS = 300
 
 # the Alps and the Pyrenees
 COUNTRIES = ('FR', 'CH', 'IT', 'AT', 'ES')
@@ -113,20 +118,12 @@ class OpenAipAirspacesHarvester(Harvester):
 
 def fetch_items(country, key):
     """Return all the airspaces openAIP lists for a country, page by page."""
+    deadline = time.monotonic() + FETCH_SECONDS
     items = []
     total = None
     page = 1
     for _ in range(MAX_PAGES):
-        response = requests.get(
-            API_URL,
-            params={'country': country, 'page': page, 'limit': PAGE_LIMIT},
-            headers={KEY_HEADER: key, 'User-Agent': USER_AGENT},
-            timeout=TIMEOUT,
-        )
-        # an HTTP error (401: a wrong key, 429: the rate limit) is a failed
-        # fetch, recorded and retried
-        response.raise_for_status()
-        data = response.json()
+        data = fetch_page(country, key, page, deadline - time.monotonic())
         if not isinstance(data, dict) or not isinstance(data.get('items'), list):
             raise ValueError(f'{country}: page {page} lists no airspaces')
         if total is None:
@@ -134,12 +131,59 @@ def fetch_items(country, key):
         items += data['items']
         next_page = data.get('nextPage')
         if not next_page:
-            # what is missing would be deleted: all of them, or none
-            if not isinstance(total, int) or len(items) < total:
-                raise ValueError(f'{country}: {len(items)} airspaces of {total}')
+            # what is missing would be deleted: all of them, or none. The
+            # distinct ids: a page repeated would hide a missing one
+            ids = {str(item.get('_id')) for item in items if isinstance(item, dict)}
+            if not isinstance(total, int) or len(ids) < total:
+                raise ValueError(f'{country}: {len(ids)} airspaces of {total}')
             return items
         page = next_page
     raise ValueError(f'{country}: more than {MAX_PAGES} pages')
+
+
+def fetch_page(country, key, page, seconds):
+    """Return the JSON of a page of openAIP, read within `seconds`.
+
+    Read by a thread that is given up when the time is out (its answer is
+    closed): a per-read timeout does not bound a body sent byte by byte.
+    """
+    opened = {}
+    outcome = {}
+
+    def read():
+        try:
+            response = requests.get(
+                API_URL,
+                params={'country': country, 'page': page, 'limit': PAGE_LIMIT},
+                headers={KEY_HEADER: key, 'User-Agent': USER_AGENT},
+                timeout=TIMEOUT,
+                stream=True,
+            )
+            try:
+                opened['response'] = response
+                if opened.get('expired'):
+                    return
+                # an HTTP error (401: a wrong key, 429: the rate limit) is a
+                # failed fetch, recorded and retried
+                response.raise_for_status()
+                outcome['data'] = response.json()
+            finally:
+                response.close()
+        except BaseException as e:
+            outcome['error'] = e
+
+    thread = threading.Thread(target=read, daemon=True, name='openaip')
+    thread.start()
+    thread.join(max(seconds, 0))
+    if thread.is_alive():
+        opened['expired'] = True
+        response = opened.get('response')
+        if response is not None:
+            response.close()
+        raise ValueError(f'{country}: no answer within {FETCH_SECONDS} s')
+    if 'error' in outcome:
+        raise outcome['error']
+    return outcome['data']
 
 
 def floor_ft(limit):
@@ -193,14 +237,12 @@ def save(session, country, rows):
     """
     # once each: an airspace listed twice would update its row twice
     by_id = {row['openaip_id']: row for row in rows}
-    written = session.execute(
-        _UPSERT, {'country': country, 'rows': json.dumps(list(by_id.values()))}
-    ).all()
-    # none of them stored (no polygon left in any): a broken answer, which
-    # would delete them all
-    stored = session.execute(_STORED, {'country': country, 'ids': list(by_id)})
-    if not stored.scalar():
+    values = {'country': country, 'rows': json.dumps(list(by_id.values()))}
+    # no polygon left in any of the answer (what it brings, not what is
+    # stored already): a broken answer, which would delete the others
+    if not session.execute(_POLYGONS, values).scalar():
         raise ValueError(f'{country}: no airspace with a polygon')
+    written = session.execute(_UPSERT, values).all()
     deleted = session.execute(_DELETE, {'country': country, 'ids': list(by_id)}).all()
     log.info(
         'openAIP %s: %d airspaces kept, %d written, %d deleted',
@@ -212,17 +254,31 @@ def save(session, country, rows):
     return bool(written or deleted)
 
 
+# the geometry of a row as stored: valid, polygonal, in EPSG:3857
+_GEOM = """
+    ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Transform(
+        ST_SetSRID(ST_Force2D(
+            ST_GeomFromGeoJSON(CAST(r.geometry AS text))), 4326),
+        3857)), 3))
+"""
+
+# the rows of the answer that keep a polygon once stored
+_POLYGONS = text(
+    f"""
+    SELECT count(*)
+    FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(geometry jsonb)
+    WHERE NOT ST_IsEmpty({_GEOM})
+    """  # nosec B608: a constant of this module, no input
+)
+
 _UPSERT = text(
-    """
+    f"""
     WITH incoming AS (
         SELECT r.openaip_id, r.name, r.type, r.icao_class,
                r.lower_value, r.lower_unit, r.lower_datum,
                r.upper_value, r.upper_unit, r.upper_datum,
                r.source_updated_at,
-               ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_Transform(
-                   ST_SetSRID(ST_Force2D(
-                       ST_GeomFromGeoJSON(CAST(r.geometry AS text))), 4326),
-                   3857)), 3)) AS geom
+               {_GEOM} AS geom
         FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(
             openaip_id text, name text, type smallint, icao_class smallint,
             lower_value integer, lower_unit smallint, lower_datum smallint,
@@ -263,16 +319,7 @@ _UPSERT = text(
            EXCLUDED.source_updated_at)
        OR a.geom IS DISTINCT FROM EXCLUDED.geom
     RETURNING a.openaip_id
-    """
-)
-
-# the airspaces of the answer stored for the country (just written, or
-# unchanged)
-_STORED = text(
-    """
-    SELECT count(*) FROM guidebook.airspaces
-    WHERE country = :country AND openaip_id = ANY(CAST(:ids AS text[]))
-    """
+    """  # nosec B608: a constant of this module, no input
 )
 
 # the airspaces of the country that its answer no longer lists (or whose
