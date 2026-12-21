@@ -89,6 +89,7 @@ rebuild_text_references = "c2corg_api.scripts.rebuild_text_references:main"
 rebuild_image_embeds = "c2corg_api.scripts.rebuild_text_references:main"
 update_navitia_coverages = "c2corg_api.scripts.navitia.update_coverages:main"
 compute_route_durations = "c2corg_api.scripts.routes.compute_durations:main"
+update_navitia_stopareas = "c2corg_api.scripts.navitia.update_stopareas:main"
 
 [tool.setuptools]
 zip-safe = false

@@ -22,41 +22,19 @@ This section is used to search for public transport stops around 'access' waypoi
 The public transport data comes from an external API called Navitia, which is stored in the CamptoCamp database.
 
 **IF YOU DON'T HAVE ANY RESULT ON THE "Public Transports Access" section** : this means that your imported database does not contain Navitia data.
-To populate it, run one of the two scripts in `scripts/`:
-
-| Script | When to use |
-|--------|-------------|
-| `scripts/public_transport/get_public_transports.sh [region]` | Run **from the host** (outside containers) — uses `podman-compose`/`docker-compose` to reach the database |
-| `scripts/public_transport/get_public_transports.bm.sh [region]` | Run **from within a container** or any machine with direct database access — uses `psql` directly |
-
-The `[region]` argument is optional (default: `france`). Valid values:
-
-| Value | Coverage | Approximate duration |
-|-------|----------|----------------------|
-| `france` | All of France | ~3h |
-| `isere` | Isère department only | ~18 min (useful for local dev) |
-| `rhone` | Rhône department only | ~15 min |
-
-**Required environment variables** (set before running the script):
+To populate it, run the command `update_navitia_stopareas` (`c2corg_api/scripts/navitia/update_stopareas.py`) in the API container,
+where `NAVITIA_API_KEY`, `MAX_DISTANCE_WAYPOINT_TO_STOPAREA`, `WALKING_SPEED` and `MAX_STOP_AREA_FOR_1_WAYPOINT` are set:
 
 ```sh
-NAVITIA_API_KEY=...                    # Navitia API key
-MAX_DISTANCE_WAYPOINT_TO_STOPAREA=5000 # Max distance in meters
-WALKING_SPEED=1.12                     # Walking speed in m/s
-MAX_STOP_AREA_FOR_1_WAYPOINT=5         # Max stop areas per waypoint
+update_navitia_stopareas production.ini --limit 20 --dry-run   # try it: 20 waypoints, save nothing
+update_navitia_stopareas production.ini                        # all the access waypoints of France
+update_navitia_stopareas production.ini --area 14328           # Isère only (useful for local dev)
 ```
 
-**Examples:**
-
-Production (from within the container, full France):
-```sh
-sh scripts/public_transport/get_public_transports.bm.sh france
-```
-
-Local dev (from the host, Isère only):
-```sh
-sh scripts/public_transport/get_public_transports.sh isere
-```
+In production, run it after the yearly timetable change (mid-December) and once the summer lines are
+published (early July). Its Navitia calls are not counted in the daily budget of the API (below): it
+prints them. The stops are replaced in one transaction at the end; a waypoint whose calls failed keeps
+its stops, and nothing is saved above 5 % of failures (`--max-failures`).
 
 ### Files created / used for this section :
 
