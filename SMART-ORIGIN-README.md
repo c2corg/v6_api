@@ -101,28 +101,16 @@ BACK-END :
 
 This section is used to plan a trip by calling the Navitia API.
 Unlike the previous section, we don't store the results in the database; we query Navitia directly by launching a query from the backend.
-This section uses the calculated_duration attribute, **which is calculated with the `calcul_duration_for_routes.bm.sh` script in the backend (see backend documentation)**
+This section uses the `calculated_duration` attribute of the routes (in days), computed by the API each
+time a route is saved (`calculate_route_duration` in `c2corg_api/__init__.py`: DIN 33466 for walking
+activities, difficulties and approach for climbing; none when under 30 min or over 18 h).
 
-Note that the `calcul_duration_for_routes.bm.sh` is intended to run from within the container. A variant named `calcul_duration_for_routes.sh` can be used to launch the script from the host.
+To initialize it for the routes saved before (an imported database), or to compute it again after a
+change of the formula, run the command `compute_route_durations` in the API container:
 
-If you need to update the calculated duration of itineraries, you can run this :
-
-1) Go on `v6_api/c2corg_api/views/document.py` and put the LIMIT_MAX to 100000 :
-```python
-# the maximum number of documents that can be returned in a request
-LIMIT_MAX = 100000
-```
-
-
-2) Run the script
-```
-(on api_v6/ )
-sh calcul_duration_for_routes.bm.sh
-```
-3) Put the limit back to 100
-```python
-# the maximum number of documents that can be returned in a request
-LIMIT_MAX = 100
+```sh
+compute_route_durations production.ini --dry-run   # count the durations that change, save nothing
+compute_route_durations production.ini
 ```
 
 Files created / used :
