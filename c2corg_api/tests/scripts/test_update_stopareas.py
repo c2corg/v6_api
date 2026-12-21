@@ -1,5 +1,6 @@
 from sqlalchemy import text
 
+from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.waypoint import Waypoint as WaypointDocument
 from c2corg_api.models.waypoint import WaypointLocale
 from c2corg_api.scripts.navitia import update_stopareas as us
@@ -153,7 +154,12 @@ def test_failed_waypoints_are_reported_and_the_run_stops_early():
 
 
 def access_waypoint(session):
-    waypoint = WaypointDocument(waypoint_type='access', elevation=1000)
+    waypoint = WaypointDocument(
+        waypoint_type='access',
+        elevation=1000,
+        # an access waypoint keeps its links only with a position
+        geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
+    )
     waypoint.locales.append(WaypointLocale(lang='fr', title='Parking'))
     session.add(waypoint)
     session.flush()
@@ -277,3 +283,81 @@ def test_threads_asking_the_same_stop_area_share_one_call():
 
     assert navitia.calls['places'] == 1
     assert [lines[0].code for lines in answers] == ['1', '1']
+
+
+def test_a_temporary_failure_is_tried_again(monkeypatch):
+    from unittest import mock
+
+    answers = [
+        mock.Mock(status_code=503, headers={}),
+        mock.Mock(status_code=429, headers={'Retry-After': '2'}),
+        mock.Mock(status_code=200, json=lambda: {'ok': True}),
+    ]
+    sleeps = []
+    monkeypatch.setattr(us.time, 'sleep', sleeps.append)
+    monkeypatch.setattr(us.requests.Session, 'get', lambda *a, **k: answers.pop(0))
+
+    navitia = us.Navitia('key')
+    assert navitia.get('places', '/places/a') == {'ok': True}
+    assert sleeps == [us.RETRY_DELAY, 2]
+    assert navitia.calls['places'] == 3
+
+
+def test_a_refused_call_is_not_tried_again(monkeypatch):
+    from unittest import mock
+
+    import pytest
+
+    monkeypatch.setattr(
+        us.requests.Session,
+        'get',
+        lambda *a, **k: mock.Mock(status_code=401, headers={}),
+    )
+    navitia = us.Navitia('key')
+    with pytest.raises(us.NavitiaError):
+        navitia.get('places', '/places/a')
+    assert navitia.calls['places'] == 1
+
+
+def test_a_stop_area_of_several_coverages_gets_the_lines_of_all():
+    def pages(path, params):
+        coverage = path.split('/')[2]
+        return {
+            'pagination': {'total_result': 1},
+            'stop_areas': [area('station', 'TER' if coverage == 'fr-se' else 'TGV')],
+        }
+
+    navitia = FakeNavitia({'stop_areas': pages})
+    catalog = us.LineCatalog(navitia)
+    catalog.load_coverage('fr-ne', 10)
+    catalog.load_coverage('fr-se', 10)
+    assert [line.code for line in catalog.lines('station')] == ['TGV', 'TER']
+
+
+def test_an_unexpected_error_fails_its_waypoint():
+    def nearby(path, params):
+        raise AttributeError('unexpected answer')
+
+    navitia = FakeNavitia({'places_nearby': nearby})
+    results, failed = us.search_all(
+        navitia, us.LineCatalog(navitia), PARAMS, [WAYPOINT], 1, 1
+    )
+    assert (results, failed) == ({}, [WAYPOINT.document_id])
+
+
+def test_save_deletes_the_links_of_former_access_waypoints(session):
+    former = access_waypoint(session)
+    connection = session.connection()
+    insert_stop(connection, 'nav:old', 'Bus 0 - Old', former, 1.0)
+    connection.execute(
+        text(
+            "UPDATE guidebook.waypoints SET waypoint_type = 'summit' "
+            'WHERE document_id = :id'
+        ),
+        {'id': former},
+    )
+
+    summary = us.save(connection, {})
+
+    assert stops_of(connection, former) == []
+    assert summary['links of former access waypoints deleted'] == 1

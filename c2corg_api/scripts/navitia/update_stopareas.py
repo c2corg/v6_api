@@ -45,6 +45,7 @@ import math
 import os
 import sys
 import threading
+import time
 from collections import Counter, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -64,6 +65,11 @@ PAGE_SIZE = 200
 # (an estimate): a coverage is read whole when its pages cost fewer calls
 CALLS_PER_WAYPOINT = 2
 PROGRESS_EVERY = 100
+# a temporary failure of Navitia (429, 5xx, network): tried again this many
+# times, after RETRY_DELAY seconds doubled each time (or Retry-After)
+RETRIES = 3
+RETRY_DELAY = 5
+MAX_RETRY_DELAY = 60
 
 
 @dataclass(frozen=True)
@@ -130,26 +136,48 @@ class Navitia:
         self.calls = Counter()
 
     def get(self, kind, path, params=None):
-        """Return the answer, or None when Navitia answers 404 (nothing found)."""
+        """Return the answer, or None when Navitia answers 404 (nothing found).
+
+        A temporary failure (429, 5xx, network) is tried again RETRIES times,
+        after Retry-After or a growing delay: a short burst of errors must not
+        lose a run already paid for.
+        """
         session = getattr(self._local, 'session', None)
         if session is None:
             session = self._local.session = requests.Session()
-        with self._lock:
-            self.calls[kind] += 1
-        try:
-            response = session.get(
-                f'{BASE_URL}{path}',
-                headers=self._headers,
-                params=params,
-                timeout=TIMEOUT,
-            )
-        except requests.RequestException as e:
-            raise NavitiaError(f'{kind}: {e}') from e
-        if response.status_code == 404:
-            return None
-        if response.status_code != 200:
-            raise NavitiaError(f'{kind}: HTTP {response.status_code}')
-        return response.json()
+        for attempt in range(RETRIES + 1):
+            with self._lock:
+                self.calls[kind] += 1
+            retry_after = None
+            try:
+                response = session.get(
+                    f'{BASE_URL}{path}',
+                    headers=self._headers,
+                    params=params,
+                    timeout=TIMEOUT,
+                )
+            except requests.RequestException as e:
+                error = NavitiaError(f'{kind}: {e}')
+            else:
+                if response.status_code == 404:
+                    return None
+                if response.status_code == 200:
+                    return response.json()
+                error = NavitiaError(f'{kind}: HTTP {response.status_code}')
+                if response.status_code != 429 and response.status_code < 500:
+                    raise error
+                retry_after = response.headers.get('Retry-After')
+            if attempt == RETRIES:
+                raise error
+            time.sleep(retry_delay(attempt, retry_after))
+        raise AssertionError('unreachable')
+
+
+def retry_delay(attempt, retry_after=None):
+    """Return the seconds to wait before trying a call again."""
+    if retry_after and retry_after.isdigit():
+        return min(int(retry_after), MAX_RETRY_DELAY)
+    return min(RETRY_DELAY * 2**attempt, MAX_RETRY_DELAY)
 
 
 def lines_of(stop_area):
@@ -212,7 +240,12 @@ class LineCatalog:
             raise NavitiaError(f'stop_areas: coverage {coverage} not found')
         found = {area['id']: lines_of(area) for area in data.get('stop_areas', [])}
         with self._lock:
-            self._lines.update(found)
+            for stop_id, lines in found.items():
+                # a stop area in several coverages (a station): the lines of all
+                known = self._lines.get(stop_id, ())
+                self._lines[stop_id] = known + tuple(
+                    line for line in lines if line not in known
+                )
         return data
 
     def lines(self, stop_id):
@@ -380,8 +413,9 @@ def search_all(navitia, catalog, params, waypoints, workers, max_failures):
             return
         try:
             stops = search_waypoint(navitia, catalog, params, waypoint)
-        # an answer of an unexpected shape fails its waypoint only
-        except (NavitiaError, KeyError, TypeError, ValueError) as e:
+        # an answer of an unexpected shape, or any error, fails its waypoint
+        # only, counted: never a waypoint neither searched nor failed
+        except Exception as e:
             with lock:
                 failed.append(waypoint.document_id)
                 print(f'waypoint {waypoint.document_id}: {e}', flush=True)
@@ -394,14 +428,20 @@ def search_all(navitia, catalog, params, waypoints, workers, max_failures):
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = [executor.submit(search, w) for w in waypoints]
-        for done, _ in enumerate(as_completed(futures), start=1):
-            if done % PROGRESS_EVERY == 0:
-                print(
-                    f'{done}/{len(waypoints)} waypoints, '
-                    f'{sum(navitia.calls.values())} Navitia calls, '
-                    f'{len(failed)} failed',
-                    flush=True,
-                )
+        try:
+            for done, _ in enumerate(as_completed(futures), start=1):
+                if done % PROGRESS_EVERY == 0:
+                    print(
+                        f'{done}/{len(waypoints)} waypoints, '
+                        f'{sum(navitia.calls.values())} Navitia calls, '
+                        f'{len(failed)} failed',
+                        flush=True,
+                    )
+        except KeyboardInterrupt:
+            # interrupted: the waypoints queued make no call (paid)
+            stop.set()
+            executor.shutdown(cancel_futures=True)
+            raise
     return results, failed
 
 
@@ -425,6 +465,25 @@ def save(connection, results):
             'IN SHARE ROW EXCLUSIVE MODE'
         )
     )
+
+    # the links of the waypoints no more access waypoints (another type,
+    # merged, no position): the TRUNCATE of the former bash script removed them
+    stale = connection.execute(
+        text(
+            """
+            DELETE FROM guidebook.waypoints_stopareas ws
+            WHERE NOT EXISTS (
+                SELECT 1 FROM guidebook.waypoints w
+                JOIN guidebook.documents d ON d.document_id = w.document_id
+                JOIN guidebook.documents_geometries g
+                  ON g.document_id = w.document_id
+                WHERE w.document_id = ws.waypoint_id
+                  AND w.waypoint_type = 'access'
+                  AND d.redirects_to IS NULL
+                  AND g.geom IS NOT NULL)
+            """
+        )
+    ).rowcount
 
     # the other waypoints (failed, outside the area) linked to these stop areas
     kept = connection.execute(
@@ -471,31 +530,35 @@ def save(connection, results):
             ),
             {'count': len(rows)},
         ).scalars()
-        values = []
-        for row_id, (stop, line) in zip(new_ids, rows, strict=True):
+        new_ids = list(new_ids)
+        for row_id, (stop, _) in zip(new_ids, rows, strict=True):
             row_ids[stop.navitia_id].append(row_id)
-            values.append(
-                {
-                    'stoparea_id': row_id,
-                    'navitia_id': stop.navitia_id,
-                    'name': stop.name,
-                    'line': line.label,
-                    'operator': line.network,
-                    'lon': stop.lon,
-                    'lat': stop.lat,
-                }
-            )
+        # one statement for all the rows (arrays): the lock is held seconds,
+        # not a round trip per row
         connection.execute(
             text(
                 """
                 INSERT INTO guidebook.stopareas
                     (stoparea_id, navitia_id, stoparea_name, line, operator, geom)
-                VALUES (:stoparea_id, :navitia_id, :name, :line, :operator,
-                        ST_Transform(ST_SetSRID(ST_MakePoint(:lon, :lat), 4326),
-                                     3857))
+                SELECT id, navitia_id, name, line, operator,
+                       ST_Transform(ST_SetSRID(ST_MakePoint(lon, lat), 4326), 3857)
+                FROM unnest(
+                    CAST(:ids AS integer[]), CAST(:navitia_ids AS text[]),
+                    CAST(:names AS text[]), CAST(:lines AS text[]),
+                    CAST(:operators AS text[]), CAST(:lons AS float8[]),
+                    CAST(:lats AS float8[]))
+                    AS t(id, navitia_id, name, line, operator, lon, lat)
                 """
             ),
-            values,
+            {
+                'ids': new_ids,
+                'navitia_ids': [stop.navitia_id for stop, _ in rows],
+                'names': [stop.name for stop, _ in rows],
+                'lines': [line.label for _, line in rows],
+                'operators': [line.network for _, line in rows],
+                'lons': [stop.lon for stop, _ in rows],
+                'lats': [stop.lat for stop, _ in rows],
+            },
         )
 
     links = [
@@ -504,7 +567,7 @@ def save(connection, results):
         for stop in found
     ] + [tuple(row) for row in kept]
     link_values = [
-        {'stoparea_id': row_id, 'waypoint_id': waypoint_id, 'distance': distance}
+        (row_id, waypoint_id, distance)
         for waypoint_id, navitia_id, distance in links
         for row_id in row_ids[navitia_id]
     ]
@@ -514,10 +577,17 @@ def save(connection, results):
                 """
                 INSERT INTO guidebook.waypoints_stopareas
                     (stoparea_id, waypoint_id, distance)
-                VALUES (:stoparea_id, :waypoint_id, :distance)
+                SELECT * FROM unnest(
+                    CAST(:stoparea_ids AS integer[]),
+                    CAST(:waypoint_ids AS integer[]),
+                    CAST(:distances AS float8[]))
                 """
             ),
-            link_values,
+            {
+                'stoparea_ids': [link[0] for link in link_values],
+                'waypoint_ids': [link[1] for link in link_values],
+                'distances': [link[2] for link in link_values],
+            },
         )
 
     orphans = connection.execute(
@@ -536,6 +606,7 @@ def save(connection, results):
         'lines': len(rows),
         'links': len(link_values),
         'unused rows deleted': orphans,
+        'links of former access waypoints deleted': stale,
     }
 
 
