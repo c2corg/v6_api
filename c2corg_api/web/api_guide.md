@@ -60,8 +60,8 @@ Also:
 - **Your users' accounts**: see Authentication below.
 
 A non-commercial, open source or collaborative project? The association already works with community and
-scientific projects, such as [YETI](https://www.camptocamp.org/yeti) (snow safety) and SERAC (accidents and
-incidents): get in touch to explore a cooperation.
+scientific projects, such as [YETI](https://www.camptocamp.org/yeti) (snow safety) and
+[SERAC](https://www.camptocamp.org/serac) (accidents and incidents): get in touch to explore a cooperation.
 
 ## Stability
 
