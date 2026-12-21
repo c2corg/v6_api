@@ -332,6 +332,9 @@ def _find_public_transports(connection, geometry):
             continue
 
         duration = journey_data['journeys'][0].get('duration', 0)
+        # Navitia may answer a walk longer than max_walking_direct_path_duration
+        if duration > max_duration:
+            continue
 
         # Convert to distance
         walked_stops.append((place, round((duration * walking_speed) / 1000, 2)))
