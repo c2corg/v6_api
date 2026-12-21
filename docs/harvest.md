@@ -92,6 +92,7 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
   (`config/env.local`, or the one given with `make CONFIG=... load-env`), then `make load-env`.
 - With no harvester switched on, the scheduler registers none of the harvest jobs (tick, pruning, compaction).
 - Without `METEOFRANCE_API_KEY`, the Météo-France harvester lists no source: its sources get disabled.
+  `OPENAIP_API_KEY` does the same for `openaip.airspaces`, whose switch is off by default (see "Airspaces").
 
 ## State and health
 
@@ -218,6 +219,35 @@ the API serves these polygons, not `@eaws/pmtiles` (used by the UI for the bulle
   Not plugged into the route/outing answers yet (no field added to them by this PR): #2685 will call it when a
   route or outing is read or written, most likely storing the result (a day it was computed changes with the
   regions, not with the route) rather than joining at every read.
+
+## Airspaces (openAIP)
+
+The airspaces shown on the maps for free flight (c2corg/c2c_ui#5359), from openAIP (www.openaip.net, CC BY-NC 4.0:
+credit openAIP wherever they are shown). The country exports of its site are signed links valid 24 hours: the
+harvester reads its Core API instead (`GET https://api.core.openaip.net/api/airspaces?country=&page=&limit=`), with
+the key of an openAIP account in the header `x-openaip-api-key`.
+
+- **Key and switch**: `OPENAIP_API_KEY` (environment variable, never in an .ini or a file of the repository);
+  without it, the harvester lists no source and its sources get disabled. `harvest.openaip.airspaces.enabled`
+  (`harvest_openaip_airspaces_enabled`) is `false` in `env.default`, whatever `harvest.enabled`: switch it on once
+  the key is set.
+- **Harvester** (`openaip.airspaces`, `c2corg_api/airspaces/openaip.py`): one source per country (`FR`, `CH`, `IT`,
+  `AT`, `ES`), weekly (`Policy(default_every=10080)`, an airspace changes with the AIRAC cycles at most), a country
+  a tick (`requests_per_minute = 1`: each reads a few pages of 1000), `keep_payloads_days = 0`. The pages are read
+  until openAIP gives no `nextPage` (at most 30). The payload is the airspaces sorted by id, so the runner skips a
+  country whose airspaces did not change.
+- **Kept**: the types that matter to free flight (restricted, danger, prohibited, CTR, TMZ, RMZ, TMA, TRA, TSA,
+  ATZ, MATZ, MTA, CTA, low altitude overflight restriction, MCTR: `KEPT_TYPES`) whose floor is below FL195, or
+  unknown (better shown than missed). The vertical limits are stored as openAIP gives them (value, unit 0 m / 1 ft /
+  6 FL, reference datum 0 GND / 1 MSL / 2 STD).
+- **Table** `airspaces`: PK `(country, openaip_id)`, `geom` a `geometry(MultiPolygon, 3857)` (made valid, polygonal
+  parts only, GiST-indexed). An airspace across a border is listed by both countries, one row each: each country
+  deletes only its own rows, so one cannot remove what the other still lists; a reader takes one row by
+  `openaip_id`. An airspace that did not change is not written (`updated_at` stays).
+- **Guards**: an empty answer, or one without any airspace of a kept type (every country has CTRs), fails the source
+  instead of deleting its airspaces; an HTTP error (401: a wrong key, 429: the rate limit of openAIP) fails it too,
+  retried by the backoff (up to every 12 hours).
+- Not served yet: the vector tiles for the map layer, and the layer of c2c_ui, come next.
 
 ## Read path and caching
 
