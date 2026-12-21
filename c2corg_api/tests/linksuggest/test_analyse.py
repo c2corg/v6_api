@@ -363,3 +363,40 @@ def test_update_target():
     assert 'mont blanc du tacul' in index.index
     index.update_target(10, None)
     assert not index.index
+
+
+def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
+    from c2corg_api.linksuggest.names import mask
+
+    text = (
+        'Voir [[waypoints/1|Refuge du Carro]], <b>gras</b>, '
+        '[lien](https://x.org/a_(b)), '
+        '[img=12 right]Le [[waypoints/2|Carro]][/img] [img=3/] '
+        '[video]https://y[/video] `code` www.site.fr. Fin [non fermé <ouvert'
+    )
+    masked = mask(text)
+    assert len(masked) == len(text)
+    assert masked.split() == [
+        'Voir',
+        ',',
+        'gras',
+        ',',
+        ',',
+        'Fin',
+        '[non',
+        'fermé',
+        '<ouvert',
+    ]
+
+
+def test_mask_of_unclosed_openings_is_linear():
+    import time
+
+    from c2corg_api.linksuggest.names import mask
+
+    # the editor sends its texts as typed: 200 000 characters at most
+    for opening in ('[', '[[', '<', '[img]', '[video]', '[x](', '[[a|'):
+        text = opening * (200_000 // len(opening))
+        started = time.perf_counter()
+        assert len(mask(text)) == len(text)
+        assert time.perf_counter() - started < 1
