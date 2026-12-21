@@ -228,7 +228,7 @@ def _find_public_transports(connection, geometry):
     places_url = f'https://api.navitia.io/v1/coord/{lon};{lat}/places_nearby'
     places_params = {
         'type[]': 'stop_area',
-        'count': max_stop_area_fetched,  # Plus d'arrêts récupérés
+        'count': max_stop_area_fetched,  # more stop areas than kept, to choose from
         'distance': max_distance_waypoint_to_stoparea,
     }
     navitia_headers = {'Authorization': api_key}
@@ -407,7 +407,7 @@ def _find_public_transports(connection, geometry):
         else:
             link_existing_stop(connection, stop_id, waypoint_id, distance_km)
 
-    log.info('Traitement terminé pour le waypoint %d', waypoint_id)
+    log.info('Stops of waypoint %d saved', waypoint_id)
 
 
 # pylint: disable=too-complex,too-many-branches,too-many-statements
