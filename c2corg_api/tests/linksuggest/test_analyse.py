@@ -409,3 +409,23 @@ def test_links_of_too_long_ids_are_not_links():
     text = f'[[waypoints/{long_id}|Carro]] camptocamp.org/waypoints/{long_id}'
     assert linked_targets(text) == set()
     assert linked_targets('[[waypoints/12|Carro]] camptocamp.org/routes/34') == {12, 34}
+
+
+def test_a_link_with_a_bracket_in_its_label_is_masked_whole():
+    from c2corg_api.linksuggest.names import linked_targets, mask
+
+    text = '[[waypoints/1|Refuge du Carro [2]]] et'
+    assert linked_targets(text) == {1}
+    assert mask(text).split() == [']', 'et']
+
+
+def test_links_of_unclosed_openings_are_read_in_linear_time():
+    import time
+
+    from c2corg_api.linksuggest.names import linked_targets
+
+    for opening in ('[[a/1', '[[a/1|', '[[a/1|x[', 'camptocamp.org/a/1'):
+        text = opening * (200_000 // len(opening))
+        started = time.perf_counter()
+        linked_targets(text)
+        assert time.perf_counter() - started < 1
