@@ -1,9 +1,11 @@
 """The harvester of the openAIP airspaces (c2corg/c2c_ui#5359)."""
 
 import json
+import threading
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from sqlalchemy import func, select
 
 from c2corg_api.airspaces import openaip
@@ -154,10 +156,38 @@ def test_fetch_refuses_an_incomplete_answer():
     broken.json.return_value = {'page': 2}
     # fewer airspaces than announced
     short = answer([], total=2)
-    for second in (broken, short):
+    # the first page again: two items, one airspace
+    repeated = answer([airspace('a')], total=2)
+    for second in (broken, short, repeated):
         get = patch.object(openaip.requests, 'get', side_effect=[first, second])
         with get, pytest.raises(ValueError):
             fetch_items('FR', 'test-key')
+
+
+def test_fetch_passes_on_an_http_error():
+    response = answer([])
+    response.raise_for_status.side_effect = requests.HTTPError('429')
+    get = patch.object(openaip.requests, 'get', return_value=response)
+    with get, pytest.raises(requests.HTTPError):
+        fetch_items('FR', 'test-key')
+    response.close.assert_called_once()
+
+
+def test_fetch_gives_up_a_slow_answer(monkeypatch):
+    monkeypatch.setattr(openaip, 'FETCH_SECONDS', 0.2)
+    released = threading.Event()
+
+    def slow(*args, **kwargs):
+        # an answer still coming in when the time is out
+        released.wait(5)
+        return answer([airspace('a')])
+
+    try:
+        get = patch.object(openaip.requests, 'get', side_effect=slow)
+        with get, pytest.raises(ValueError, match='no answer within'):
+            fetch_items('FR', 'test-key')
+    finally:
+        released.set()
 
 
 def test_fetch_a_stable_payload(monkeypatch):
@@ -246,3 +276,13 @@ def test_store_refuses_a_broken_answer(session, content):
     with pytest.raises(ValueError):
         harvester.store(session, 'FR', Payload(content))
     assert len(rows(session)) == 1
+
+
+def test_store_checks_the_polygons_it_brings(session):
+    harvester = OpenAipAirspacesHarvester()
+    harvester.store(session, 'FR', payload(airspace(), airspace('r-other', type=1)))
+    # an airspace already stored, now with no area: its old row must not
+    # let the answer delete the other one
+    with pytest.raises(ValueError):
+        harvester.store(session, 'FR', payload(airspace(geometry=FLAT)))
+    assert [r.openaip_id for r in rows(session)] == ['ctr-annecy', 'r-other']

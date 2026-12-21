@@ -246,7 +246,9 @@ the key of an openAIP account in the header `x-openaip-api-key`.
   `openaip_id`. An airspace that did not change is not written (`updated_at` stays).
 - **Guards**: an empty answer, or one without any airspace of a kept type (every country has CTRs), or none whose
   geometry is left a polygon (only `Polygon`/`MultiPolygon` are read), fails the source instead of deleting its
-  airspaces; so does an incomplete one (a page without `items`, or fewer airspaces than its `totalCount`); an HTTP
+  airspaces (the polygons the answer brings are counted, not the rows already stored); so does an incomplete one (a
+  page without `items`, or fewer distinct airspaces than its `totalCount`), or one slower than 5 minutes for all its
+  pages (read by a thread given up when the time is out: the timeouts only bound each read); an HTTP
   error (401: a wrong key, 429: the rate limit of openAIP) fails it too,
   retried by the backoff (up to every 12 hours).
 - Not served yet: the vector tiles for the map layer, and the layer of c2c_ui, come next.
