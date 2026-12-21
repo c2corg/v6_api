@@ -1,6 +1,7 @@
 """The preview of the documents (`GET /{type}/{id}/{lang}/preview`)."""
 
 import datetime
+import time
 
 import pytest
 
@@ -175,6 +176,8 @@ def test_lang(client, book, lang, expected):
         ('See [the site](https://example.org/a) first', 'See the site first'),
         ('[img=12 right]the legend[/img]\nA text', 'A text'),
         ('[img=12 right/] A text', 'A text'),
+        ('[img=12]See [[waypoints/2|the hut]][/img] A text', 'A text'),
+        ('[img=12] A text [img=13]b[/img]', 'A text'),
         ('[img=12/] A text [img=13]the legend[/img]', 'A text'),
         ('!!! Closed in winter! Ask first', 'Closed in winter! Ask first'),
         ('word ' * 100, 'word ' * 59 + 'word…'),
@@ -195,6 +198,15 @@ def test_description_without_summary(client, session, book, empty):
     description = '## Approach\nL# | 5c | 30 m\n| a | b |\nFrom the hut, **go up**.'
     _set(session, book, summary=empty, description=description)
     assert _summary(client, book) == 'From the hut, **go up**.'
+
+
+@pytest.mark.parametrize('repeated', ['\n', '[img=', '[img=1]', '!'])
+def test_long_text(client, session, book, repeated):
+    # in a time that grows with the length: seconds or minutes otherwise
+    start = time.perf_counter()
+    _set(session, book, summary=None, description=repeated * 50_000)
+    _summary(client, book)
+    assert time.perf_counter() - start < 2
 
 
 def test_no_text(client, session, book):

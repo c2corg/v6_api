@@ -24,14 +24,23 @@ from c2corg_api.views.document_schemas import truncate_text
 
 SUMMARY_MAX_LENGTH = 300
 
+# The start of a text that is read for the summary: the texts have no maximum length,
+# and the time to clean one may grow with the square of its length. The patterns below
+# stay on one line, or stop at the next image, for the same reason.
+READ_MAX_LENGTH = 5000
+
 # what is not a sentence at the start of a description: the headings, the lines
 # of the pitches (L#, R#) and of the tables
-_NOT_TEXT_LINE = re.compile(r'^\s*(?:#.*|[LR]#.*|\|.*)$', re.MULTILINE)
+_NOT_TEXT_LINE = re.compile(r'^[^\S\n]*(?:#.*|[LR]#.*|\|.*)$', re.MULTILINE)
 # an image in the text, with its legend: [img=123 right/], [img=123]legend[/img]
-_EMBEDDED_IMAGE = re.compile(r'\[img=[^\]]*/\]|\[img=[^\]]*\](?:[^\[]*\[/img\])?')
+_EMBEDDED_IMAGE = re.compile(
+    r'\[img=[^\[\]]*/\]'
+    # the legend may have links; not beyond the next image, for a tag never closed
+    r'|\[img=[^\[\]]*\](?:(?:(?!\[img=)[\s\S])*?\[/img\])?'
+)
 
 # the start of a notice: !! (info), !!! (warning), !!!! (danger)
-_NOTICE_MARK = re.compile(r'^\s*!{2,4}\s*', re.MULTILINE)
+_NOTICE_MARK = re.compile(r'^[^\S\n]*!{2,4}[^\S\n]*', re.MULTILINE)
 
 
 def document_preview(request, documents_config):
@@ -92,11 +101,12 @@ def _get_summary(document_id, locale):
         .filter(DocumentLocale.lang == locale['lang'])
         .scalar()
     )
-    return _shorten(_NOT_TEXT_LINE.sub('', description or ''))
+    return _shorten(_NOT_TEXT_LINE.sub('', (description or '')[:READ_MAX_LENGTH]))
 
 
 def _shorten(text):
-    text = _NOTICE_MARK.sub('', _EMBEDDED_IMAGE.sub('', text or ''))
+    text = (text or '')[:READ_MAX_LENGTH]
+    text = _NOTICE_MARK.sub('', _EMBEDDED_IMAGE.sub('', text))
     # the links before the cut: one cut in the middle would show its address
     return truncate_text(to_plain_text(text), SUMMARY_MAX_LENGTH)
 
