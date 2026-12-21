@@ -14,6 +14,7 @@ from c2corg_api.views.document import (
     read_document,
 )
 from c2corg_api.views.document_info import document_info
+from c2corg_api.views.document_preview import document_preview
 from c2corg_api.views.document_schemas import book_documents_config
 from c2corg_api.views.document_version import document_version
 from c2corg_api.views.resource import write
@@ -75,3 +76,7 @@ def get_book_version(request):
 
 def get_book_info(request):
     return document_info(request, book_documents_config)
+
+
+def get_book_preview(request):
+    return document_preview(request, book_documents_config)

@@ -49,6 +49,7 @@ from c2corg_api.views.document import (
 from c2corg_api.views.document_associations import get_first_column
 from c2corg_api.views.document_info import document_info
 from c2corg_api.views.document_listings import get_documents_for_ids
+from c2corg_api.views.document_preview import document_preview
 from c2corg_api.views.document_schemas import (
     recent_outing_documents_config,
     route_documents_config,
@@ -436,6 +437,10 @@ def get_waypoint_version(request):
 
 def get_waypoint_info(request):
     return document_info(request, waypoint_documents_config)
+
+
+def get_waypoint_preview(request):
+    return document_preview(request, waypoint_documents_config)
 
 
 def list_reachable_waypoints(request):

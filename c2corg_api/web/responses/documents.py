@@ -82,3 +82,39 @@ class DocumentInfo(ResponseModel):
     available_langs: list[str] = Field(
         None, description='The languages of the document it redirects to.'
     )
+
+
+class PreviewImage(Inline):
+    """The image of a preview."""
+
+    model_config = ConfigDict(json_schema_extra={'type': ['object', 'null']})
+
+    document_id: int
+    filename: str
+    width: int | None = Field(description='The width of the original image.')
+    height: int | None = Field(description='The height of the original image.')
+
+
+class DocumentPreview(Document):
+    """What a popup shows of a document, or the document it redirects to."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            'description': (
+                'What a popup shows of a document: its fields of the listings, '
+                'which depend on its type, with one locale (its `summary` has '
+                'about 300 characters at most, without links) and one image; '
+                'or, for a redirected document, `redirects_to` and '
+                '`available_langs`.'
+            ),
+        }
+    )
+
+    image: PreviewImage = Field(
+        None,
+        description='The associated image of the best quality, the most recent of '
+        'them; `null` without image.',
+    )
+    redirects_to: int = Field(
+        None, description='The document this one was merged into.'
+    )
