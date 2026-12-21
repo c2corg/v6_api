@@ -97,10 +97,14 @@ NOT_TEXT_RE = re.compile(
     r'|`[^`]*`',
     re.IGNORECASE | re.DOTALL,
 )
+# the ids: 18 digits at most, an int whatever the text (int() refuses more than
+# 4300 digits)
 WIKILINK_RE = re.compile(
-    r'\[\[(?P<type>[a-z]+)/(?P<id>\d+)[^|\]]*\|(?P<label>[^\]]+)\]\]'
+    r'\[\[(?P<type>[a-z]+)/(?P<id>\d{1,18})[^|\]]*\|(?P<label>[^\]]+)\]\]'
 )
-SITE_URL_RE = re.compile(r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d+)', re.IGNORECASE)
+SITE_URL_RE = re.compile(
+    r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d{1,18})', re.IGNORECASE
+)
 WORD_RE = re.compile(r'[^\W_]+')
 
 # names which are words of every day, or which designate no single place: never

@@ -293,3 +293,9 @@ def test_match_a_target_near_a_merged_point(client, session, data, user_ids):  #
         'point': [X - 2000, Y],
     }
     assert summit.document_id in by_target(match(client, body).json)
+
+
+def test_match_a_link_of_a_very_long_id(client, session, data):  # noqa: F811
+    # not a link (an id of 5000 digits): read as text, no error
+    text = '[[waypoints/' + '1' * 5000 + '|Refuge du Carro]] ' + TEXT
+    match(client, route_body(data, fields={'description': text}))

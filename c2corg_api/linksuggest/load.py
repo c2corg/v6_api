@@ -227,7 +227,7 @@ def load_index(conn):
 
 
 # the targets within FAR_MAX_KM of these points (EPSG:3857); the point of a
-# route is its centroid, as in _TARGETS_SQL
+# route without one is the centroid of its track, as in _TARGETS_SQL
 _NEAR_SQL = """
     select d.document_id
     from guidebook.documents d
@@ -235,7 +235,9 @@ _NEAR_SQL = """
     where d.type in :target_types and d.redirects_to is null
       and (ST_DWithin(g.geom, ST_GeomFromText(:points, 3857), :radius)
            or (g.geom is null
-               and ST_DWithin(g.geom_detail, ST_GeomFromText(:points, 3857), :radius)))
+               and ST_DWithin(
+                   ST_Centroid(g.geom_detail), ST_GeomFromText(:points, 3857), :radius
+               )))
 """
 
 # the points a call searches around: those closer than this to another one
