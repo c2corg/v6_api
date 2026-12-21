@@ -21,29 +21,21 @@ from sqlalchemy import engine_from_config, select, text
 from c2corg_api import compute_route_duration
 from c2corg_api.config import get_appsettings, setup_logging
 from c2corg_api.models.area_association import AreaAssociation
-from c2corg_api.models.document import Document
 from c2corg_api.models.route import Route
 
 
 def read_routes(connection, area_id=None):
     """Return the routes, with what their duration needs and their duration."""
     routes = Route.__table__
-    documents = Document.__table__
-    query = (
-        select(
-            routes.c.document_id,
-            # a route saved after this read keeps the duration the API computed
-            documents.c.version,
-            routes.c.activities,
-            routes.c.route_length,
-            routes.c.height_diff_up,
-            routes.c.height_diff_down,
-            routes.c.height_diff_difficulties,
-            routes.c.calculated_duration,
-        )
-        .join_from(routes, documents, documents.c.document_id == routes.c.document_id)
-        .order_by(routes.c.document_id)
-    )
+    query = select(
+        routes.c.document_id,
+        routes.c.activities,
+        routes.c.route_length,
+        routes.c.height_diff_up,
+        routes.c.height_diff_down,
+        routes.c.height_diff_difficulties,
+        routes.c.calculated_duration,
+    ).order_by(routes.c.document_id)
     if area_id is not None:
         areas = AreaAssociation.__table__
         query = query.where(
@@ -56,7 +48,7 @@ def read_routes(connection, area_id=None):
 
 
 def changed_durations(routes):
-    """Return {route id: (duration in days or None, version read)}.
+    """Return {route id: (duration in days or None, route as read)}.
 
     Only the routes whose duration changes.
     """
@@ -64,30 +56,43 @@ def changed_durations(routes):
     for route in routes:
         duration = compute_route_duration(route)
         if duration != route.calculated_duration:
-            changes[route.document_id] = (duration, route.version)
+            changes[route.document_id] = (duration, route)
     return changes
 
 
 def save(connection, changes):
-    """Write the durations of the routes not saved since they were read.
+    """Write the durations of the routes whose data did not change since read.
 
-    A route saved meanwhile has a new version: the API computed its duration
-    from its new data, kept.
+    A route saved meanwhile got its duration from the API, computed from its
+    new data: kept. The data are compared on the row written (not on a joined
+    table), so that PostgreSQL checks them again after waiting for a save in
+    progress.
     """
     if changes:
         connection.execute(
             text(
                 """
-                UPDATE guidebook.routes r SET calculated_duration = :duration
-                FROM guidebook.documents d
-                WHERE r.document_id = :route_id
-                  AND d.document_id = r.document_id
-                  AND d.version = :version
+                UPDATE guidebook.routes SET calculated_duration = :duration
+                WHERE document_id = :route_id
+                  AND activities = CAST(:activities AS guidebook.activity_type[])
+                  AND route_length IS NOT DISTINCT FROM :route_length
+                  AND height_diff_up IS NOT DISTINCT FROM :height_diff_up
+                  AND height_diff_down IS NOT DISTINCT FROM :height_diff_down
+                  AND height_diff_difficulties
+                      IS NOT DISTINCT FROM :height_diff_difficulties
                 """
             ),
             [
-                {'route_id': route_id, 'duration': duration, 'version': version}
-                for route_id, (duration, version) in changes.items()
+                {
+                    'route_id': route_id,
+                    'duration': duration,
+                    'activities': list(route.activities or []),
+                    'route_length': route.route_length,
+                    'height_diff_up': route.height_diff_up,
+                    'height_diff_down': route.height_diff_down,
+                    'height_diff_difficulties': route.height_diff_difficulties,
+                }
+                for route_id, (duration, route) in changes.items()
             ],
         )
 
