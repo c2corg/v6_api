@@ -21,9 +21,6 @@ import logging
 import os
 import sys
 from collections import namedtuple
-from pathlib import Path
-
-from c2corg_api.envfiles import resolved_files
 
 EXIT_OK = 0
 EXIT_MISSING_ENV = 1
@@ -75,29 +72,6 @@ REQUIREMENTS = (
 PLACEHOLDERS = ('CHANGE_ME', 'SET_API_KEY')
 
 
-def read_variable(name, environ=None):
-    """Return `(value, problem)` of a variable: `$NAME`, else the file `$NAME_FILE`.
-
-    The `*_FILE` form is the one of Docker secrets (`/run/secrets/...`), also read
-    by scripts/env_replace (c2corg_api/envfiles.py). The value is None when it is
-    not set, with the problem if there is one to say (the file cannot be read,
-    is empty).
-    """
-    environ = os.environ if environ is None else environ
-    value = environ.get(name)
-    if value:
-        return value, None
-    path = environ.get(f'{name}_FILE')
-    if not path:
-        return None, None
-    try:
-        value = Path(path).read_text(encoding='utf-8').strip()
-    except OSError as e:
-        # not the path: it is the one of a secret
-        return None, f'{name}_FILE cannot be read ({type(e).__name__})'
-    return (value or None), (None if value else f'{name}_FILE is empty')
-
-
 def check_environment(environ=None):
     """Return the list of the problems of the environment (empty if all is set)."""
     environ = os.environ if environ is None else environ
@@ -105,12 +79,10 @@ def check_environment(environ=None):
     for requirement in REQUIREMENTS:
         if requirement.unless:
             other, values = requirement.unless
-            if (read_variable(other, environ)[0] or '').lower() in values:
+            if (environ.get(other) or '').lower() in values:
                 continue
-        value, problem = read_variable(requirement.name, environ)
-        if problem:
-            problems.append(f'{requirement.name}: {problem}')
-        elif value is None:
+        value = environ.get(requirement.name)
+        if not value:
             problems.append(f'{requirement.name}: not set, {requirement.reason}')
         elif value.startswith(PLACEHOLDERS):
             problems.append(f'{requirement.name}: still a placeholder')
@@ -161,12 +133,8 @@ def main(argv=sys.argv):
     # what scripts/env_replace renders (entrypoint.sh: config/env.default, then .env,
     # --keep-env): the container's environment wins, else config/env.default, which
     # is what is being checked. `.env` comes after it, so it cannot give these
-    # variables: only the environment and the *_FILE count.
-    environ = {
-        **os.environ,
-        **resolved_files(['config/env.default', '.env'], os.environ),
-    }
-    problems = check_environment(environ)
+    # variables: only the environment counts.
+    problems = check_environment(os.environ)
     if problems:
         print('Preflight FAILED, the environment is incomplete:', file=sys.stderr)
         for problem in problems:

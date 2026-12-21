@@ -45,23 +45,9 @@ def make_transport(adapter) -> Transport:
     return HttpTransport(adapter.rate)
 
 
-def _secret(name: str) -> str | None:
-    """Return `$NAME`, else the content of the file `$NAME_FILE` (never logged)."""
-    value = os.environ.get(name)
-    if value:
-        return value
-    path = os.environ.get(f'{name}_FILE')
-    if not path:
-        return None
-    try:
-        return Path(path).read_text(encoding='utf-8').strip() or None
-    except OSError:
-        return None
-
-
 def secrets_from_env(adapter) -> dict[str, str]:
-    """Read the adapter secrets from the environment or the `*_FILE` files."""
-    values = {name: _secret(name) for name in adapter.required_secrets}
+    """Read the adapter secrets from the environment."""
+    values = {name: os.environ.get(name) for name in adapter.required_secrets}
     return {name: value for name, value in values.items() if value}
 
 
