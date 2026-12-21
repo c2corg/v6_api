@@ -408,6 +408,45 @@ def _find_public_transports(connection, geometry):
 
 # pylint: disable=too-complex,too-many-branches,too-many-statements
 
+# ESTIMATED DURATION OF A ROUTE (routes.calculated_duration, in days)
+#
+# Used by "Plan a trip" (c2c_ui PlanATripSection) to propose a way back by
+# public transport. Computed here each time a route is saved; the command
+# compute_route_durations computes it for the routes saved before (initial
+# load, change of the formula). It replaces the PL/pgSQL functions of
+# scripts/public_transport/calcul_duration_for_routes.sh (until 2026-12).
+#
+# Inputs: activities, route_length (m), height_diff_up and height_diff_down
+# (m), height_diff_difficulties (m). height_diff_access is not used.
+# Rule: a missing elevation (up or down) equals the other one.
+#
+# Non-climbing activities (hiking, snowshoeing, skitouring, mountain_biking,
+# any other one with the hiking parameters): DIN 33466 standard.
+#   dh = length (km) / v               horizontal part (hours)
+#   dv = up / a + down / d             vertical part (hours)
+#   duration = dv + dh / 2   if dh < dv
+#              dv / 2 + dh   otherwise
+#   with v (km/h), a (m/h up), d (m/h down) per activity, as specified
+#   (_get_activity_parameters).
+#
+# Climbing activities (_get_climbing_activities), with vDiff = 50 m/h in the
+# difficulties:
+#   case 1, no height of the difficulties: "the whole route is climbing,
+#     without approach": duration = up / vDiff ("Dg = dTotal / vDiff");
+#   case 2: tDiff = dDiff / vDiff; the approach climbs dApp = up - dDiff and
+#     its time tApp is "computed as the walking duration of a route, with the
+#     elevation dApp of the approach instead of the total" (DIN 33466 with the
+#     hiking parameters, and the descent of the route);
+#     duration = max(tDiff, tApp) + 0.5 * min(tDiff, tApp);
+#     a height of the difficulties above the whole ascent is incoherent: none.
+#
+# Several activities: the shortest duration. Out of bounds (under 30 min or
+# over 18 h) or no usable data: none.
+#
+# Differences with the former SQL: the SQL did not take a missing ascent from
+# the descent, and counted the approach height again where the descent of the
+# route is counted here.
+
 
 @event.listens_for(Route, 'after_insert')
 @event.listens_for(Route, 'after_update')
@@ -501,7 +540,8 @@ def _calculate_climbing_duration(
 
     # CASE 1: difficulties height is not provided
     if difficulties_height is None or difficulties_height <= 0:
-        # Consider the whole route as climbing with no approach
+        # "the whole route is climbing, without approach":
+        # "Dg = dTotal / vDiff"
         if dp <= 0:
             return None  # No usable data for calculation
 
@@ -529,13 +569,15 @@ def _calculate_climbing_duration(
         )
         return None
 
-    # Compute time for difficulties
+    # Compute time for difficulties: "tDiff = dDiff / vDiff"
     t_diff = d_diff / v_diff
 
-    # Compute approach height
+    # Compute approach height: always dTotal - dDiff (height_diff_access is
+    # not used)
     d_app = max(dp - d_diff, 0)
 
-    # Compute approach time
+    # Compute approach time: "computed as the walking duration of a route,
+    # with the elevation dApp of the approach instead of the total"
     if d_app > 0:
         t_app = _calculate_approach_time(h, d_app, dn)
     else:
@@ -579,14 +621,18 @@ def _calculate_approach_time(h, d_app, dn):
 
 
 def _get_activity_parameters(activity):
-    """Return speed parameters for the activity."""
+    """Return the speeds of an activity, as specified: (v, a, d).
+
+    v: horizontal speed (km/h), a: ascent rate (m/h), d: descent rate (m/h).
+    The other activities get the hiking speeds.
+    """
     parameters = {
         'hiking': (5.0, 300.0, 500.0),
         'snowshoeing': (4.5, 250.0, 400.0),
         'skitouring': (5.0, 300.0, 1500.0),
         'mountain_biking': (15.0, 250.0, 1000.0),
     }
-    return parameters.get(activity, (5.0, 300.0, 500.0))  # default values
+    return parameters.get(activity, (5.0, 300.0, 500.0))
 
 
 def _calculate_standard_duration(
