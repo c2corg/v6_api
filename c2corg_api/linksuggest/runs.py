@@ -192,40 +192,64 @@ class Counts:
     removed: int = 0
 
 
-def read_feedback(session):
-    """Read the feedback of the decisions and the moderators' overrides."""
+def name_levels(session, keys=None):
+    """Return {key: BLOCK or CHECK}: the names the decisions or the moderators lowered.
+
+    Of all the names (the job), or of some (`keys`).
+    """
     decisions = _TABLES['decisions'].c
-    feedback = Feedback()
+    levels = {}
+    if keys is not None and not keys:
+        return levels
     dismissed = func.count().filter(decisions.outcome == DISMISSED)
-    rows = session.execute(
+    query = (
         select(decisions.key, func.count(), dismissed)
         .where(decisions.action == ADD)
         .group_by(decisions.key)
     )
-    for key, total, n_dismissed in rows:
+    overrides = _TABLES['overrides'].c
+    override_query = select(overrides.key, overrides.action)
+    if keys is not None:
+        cut = {k[:250] for k in keys}
+        query = query.where(decisions.key.in_(cut))
+        override_query = override_query.where(overrides.key.in_(cut))
+    for key, total, n_dismissed in session.execute(query):
         share = n_dismissed / total
         if total >= BLOCK_MIN_DECISIONS and share >= BLOCK_DISMISSED:
-            feedback.key_levels[key] = BLOCK
+            levels[key] = BLOCK
         elif total >= CHECK_MIN_DECISIONS and share > CHECK_DISMISSED:
-            feedback.key_levels[key] = CHECK
-    overrides = _TABLES['overrides'].c
-    for key, action in session.execute(select(overrides.key, overrides.action)):
+            levels[key] = CHECK
+    for key, action in session.execute(override_query):
         if action == ALLOW:
-            feedback.key_levels.pop(key, None)
+            levels.pop(key, None)
         else:
-            feedback.key_levels[key] = action
-    rows = session.execute(
-        select(
-            decisions.id,
-            decisions.document_id,
-            decisions.lang,
-            decisions.action,
-            decisions.target_id,
-            decisions.corrected_target_id,
-            decisions.outcome,
-            decisions.reverted_at,
-        )
+            levels[key] = action
+    return levels
+
+
+def read_feedback(session, document_id=None, lang=None, with_levels=True):
+    """Read the feedback of the decisions and the moderators' overrides.
+
+    All of it (the job), or the decisions of one locale (`document_id`,
+    `lang`: the match route, which reads the levels of its names apart).
+    """
+    decisions = _TABLES['decisions'].c
+    feedback = Feedback(key_levels=name_levels(session) if with_levels else {})
+    query = select(
+        decisions.id,
+        decisions.document_id,
+        decisions.lang,
+        decisions.action,
+        decisions.target_id,
+        decisions.corrected_target_id,
+        decisions.outcome,
+        decisions.reverted_at,
     )
+    if document_id is not None:
+        query = query.where(
+            decisions.document_id == document_id, decisions.lang == lang
+        )
+    rows = session.execute(query)
     for id_, doc_id, lang, action, target, corrected, outcome, reverted_at in rows:
         decision = (doc_id, lang, action, target, corrected, outcome, reverted_at)
         feedback.excluded |= excluded_pairs(*decision)

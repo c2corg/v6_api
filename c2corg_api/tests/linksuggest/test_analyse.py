@@ -363,3 +363,69 @@ def test_update_target():
     assert 'mont blanc du tacul' in index.index
     index.update_target(10, None)
     assert not index.index
+
+
+def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
+    from c2corg_api.linksuggest.names import mask
+
+    text = (
+        'Voir [[waypoints/1|Refuge du Carro]], <b>gras</b>, '
+        '[lien](https://x.org/a_(b)), '
+        '[img=12 right]Le [[waypoints/2|Carro]][/img] [img=3/] '
+        '[video]https://y[/video] `code` www.site.fr. Fin [non fermé <ouvert'
+    )
+    masked = mask(text)
+    assert len(masked) == len(text)
+    assert masked.split() == [
+        'Voir',
+        ',',
+        'gras',
+        ',',
+        ',',
+        'Fin',
+        '[non',
+        'fermé',
+        '<ouvert',
+    ]
+
+
+def test_mask_of_unclosed_openings_is_linear():
+    import time
+
+    from c2corg_api.linksuggest.names import mask
+
+    # the editor sends its texts as typed: 200 000 characters at most
+    for opening in ('[', '[[', '<', '[img]', '[video]', '[x](', '[[a|'):
+        text = opening * (200_000 // len(opening))
+        started = time.perf_counter()
+        assert len(mask(text)) == len(text)
+        assert time.perf_counter() - started < 1
+
+
+def test_links_of_too_long_ids_are_not_links():
+    from c2corg_api.linksuggest.names import linked_targets
+
+    long_id = '1' * 5000
+    text = f'[[waypoints/{long_id}|Carro]] camptocamp.org/waypoints/{long_id}'
+    assert linked_targets(text) == set()
+    assert linked_targets('[[waypoints/12|Carro]] camptocamp.org/routes/34') == {12, 34}
+
+
+def test_a_link_with_a_bracket_in_its_label_is_masked_whole():
+    from c2corg_api.linksuggest.names import linked_targets, mask
+
+    text = '[[waypoints/1|Refuge du Carro [2]]] et'
+    assert linked_targets(text) == {1}
+    assert mask(text).split() == [']', 'et']
+
+
+def test_links_of_unclosed_openings_are_read_in_linear_time():
+    import time
+
+    from c2corg_api.linksuggest.names import linked_targets
+
+    for opening in ('[[a/1', '[[a/1|', '[[a/1|x[', 'camptocamp.org/a/1'):
+        text = opening * (200_000 // len(opening))
+        started = time.perf_counter()
+        linked_targets(text)
+        assert time.perf_counter() - started < 1

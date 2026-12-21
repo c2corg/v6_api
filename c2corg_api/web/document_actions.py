@@ -44,6 +44,7 @@ from c2corg_api.views.image_rotate import rotate_image
 from c2corg_api.views.link_suggestions import (
     apply_link_suggestions,
     dismiss_link_suggestion,
+    match_link_suggestions_view,
     read_document_link_suggestions,
     read_link_suggestion_stats,
     read_link_suggestions,
@@ -219,6 +220,13 @@ WRITES = [
         dismiss_link_suggestion,
         tags.LINK_AND_IMAGE_CHECKS,
         'Dismiss a suggested internal link',
+    ),
+    (
+        '/documents/link-suggestions/match',
+        'POST',
+        match_link_suggestions_view,
+        tags.DOCUMENTS,
+        'List the names to link in a text being edited',
     ),
     (
         '/documents/link-suggestions/undo',

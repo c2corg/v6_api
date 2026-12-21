@@ -15,12 +15,14 @@ import ctypes
 import gc
 import hashlib
 import itertools
+import math
 
 from sqlalchemy import bindparam, text
 
 from c2corg_api.linksuggest import matching
 from c2corg_api.linksuggest.index import Index, Names, Target
 from c2corg_api.linksuggest.names import (
+    FAR_MAX_KM,
     OTHER_TEXT_FIELDS,
     SOURCE_TYPES,
     TARGET_TYPES,
@@ -220,6 +222,95 @@ def load_index(conn):
         index.set_document(doc_id, doc_type, point, ())
     index.load_associations(read_associations(conn, None))
     for doc_id, target in read_targets(conn).items():
+        index.update_target(doc_id, target)
+    return index
+
+
+# the targets within FAR_MAX_KM of these points (EPSG:3857); the point of a
+# route without one is the centroid of its track, as in _TARGETS_SQL
+_NEAR_SQL = """
+    select d.document_id
+    from guidebook.documents d
+    join guidebook.documents_geometries g on g.document_id = d.document_id
+    where d.type in :target_types and d.redirects_to is null
+      and (ST_DWithin(g.geom, ST_GeomFromText(:points, 3857), :radius)
+           or (g.geom is null
+               and ST_DWithin(
+                   ST_Centroid(g.geom_detail), ST_GeomFromText(:points, 3857), :radius
+               )))
+"""
+
+# the points a call searches around: those closer than this to another one
+# are searched once, and so many at most (an article or a book associated
+# with many routes, a large area)
+POINTS_MERGE_KM = 5
+POINTS_MAX = 10
+
+
+def _mercator_scale(point):
+    """Return how much Web Mercator stretches the distances at a point."""
+    lat = 2 * math.atan(math.exp(point[1] / 6378137)) - math.pi / 2
+    return 1 / math.cos(lat)
+
+
+def _merged(points):
+    """Return the points, without those close to one kept before; POINTS_MAX at most."""
+    kept = []
+    for point in points:
+        if len(kept) >= POINTS_MAX:
+            break
+        limit = POINTS_MERGE_KM * 1000 * _mercator_scale(point)
+        if all(math.dist(point, other) > limit for other in kept):
+            kept.append(point)
+    return kept
+
+
+def read_near_targets(conn, points):
+    """Return the ids of the waypoints and routes within FAR_MAX_KM of the points."""
+    points = _merged([p for p in points if p is not None])
+    if not points:
+        return set()
+    # the radius in Web Mercator units, at the point the farthest from the
+    # equator, widened by the merge distance so that the targets near a point
+    # merged into another are read too: the matching measures the real
+    # distances again
+    km = FAR_MAX_KM + POINTS_MERGE_KM
+    radius = km * 1000 * max(_mercator_scale(p) for p in points)
+    wkt = 'MULTIPOINT(' + ', '.join(f'({x} {y})' for x, y in points) + ')'
+    statement = text(_NEAR_SQL).bindparams(bindparam('target_types', expanding=True))
+    rows = conn.execute(
+        statement, {'target_types': TARGET_TYPES, 'points': wkt, 'radius': radius}
+    )
+    return {doc_id for (doc_id,) in rows}
+
+
+def call_index(conn, document_id, doc_type, point, associations):
+    """Build the index of one text being edited (the match route), keeping nothing.
+
+    The targets associated with the document (`associations`, the editor's,
+    saved or not) and with them (2 hops, as the job), and those within
+    FAR_MAX_KM of the document's point or of its associated waypoints and
+    routes. `document_id` is 0 for a document being created.
+    """
+    hop1 = {a for a in associations if a != document_id}
+    # the associations of the document are the editor's: not those saved
+    pairs = [(document_id, a) for a in hop1]
+    pairs += [p for p in read_associations(conn, hop1) if document_id not in p]
+    around = {d for pair in pairs for d in pair} - {document_id}
+    documents = read_documents(conn, around)
+    points = [point] + [
+        documents[a][1]
+        for a in hop1
+        if a in documents and documents[a][0] in TARGET_TYPES
+    ]
+    near = read_near_targets(conn, points) - {document_id}
+    documents.update(read_documents(conn, near - documents.keys()))
+    index = Index()
+    index.set_document(document_id, doc_type, point, ())
+    for doc_id, (other_type, other_point) in documents.items():
+        index.set_document(doc_id, other_type, other_point, ())
+    index.load_associations(pairs)
+    for doc_id, target in read_targets(conn, around | near).items():
         index.update_target(doc_id, target)
     return index
 

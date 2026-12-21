@@ -851,6 +851,7 @@ _LIMITERS = {
     'navitia_rate_limited',
     'pwned_range_limited',
     'favourites_rate_limited',
+    'user_rate_limited',
     '_check_anonymous_rate_limit',
     'rate_limit_error',
 }
@@ -910,7 +911,8 @@ def _own_nodes(function):
 class TestOpenApiRateLimits:
     def test_every_write_is_rate_limited(self):
         # serve_write counts every write in the quota of its token's account
-        # (or of its favourites): a 429 on each, with its bucket
+        # (or of its favourites, or of the link suggestions of the editor): a
+        # 429 on each, with its bucket
         operations = _operations(_document(_app()))
         writes = {k: op for k, op in operations.items() if k[0] != 'GET'}
         assert writes
@@ -919,11 +921,13 @@ class TestOpenApiRateLimits:
                 '$ref': '#/components/responses/TooManyRequests'
             }, key
             buckets = [limit['bucket'] for limit in operation['x-rate-limit']]
-            assert buckets[-1] == (
-                'favourites'
-                if key[1].startswith(('/favourites/', '/tags/'))
-                else 'write'
-            ), key
+            if key[1].startswith(('/favourites/', '/tags/')):
+                expected = 'favourites'
+            elif key[1] == '/documents/link-suggestions/match':
+                expected = 'link_suggestions_match'
+            else:
+                expected = 'write'
+            assert buckets[-1] == expected, key
 
     def test_sensitive_routes(self):
         app = _app()

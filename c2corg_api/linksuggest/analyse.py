@@ -35,7 +35,9 @@ from c2corg_api.linksuggest.names import (
 # again (a full run), not only those edited since
 # 3: the virtual waypoints are no longer targets
 # 4: nor the local products; the climbing sites get a rule of their own
-RULES_VERSION = 4
+# 5: the mask in linear time (a bracket in a label, an image in a legend), the ids
+#    of links of 18 digits at most
+RULES_VERSION = 5
 
 HIGH = 'high'
 CHECK = 'check'

@@ -84,20 +84,29 @@ LINK_TYPE_LETTERS = {
 
 # what is not plain text: the links (their label is linked already), URLs, images,
 # videos, code
+# Linear in the length of the text: no part scans over the opening of another
+# one, so that a text of unclosed openings (`[[[[...`) costs no more than any
+# other (the editor sends its texts as they are typed).
 NOT_TEXT_RE = re.compile(
-    r'\[\[[^\]]*\]\]'  # [[type/id|label]]
-    r'|\[[^\]]*\]\([^)]*\)'  # [label](url)
-    r'|<[^>]*>'  # html
-    r'|\[img[^\]]*\].*?\[/img\]|\[img[^\]]*/\]'
-    r'|\[video\].*?\[/video\]'
+    r'\[\[(?:[^\[\]]|\[(?!\[))*\]\]'  # [[type/id|label]], a [ in the label
+    r'|\[[^\[\]]*\]\((?:[^()]|\([^()]*\))*\)'  # [label](url), url(with parentheses)
+    r'|<[^<>]*>'  # html
+    r'|\[img[^\[\]]*\](?:[^\[]|\[(?!/?img\b))*\[/img\]|\[img[^\[\]]*/\]'
+    r'|\[video\](?:[^\[]|\[(?!/?video\b))*\[/video\]'
     r'|https?://\S+|www\.\S+'
     r'|`[^`]*`',
     re.IGNORECASE | re.DOTALL,
 )
+# the ids: 18 digits at most, an int whatever the text (int() refuses more than
+# 4300 digits); linear, as the mask: no part scans over the opening of another
+# link
 WIKILINK_RE = re.compile(
-    r'\[\[(?P<type>[a-z]+)/(?P<id>\d+)[^|\]]*\|(?P<label>[^\]]+)\]\]'
+    r'\[\[(?P<type>[a-z]+)/(?P<id>\d{1,18})(?!\d)[^|\[\]]*\|'
+    r'(?P<label>(?:[^\[\]]|\[(?!\[))+)\]\]'
 )
-SITE_URL_RE = re.compile(r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d+)', re.IGNORECASE)
+SITE_URL_RE = re.compile(
+    r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d{1,18})(?!\d)', re.IGNORECASE
+)
 WORD_RE = re.compile(r'[^\W_]+')
 
 # names which are words of every day, or which designate no single place: never
