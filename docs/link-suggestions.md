@@ -191,6 +191,7 @@ Done on the branch `feat/link-suggestions` (switched off by default, `link_sugge
 | `GET /documents/link-suggestions/{id}` | Those of a document, with its texts and versions (to edit inline) |
 | `POST /documents/link-suggestions/apply` | Write suggestions into a text (step 2): one version of the locale, commented in its language; the rest of the text at its new positions |
 | `POST /documents/link-suggestions/dismiss` | Dismiss one (`id`, optional `reason`): the pair is not suggested again |
+| `POST /documents/link-suggestions/undo` | Undo a decision of the moderator: a dismissal, or a link applied (a new version, refused unless the text is at the version given) |
 | `POST /documents/link-suggestions/name` | Set aside (`block`), lower (`check`), allow (`allow`) a name, or back to the decisions (`null`) |
 | `GET /documents/link-suggestions/stats` | Per rule: open suggestions, decisions by outcome, reverts, moderators, `automatic_ready`; the names dismissed; the last runs |
 
@@ -466,7 +467,8 @@ suggestions first, with an excerpt per suggestion.
   measures need it.
 - **Checks**, any failing refuses the whole call: the locale is at `version` (else 409: the UI reloads the box), each
   suggestion belongs to that locale, the words at its positions are still the ones suggested, no position inside an
-  existing link, a target that exists and is not merged, a collaborative document.
+  existing link, a target that exists and is not merged (the one given, else the one suggested: merged since the run
+  or the undo wrote the suggestion, 400 to reload), a collaborative document.
 - **Writes**, in one transaction: the fields, **one version of that locale** (`update_version(..., [lang])`) by the
   moderator, with the comment in its language; the decisions (with the version id: the job finds a revert from it);
   the suggestions done are deleted. As the site addresses rewrite (`views/site_addresses.py`): cache version, search
@@ -477,8 +479,44 @@ suggestions first, with an excerpt per suggestion.
 - **Apply all** of a box is the same call with all its `high` lines: one version for all of them. A document with
   suggestions in two languages gets two versions, one per language, each commented in its language.
 
-No undo button: a version is reverted from the history, as any other; the job sees the pair unlinked again and
-records the revert.
+### Drafts and undo
+
+In the UI, Apply, Correct and Dismiss only mark the lines: a box saves them in one go (**Save**: one apply of all its
+links, then a dismissal per line dismissed), and a mark is cancelled before that without a trace. A line saved has
+**Undo**, `POST /documents/link-suggestions/undo` `{"decision": 12, "version": 46}`, for the moderator's own
+decisions (the ids are in the answers of apply and dismiss):
+
+- **A dismissal**: the decision is deleted, no version; the suggestion is back, at its place if the text (the same
+  locale) did not change since, else (its other mentions left to the next run): an `add` at the same words in plain text
+  (not in a link, a URL or code), the nearest; a `retarget` on the nearest link to the document linked then with the
+  same label (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, the pair
+  suggested meanwhile, an `add` whose target is linked meanwhile, a target merged since (applied as suggested, it would
+  link the retired id), or an `add` whose name a moderator (or the feedback) set aside since: the answer has `restored:
+  null`, nothing back until a run analyses the text again (its next edit, a change of the level of its names, or the
+  full run: the undo itself does not queue it). A name lowered to check since puts the suggestion back at `check`. A run
+  that read the decisions before the undo reads them again under the lock before it writes, so it does not drop the
+  suggestion back; and it leaves the suggestions of a text written since it read it (an edit, an apply, an undo),
+  analysed again by the next run. Such a run may still write the same suggestion again under a new id: an apply of the
+  id the undo returned then answers 400 (not a suggestion of this text), to reload. A target merged since is checked for
+  an `add` or a `retarget`, and for a `remove` too (a duplicate of any type: an article, an image...): gone or a
+  redirect, nothing back.
+- **A link applied**: refused (409) unless the locale is at `version`, the version the moderator saw, and has not been
+  edited since the apply but by other applies or undos (`restore.after`, the version the apply wrote, and
+  `restore.locale`, its locale: a locale deleted and written again starts at version 1; carried along by an apply or an
+  undo unless it touched a link to that document with those words, e.g. a duplicate removed): edited by someone else
+  since, the link found could be theirs, at the same words; it is reverted from the history, as any other (the job sees
+  the pair unlinked again and records the revert). Else a new version without the link (an `add`: its words; a
+  `retarget`: the link replaced, as it was, with its language and section), commented `Liens internes annulés : 1`; the
+  other suggestions follow the new text (after a `retarget` undone, an `add` of the document linked again is deleted, as
+  after an apply), the decision is deleted (no revert: the measures count nothing) and the suggestion is back at its
+  words, as for a dismissal (`restored: null` when the words of the suggestion are not in plain text any more, e.g.
+  after a correction to other words). The link undone is the only one to that document with those words in the field of
+  the decision, a link in code not counted: several, or none, is a 409.
+- **Either** is refused (409) on a document merged or made personal since: its row is locked first, so a merge waits
+  for the undo, or is seen by it.
+- A duplicate removed is not undone (its links are back from the history); nor the decisions recorded before
+  `link_suggestion_decisions.restore`, which keeps what a decision needs to be undone: the suggestion as it was, and
+  the link written.
 
 **The comment**, in the language of the locale (`c2corg_api/linksuggest/comments.py`, the 9 languages of the site),
 with the counts: `Liens internes ajoutés : 3`, `Internal links added: 3`, `Lien interne en double retiré`... A fixed

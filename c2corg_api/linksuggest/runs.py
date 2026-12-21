@@ -58,6 +58,7 @@ from c2corg_api.linksuggest.names import (
     linked_targets,
     name_key,
 )
+from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.link_suggestion import (
     APPLIED,
     CORRECTED,
@@ -326,14 +327,21 @@ def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
             # name that document)
             reverted.append(feedback.applied.pop(instead))
             feedback.excluded.add(instead)
-        if pair in feedback.excluded or pair in seen:
+        if pair in seen:
             continue
         seen.add(pair)
+        if pair in feedback.excluded:
+            # kept for the decisions read again under the lock: one undone
+            # since the feedback was read is suggested again (_decided_since)
+            rows.append(_row(doc_id, lang, version, s))
+            continue
         if pair in feedback.applied:
-            # applied, and no more linked: reverted, not suggested again
+            # applied, and no more linked: reverted, not suggested again. Kept
+            # for the decisions read again under the lock: marked reverted
+            # there, it is dropped; undone since (the decision deleted, its
+            # link removed by the undo), it is suggested again (_decided_since)
             reverted.append(feedback.applied.pop(pair))
             feedback.excluded.add(pair)
-            continue
         rows.append(_row(doc_id, lang, version, s))
     return doc_id, lang, version, rows, linked, reverted
 
@@ -356,13 +364,36 @@ def write(session, analysed, now, counts):
         _write_batch(session, batch, now, counts)
 
 
+def _current(session, batch):
+    """Keep the locales of a batch still at the version analysed (under the lock).
+
+    One written since (an edit, an apply or its undo) keeps its suggestions:
+    replaced from the text before, they would lose one put back by an undo, or
+    record a link removed since as written by a contributor. The run after
+    analyses it again (an edited document).
+    """
+    dl = DocumentLocale.__table__.c
+    keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
+    versions = dict(
+        ((doc_id, lang), version)
+        for doc_id, lang, version in session.execute(
+            select(dl.document_id, dl.lang, dl.version).where(
+                tuple_(dl.document_id, dl.lang).in_(keys)
+            )
+        )
+    )
+    return [item for item in batch if versions.get(item[:2]) == item[2]]
+
+
 def _write_batch(session, batch, now, counts):
     suggestions = _TABLES['suggestions']
     s = suggestions.c
-    keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
-    linked = {(doc_id, lang): ids for doc_id, lang, _, _, ids, _ in batch}
+    analysed = batch
     with _transaction(session):
         lock_decisions(session)
+        batch = _current(session, batch)
+        keys = [(doc_id, lang) for doc_id, lang, *_ in batch]
+        linked = {(doc_id, lang): ids for doc_id, lang, _, _, ids, _ in batch}
         old = session.execute(
             select(
                 s.document_id,
@@ -417,7 +448,7 @@ def _write_batch(session, batch, now, counts):
         statement = pg_insert(locales).values(
             [
                 {'document_id': d, 'lang': lang, 'version': v, 'analysed_at': now}
-                for d, lang, v, *_ in batch
+                for d, lang, v, *_ in analysed
             ]
         )
         session.execute(
@@ -435,7 +466,7 @@ def _write_batch(session, batch, now, counts):
 
 
 def _decided_since(session, keys, rows):
-    """Follow the decisions written since the feedback was read (under the lock).
+    """Follow the decisions as they are now (under the lock), not as read before.
 
     A pair dismissed, or a name set aside, is dropped; a name to check is lowered.
     """
