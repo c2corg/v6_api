@@ -94,6 +94,26 @@ def delete_waypoint_stopareas(connection, waypoint_id):
     )
 
 
+def link_existing_stop(connection, stop_id, waypoint_id, distance_km):
+    """Link a waypoint to a stop area already saved, to every line of it.
+
+    A stop area has a row per line: linked to one row only, the waypoint
+    would show one of its lines.
+    """
+    connection.execute(
+        text(
+            """
+            INSERT INTO guidebook.waypoints_stopareas
+            (stoparea_id, waypoint_id, distance)
+            SELECT stoparea_id, :waypoint_id, :distance_km
+            FROM guidebook.stopareas
+            WHERE navitia_id = :stop_id
+        """
+        ),
+        {'stop_id': stop_id, 'waypoint_id': waypoint_id, 'distance_km': distance_km},
+    )
+
+
 # Timeout (seconds) of each Navitia request made while saving a waypoint: the
 # save waits for them, so a Navitia outage must not block it indefinitely.
 NAVITIA_TIMEOUT = 30
@@ -385,23 +405,7 @@ def _find_public_transports(connection, geometry):
                     },
                 )
         else:
-            # If stop already exists, only add relation
-            insert_relation_query = text(
-                """
-                INSERT INTO guidebook.waypoints_stopareas
-                (stoparea_id, waypoint_id, distance)
-                VALUES (:stoparea_id, :waypoint_id, :distance_km)
-            """
-            )
-
-            connection.execute(
-                insert_relation_query,
-                {
-                    'stoparea_id': existing_stop_id,
-                    'waypoint_id': waypoint_id,
-                    'distance_km': distance_km,
-                },
-            )
+            link_existing_stop(connection, stop_id, waypoint_id, distance_km)
 
     log.info('Traitement terminé pour le waypoint %d', waypoint_id)
 
