@@ -46,7 +46,7 @@ import os
 import sys
 import threading
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -177,6 +177,8 @@ class LineCatalog:
         self._navitia = navitia
         self._page_size = page_size
         self._lines = {}
+        # stop area id: Future of the read in progress
+        self._reading = {}
         self._lock = threading.Lock()
 
     def load_coverage(self, coverage, max_pages):
@@ -214,14 +216,33 @@ class LineCatalog:
         return data
 
     def lines(self, stop_id):
+        """Return the lines of a stop area; read once, even by several threads."""
         with self._lock:
             if stop_id in self._lines:
                 return self._lines[stop_id]
-        data = self._navitia.get('places', f'/places/{stop_id}')
-        places = (data or {}).get('places') or []
-        found = lines_of(places[0].get('stop_area') or {}) if places else ()
+            # a thread reading it already: wait for its answer
+            reading = self._reading.get(stop_id)
+            if reading is None:
+                reading = self._reading[stop_id] = Future()
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            return reading.result()
+        try:
+            data = self._navitia.get('places', f'/places/{stop_id}')
+            places = (data or {}).get('places') or []
+            found = lines_of(places[0].get('stop_area') or {}) if places else ()
+        except BaseException as e:
+            # the waiting threads fail with it; read again by a later waypoint
+            with self._lock:
+                del self._reading[stop_id]
+            reading.set_exception(e)
+            raise
         with self._lock:
             self._lines[stop_id] = found
+            del self._reading[stop_id]
+        reading.set_result(found)
         return found
 
 
@@ -394,6 +415,16 @@ def save(connection, results):
     waypoint_ids = list(results)
     stops = {stop.navitia_id: stop for found in results.values() for stop in found}
     stop_ids = list(stops)
+
+    # the waypoints saved meanwhile (process_new_waypoint) wait for the commit
+    # (a few seconds) instead of writing links this transaction would lose; the
+    # readers are not blocked
+    connection.execute(
+        text(
+            'LOCK TABLE guidebook.waypoints_stopareas, guidebook.stopareas '
+            'IN SHARE ROW EXCLUSIVE MODE'
+        )
+    )
 
     # the other waypoints (failed, outside the area) linked to these stop areas
     kept = connection.execute(

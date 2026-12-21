@@ -249,3 +249,31 @@ def test_save_empties_a_waypoint_without_stops_any_more(session):
     us.save(connection, {searched: []})
 
     assert stops_of(connection, searched) == []
+
+
+def test_threads_asking_the_same_stop_area_share_one_call():
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def places(path, params):
+        started.set()
+        release.wait(5)
+        return {'places': [{'stop_area': area('a', '1')}]}
+
+    navitia = FakeNavitia({'places': places})
+    catalog = us.LineCatalog(navitia)
+    answers = []
+    first = threading.Thread(target=lambda: answers.append(catalog.lines('a')))
+    first.start()
+    started.wait(5)
+    # asked while the first read is in progress
+    second = threading.Thread(target=lambda: answers.append(catalog.lines('a')))
+    second.start()
+    release.set()
+    first.join(5)
+    second.join(5)
+
+    assert navitia.calls['places'] == 1
+    assert [lines[0].code for lines in answers] == ['1', '1']
