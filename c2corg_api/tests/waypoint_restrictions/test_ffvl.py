@@ -118,7 +118,9 @@ def test_file_url():
 
 
 def test_fetch(monkeypatch):
-    monkeypatch.setattr(ffvl, 'links_sha256', lambda session: b'links')
+    # no database here: DBSession.get_bind() would create the scoped session
+    # the session fixture of the next tests configures
+    monkeypatch.setattr(ffvl, 'current_links_sha256', lambda: b'links')
     dataset = Mock(ok=True, status_code=200)
     resource = {'title': 'terrains.json', 'url': 'https://static.example/t.json'}
     dataset.json.return_value = {'resources': [resource]}

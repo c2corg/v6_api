@@ -75,14 +75,12 @@ class FfvlRestrictionsHarvester(Harvester):
         # the runner skips a file of the same content: no conditional GET (the
         # address of the file changes each night)
         payload = Payload.of(_get(file_url(dataset)))
-        with Session(DBSession.get_bind()) as session:
-            links = links_sha256(session)
         return LinkedPayload(
             payload.content,
             payload.content_type,
             payload.etag,
             payload.last_modified,
-            links=links,
+            links=current_links_sha256(),
         )
 
     def store(self, session, source, payload):
@@ -188,6 +186,12 @@ def links_sha256(session):
     for waypoint_id, url in linked_waypoints(session):
         digest.update(f'{waypoint_id}\t{suid_of(url)}\n'.encode())
     return digest.digest()
+
+
+def current_links_sha256():
+    """Return links_sha256 read in a session of its own (fetch has none)."""
+    with Session(DBSession.get_bind()) as session:
+        return links_sha256(session)
 
 
 def save(session, sites, now):
