@@ -201,7 +201,7 @@ def save(session, country, rows):
     stored = session.execute(_STORED, {'country': country, 'ids': list(by_id)})
     if not stored.scalar():
         raise ValueError(f'{country}: no airspace with a polygon')
-    deleted =session.execute(_DELETE, {'country': country, 'ids': list(by_id)}).all()
+    deleted = session.execute(_DELETE, {'country': country, 'ids': list(by_id)}).all()
     log.info(
         'openAIP %s: %d airspaces kept, %d written, %d deleted',
         country,
