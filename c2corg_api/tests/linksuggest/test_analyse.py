@@ -400,3 +400,12 @@ def test_mask_of_unclosed_openings_is_linear():
         started = time.perf_counter()
         assert len(mask(text)) == len(text)
         assert time.perf_counter() - started < 1
+
+
+def test_links_of_too_long_ids_are_not_links():
+    from c2corg_api.linksuggest.names import linked_targets
+
+    long_id = '1' * 5000
+    text = f'[[waypoints/{long_id}|Carro]] camptocamp.org/waypoints/{long_id}'
+    assert linked_targets(text) == set()
+    assert linked_targets('[[waypoints/12|Carro]] camptocamp.org/routes/34') == {12, 34}
