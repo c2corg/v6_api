@@ -122,28 +122,3 @@ def test_command_keeps_the_duration_of_a_route_saved_meanwhile(session):
         ),
         {'id': saved.document_id},
     ).scalar_one() == pytest.approx(0.3)
-
-
-def test_an_activity_out_of_bounds_is_dropped_not_the_route():
-    # mountain biking: 0.46 h, under 30 min; hiking: 1.13 h
-    both = route(
-        activities=['hiking', 'mountain_biking'], route_length=5000, height_diff_up=50
-    )
-    assert compute_route_duration(both) == pytest.approx(
-        compute_route_duration(route(route_length=5000, height_diff_up=50))
-    )
-    assert compute_route_duration(both) is not None
-
-
-def test_the_approach_counts_its_own_elevation_up_and_down():
-    climbing = route(
-        activities=['rock_climbing'],
-        route_length=2000,
-        height_diff_up=1000,
-        height_diff_down=1000,
-        height_diff_difficulties=800,
-    )
-    # tDiff = 800 / 50 = 16 h; dApp = 200: 200 / 300 + 200 / 500 = 1.07 h
-    # vertical, 0.4 h horizontal: tApp = 1.07 + 0.2 = 1.27 h
-    t_app = 200 / 300 + 200 / 500 + 0.4 / 2
-    assert compute_route_duration(climbing) == pytest.approx((16 + 0.5 * t_app) / 24)

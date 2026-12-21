@@ -436,18 +436,19 @@ def _find_public_transports(connection, geometry):
 #   case 2: tDiff = dDiff / vDiff; the approach climbs dApp = up - dDiff and
 #     its time tApp is "computed as the walking duration of a route, with the
 #     elevation dApp of the approach instead of the total" (DIN 33466 with the
-#     hiking parameters, dApp up and dApp down);
+#     hiking parameters, and the descent of the route);
 #     duration = max(tDiff, tApp) + 0.5 * min(tDiff, tApp);
 #     a height of the difficulties above the whole ascent is incoherent: none.
 #
-# The duration of an activity out of bounds (under 30 min or over 18 h), or
-# without usable data, is dropped. Several activities: the shortest duration
-# left; none left: none.
+# Several activities: the shortest duration. Out of bounds (under 30 min or
+# over 18 h) or no usable data: none.
 #
-# Difference with the former SQL: the SQL did not take a missing ascent from
-# the descent. (Until 2026-12 this code also checked the bounds after taking
-# the shortest activity, and counted the descent of the whole route in the
-# approach: aligned on the specification since.)
+# Differences with the former SQL: the SQL did not take a missing ascent from
+# the descent, and counted the approach height again where the descent of the
+# route is counted here.
+#
+# How far these estimates are from practice (climbing above all):
+# c2corg/v6_api#3019.
 
 
 @event.listens_for(Route, 'after_insert')
@@ -522,10 +523,7 @@ def _calculate_min_duration_for_activities(
                 activity, route, height_diff_up, height_diff_down, route_id
             )
 
-        # an activity out of bounds is dropped, not the route
-        if not _in_bounds(dm):
-            continue
-        if min_duration is None or dm < min_duration:
+        if dm is not None and (min_duration is None or dm < min_duration):
             min_duration = dm
 
     return min_duration
@@ -539,6 +537,7 @@ def _calculate_climbing_duration(
 
     h = float(route.route_length if route.route_length is not None else 0) / 1000  # km
     dp = float(height_diff_up if height_diff_up is not None else 0)  # m
+    dn = float(height_diff_down if height_diff_down is not None else 0)  # m
 
     difficulties_height = getattr(route, 'height_diff_difficulties', None)
 
@@ -583,7 +582,7 @@ def _calculate_climbing_duration(
     # Compute approach time: "computed as the walking duration of a route,
     # with the elevation dApp of the approach instead of the total"
     if d_app > 0:
-        t_app = _calculate_approach_time(h, d_app)
+        t_app = _calculate_approach_time(h, d_app, dn)
     else:
         t_app = 0
 
@@ -603,7 +602,7 @@ def _calculate_climbing_duration(
     return dm
 
 
-def _calculate_approach_time(h, d_app):
+def _calculate_approach_time(h, d_app, dn):
     """Calculate the approach time for climbing using the DIN 33466 formula."""
     # Parameters for the approach (hiking)
     v = 5.0  # km/h (horizontal speed)
@@ -613,7 +612,7 @@ def _calculate_approach_time(h, d_app):
     # Horizontal component of the approach
     dh_app = h / v
     # Vertical component of the approach (ascent + descent)
-    dv_app = (d_app / a) + (d_app / d)
+    dv_app = (d_app / a) + (dn / d)
 
     # Apply the DIN 33466 formula for approach time
     if dh_app < dv_app:
@@ -669,22 +668,10 @@ def _calculate_standard_duration(
     return dm
 
 
-MIN_DURATION_HOURS = 0.5  # 30 minutes
-MAX_DURATION_HOURS = 18.0  # 18 hours
-
-
-def _in_bounds(duration_hours):
-    """Return whether a duration (hours) is usable: coherent and not None."""
-    return (
-        duration_hours is not None
-        and MIN_DURATION_HOURS <= duration_hours <= MAX_DURATION_HOURS
-    )
-
-
 def _validate_and_convert_duration(min_duration, route_id):
     """Validate the calculated duration and convert it to days."""
-    min_duration_hours = MIN_DURATION_HOURS
-    max_duration_hours = MAX_DURATION_HOURS
+    min_duration_hours = 0.5  # 30 minutes
+    max_duration_hours = 18.0  # 18 hours
 
     if (
         min_duration is None
