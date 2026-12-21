@@ -42,7 +42,10 @@ from c2corg_api.models import Base, DBSession
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association, AssociationLog
-from c2corg_api.models.cache_version import update_cache_version_full
+from c2corg_api.models.cache_version import (
+    renew_cache_versions,
+    update_cache_version_full,
+)
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.common.document_types import (
     ARTICLE_TYPE,
@@ -428,9 +431,10 @@ def restore(request, entry):
     DBSession.expire_all()
     document = DBSession.get(Document, document_id)
     if entry.lang is None:
+        restored_ids = [row['document_id'] for row in tables['guidebook.documents']]
+        renew_cache_versions(restored_ids)
         # a deletion not yet synced would remove the document from the index
         # after it is restored
-        restored_ids = [row['document_id'] for row in tables['guidebook.documents']]
         DBSession.query(ESDeletedDocument).filter(
             ESDeletedDocument.document_id.in_(restored_ids)
         ).delete(synchronize_session=False)

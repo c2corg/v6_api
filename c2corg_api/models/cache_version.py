@@ -1,4 +1,5 @@
 import logging
+import time
 
 from sqlalchemy import text
 from sqlalchemy.orm import relationship
@@ -14,6 +15,9 @@ from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 
 log = logging.getLogger(__name__)
+
+# 2020-01-01, UTC: the versions from the time fit in an integer until 2088
+VERSIONS_EPOCH = 1577836800
 
 
 class CacheVersion(Base):
@@ -64,6 +68,23 @@ def update_cache_version_direct(document_id):
     DBSession.execute(
         text('SELECT guidebook.increment_cache_version(:document_id)'),
         {'document_id': document_id},
+    )
+
+
+def renew_cache_versions(document_ids):
+    """Give documents inserted again a cache version they never had.
+
+    The version of a document goes with it when it is deleted: restored, it
+    would start again from 1, and go through the cache keys and ETags of its
+    former texts. The versions start from the time instead, in seconds since
+    2020: far above the number of changes of any document, and later than the
+    ones of a former restoring.
+    """
+    DBSession.query(CacheVersion).filter(
+        CacheVersion.document_id.in_(document_ids)
+    ).update(
+        {CacheVersion.version: int(time.time()) - VERSIONS_EPOCH},
+        synchronize_session=False,
     )
 
 
