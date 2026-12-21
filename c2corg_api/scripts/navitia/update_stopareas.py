@@ -5,6 +5,20 @@ For each access waypoint of an area (France by default): the stop areas near it
 (MAX_STOP_AREA_FOR_1_WAYPOINT at most), and the walking distance to each
 (journeys), within MAX_DISTANCE_WAYPOINT_TO_STOPAREA at WALKING_SPEED.
 
+The data (shown by the "Public transport access" box of c2c_ui, and used by
+the "reachable by public transport" filter of the routes):
+- guidebook.stopareas: a row per line of a stop area (navitia_id, its name,
+  "<mode> <code> - <line name>", the network as operator, the position);
+- guidebook.waypoints_stopareas: a waypoint linked to each row of a stop area,
+  with the walking distance in km (walking duration x WALKING_SPEED).
+
+The choice of the stop areas of a waypoint: the nearest first (Navitia sorts
+them), MAX_STOP_AREA_FOR_1_WAYPOINT x 3 read; a stop area is kept when it
+brings a line (mode and code) the ones kept before do not, so that a waypoint
+lists different lines rather than five stops of the same bus. A stop area
+whose walk is longer than MAX_DISTANCE_WAYPOINT_TO_STOPAREA / WALKING_SPEED,
+or without walking path, is dropped.
+
 The API keeps the stops of a waypoint up to date when the waypoint is saved
 (`c2corg_api.process_new_waypoint`); this command follows the changes of the
 networks: to run after the yearly timetable change (mid-December) and once the
