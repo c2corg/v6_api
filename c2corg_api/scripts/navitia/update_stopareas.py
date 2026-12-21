@@ -335,23 +335,31 @@ def search_all(navitia, catalog, params, waypoints, workers, max_failures):
     results = {}
     failed = []
     allowed = max_failures * len(waypoints)
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {
-            executor.submit(search_waypoint, navitia, catalog, params, w): w
-            for w in waypoints
-        }
-        for done, future in enumerate(as_completed(futures), start=1):
-            waypoint = futures[future]
-            try:
-                results[waypoint.document_id] = future.result()
-            # an answer of an unexpected shape fails its waypoint only
-            except (NavitiaError, KeyError, TypeError, ValueError) as e:
+    lock = threading.Lock()
+    # checked before the calls of each waypoint: the waypoints already queued
+    # make none once the run cannot be saved
+    stop = threading.Event()
+
+    def search(waypoint):
+        if stop.is_set():
+            return
+        try:
+            stops = search_waypoint(navitia, catalog, params, waypoint)
+        # an answer of an unexpected shape fails its waypoint only
+        except (NavitiaError, KeyError, TypeError, ValueError) as e:
+            with lock:
                 failed.append(waypoint.document_id)
                 print(f'waypoint {waypoint.document_id}: {e}', flush=True)
-                if len(failed) > allowed:
+                if len(failed) > allowed and not stop.is_set():
                     print('Too many failures: stopping', flush=True)
-                    executor.shutdown(cancel_futures=True)
-                    break
+                    stop.set()
+            return
+        with lock:
+            results[waypoint.document_id] = stops
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(search, w) for w in waypoints]
+        for done, _ in enumerate(as_completed(futures), start=1):
             if done % PROGRESS_EVERY == 0:
                 print(
                     f'{done}/{len(waypoints)} waypoints, '

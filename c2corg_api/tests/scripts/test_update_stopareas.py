@@ -147,9 +147,9 @@ def test_failed_waypoints_are_reported_and_the_run_stops_early():
         navitia, us.LineCatalog(navitia), PARAMS, waypoints, 1, 0.05
     )
     assert results == {}
-    # stopped once over 5 % of 50
+    # stopped once over 5 % of 50: the waypoints left make no call
     assert len(failed) == 3
-    assert navitia.calls['places_nearby'] < 50
+    assert navitia.calls['places_nearby'] == 3
 
 
 def access_waypoint(session):
