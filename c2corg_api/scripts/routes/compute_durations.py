@@ -5,7 +5,8 @@ The API computes the duration of a route each time it is saved
 routes saved before, or all of them again after a change of the formula. The
 same computation: `c2corg_api.compute_route_duration`.
 
-In one transaction, only the routes whose duration changes are written. The
+In one transaction, only the routes whose duration changes are written,
+unless they were saved during the run (the API computed theirs). The
 cached route pages show the new duration once their cache is renewed.
 
     compute_route_durations production.ini --dry-run
@@ -20,21 +21,29 @@ from sqlalchemy import engine_from_config, select, text
 from c2corg_api import compute_route_duration
 from c2corg_api.config import get_appsettings, setup_logging
 from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.document import Document
 from c2corg_api.models.route import Route
 
 
 def read_routes(connection, area_id=None):
     """Return the routes, with what their duration needs and their duration."""
     routes = Route.__table__
-    query = select(
-        routes.c.document_id,
-        routes.c.activities,
-        routes.c.route_length,
-        routes.c.height_diff_up,
-        routes.c.height_diff_down,
-        routes.c.height_diff_difficulties,
-        routes.c.calculated_duration,
-    ).order_by(routes.c.document_id)
+    documents = Document.__table__
+    query = (
+        select(
+            routes.c.document_id,
+            # a route saved after this read keeps the duration the API computed
+            documents.c.version,
+            routes.c.activities,
+            routes.c.route_length,
+            routes.c.height_diff_up,
+            routes.c.height_diff_down,
+            routes.c.height_diff_difficulties,
+            routes.c.calculated_duration,
+        )
+        .join_from(routes, documents, documents.c.document_id == routes.c.document_id)
+        .order_by(routes.c.document_id)
+    )
     if area_id is not None:
         areas = AreaAssociation.__table__
         query = query.where(
@@ -47,27 +56,38 @@ def read_routes(connection, area_id=None):
 
 
 def changed_durations(routes):
-    """Return {route id: duration in days or None} of the routes that change."""
+    """Return {route id: (duration in days or None, version read)}.
+
+    Only the routes whose duration changes.
+    """
     changes = {}
     for route in routes:
         duration = compute_route_duration(route)
         if duration != route.calculated_duration:
-            changes[route.document_id] = duration
+            changes[route.document_id] = (duration, route.version)
     return changes
 
 
 def save(connection, changes):
+    """Write the durations of the routes not saved since they were read.
+
+    A route saved meanwhile has a new version: the API computed its duration
+    from its new data, kept.
+    """
     if changes:
         connection.execute(
             text(
                 """
-                UPDATE guidebook.routes SET calculated_duration = :duration
-                WHERE document_id = :route_id
+                UPDATE guidebook.routes r SET calculated_duration = :duration
+                FROM guidebook.documents d
+                WHERE r.document_id = :route_id
+                  AND d.document_id = r.document_id
+                  AND d.version = :version
                 """
             ),
             [
-                {'route_id': route_id, 'duration': duration}
-                for route_id, duration in changes.items()
+                {'route_id': route_id, 'duration': duration, 'version': version}
+                for route_id, (duration, version) in changes.items()
             ],
         )
 
@@ -93,7 +113,7 @@ def main(argv=sys.argv):
     with engine.connect() as connection:
         routes = read_routes(connection, args.area)
     changes = changed_durations(routes)
-    without = sum(1 for duration in changes.values() if duration is None)
+    without = sum(1 for duration, _ in changes.values() if duration is None)
     print(
         f'{len(routes)} routes, {len(changes)} durations change '
         f'({without} of them to none: incoherent data, or under 30 min '

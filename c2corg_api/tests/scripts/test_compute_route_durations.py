@@ -90,3 +90,33 @@ def test_command_writes_the_durations_that_change(session):
         )
         == {}
     )
+
+
+def test_command_keeps_the_duration_of_a_route_saved_meanwhile(session):
+    saved = Route(activities=['hiking'], route_length=10000, height_diff_up=1000)
+    session.add(saved)
+    session.flush()
+    connection = session.connection()
+    routes = [
+        r
+        for r in compute_durations.read_routes(connection)
+        if r.document_id == saved.document_id
+    ]
+    stale = {saved.document_id: (0.5, routes[0].version)}
+
+    # saved by someone between the read and the write
+    connection.execute(
+        text(
+            'UPDATE guidebook.documents SET version = version + 1 '
+            'WHERE document_id = :id'
+        ),
+        {'id': saved.document_id},
+    )
+    compute_durations.save(connection, stale)
+
+    assert connection.execute(
+        text(
+            'SELECT calculated_duration FROM guidebook.routes WHERE document_id = :id'
+        ),
+        {'id': saved.document_id},
+    ).scalar_one() == pytest.approx((1000 / 300 + 1000 / 500 + 1) / 24)
