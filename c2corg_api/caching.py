@@ -31,6 +31,8 @@ cache_document_listing = create_region('listing')
 cache_document_history = create_region('history')
 cache_document_version = create_region('version')
 cache_document_info = create_region('info')
+# the summary of a document for the popup of its links (see views.document_preview)
+cache_document_preview = create_region('preview')
 cache_sitemap = create_region('sitemap')
 cache_sitemap_xml = create_region('sitemap_xml')
 # the total of the listings without search parameters, see
@@ -56,6 +58,7 @@ caches = [
     cache_document_history,
     cache_document_version,
     cache_document_info,
+    cache_document_preview,
     cache_sitemap,
     cache_sitemap_xml,
     cache_listing_total,
