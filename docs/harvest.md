@@ -247,7 +247,13 @@ the key of an openAIP account in the header `x-openaip-api-key`.
 - **Guards**: an empty answer, or one without any airspace of a kept type (every country has CTRs), fails the source
   instead of deleting its airspaces; an HTTP error (401: a wrong key, 429: the rate limit of openAIP) fails it too,
   retried by the backoff (up to every 12 hours).
-- Not served yet: the vector tiles for the map layer, and the layer of c2c_ui, come next.
+- **Tiles**: `GET /airspaces/tiles/{z}/{x}/{y}.mvt` (`web/airspaces.py`, `airspaces/tiles.py`) answers a Mapbox
+  vector tile (`application/vnd.mapbox-vector-tile`) of one layer, `airspaces`: a polygon by airspace (`ST_AsMVT`,
+  extent 4096, buffer 64), an airspace listed by two countries drawn once, with `openaip_id`, `name`, `type`,
+  `icao_class` and the six limit columns. Empty under zoom 5 (whole countries per tile); `x`/`y` outside the zoom
+  level: 400. Redis (`cache_airspace_tiles`), keyed by the tile and the version of the rows (their count and last
+  `updated_at`), with an `ETag` of the same key: kept a day, a browser revalidates with `If-None-Match` after that.
+  Credit openAIP (CC BY-NC 4.0) wherever the layer is shown. The layer of c2c_ui comes next.
 
 ## Read path and caching
 
