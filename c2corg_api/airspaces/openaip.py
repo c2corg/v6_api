@@ -62,6 +62,8 @@ MAX_FLOOR_FT = 19500
 # openAIP units of a vertical limit
 METER, FEET, FLIGHT_LEVEL = 0, 1, 6
 FEET_BY_UNIT = {METER: 1 / 0.3048, FEET: 1, FLIGHT_LEVEL: 100}
+# the GeoJSON geometries kept (openAIP gives polygons)
+POLYGONAL = ('Polygon', 'MultiPolygon')
 
 
 class OpenAipAirspacesHarvester(Harvester):
@@ -112,6 +114,7 @@ class OpenAipAirspacesHarvester(Harvester):
 def fetch_items(country, key):
     """Return all the airspaces openAIP lists for a country, page by page."""
     items = []
+    total = None
     page = 1
     for _ in range(MAX_PAGES):
         response = requests.get(
@@ -124,9 +127,16 @@ def fetch_items(country, key):
         # fetch, recorded and retried
         response.raise_for_status()
         data = response.json()
-        items += data.get('items') or []
+        if not isinstance(data, dict) or not isinstance(data.get('items'), list):
+            raise ValueError(f'{country}: page {page} lists no airspaces')
+        if total is None:
+            total = data.get('totalCount')
+        items += data['items']
         next_page = data.get('nextPage')
         if not next_page:
+            # what is missing would be deleted: all of them, or none
+            if not isinstance(total, int) or len(items) < total:
+                raise ValueError(f'{country}: {len(items)} airspaces of {total}')
             return items
         page = next_page
     raise ValueError(f'{country}: more than {MAX_PAGES} pages')
@@ -153,6 +163,9 @@ def row_of(item):
         return None
     geometry = item.get('geometry')
     if not item.get('_id') or not isinstance(geometry, dict):
+        return None
+    # only areas: a line or a point would be stored as nothing
+    if geometry.get('type') not in POLYGONAL:
         return None
     upper = item.get('upperLimit') or {}
     return {
@@ -183,7 +196,12 @@ def save(session, country, rows):
     written = session.execute(
         _UPSERT, {'country': country, 'rows': json.dumps(list(by_id.values()))}
     ).all()
-    deleted = session.execute(_DELETE, {'country': country, 'ids': list(by_id)}).all()
+    # none of them stored (no polygon left in any): a broken answer, which
+    # would delete them all
+    stored = session.execute(_STORED, {'country': country, 'ids': list(by_id)})
+    if not stored.scalar():
+        raise ValueError(f'{country}: no airspace with a polygon')
+    deleted =session.execute(_DELETE, {'country': country, 'ids': list(by_id)}).all()
     log.info(
         'openAIP %s: %d airspaces kept, %d written, %d deleted',
         country,
@@ -245,6 +263,15 @@ _UPSERT = text(
            EXCLUDED.source_updated_at)
        OR a.geom IS DISTINCT FROM EXCLUDED.geom
     RETURNING a.openaip_id
+    """
+)
+
+# the airspaces of the answer stored for the country (just written, or
+# unchanged)
+_STORED = text(
+    """
+    SELECT count(*) FROM guidebook.airspaces
+    WHERE country = :country AND openaip_id = ANY(CAST(:ids AS text[]))
     """
 )
 

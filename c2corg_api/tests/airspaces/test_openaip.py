@@ -26,6 +26,10 @@ SQUARE = {'type': 'Polygon', 'coordinates': [RING]}
 # a ring crossing itself: made valid as two triangles
 BOWTIE_RING = [[6.0, 45.0], [6.1, 45.1], [6.1, 45.0], [6.0, 45.1], [6.0, 45.0]]
 BOWTIE = {'type': 'Polygon', 'coordinates': [BOWTIE_RING]}
+# a ring of aligned points: no area left once made valid
+FLAT_RING = [[6.0, 45.0], [6.1, 45.0], [6.2, 45.0], [6.0, 45.0]]
+FLAT = {'type': 'Polygon', 'coordinates': [FLAT_RING]}
+LINE = {'type': 'LineString', 'coordinates': [[6.0, 45.0], [6.1, 45.1]]}
 
 
 def limit(value, unit=FEET, datum=1):
@@ -56,12 +60,12 @@ def rows(session):
     return session.scalars(query).all()
 
 
-def answer(items, next_page=None):
+def answer(items, next_page=None, total=None):
     response = Mock(ok=True, status_code=200)
     response.json.return_value = {
         'page': 1,
         'limit': openaip.PAGE_LIMIT,
-        'totalCount': len(items),
+        'totalCount': len(items) if total is None else total,
         'totalPages': 1,
         'items': items,
         **({'nextPage': next_page} if next_page else {}),
@@ -116,10 +120,15 @@ def test_row_of_keeps_free_flight_types_below_fl195():
     assert row_of(airspace(_id=None)) is None
     assert row_of(airspace(geometry=None)) is None
     assert row_of('ctr') is None
+    # not an area
+    assert row_of(airspace(geometry=LINE)) is None
 
 
 def test_fetch_reads_every_page():
-    pages = [answer([airspace('b')], next_page=2), answer([airspace('a')])]
+    pages = [
+        answer([airspace('b')], next_page=2, total=2),
+        answer([airspace('a')], total=2),
+    ]
     with patch.object(openaip.requests, 'get', side_effect=pages) as get:
         items = fetch_items('FR', 'test-key')
     assert [item['_id'] for item in items] == ['b', 'a']
@@ -136,6 +145,19 @@ def test_fetch_stops_an_endless_answer(monkeypatch):
     get = patch.object(openaip.requests, 'get', side_effect=pages)
     with get, pytest.raises(ValueError):
         fetch_items('FR', 'test-key')
+
+
+def test_fetch_refuses_an_incomplete_answer():
+    first = answer([airspace('a')], next_page=2, total=2)
+    # a page without its airspaces
+    broken = Mock(ok=True, status_code=200)
+    broken.json.return_value = {'page': 2}
+    # fewer airspaces than announced
+    short = answer([], total=2)
+    for second in (broken, short):
+        get = patch.object(openaip.requests, 'get', side_effect=[first, second])
+        with get, pytest.raises(ValueError):
+            fetch_items('FR', 'test-key')
 
 
 def test_fetch_a_stable_payload(monkeypatch):
@@ -213,6 +235,9 @@ def test_save_listed_twice_and_invalid_rings(session):
         b'[]',
         # nothing of a kept type: not the end of the airspaces of a country
         json.dumps([airspace(type=10)]).encode(),
+        # only lines, or only polygons without an area
+        json.dumps([airspace('r-line', geometry=LINE)]).encode(),
+        json.dumps([airspace('r-flat', geometry=FLAT)]).encode(),
     ],
 )
 def test_store_refuses_a_broken_answer(session, content):
