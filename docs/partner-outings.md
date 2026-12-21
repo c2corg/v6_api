@@ -76,12 +76,9 @@ Non-secret settings: `config/env.default`, overridden for the dev stack in `conf
 | `partners_fixtures_dir` | `partners.fixtures_dir` | empty | empty: `c2corg_api/tests/partners/fixtures` |
 | `partners_allow_synthetic` | `partners.allow_synthetic` | `false` (`true` in `env.dev` only) | fixture mode may run on a manifest with `synthetic: true`. Otherwise the source is `failing` (ERROR log, detail says why) and nothing is stored: hand-made data can never be published by accident |
 
-Secrets come from the environment only, never from the ini files. Each secret `NAME` is read from `$NAME`; when that
-is not set, from the file named by `$NAME_FILE` (the Docker secrets convention, e.g.
-`SKITOUR_API_KEY_FILE=/run/secrets/skitour_api_key`; the content is stripped of surrounding whitespace). `$NAME` wins
-when both are set.
+Secrets come from the environment only, never from the ini files.
 
-- `SKITOUR_API_KEY` or `SKITOUR_API_KEY_FILE`: the key of the skitour.fr API. Without it the source is `disabled` (`status_detail`: `SKITOUR_API_KEY not set`): not a failure, no backoff, the other sources run, `/health` stays ok. Ask skitour.fr for a key; do
+- `SKITOUR_API_KEY`: the key of the skitour.fr API. Without it the source is `disabled` (`status_detail`: `SKITOUR_API_KEY not set`): not a failure, no backoff, the other sources run, `/health` stays ok. Ask skitour.fr for a key; do
   not reuse any key found in old code.
 - Gulliver needs none today.
 - In fixture mode no secret is needed.

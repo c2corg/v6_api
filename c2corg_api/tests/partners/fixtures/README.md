@@ -47,7 +47,7 @@ c2corg_api.partners shapes` to see what changed.
 
 | Source | From the dev sandbox | Fixtures in M1 |
 |---|---|---|
-| skitour.fr | reachable with an API key (`cle` header, `SKITOUR_API_KEY` or `SKITOUR_API_KEY_FILE`) | recorded 2026-11-25 (`skitour/`, `synthetic: false`) |
+| skitour.fr | reachable with an API key (`cle` header, `SKITOUR_API_KEY`) | recorded 2026-11-25 (`skitour/`, `synthetic: false`) |
 | gulliver.it | 403 Cloudflare "Just a moment..." JS challenge from cloud addresses; reachable from a home connection (camptocamp User-Agent) | recorded 2026-11-27 (`gulliver/`, texts redacted, authors pseudonymised) + `gulliver_synthetic/` |
 | gipfelbuch.ch | reachable | recorded 2026-11-25 (HTML, trimmed to the selectors of the adapter) |
 | bivouak.net | reachable | lists and detail pages recorded 2026-11-25, RSS feed 2026-11-27 (HTML and RSS, trimmed to the selectors of the adapter, 3 cards per list and 10 feed items: `RECORD_LIMITS`) |

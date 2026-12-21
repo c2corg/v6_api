@@ -340,29 +340,10 @@ def _since(row, now, settings):
     return max(now.date() - timedelta(days=retention), since)
 
 
-def _secret(name):
-    """Return a secret: `$NAME`, else the content of the file `$NAME_FILE`.
-
-    The `*_FILE` form is the one of Docker secrets (`/run/secrets/...`).
-    """
-    value = os.getenv(name)
-    if value:
-        return value
-    path = os.getenv(f'{name}_FILE')
-    if not path:
-        return None
-    try:
-        return Path(path).read_text(encoding='utf-8').strip() or None
-    except OSError as e:
-        # Neither the name nor the path: CodeQL counts both as secret data.
-        log.warning('Cannot read a partner secret file: %s', type(e).__name__)
-        return None
-
-
 def _secrets(adapter, fixtures):
     if fixtures:
         return {name: 'fixture' for name in adapter.required_secrets}
-    values = {name: _secret(name) for name in adapter.required_secrets}
+    values = {name: os.getenv(name) for name in adapter.required_secrets}
     return {name: value for name, value in values.items() if value}
 
 

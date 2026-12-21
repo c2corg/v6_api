@@ -559,40 +559,6 @@ def test_disabled_by_missing_secret(db, monkeypatch):
     assert adapter.calls[-1].secrets == {'FAKE_KEY': 's3cr3t-value'}
 
 
-def test_secret_from_a_file(db, monkeypatch, tmp_path):
-    monkeypatch.delenv('FAKE_KEY', raising=False)
-    secret = tmp_path / 'fake_key'
-    secret.write_text('from-file\n')
-    monkeypatch.setenv('FAKE_KEY_FILE', str(secret))
-    adapter = make_adapter(fetch=ok_fetch, secrets=('FAKE_KEY',))
-    assert run(db, adapter) == 'ok'
-    assert adapter.calls[-1].secrets == {'FAKE_KEY': 'from-file'}
-    # the variable itself wins over the file
-    monkeypatch.setenv('FAKE_KEY', 'from-env')
-    run(db, adapter)
-    assert adapter.calls[-1].secrets == {'FAKE_KEY': 'from-env'}
-
-
-def test_unreadable_or_empty_secret_file_is_a_missing_secret(db, monkeypatch, tmp_path):
-    monkeypatch.delenv('FAKE_KEY', raising=False)
-    adapter = make_adapter(fetch=ok_fetch, secrets=('FAKE_KEY',))
-    monkeypatch.setenv('FAKE_KEY_FILE', str(tmp_path / 'missing'))
-    assert run(db, adapter) == 'disabled'
-    empty = tmp_path / 'empty'
-    empty.write_text('\n')
-    monkeypatch.setenv('FAKE_KEY_FILE', str(empty))
-    assert run(db, adapter) == 'disabled'
-    assert source_row(db).status_detail == 'FAKE_KEY not set'
-
-
-def test_skitour_key_file(monkeypatch, tmp_path):
-    monkeypatch.delenv('SKITOUR_API_KEY', raising=False)
-    secret = tmp_path / 'skitour_api_key'
-    secret.write_text('  file-key \n')
-    monkeypatch.setenv('SKITOUR_API_KEY_FILE', str(secret))
-    assert job._secrets(REGISTRY['skitour'], False) == {'SKITOUR_API_KEY': 'file-key'}
-
-
 def test_no_secret_in_the_detail(db, monkeypatch):
     monkeypatch.setenv('FAKE_KEY', 's3cr3t-value')
     adapter = make_adapter(

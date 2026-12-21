@@ -252,9 +252,7 @@ migrations compatible with the version still serving.
 - `c2corg_api_preflight [--check-es-mapping] [config_uri]`, run in the image before `alembic upgrade head`.
   It lists the environment variables that are missing (`REQUIREMENTS` in `c2corg_api/scripts/preflight.py`:
   the ones whose default in `config/env.default` is wrong in a deployed API, like `jwt_secret_key` or
-  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets, for the names of
-  `config/env.default`; the container environment then `.env` are read as `scripts/env_replace` does, see
-  `c2corg_api/envfiles.py`). Exit status: 0 ok,
+  `db_password`; they are read from the container environment). Exit status: 0 ok,
   1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
   is not the one of the image. `--check-es-mapping` is the last two checks.
 - `c2corg_api_smoke [--revision SHA] [base_url]`, run by the infra repository after each instance is
