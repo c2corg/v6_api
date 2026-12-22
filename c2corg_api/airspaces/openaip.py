@@ -7,7 +7,8 @@ never from the .ini). The country exports of its site are signed links valid
 24 hours, of no use to a harvester.
 
 Kept: the types that matter to free flight (controlled, restricted,
-dangerous, prohibited, military, transponder or radio mandatory zones) whose
+dangerous, prohibited, military, transponder or radio mandatory zones, and
+the zones of other air activities: gliding, parachuting, winches...) whose
 floor is below FL195. Each country is a source: what it no longer lists is
 deleted, what did not change is not written.
 """
@@ -56,9 +57,16 @@ KEPT_TYPES = {
     9: 'TSA',
     13: 'ATZ',
     14: 'MATZ',
+    # gliders in numbers
+    21: 'gliding sector',
     25: 'MTA',
     26: 'CTA',
+    # parachuting, winch launches, free flight (ENR 5.5): a drop zone is a
+    # danger to a paraglider
+    28: 'aerial sporting or recreational activity',
     29: 'low altitude overflight restriction',
+    # controlled (Switzerland), from below FL195
+    34: 'LTA',
     36: 'MCTR',
 }
 
