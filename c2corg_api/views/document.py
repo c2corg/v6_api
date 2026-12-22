@@ -731,6 +731,7 @@ def read_document(
     set_custom_associations=None,
     set_custom_fields=None,
     custom_cache_key=None,
+    adapt_response=None,
 ):
     """Return a document in a language, cached, with its associations."""
     id = request.validated['id']
@@ -777,14 +778,25 @@ def read_document(
             # an existing document, read (not edited) by someone
             count_view(request, id)
 
-            # set and check the etag: if the etag value provided in the
-            # request equals the current etag, return 'NotModified'
-            etag_cache(request, cache_key)
+            if adapt_response is None:
+                # set and check the etag: if the etag value provided in the
+                # request equals the current etag, return 'NotModified'
+                etag_cache(request, cache_key)
+                return get_or_create(cache, cache_key, create_response)
 
-            return get_or_create(cache, cache_key, create_response)
+            # the cached document, completed for this reader: the etag also
+            # depends on what was added
+            response, etag = adapt_response(
+                request, get_or_create(cache, cache_key, create_response)
+            )
+            etag_cache(request, f'{cache_key}-{etag}')
+            return response
 
     # don't cache if requesting a document for editing
-    return create_response()
+    response = create_response()
+    if adapt_response is not None:
+        response, _ = adapt_response(request, response)
+    return response
 
 
 def document_in_lang(
