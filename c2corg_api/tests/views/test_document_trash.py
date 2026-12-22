@@ -1,6 +1,7 @@
 import datetime
 import json
 from collections import Counter
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 import pytest
@@ -35,7 +36,7 @@ from c2corg_api.tests.views.test_document_delete import (  # noqa: F401
     docs,
 )
 from c2corg_api.views.document import update_version
-from c2corg_api.views.document_trash import forget_user
+from c2corg_api.views.document_trash import _history, forget_user
 
 # the tables a deletion and a restoring change besides the documents
 NOT_COMPARED = {
@@ -623,7 +624,6 @@ def test_versions_after_restore(client, session, docs):  # noqa: F811
 
 
 def test_delete_without_keeping(client, session, settings, queue_config, docs):  # noqa: F811
-    from types import SimpleNamespace
 
     from c2corg_api.views.document_delete import _delete as delete
 
@@ -636,6 +636,33 @@ def test_delete_without_keeping(client, session, settings, queue_config, docs): 
 
     assert not _exists(session, document_id)
     assert _entry(session, document_id) is None
+
+
+def test_history_of_versions_written_together():
+    # the versions written in one transaction share its date: the first one
+    # written is the author, whatever the order of the kept rows
+    written_at = '2026-12-22T10:00:00+00:00'
+    entry = SimpleNamespace(
+        document_id=1,
+        lang=None,
+        snapshot={
+            'tables': {
+                DocumentVersion.__table__.fullname: [
+                    {'document_id': 1, 'lang': 'en', 'history_metadata_id': 8},
+                    {'document_id': 1, 'lang': 'en', 'history_metadata_id': 7},
+                ],
+                HistoryMetaData.__table__.fullname: [
+                    {'id': 8, 'user_id': 2, 'written_at': written_at},
+                    {'id': 7, 'user_id': 4, 'written_at': written_at},
+                ],
+            }
+        },
+    )
+
+    history = _history(entry)
+
+    assert history['author_id'] == 4
+    assert history['last_edited_by_id'] == 2
 
 
 def test_forget_user_alone(client, session, user_ids, docs):  # noqa: F811
@@ -838,7 +865,6 @@ def test_no_image_deleted_without_keeping(
     outing_images,
     docs,  # noqa: F811
 ):
-    from types import SimpleNamespace
 
     from c2corg_api.views.document_delete import _delete as delete
 
