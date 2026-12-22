@@ -56,12 +56,28 @@ class TestDocumentChanges:
         assert response.json['feed'][0]['user']['user_id'] == user_id
 
     @contract(CHANGES)
+    def test_filtered(self, browser, documents):
+        params = {'t': 'w,r', 'l': 'en,fr', 'qa': 'empty,fine', 'limit': 2}
+        response = browser.get('/documents/changes', params=params)
+        check_snapshot('documents_changes_filtered', response)
+        feed = response.json['feed']
+        assert feed
+        assert {change['document']['type'] for change in feed} <= {'w', 'r'}
+        assert {change['lang'] for change in feed} <= {'en', 'fr'}
+
+    @contract(CHANGES)
     def test_invalid_parameters(self, browser):
         # an invalid pagination token, not a password
-        params = {'token': 'abc', 'u': 'x'}  # nosec B105
+        params = {'token': 'abc', 'u': 'x', 't': 'u', 'l': 'xx', 'qa': 'x'}  # nosec B105
         response = browser.get('/documents/changes', params=params, status=422)
         check_snapshot('documents_changes_invalid', response)
-        assert [name for _, name, _ in invalid_parameters(response)] == ['token', 'u']
+        assert [name for _, name, _ in invalid_parameters(response)] == [
+            'token',
+            'u',
+            't',
+            'l',
+            'qa',
+        ]
 
 
 @pytest.mark.usefixtures('documents')

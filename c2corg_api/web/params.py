@@ -12,11 +12,15 @@ from typing import Annotated, Any
 from fastapi import Path
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from pydantic import BeforeValidator, WithJsonSchema
+from pydantic import AfterValidator, BeforeValidator, WithJsonSchema
 from pydantic_core import PydanticCustomError
 
 from c2corg_api.models.common import document_types
-from c2corg_api.models.common.attributes import default_langs, image_types
+from c2corg_api.models.common.attributes import (
+    default_langs,
+    image_types,
+    quality_types,
+)
 from c2corg_api.views.validation import parse_datetime, parse_int_safe
 from c2corg_api.web.errors import error_response
 
@@ -108,6 +112,47 @@ def positive(name):
         BeforeValidator(parse),
         WithJsonSchema({'type': 'integer', 'minimum': 1}),
     ]
+
+
+def comma_list(name, allowed):
+    """Return the type of a list of values, comma separated (`r,w`), `invalid <name>`.
+
+    An empty value is no value (no filter); the values are given once each,
+    in their order.
+    """
+
+    def parse(value):
+        values = [v for v in value.split(',') if v]
+        if any(v not in allowed for v in values):
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return list(dict.fromkeys(values)) or None
+
+    return Annotated[
+        str,
+        AfterValidator(parse),
+        WithJsonSchema({'type': 'string'}),
+    ]
+
+
+def quality_range(name):
+    """Return the type of a range of qualities (`medium,great`), `invalid <name>`.
+
+    As the `qa` filter of the document lists: from the first quality to the
+    second one, or to the best one without a second; the qualities of the
+    range once checked (`medium,fine,great`). An empty value is no value.
+    """
+
+    def parse(value):
+        values = value.split(',') if value else []
+        if len(values) > 2 or any(v not in quality_types for v in values):
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        if not values:
+            return None
+        first = quality_types.index(values[0])
+        last = quality_types.index(values[1]) if len(values) == 2 else None
+        return quality_types[first : None if last is None else last + 1]
+
+    return Annotated[str, AfterValidator(parse), WithJsonSchema({'type': 'string'})]
 
 
 def _doc_type(value):
