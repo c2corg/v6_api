@@ -220,6 +220,30 @@ the API serves these polygons, not `@eaws/pmtiles` (used by the UI for the bulle
   route or outing is read or written, most likely storing the result (a day it was computed changes with the
   regions, not with the route) rather than joining at every read.
 
+## Waypoint restrictions
+
+The status and restrictions of the paragliding sites (#2806): a harvester (`restrictions.ffvl`,
+`c2corg_api/waypoint_restrictions/ffvl.py`) and a table outside the wiki tables and their archives,
+`waypoint_restrictions` (migration `4f2b8d6e1a93`), as decided on the issue.
+
+- **Source**: the FFVL open data on data.gouv.fr (« Terrains de pratique de la FFVL », Licence Ouverte 2.0), one JSON
+  file of all its sites (about 2,600, a few MB), republished every night under a new address: the harvester reads the
+  dataset first (`DATASET_URL`), then the file. Once a day (`Policy(default_every=1440)`), no payload kept. A file of
+  fewer than `MIN_SITES` sites is an error, not the end of the sites.
+- **Matching**: a `paragliding_takeoff` or `paragliding_landing` whose `url` is the page of an FFVL site (a host
+  `ffvl.fr` or `*.ffvl.fr`, the site id last in the path or as `suid`/`id` in the query), not merged. No matching by
+  name or distance: a contributor links the two.
+- **Table**: one row by waypoint and source (PK `(waypoint_id, source)`, FK on `waypoints` with `ON DELETE CASCADE`):
+  `source_ref` (the FFVL `suid`), `status` (`actif`, `interdit`, `interdit_sauf_autorisation`,
+  `actif_autorisation_systematique_requise`, `non_praticable_temporaire`), `restrictions`, `warnings`, `alert` (the
+  texts as published: `restrictions`, `warnings`, `alert_msg`), `source_updated_at` (`last_modification_datetime`)
+  and `fetched_at` (the last time the row was written).
+- **Writes**: only the rows that changed, and the rows of the waypoints no longer linked are deleted; the cache
+  version of those waypoints only is incremented, so their pages are answered again.
+- **Read**: `GET /waypoints/{id}` (not in the editing view) of a take-off or landing has `restrictions`, a list of
+  these rows (empty without any); the other waypoint types have no such key.
+- **Switch**: `harvest.restrictions.ffvl.enabled` (`harvest_restrictions_ffvl_enabled`, empty: as `harvest.enabled`).
+
 ## Airspaces (openAIP)
 
 The airspaces shown on the maps for free flight (c2corg/c2c_ui#5359), from openAIP (www.openaip.net, CC BY-NC 4.0:

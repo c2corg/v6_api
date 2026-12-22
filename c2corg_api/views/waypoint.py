@@ -63,6 +63,7 @@ from c2corg_api.views.validation import (
     validate_associations,
     validate_id,
 )
+from c2corg_api.waypoint_restrictions.read import set_restrictions
 
 log = logging.getLogger(__name__)
 
@@ -286,6 +287,8 @@ def get_waypoint(request):
 def set_custom_associations(waypoint, lang):
     set_recent_outings(waypoint, lang)
     set_linked_routes(waypoint, lang)
+    # not an association, but read, as them, only outside the editing view
+    set_restrictions(waypoint)
 
 
 def set_recent_outings(waypoint, lang):
