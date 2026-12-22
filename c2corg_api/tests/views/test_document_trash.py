@@ -10,7 +10,11 @@ from sqlalchemy.sql.expression import literal_column
 from sqlalchemy.sql.functions import func
 
 from c2corg_api.models import Base
-from c2corg_api.models.cache_version import CacheVersion, update_cache_version
+from c2corg_api.models.cache_version import (
+    continue_cache_versions,
+    get_cache_versions,
+    update_cache_version,
+)
 from c2corg_api.models.deleted_document import RETENTION, DeletedDocument
 from c2corg_api.models.document import (
     ArchiveDocument,
@@ -176,7 +180,6 @@ def test_restore_merged_documents(client, session, docs):  # noqa: F811
 def test_restore_not_served_from_the_cache(client, session, docs):  # noqa: F811
     # the texts it had before are still in the cache, and in the browsers
     document_id = docs.book1.document_id
-    merged_id = docs.outing1b.document_id
     locale = docs.book1.locales[0]
     url = f'/books/{document_id}?l={locale.lang}'
     title = locale.title
@@ -189,7 +192,6 @@ def test_restore_not_served_from_the_cache(client, session, docs):  # noqa: F811
         ).update({DocumentLocale.title: text}, synchronize_session=False)
         update_cache_version(docs.book1)
         etags.append(client.get(url, status=200).headers['ETag'])
-    merged_version = session.get(CacheVersion, merged_id).version
 
     _delete(client, document_id)
     _restore(client, _entry(session, document_id).id)
@@ -198,11 +200,35 @@ def test_restore_not_served_from_the_cache(client, session, docs):  # noqa: F811
         response = client.get(url, headers={'If-None-Match': etag}, status=200)
         assert response.json['locales'][0]['title'] == title
 
-    # a document deleted and restored with another one too
-    _delete(client, docs.outing1.document_id)
-    _restore(client, _entry(session, docs.outing1.document_id).id)
-    session.expire_all()
-    assert session.get(CacheVersion, merged_id).version > merged_version + 1000
+
+@pytest.mark.parametrize('kept_before', [False, True])
+def test_restore_continues_the_cache_versions(client, session, docs, kept_before):  # noqa: F811
+    # outing1b redirects to outing1: deleted and restored with it
+    ids = [docs.outing1.document_id, docs.outing1b.document_id]
+    update_cache_version(docs.outing1)
+    # restored twice at once: the time alone would give the same version
+    for _ in range(2):
+        former = get_cache_versions(ids)
+        _delete(client, ids[0])
+        entry = _entry(session, ids[0])
+        if kept_before:
+            entry.snapshot = {
+                k: v for k, v in entry.snapshot.items() if k != 'cache_versions'
+            }
+            session.flush()
+        _restore(client, entry.id)
+        versions = get_cache_versions(ids)
+        assert all(versions[id] > former[id] for id in ids)
+        if kept_before:
+            break
+
+
+def test_cache_version_never_lowered(session, docs):  # noqa: F811
+    document_id = docs.book1.document_id
+    continue_cache_versions([document_id], {document_id: 100})
+    update_cache_version(docs.book1)
+    continue_cache_versions([document_id], {document_id: 100})
+    assert get_cache_versions([document_id]) == {document_id: 102}
 
 
 def test_restore_former_main_waypoint(client, session, user_ids, docs):  # noqa: F811

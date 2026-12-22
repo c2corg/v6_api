@@ -71,21 +71,36 @@ def update_cache_version_direct(document_id):
     )
 
 
-def renew_cache_versions(document_ids):
-    """Give documents inserted again a cache version they never had.
+def get_cache_versions(document_ids):
+    """Return the versions of documents, by document id."""
+    return dict(
+        DBSession.query(CacheVersion.document_id, CacheVersion.version)
+        .filter(CacheVersion.document_id.in_(document_ids))
+        .all()
+    )
+
+
+def continue_cache_versions(document_ids, former_versions):
+    """Put the versions of documents inserted again after their former ones.
 
     The version of a document goes with it when it is deleted: restored, it
     would start again from 1, and go through the cache keys and ETags of its
-    former texts. The versions start from the time instead, in seconds since
-    2020: far above the number of changes of any document, and later than the
-    ones of a former restoring.
+    former texts.
+    `former_versions` are the ones when deleted, by document id. For a document
+    without one, the version comes from the time, in seconds since 2020: far
+    above the number of changes of any document.
     """
-    DBSession.query(CacheVersion).filter(
-        CacheVersion.document_id.in_(document_ids)
-    ).update(
-        {CacheVersion.version: int(time.time()) - VERSIONS_EPOCH},
-        synchronize_session=False,
-    )
+    from_time = int(time.time()) - VERSIONS_EPOCH
+    for document_id in document_ids:
+        former = former_versions.get(document_id, from_time)
+        # never lower than the current one: a document may be restored by two
+        # requests at once
+        DBSession.query(CacheVersion).filter(
+            CacheVersion.document_id == document_id
+        ).update(
+            {CacheVersion.version: func.greatest(CacheVersion.version, former + 1)},
+            synchronize_session=False,
+        )
 
 
 def update_cache_version_for_area(area):
