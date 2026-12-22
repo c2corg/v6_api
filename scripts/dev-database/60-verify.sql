@@ -19,7 +19,7 @@ begin
 
   -- tables that must be empty
   foreach t in array array[
-    'users.token', 'sympa.subscriber_table',
+    'users.token',
     'tracking.users', 'tracking.activities', 'tracking.polar', 'tracking.strava',
     'guidebook.feed_followed_users', 'guidebook.feed_filter_area', 'guidebook.favourites',
     'guidebook.favourites_log', 'guidebook.favourite_folders', 'guidebook.documents_topics',

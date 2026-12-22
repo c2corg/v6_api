@@ -1,17 +1,15 @@
 """The answers of the user routes."""
 # As the views build them: views.user (login, registration, tokens),
-# views.user_account, views.user_preferences, views.user_mailinglists,
+# views.user_account, views.user_preferences,
 # views.user_follow, views.user_block, views.user_partners,
 # views.user_removal, views.user_ui_preferences.
 
 import datetime
-import re
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, RootModel, create_model
+from pydantic import ConfigDict, Field, RootModel
 
 from c2corg_api.models.account_removal import REASONS, SIDES, STATUSES
-from c2corg_api.models.common.attributes import mailinglists
 from c2corg_api.web.responses import Inline, RawAnswer, ResponseModel, uri
 from c2corg_api.web.responses.documents import Document
 
@@ -133,14 +131,6 @@ class FeedPreferences(ResponseModel):
     areas: list[Document] = Field(
         description='The areas, as the listings answer them, in the language asked.'
     )
-
-
-Mailinglists = create_model(
-    'Mailinglists',
-    __base__=ResponseModel,
-    __doc__='The mailing lists, and whether the user is subscribed to each.',
-    **{re.sub(r'\W', '_', name): (bool, Field(alias=name)) for name in mailinglists},
-)
 
 
 class FollowedUsers(ResponseModel):

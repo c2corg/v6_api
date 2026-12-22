@@ -178,19 +178,6 @@ class TestAccount:
         )
         check_snapshot('users_ui_preferences_invalid', invalid)
 
-    @contract(('GET', '/users/mailinglists'), ('POST', '/users/mailinglists'))
-    def test_mailinglists(self, browser):
-        posted = browser.post(
-            '/users/mailinglists',
-            {'meteofrance-74': True},
-            user='contributor',
-        )
-        check_snapshot('users_mailinglists_update', posted)
-        check_snapshot(
-            'users_mailinglists',
-            browser.get('/users/mailinglists', user='contributor'),
-        )
-
     @contract(('PUT', '/profiles/{id}'))
     def test_profile_update(self, passwords, browser):
         registered, _ = register(browser)
@@ -278,7 +265,6 @@ USER_READS = [
     ('/users/account', 'authenticated', False),
     ('/users/preferences', 'authenticated', False),
     ('/users/ui-preferences', 'authenticated', False),
-    ('/users/mailinglists', 'authenticated', False),
     ('/users/following', 'authenticated', True),
     ('/users/following-user/{id}', 'authenticated', True),
     ('/users/partners', 'authenticated', True),

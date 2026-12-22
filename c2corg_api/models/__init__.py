@@ -8,7 +8,6 @@ from sqlalchemy.orm import (
 
 schema = 'guidebook'
 users_schema = 'users'
-sympa_schema = 'sympa'
 
 DBSession = scoped_session(sessionmaker())
 
@@ -56,7 +55,6 @@ from c2corg_api.models import xreport  # noqa
 from c2corg_api.models import article  # noqa
 from c2corg_api.models import book  # noqa
 from c2corg_api.models import feed  # noqa
-from c2corg_api.models import mailinglist  # noqa
 from c2corg_api.models import account_removal  # noqa
 from c2corg_api.models import deleted_document  # noqa
 from c2corg_api.models import document_link  # noqa
