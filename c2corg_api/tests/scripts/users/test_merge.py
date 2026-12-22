@@ -18,6 +18,7 @@ from c2corg_api.models.document import (
 from c2corg_api.models.document_history import HistoryMetaData
 from c2corg_api.models.favourite import Favourite, FavouriteFolder, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, update_feed_document_create
+from c2corg_api.models.image import Image
 from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
@@ -304,6 +305,54 @@ def test_merge_user_accounts(session, user_ids, queue_config, docs):
     assert 0 == _count_favourite_logs(session, source_id)
     assert 1 == _count_favourites(session, target_id)
     assert 1 == _count_favourite_logs(session, target_id)
+
+
+def test_merge_not_served_from_the_cache(client, session, user_ids, queue_config, docs):
+    # the documents show the target user, not the source one kept in the cache
+    source_id = user_ids['contributor']
+    moderator_id = user_ids['moderator']
+    image = Image(
+        filename='image.jpg',
+        image_type='collaborative',
+        locales=[DocumentLocale(lang='en', title='Summit')],
+    )
+    # by someone else: it shows the source user as the author of its outing only
+    route = Route(
+        activities=['skitouring'],
+        geometry=DocumentGeometry(geom='SRID=3857;POINT(635961 5723624)'),
+        locales=[RouteLocale(lang='en', title='North face')],
+    )
+    session.add_all([image, route])
+    session.flush()
+    create_new_version(image, source_id)
+    create_new_version(route, moderator_id)
+    session.add(Association.create(parent_document=route, child_document=docs.outing1))
+    session.flush()
+
+    outing_id = docs.outing1.document_id
+    paths = [
+        f'/images/{image.document_id}',
+        f'/images/{image.document_id}/en/preview',
+        f'/outings/{outing_id}',
+        f'/outings/{outing_id}/en/preview',
+        f'/document/{outing_id}/history/en',
+        f'/document/{docs.waypoint1.document_id}/history/en',
+        f'/routes/{route.document_id}',
+    ]
+    shown = f'"user_id":{source_id},'
+    etags = {}
+    for path in paths:
+        answer = client.get(path, status=200)
+        assert shown in answer.text.replace(' ', '').replace('}', ',}'), path
+        etags[path] = answer.headers['ETag']
+
+    merge_user_accounts(source_id, user_ids['contributor2'], queue_config)
+    session.flush()
+    session.expire_all()
+
+    for path, etag in etags.items():
+        answer = client.get(path, headers={'If-None-Match': etag}, status=200)
+        assert shown not in answer.text.replace(' ', '').replace('}', ',}'), path
 
 
 def test_merge_favourite_folders(session, user_ids, queue_config, docs):

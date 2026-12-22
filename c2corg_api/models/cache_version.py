@@ -1,7 +1,7 @@
 import logging
 import time
 
-from sqlalchemy import text
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql.functions import func
 from sqlalchemy.sql.schema import Column, ForeignKey
@@ -10,6 +10,7 @@ from sqlalchemy.sql.sqltypes import DateTime, Integer
 from c2corg_api import caching
 from c2corg_api.models import Base, DBSession, schema
 from c2corg_api.models.document import Document
+from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
@@ -128,6 +129,33 @@ def update_cache_version_for_map(topo_map):
     DBSession.execute(
         text('SELECT guidebook.update_cache_version_for_map(:document_id)'),
         {'document_id': topo_map.document_id},
+    )
+
+
+def update_cache_version_of_contributions(user_id):
+    """Invalidate the cache keys of the documents that show the name of a user.
+
+    That is, the documents the user created or changed. The author of an outing
+    is also shown where it is listed (its routes, waypoints...): the documents
+    that depend on the outings are updated too.
+    """
+    document_ids = (
+        select(DocumentVersion.document_id)
+        .join(
+            HistoryMetaData, HistoryMetaData.id == DocumentVersion.history_metadata_id
+        )
+        .where(HistoryMetaData.user_id == user_id)
+    )
+    DBSession.execute(
+        update(CacheVersion)
+        .where(CacheVersion.document_id.in_(document_ids))
+        .values(version=CacheVersion.version + 1)
+        .execution_options(synchronize_session=False)
+    )
+    DBSession.execute(
+        select(func.guidebook.update_cache_version(Document.document_id, Document.type))
+        .where(Document.document_id.in_(document_ids))
+        .where(Document.type == OUTING_TYPE)
     )
 
 
