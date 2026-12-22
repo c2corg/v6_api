@@ -2,8 +2,8 @@ Creates an anonymized dump of the production database: the dump is restored in a
 PostgreSQL 18 + PostGIS container (same base image as production), the personal data is removed
 by anonymize-data.sql, and a new dump is written.
 
-Put a dump from the backups in the current directory (custom format, as made by pg_dump -Fc,
-named c2corg.YYYY-MM-DD.dump; only one such file). Then run:
+Put a dump from the backups in the current directory (custom format, as made by pg_dump -Fc;
+a tar dump works too, pg_restore detects the format; named c2corg.YYYY-MM-DD.dump; only one such file). Then run:
   docker compose build
   docker compose up
 The restore and the anonymization run when the container starts for the first time. Wait until

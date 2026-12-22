@@ -285,7 +285,7 @@ Production and the dev stack run the same versions:
 | Web framework | FastAPI, served by uvicorn                                                                    |
 | PostgreSQL    | PostgreSQL 18 + PostGIS 3.6 (dev: image `ghcr.io/c2corg/c2corg-dev-db`, an anonymized extract) |
 | Elasticsearch | 9.5 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally          |
-| Redis         | 8.6                                                                                           |
+| Redis         | 8.12.2                                                                                        |
 
 The `prod` job of the CI (`.github/workflows/ci.yml`) runs the tests on these versions; bump them together.
 
