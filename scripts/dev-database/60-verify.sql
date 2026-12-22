@@ -29,6 +29,11 @@ begin
     execute format('select count(*) from %s', t) into n;
     if n > 0 then raise exception '% still contains % rows', t, n; end if;
   end loop;
+  -- mailing list subscriptions (schema dropped since 2026-12): an older dump may still have them
+  if to_regclass('sympa.subscriber_table') is not null then
+    select count(*) into n from sympa.subscriber_table;
+    if n > 0 then raise exception 'sympa.subscriber_table still contains % rows', n; end if;
+  end if;
 
   -- free texts that must be lorem ipsum (same expression as in anonymize-data.sql)
   foreach t in array array['guidebook.xreports_locales', 'guidebook.xreports_locales_archives'] loop

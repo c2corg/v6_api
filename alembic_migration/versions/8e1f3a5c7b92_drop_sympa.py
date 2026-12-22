@@ -21,6 +21,7 @@ def upgrade():
     op.execute('DROP TRIGGER IF EXISTS users_email_update ON users.user')
     op.execute('DROP FUNCTION IF EXISTS users.update_mailinglists_email()')
     # the subscriptions are exported before (pg_dump -t sympa.subscriber_table)
+    # cd: allow-destructive the lists are unused since 2020; during a rolling deploy only the old /users/mailinglists routes fail, and no client calls them
     op.execute('DROP SCHEMA IF EXISTS sympa CASCADE')
 
 
