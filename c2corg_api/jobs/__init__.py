@@ -19,7 +19,6 @@ from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
 from c2corg_api.jobs.purge_non_activated_accounts import purge_account
 from c2corg_api.jobs.video_checker import check_videos, video_checker_enabled
-from c2corg_api.view_count import ViewCounter
 
 log = logging.getLogger(__name__)
 
@@ -204,14 +203,17 @@ def configure_scheduler_from_config(settings):
 
     register_backfill_job(scheduler, settings)
 
-    # run `increment_documents_views` job every 5 minutes
+    # add the views counted in Redis to the documents every 5 minutes (a Redis
+    # lock keeps a second scheduler from adding them again)
     scheduler.add_job(
         increment_documents_views,
         id='increment_documents_views',
         name='Increment documents views',
         trigger='interval',
         minutes=5,
-        kwargs={'view_counter': ViewCounter.from_settings(settings)},
+        max_instances=1,
+        coalesce=True,
+        kwargs={'settings': settings},
     )
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)

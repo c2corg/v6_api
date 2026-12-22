@@ -8,6 +8,19 @@ of the documents every few minutes, a few thousand documents per transaction
 
 Redis being down only loses views: the reads go on, without asking Redis
 again for a while (as the cache does, see caching.CacheStatus).
+
+The job takes a Redis lock: a second scheduler (two fleets during a migration,
+a restart overlapping a run) skips its run instead of adding the same views
+again. The lock is renewed before each commit: a run that lost it (a database
+wait longer than LOCK_TIMEOUT) stops instead of committing. The one case where
+views are added twice: the process killed between the commit of a batch and
+the removal of its counters from Redis (a few milliseconds per batch); a
+failure before the commit loses nothing, the next run adds the batch.
+
+Not counted: crawlers and robot accounts, HEAD requests, the edit form, and
+the reads the client marks as not being views (`view=0`: a favourite, an
+offline copy, a print or a statistic of the UI). The reads of the users of the
+document are views like the others.
 """
 
 import logging
@@ -27,6 +40,10 @@ BATCH_SIZE = 4000
 # seconds between two transactions, not to hold the locks of the documents
 # rows for too long
 PAUSE = 2
+
+# seconds after which the lock of a run that never released it (a killed
+# process) expires: far longer than a run (4000 documents every 2 seconds)
+LOCK_TIMEOUT = 15 * 60
 
 _INCREMENT = text(
     """
@@ -49,6 +66,8 @@ class ViewCounter:
         # the hash the job is adding to the database: left by a failed run,
         # it is added again by the next one
         self.processing_key = f'{key}_processing'
+        # held by the run of the job in progress
+        self.lock_key = f'{key}_lock'
         self.status = CacheStatus(refresh_period)
 
     @classmethod
@@ -79,7 +98,23 @@ class ViewCounter:
             self.status.request_success()
 
     def flush(self, session, batch_size=BATCH_SIZE, pause=PAUSE):
-        """Add the counted views to the database; return how many."""
+        """Add the counted views to the database; return how many.
+
+        None if another run is in progress.
+        """
+        lock = self.redis.lock(self.lock_key, timeout=LOCK_TIMEOUT, blocking=False)
+        if not lock.acquire():
+            log.warning('The views are already being added by another run')
+            return None
+        try:
+            return self._flush(session, lock, batch_size, pause)
+        finally:
+            try:
+                lock.release()
+            except redis.exceptions.LockNotOwnedError:
+                log.warning('The lock of the views expired during the run')
+
+    def _flush(self, session, lock, batch_size, pause):
         if not self.redis.exists(self.processing_key):
             try:
                 # atomic: the views counted from now on go to a new hash
@@ -102,6 +137,10 @@ class ViewCounter:
                     'views': [count for _, count, _ in batch],
                 },
             )
+            # still ours (a long wait for the database may have outlived it:
+            # another run may have taken the batch), for another LOCK_TIMEOUT;
+            # else LockNotOwnedError, and the batch is rolled back
+            lock.reacquire()
             session.commit()
             # committed: not to be added again if a later batch fails
             self.redis.hdel(self.processing_key, *(field for _, _, field in batch))
@@ -123,8 +162,14 @@ def _parse(counters):
 
 
 def count_view(request, document_id):
-    """Count a read of a document, unless a bot or a crawler made it."""
-    if request.is_robot or is_crawler(request.headers.get('User-Agent')):
+    """Count a read of a document, unless it is not a view of a person."""
+    if (
+        request.method == 'HEAD'
+        # a read the client says is not a view (`view=0`)
+        or request.GET.get('view', '1') == '0'
+        or request.is_robot
+        or is_crawler(request.headers.get('User-Agent'))
+    ):
         return
     counter = getattr(request.registry, 'view_counter', None)
     if counter is not None:

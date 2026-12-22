@@ -243,7 +243,7 @@ class TestOpenApi:
         document = _client({'api.openapi': 'true'}).get('/openapi.json').json
         operation = document['paths']['/routes/{id}']['get']
         parameters = {p['name']: p for p in operation['parameters']}
-        assert set(parameters) == {'id', 'l', 'cook', 'e'}
+        assert set(parameters) == {'id', 'l', 'cook', 'e', 'view'}
         assert parameters['id']['in'] == 'path'
         assert parameters['id']['schema']['type'] == 'integer'
         assert parameters['id']['schema']['minimum'] == 0

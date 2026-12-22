@@ -51,9 +51,9 @@ def test_is_crawler_bot(user_agent):
 def view_counter(client):
     """Return the counter of the application, without any view counted."""
     counter = client.registry.view_counter
-    counter.redis.delete(counter.key, counter.processing_key)
+    counter.redis.delete(counter.key, counter.processing_key, counter.lock_key)
     yield counter
-    counter.redis.delete(counter.key, counter.processing_key)
+    counter.redis.delete(counter.key, counter.processing_key, counter.lock_key)
 
 
 @pytest.fixture
@@ -110,6 +110,18 @@ def test_contributor_read_counted(client, view_counter, book):
 def test_editing_read_not_counted(client, view_counter, book):
     headers = {'User-Agent': FIREFOX}
     client.get(f'/books/{book.document_id}?e=1', headers=headers, status=200)
+    assert counted(view_counter, book.document_id) == 0
+
+
+def test_not_a_view_not_counted(client, view_counter, book):
+    # the client says the read is not a view (UI: favourites, offline, print...)
+    headers = {'User-Agent': FIREFOX}
+    client.get(f'/books/{book.document_id}?cook=en&view=0', headers=headers)
+    assert counted(view_counter, book.document_id) == 0
+
+
+def test_head_not_counted(client, view_counter, book):
+    client.head(f'/books/{book.document_id}', headers={'User-Agent': FIREFOX})
     assert counted(view_counter, book.document_id) == 0
 
 
@@ -195,11 +207,55 @@ def test_flush_resumes_failed_run(view_counter, session, book, monkeypatch):
     assert view_count(session, book.document_id) == 6
 
 
-def test_increment_documents_views_job(view_counter, session, book):
+def test_flush_locked(view_counter, session, book):
+    # another run in progress (a second scheduler): this one does nothing
+    view_counter.redis.hset(view_counter.key, book.document_id, 5)
+    other = view_counter.redis.lock(view_counter.lock_key, timeout=60)
+    assert other.acquire(blocking=False)
+    assert view_counter.flush(session) is None
+    assert view_count(session, book.document_id) == 0
+    assert view_counter.redis.hget(view_counter.key, book.document_id) == b'5'
+
+    other.release()
+    assert view_counter.flush(session) == 5
+    assert view_count(session, book.document_id) == 5
+    # released after the run
+    assert not view_counter.redis.exists(view_counter.lock_key)
+
+
+def test_flush_lock_lost(view_counter, session, book, monkeypatch):
+    # the lock expired during a long wait for the database: no commit, the
+    # views stay in Redis for the run that took the lock
+    view_counter.redis.hset(view_counter.key, book.document_id, 5)
+    execute = session.execute
+
+    def slow_execute(*args, **kwargs):
+        view_counter.redis.delete(view_counter.lock_key)
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(session, 'execute', slow_execute)
+    commit = MagicMock()
+    monkeypatch.setattr(session, 'commit', commit)
+    with pytest.raises(redis.exceptions.LockNotOwnedError):
+        view_counter.flush(session)
+    commit.assert_not_called()
+    processing = view_counter.processing_key
+    assert view_counter.redis.hget(processing, book.document_id) == b'5'
+
+
+def test_flush_releases_the_lock_on_failure(view_counter, session, monkeypatch):
+    view_counter.redis.hset(view_counter.key, 1, 5)
+    monkeypatch.setattr(session, 'execute', MagicMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        view_counter.flush(session)
+    assert not view_counter.redis.exists(view_counter.lock_key)
+
+
+def test_increment_documents_views_job(settings, view_counter, session, book):
     view_counter.redis.hset(view_counter.key, book.document_id, 2)
     # the job's session works on the engine of DBSession: here the connection
-    # of the test
-    assert increment_documents_views(view_counter) == 2
+    # of the test; its counter is the one of the application (same settings)
+    assert increment_documents_views(settings) == 2
     assert view_count(session, book.document_id) == 2
 
 
@@ -215,7 +271,8 @@ def test_scheduler_runs_the_job(settings, monkeypatch):
     configure_scheduler_from_config(settings)
     (kwargs,) = [kw for func, kw in jobs if func is increment_documents_views]
     assert kwargs['trigger'] == 'interval'
-    assert isinstance(kwargs['kwargs']['view_counter'], ViewCounter)
+    assert kwargs['kwargs'] == {'settings': settings}
+    assert kwargs['max_instances'] == 1
 
 
 def test_from_settings(settings):
