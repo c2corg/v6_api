@@ -757,14 +757,16 @@ def _history(entry):
         and (entry.lang is None or row['lang'] == entry.lang)
     ]
     ids = {row['history_metadata_id'] for row in version_rows}
-    changes = sorted(
-        (
-            (datetime.fromisoformat(row['written_at']), row['user_id'])
+    # by date, then by id: the versions written in one transaction share its
+    # date (now()), the id gives their order
+    changes = [
+        (written_at, user_id)
+        for written_at, _, user_id in sorted(
+            (datetime.fromisoformat(row['written_at']), row['id'], row['user_id'])
             for row in _rows(entry, HistoryMetaData)
             if row['id'] in ids
-        ),
-        key=lambda change: change[0],
-    )
+        )
+    ]
     first, last = (changes[0], changes[-1]) if changes else ((None, None),) * 2
     return {
         'author_id': first[1],
