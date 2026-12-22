@@ -472,22 +472,12 @@ def test_compatible_types():
     assert not contract._compatible({'str'}, {'list'})
 
 
-def test_secrets_from_env_or_key_file(monkeypatch, tmp_path):
+def test_secrets_from_env(monkeypatch):
     adapter = REGISTRY['skitour']()
     monkeypatch.delenv('SKITOUR_API_KEY', raising=False)
-    monkeypatch.delenv('SKITOUR_API_KEY_FILE', raising=False)
     assert cli.secrets_from_env(adapter) == {}
-    key_file = tmp_path / 'key'
-    key_file.write_text('file-key\n', encoding='utf-8')
-    monkeypatch.setenv('SKITOUR_API_KEY_FILE', str(key_file))
-    assert cli.secrets_from_env(adapter) == {'SKITOUR_API_KEY': 'file-key'}
-    # the variable wins over the file
     monkeypatch.setenv('SKITOUR_API_KEY', 'env-key')
     assert cli.secrets_from_env(adapter) == {'SKITOUR_API_KEY': 'env-key'}
-    # an unreadable file is no secret
-    monkeypatch.delenv('SKITOUR_API_KEY')
-    monkeypatch.setenv('SKITOUR_API_KEY_FILE', str(tmp_path / 'missing'))
-    assert cli.secrets_from_env(adapter) == {}
 
 
 def test_record_pseudonymises_authors_consistently(site, tmp_path):

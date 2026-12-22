@@ -44,6 +44,7 @@ from c2corg_api.views.document import (
     validate_document,
 )
 from c2corg_api.views.document_info import document_info
+from c2corg_api.views.document_preview import document_preview
 from c2corg_api.views.document_schemas import image_documents_config
 from c2corg_api.views.document_version import document_version
 from c2corg_api.views.resource import write
@@ -386,6 +387,10 @@ def create_images(request):
 
 def get_image_info(request):
     return document_info(request, image_documents_config)
+
+
+def get_image_preview(request):
+    return document_preview(request, image_documents_config)
 
 
 def validate_size(request, **kwargs):

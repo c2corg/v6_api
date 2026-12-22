@@ -1,4 +1,5 @@
 import logging
+import time
 
 from sqlalchemy import text
 from sqlalchemy.orm import relationship
@@ -14,6 +15,9 @@ from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 
 log = logging.getLogger(__name__)
+
+# 2020-01-01, UTC: the versions from the time fit in an integer until 2088
+VERSIONS_EPOCH = 1577836800
 
 
 class CacheVersion(Base):
@@ -65,6 +69,38 @@ def update_cache_version_direct(document_id):
         text('SELECT guidebook.increment_cache_version(:document_id)'),
         {'document_id': document_id},
     )
+
+
+def get_cache_versions(document_ids):
+    """Return the versions of documents, by document id."""
+    return dict(
+        DBSession.query(CacheVersion.document_id, CacheVersion.version)
+        .filter(CacheVersion.document_id.in_(document_ids))
+        .all()
+    )
+
+
+def continue_cache_versions(document_ids, former_versions):
+    """Put the versions of documents inserted again after their former ones.
+
+    The version of a document goes with it when it is deleted: restored, it
+    would start again from 1, and go through the cache keys and ETags of its
+    former texts.
+    `former_versions` are the ones when deleted, by document id. For a document
+    without one, the version comes from the time, in seconds since 2020: far
+    above the number of changes of any document.
+    """
+    from_time = int(time.time()) - VERSIONS_EPOCH
+    for document_id in document_ids:
+        former = former_versions.get(document_id, from_time)
+        # never lower than the current one: a document may be restored by two
+        # requests at once
+        DBSession.query(CacheVersion).filter(
+            CacheVersion.document_id == document_id
+        ).update(
+            {CacheVersion.version: func.greatest(CacheVersion.version, former + 1)},
+            synchronize_session=False,
+        )
 
 
 def update_cache_version_for_area(area):

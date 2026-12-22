@@ -1,7 +1,7 @@
 """Add the restrictions of the waypoints, harvested from official sources (#2806).
 
 Revision ID: 4f2b8d6e1a93
-Revises: e5b2d8f1a4c6
+Revises: 7d4b2e9a1c63
 Create Date: 2026-12-15 12:00:00.000000
 
 """
@@ -11,7 +11,8 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = '4f2b8d6e1a93'
-down_revision = 'e5b2d8f1a4c6'
+# after the airspaces (#3020), merged first: one head
+down_revision = '7d4b2e9a1c63'
 branch_labels = None
 depends_on = None
 

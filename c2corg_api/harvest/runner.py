@@ -51,6 +51,7 @@ def harvesters(settings=None):
     `settings`: the .ini settings, for the harvesters configured by them (the
     partner outings: transport, retention, interval); None for their names.
     """
+    from c2corg_api.airspaces.openaip import OpenAipAirspacesHarvester
     from c2corg_api.avalanche_bulletins.harvesters import (
         CaamlHarvester,
         MeteoFranceHarvester,
@@ -66,6 +67,7 @@ def harvesters(settings=None):
         PyAvaCoreHarvester(),
         RegionsHarvester(),
         FfvlRestrictionsHarvester(),
+        OpenAipAirspacesHarvester(),
         *partner_harvesters(settings or {}),
     ]
 

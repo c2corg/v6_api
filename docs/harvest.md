@@ -92,6 +92,7 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
   (`config/env.local`, or the one given with `make CONFIG=... load-env`), then `make load-env`.
 - With no harvester switched on, the scheduler registers none of the harvest jobs (tick, pruning, compaction).
 - Without `METEOFRANCE_API_KEY`, the Météo-France harvester lists no source: its sources get disabled.
+  `OPENAIP_API_KEY` does the same for `openaip.airspaces`, whose switch is off by default (see "Airspaces").
 
 ## State and health
 
@@ -242,6 +243,46 @@ The status and restrictions of the paragliding sites (#2806): a harvester (`rest
 - **Read**: `GET /waypoints/{id}` (not in the editing view) of a take-off or landing has `restrictions`, a list of
   these rows (empty without any); the other waypoint types have no such key.
 - **Switch**: `harvest.restrictions.ffvl.enabled` (`harvest_restrictions_ffvl_enabled`, empty: as `harvest.enabled`).
+
+## Airspaces (openAIP)
+
+The airspaces shown on the maps for free flight (c2corg/c2c_ui#5359), from openAIP (www.openaip.net, CC BY-NC 4.0:
+credit openAIP wherever they are shown). The country exports of its site are signed links valid 24 hours: the
+harvester reads its Core API instead (`GET https://api.core.openaip.net/api/airspaces?country=&page=&limit=`), with
+the key of an openAIP account in the header `x-openaip-api-key`.
+
+- **Key and switch**: `OPENAIP_API_KEY` (environment variable, never in an .ini or a file of the repository);
+  without it, the harvester lists no source and its sources get disabled. `harvest.openaip.airspaces.enabled`
+  (`harvest_openaip_airspaces_enabled`) is `false` in `env.default`, whatever `harvest.enabled`: switch it on once
+  the key is set.
+- **Harvester** (`openaip.airspaces`, `c2corg_api/airspaces/openaip.py`): one source per country (`FR`, `CH`, `IT`,
+  `AT`, `ES`), weekly (`Policy(default_every=10080)`, an airspace changes with the AIRAC cycles at most), a country
+  a tick (`requests_per_minute = 1`: each reads a few pages of 1000), `keep_payloads_days = 0`. The pages are read
+  until openAIP gives no `nextPage` (at most 30). The payload is the airspaces sorted by id, so the runner skips a
+  country whose airspaces did not change.
+- **Kept**: the types that matter to free flight (restricted, danger, prohibited, CTR, TMZ, RMZ, TMA, TRA, TSA,
+  ATZ, MATZ, MTA, CTA, low altitude overflight restriction, MCTR: `KEPT_TYPES`) whose floor is below FL195, or
+  unknown (better shown than missed). The vertical limits are stored as openAIP gives them (value, unit 0 m / 1 ft /
+  6 FL, reference datum 0 GND / 1 MSL / 2 STD).
+- **Table** `airspaces`: PK `(country, openaip_id)`, `geom` a `geometry(MultiPolygon, 3857)` (made valid, polygonal
+  parts only, GiST-indexed). An airspace across a border is listed by both countries, one row each: each country
+  deletes only its own rows, so one cannot remove what the other still lists; a reader takes one row by
+  `openaip_id`. An airspace that did not change is not written (`updated_at` stays).
+- **Guards**: an empty answer, or one without any airspace of a kept type (every country has CTRs), or none whose
+  geometry is left a polygon (only `Polygon`/`MultiPolygon` are read), fails the source instead of deleting its
+  airspaces (the polygons the answer brings are counted, not the rows already stored); so does an incomplete one (a
+  page without `items`, or fewer distinct airspaces than its `totalCount`), or one slower than 5 minutes for all its
+  pages (read by a thread given up when the time is out: the timeouts only bound each read); an HTTP
+  error (401: a wrong key, 429: the rate limit of openAIP) fails it too,
+  retried by the backoff (up to every 12 hours).
+- **Tiles**: `GET /airspaces/tiles/{z}/{x}/{y}.mvt` (`web/airspaces.py`, `airspaces/tiles.py`) answers a Mapbox
+  vector tile (`application/vnd.mapbox-vector-tile`) of one layer, `airspaces`: a polygon by airspace (`ST_AsMVT`,
+  extent 4096, buffer 64), an airspace listed by two countries drawn once, with `openaip_id`, `name`, `type`,
+  `icao_class` and the six limit columns. Empty under zoom 5 (whole countries per tile), no tile
+  above zoom 12 (422: the map overzooms); `x`/`y` outside the zoom level: 400. Redis (`cache_airspace_tiles`), keyed by
+  the tile and the version of the rows (their count and last `updated_at`), with an `ETag` of the bytes answered: kept a
+  day, a browser revalidates with `If-None-Match` after that. Credit openAIP (CC BY-NC 4.0) wherever the layer is shown.
+  The layer of c2c_ui comes next.
 
 ## Read path and caching
 

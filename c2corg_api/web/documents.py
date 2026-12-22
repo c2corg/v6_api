@@ -27,6 +27,7 @@ from c2corg_api.web.responses.document_writes import DocumentCreated
 from c2corg_api.web.responses.documents import (
     Document,
     DocumentInfo,
+    DocumentPreview,
     Documents,
     Version,
 )
@@ -60,6 +61,7 @@ def include_document_type(
     reads,
     get_version=None,
     get_info=None,
+    get_preview=None,
     listing_permission=None,
     doc_type=None,
     listing_parameters=(),
@@ -214,6 +216,28 @@ def include_document_type(
             'the locale in this language, else in the best other one. For a '
             'redirected document: the id and languages of the document it '
             'redirects to.',
+            tags=[tag],
+        )
+
+    if get_preview is not None:
+
+        def preview(request: Request, user: User, id: DocumentId, lang: PathLang):
+            validated = {'id': id, 'lang': lang}
+            return serve_read(request, user, [typed_values(validated)], get_preview)
+
+        preview.described = True
+        preview.response_schema = DocumentPreview
+        app.add_api_route(
+            f'/{prefix}/{{id:int}}/{{lang}}/preview',
+            preview,
+            methods=methods,
+            operation_id=f'get_{prefix}_preview',
+            summary=f'Get a preview of {one} in a language',
+            description='What a popup shows of the document: its fields of the '
+            'listings, with the locale in this language, else in the best other '
+            'one, a short summary (the start of the description without one) and '
+            'one image. For a redirected document: the id and languages of the '
+            'document it redirects to.',
             tags=[tag],
         )
 
@@ -392,6 +416,7 @@ def include(app):
         (book.list_books, book.get_book),
         book.get_book_version,
         book.get_book_info,
+        get_preview=book.get_book_preview,
         doc_type=BOOK_TYPE,
     )
     include_document_type(
@@ -400,6 +425,7 @@ def include(app):
         (article.list_articles, article.get_article),
         article.get_article_version,
         article.get_article_info,
+        get_preview=article.get_article_preview,
         doc_type=ARTICLE_TYPE,
     )
     include_document_type(
@@ -425,6 +451,7 @@ def include(app):
         (image.list_images, image.get_image),
         image.get_image_version,
         image.get_image_info,
+        get_preview=image.get_image_preview,
         doc_type=IMAGE_TYPE,
         listing_parameters=[
             {
@@ -452,6 +479,7 @@ def include(app):
         (outing.list_outings, outing.get_outing),
         outing.get_outing_version,
         outing.get_outing_info,
+        get_preview=outing.get_outing_preview,
         doc_type=OUTING_TYPE,
     )
     # /reachableroutes and /routes/update_public_transportation_rating stay on
@@ -462,6 +490,7 @@ def include(app):
         (route.list_routes, route.get_route),
         route.get_route_version,
         route.get_route_info,
+        get_preview=route.get_route_preview,
         doc_type=ROUTE_TYPE,
     )
     # /reachablewaypoints, /waypoints/{id}/stopareas, /waypoints/{id}/isReachable
@@ -472,6 +501,7 @@ def include(app):
         (waypoint.list_waypoints, waypoint.get_waypoint),
         waypoint.get_waypoint_version,
         waypoint.get_waypoint_info,
+        get_preview=waypoint.get_waypoint_preview,
         doc_type=WAYPOINT_TYPE,
     )
     # the listing of the profiles is for the authenticated users, and a private

@@ -74,6 +74,7 @@ from c2corg_api.models import partner_outing  # noqa
 from c2corg_api.models import participant_notification  # noqa
 from c2corg_api.models import link_suggestion  # noqa
 from c2corg_api.models import waypoint_restriction  # noqa
+from c2corg_api.models import airspace  # noqa
 
 document_types = {
     xreport.XREPORT_TYPE: xreport.Xreport,

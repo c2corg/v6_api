@@ -31,6 +31,8 @@ cache_document_listing = create_region('listing')
 cache_document_history = create_region('history')
 cache_document_version = create_region('version')
 cache_document_info = create_region('info')
+# the summary of a document for the popup of its links (see views.document_preview)
+cache_document_preview = create_region('preview')
 cache_sitemap = create_region('sitemap')
 cache_sitemap_xml = create_region('sitemap_xml')
 # the total of the listings without search parameters, see
@@ -40,6 +42,8 @@ cache_listing_total = create_region('listing_total')
 cache_avalanche_bulletin = create_region('avalanche_bulletin')
 # the GeoJSON of the EAWS micro-regions (see avalanche_bulletins.region_polygons)
 cache_avalanche_regions = create_region('avalanche_regions')
+# the vector tiles of the airspaces (see airspaces.tiles)
+cache_airspace_tiles = create_region('airspace_tiles')
 # the sets of duplicate images (see views.image_duplicates)
 cache_image_duplicates = create_region('image_duplicates')
 # the listing of the partner outings (see views.partner_outings)
@@ -56,11 +60,13 @@ caches = [
     cache_document_history,
     cache_document_version,
     cache_document_info,
+    cache_document_preview,
     cache_sitemap,
     cache_sitemap_xml,
     cache_listing_total,
     cache_avalanche_bulletin,
     cache_avalanche_regions,
+    cache_airspace_tiles,
     cache_image_duplicates,
     cache_partner_outings,
 ]

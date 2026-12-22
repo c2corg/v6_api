@@ -94,6 +94,26 @@ def delete_waypoint_stopareas(connection, waypoint_id):
     )
 
 
+def link_existing_stop(connection, stop_id, waypoint_id, distance_km):
+    """Link a waypoint to a stop area already saved, to every line of it.
+
+    A stop area has a row per line: linked to one row only, the waypoint
+    would show one of its lines.
+    """
+    connection.execute(
+        text(
+            """
+            INSERT INTO guidebook.waypoints_stopareas
+            (stoparea_id, waypoint_id, distance)
+            SELECT stoparea_id, :waypoint_id, :distance_km
+            FROM guidebook.stopareas
+            WHERE navitia_id = :stop_id
+        """
+        ),
+        {'stop_id': stop_id, 'waypoint_id': waypoint_id, 'distance_km': distance_km},
+    )
+
+
 # Timeout (seconds) of each Navitia request made while saving a waypoint: the
 # save waits for them, so a Navitia outage must not block it indefinitely.
 NAVITIA_TIMEOUT = 30
@@ -208,7 +228,7 @@ def _find_public_transports(connection, geometry):
     places_url = f'https://api.navitia.io/v1/coord/{lon};{lat}/places_nearby'
     places_params = {
         'type[]': 'stop_area',
-        'count': max_stop_area_fetched,  # Plus d'arrêts récupérés
+        'count': max_stop_area_fetched,  # more stop areas than kept, to choose from
         'distance': max_distance_waypoint_to_stoparea,
     }
     navitia_headers = {'Authorization': api_key}
@@ -312,6 +332,9 @@ def _find_public_transports(connection, geometry):
             continue
 
         duration = journey_data['journeys'][0].get('duration', 0)
+        # Navitia may answer a walk longer than max_walking_direct_path_duration
+        if duration > max_duration:
+            continue
 
         # Convert to distance
         walked_stops.append((place, round((duration * walking_speed) / 1000, 2)))
@@ -385,28 +408,54 @@ def _find_public_transports(connection, geometry):
                     },
                 )
         else:
-            # If stop already exists, only add relation
-            insert_relation_query = text(
-                """
-                INSERT INTO guidebook.waypoints_stopareas
-                (stoparea_id, waypoint_id, distance)
-                VALUES (:stoparea_id, :waypoint_id, :distance_km)
-            """
-            )
+            link_existing_stop(connection, stop_id, waypoint_id, distance_km)
 
-            connection.execute(
-                insert_relation_query,
-                {
-                    'stoparea_id': existing_stop_id,
-                    'waypoint_id': waypoint_id,
-                    'distance_km': distance_km,
-                },
-            )
-
-    log.info('Traitement terminé pour le waypoint %d', waypoint_id)
+    log.info('Stops of waypoint %d saved', waypoint_id)
 
 
 # pylint: disable=too-complex,too-many-branches,too-many-statements
+
+# ESTIMATED DURATION OF A ROUTE (routes.calculated_duration, in days)
+#
+# Used by "Plan a trip" (c2c_ui PlanATripSection) to propose a way back by
+# public transport. Computed here each time a route is saved; the command
+# compute_route_durations computes it for the routes saved before (initial
+# load, change of the formula). It replaces the PL/pgSQL functions of
+# scripts/public_transport/calcul_duration_for_routes.sh (until 2026-12).
+#
+# Inputs: activities, route_length (m), height_diff_up and height_diff_down
+# (m), height_diff_difficulties (m). height_diff_access is not used.
+# Rule: a missing elevation (up or down) equals the other one.
+#
+# Non-climbing activities (hiking, snowshoeing, skitouring, mountain_biking,
+# any other one with the hiking parameters): DIN 33466 standard.
+#   dh = length (km) / v               horizontal part (hours)
+#   dv = up / a + down / d             vertical part (hours)
+#   duration = dv + dh / 2   if dh < dv
+#              dv / 2 + dh   otherwise
+#   with v (km/h), a (m/h up), d (m/h down) per activity, as specified
+#   (_get_activity_parameters).
+#
+# Climbing activities (_get_climbing_activities), with vDiff = 50 m/h in the
+# difficulties:
+#   case 1, no height of the difficulties: "the whole route is climbing,
+#     without approach": duration = up / vDiff ("Dg = dTotal / vDiff");
+#   case 2: tDiff = dDiff / vDiff; the approach climbs dApp = up - dDiff and
+#     its time tApp is "computed as the walking duration of a route, with the
+#     elevation dApp of the approach instead of the total" (DIN 33466 with the
+#     hiking parameters, and the descent of the route);
+#     duration = max(tDiff, tApp) + 0.5 * min(tDiff, tApp);
+#     a height of the difficulties above the whole ascent is incoherent: none.
+#
+# Several activities: the shortest duration. Out of bounds (under 30 min or
+# over 18 h) or no usable data: none.
+#
+# Differences with the former SQL: the SQL did not take a missing ascent from
+# the descent, and counted the approach height again where the descent of the
+# route is counted here.
+#
+# How far these estimates are from practice (climbing above all):
+# c2corg/v6_api#3019.
 
 
 @event.listens_for(Route, 'after_insert')
@@ -414,34 +463,35 @@ def _find_public_transports(connection, geometry):
 def calculate_route_duration(mapper, connection, route):
     """Calculate the estimated duration of a route after an insert or update.
 
-    Calcule la durée estimée d'un itinéraire
-    après son insertion ou sa mise à jour,
-    en intégrant les règles métier mises à
-    jour du script bash.
+    The same computation as the command compute_route_durations, which
+    initializes the durations of all the routes.
     """
-    route_id = route.document_id
-    log.info('Calculating duration for route ID: %d', route_id)
+    log.info('Calculating duration for route ID: %d', route.document_id)
+    _update_route_duration(connection, route.document_id, compute_route_duration(route))
 
-    # Récupération des activités et normalisation des dénivelés
+
+def compute_route_duration(route):
+    """Return the estimated duration of a route, in days, or None.
+
+    `route` has the attributes document_id, activities, route_length,
+    height_diff_up, height_diff_down and height_diff_difficulties.
+    """
     activities = route.activities if route.activities is not None else []
     height_diff_up, height_diff_down = _normalize_height_differences(route)
 
-    # Calcul pour toutes les activités et prendre le minimum
+    # the shortest duration over the activities
     min_duration = _calculate_min_duration_for_activities(
-        route, activities, height_diff_up, height_diff_down, route_id
+        route, activities, height_diff_up, height_diff_down, route.document_id
     )
-
-    # Validation et mise à jour
-    final_duration = _validate_and_convert_duration(min_duration, route_id)
-    _update_route_duration(connection, route_id, final_duration)
+    return _validate_and_convert_duration(min_duration, route.document_id)
 
 
 def _normalize_height_differences(route):
-    """Égalise les dénivelés si l'un est NULL et l'autre non."""
+    """Make the elevations equal when only one of them is set."""
     height_diff_up = route.height_diff_up
     height_diff_down = route.height_diff_down
 
-    # Règle: si dénivelé négatif absent, égaler au positif
+    # a missing elevation equals the other one
     if height_diff_down is None and height_diff_up is not None:
         height_diff_down = height_diff_up
     elif height_diff_up is None and height_diff_down is not None:
@@ -451,7 +501,7 @@ def _normalize_height_differences(route):
 
 
 def _get_climbing_activities():
-    """Retourne la liste des activités considérées comme grimpantes."""
+    """Return the activities considered as climbing."""
     return [
         'rock_climbing',
         'ice_climbing',
@@ -466,10 +516,7 @@ def _get_climbing_activities():
 def _calculate_min_duration_for_activities(
     route, activities, height_diff_up, height_diff_down, route_id
 ):
-    """Calculate the minimum duration over all activities.
-
-    Calcule la durée minimale parmi toutes les activités.
-    """
+    """Calculate the minimum duration over all activities."""
     min_duration = None
     climbing_activities = _get_climbing_activities()
 
@@ -492,7 +539,7 @@ def _calculate_min_duration_for_activities(
 def _calculate_climbing_duration(
     route, height_diff_up, height_diff_down, route_id, activity
 ):
-    """Compute duration for climbing activities according to bash script."""
+    """Compute the duration of a climbing activity."""
     v_diff = 50.0  # Climbing ascent speed for difficulties (m/h)
 
     h = float(route.route_length if route.route_length is not None else 0) / 1000  # km
@@ -503,7 +550,8 @@ def _calculate_climbing_duration(
 
     # CASE 1: difficulties height is not provided
     if difficulties_height is None or difficulties_height <= 0:
-        # Consider the whole route as climbing with no approach
+        # "the whole route is climbing, without approach":
+        # "Dg = dTotal / vDiff"
         if dp <= 0:
             return None  # No usable data for calculation
 
@@ -531,13 +579,15 @@ def _calculate_climbing_duration(
         )
         return None
 
-    # Compute time for difficulties
+    # Compute time for difficulties: "tDiff = dDiff / vDiff"
     t_diff = d_diff / v_diff
 
-    # Compute approach height
+    # Compute approach height: always dTotal - dDiff (height_diff_access is
+    # not used)
     d_app = max(dp - d_diff, 0)
 
-    # Compute approach time
+    # Compute approach time: "computed as the walking duration of a route,
+    # with the elevation dApp of the approach instead of the total"
     if d_app > 0:
         t_app = _calculate_approach_time(h, d_app, dn)
     else:
@@ -581,14 +631,18 @@ def _calculate_approach_time(h, d_app, dn):
 
 
 def _get_activity_parameters(activity):
-    """Return speed parameters for the activity."""
+    """Return the speeds of an activity, as specified: (v, a, d).
+
+    v: horizontal speed (km/h), a: ascent rate (m/h), d: descent rate (m/h).
+    The other activities get the hiking speeds.
+    """
     parameters = {
         'hiking': (5.0, 300.0, 500.0),
         'snowshoeing': (4.5, 250.0, 400.0),
         'skitouring': (5.0, 300.0, 1500.0),
         'mountain_biking': (15.0, 250.0, 1000.0),
     }
-    return parameters.get(activity, (5.0, 300.0, 500.0))  # default values
+    return parameters.get(activity, (5.0, 300.0, 500.0))
 
 
 def _calculate_standard_duration(
