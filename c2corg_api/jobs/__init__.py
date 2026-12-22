@@ -204,4 +204,14 @@ def configure_scheduler_from_config(settings):
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)
 
-    atexit.register(lambda: scheduler.shutdown())
+    # at exit, unless already stopped (stop_scheduler)
+    atexit.register(lambda: scheduler.running and scheduler.shutdown())
+    return scheduler
+
+
+def stop_scheduler(scheduler):
+    """Start no new job and wait for the ones in progress to end."""
+    if scheduler.running:
+        log.info('Stopping: no new job, waiting for the ones in progress')
+        scheduler.shutdown(wait=True)
+        log.info('Stopped')
