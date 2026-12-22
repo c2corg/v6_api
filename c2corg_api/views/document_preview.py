@@ -25,9 +25,10 @@ from c2corg_api.views.document_schemas import truncate_text
 
 SUMMARY_MAX_LENGTH = 300
 
-# The start of a text that is read for the summary: the texts have no maximum length,
-# and the time to clean one may grow with the square of its length. The patterns below
-# stay on one line, or stop at the next image, for the same reason.
+# The start of a text that is read for the summary, once what is not text is removed:
+# the texts have no maximum length, and the time to make one plain may grow with the
+# square of its length. The patterns below read the whole text: they stay on one line,
+# or stop at the next image or bracket, for the same reason.
 READ_MAX_LENGTH = 5000
 
 # what is not a sentence at the start of a description: the headings, the lines
@@ -42,6 +43,8 @@ _EMBEDDED_IMAGE = re.compile(
 
 # the start of a notice: !! (info), !!! (warning), !!!! (danger)
 _NOTICE_MARK = re.compile(r'^[^\S\n]*!{2,4}[^\S\n]*', re.MULTILINE)
+# a link cut at the end of what is read: [[routes/12, [[routes/12|a route], [a](http
+_CUT_LINK = re.compile(r'\[{1,2}[^\[\]]*(?:\](?:\([^()]*)?)?\Z')
 
 
 def document_preview(request, documents_config):
@@ -110,12 +113,13 @@ def _get_summary(document_id, locale):
         .filter(DocumentLocale.lang == locale['lang'])
         .scalar()
     )
-    return _shorten(_NOT_TEXT_LINE.sub('', (description or '')[:READ_MAX_LENGTH]))
+    return _shorten(_NOT_TEXT_LINE.sub('', description or ''))
 
 
 def _shorten(text):
-    text = (text or '')[:READ_MAX_LENGTH]
-    text = _NOTICE_MARK.sub('', _EMBEDDED_IMAGE.sub('', text))
+    text = _NOTICE_MARK.sub('', _EMBEDDED_IMAGE.sub('', text or ''))
+    if len(text) > READ_MAX_LENGTH:
+        text = _CUT_LINK.sub('', text[:READ_MAX_LENGTH])
     # the links before the cut: one cut in the middle would show its address
     return truncate_text(to_plain_text(text), SUMMARY_MAX_LENGTH)
 
