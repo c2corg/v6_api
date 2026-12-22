@@ -323,7 +323,7 @@ def prune_superseded(session, now=None):
                 )
             ),
             -- touched before the FK cascade nulls `bulletin` below: a
-            -- cached `groupId` (store._region_rating) expires with it
+            -- cached `groupId` (days._danger) expires with it
             touched AS (
                 UPDATE guidebook.avalanche_bulletin_regions r
                 SET updated_at = clock_timestamp()

@@ -41,7 +41,7 @@ class AvalancheBulletin(Base):
     main_date = Column(Date, nullable=False)
     region_ids = Column(ARRAY(Text), nullable=False)
     # the regions and all the regions holding them, to find the bulletins of
-    # a region with the GIN index (avalanche_bulletins.store.region_keys)
+    # a region with the GIN index (avalanche_bulletins.region_ids.region_keys)
     region_keys = Column(ARRAY(Text), nullable=False)
     caaml = Column(JSONB, nullable=False)
     source_id = Column(
@@ -89,7 +89,7 @@ class AvalancheBulletinRegion(Base):
 
     region_id = Column(Text, primary_key=True)
     main_date = Column(Date, primary_key=True)
-    # the region and the regions holding it (store.region_keys)
+    # the region and the regions holding it (region_ids.region_keys)
     region_keys = Column(ARRAY(Text), nullable=False)
     bulletin = Column(
         BigInteger,
@@ -111,7 +111,7 @@ class AvalancheBulletinRegion(Base):
     bands = Column(JSONB, nullable=False)
     problems = Column(ARRAY(Text), nullable=False)
     aspects = Column(ARRAY(Text), nullable=False)
-    # how the danger evolves after this day (store.trend): 'decreasing',
+    # how the danger evolves after this day (store.day_trend): 'decreasing',
     # 'steady', 'increasing', null without and on the days of a bulletin of
     # several days but its last one
     trend = Column(Text)
@@ -147,7 +147,7 @@ class AvalancheRegionSnow(Base):
 
     region_id = Column(Text, primary_key=True)
     day = Column(Date, primary_key=True)
-    # the region and the regions holding it (store.region_keys)
+    # the region and the regions holding it (region_ids.region_keys)
     region_keys = Column(ARRAY(Text), nullable=False)
     # [{elevation, min, max}], by ascending elevation
     new_snow = Column(JSONB(none_as_null=True))

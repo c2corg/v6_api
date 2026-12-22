@@ -357,7 +357,7 @@ The routes of the avalanche data are split by the lifetime of what they answer, 
   harvested yet) or a database error falls back to the services, as before the harvester, cached in Redis 10 minutes
   around the publications and an hour otherwise; the last copy is answered while the service fails. The database
   session is ended before: a slow service holds no connection. The answer has the shape of the stored one (without
-  the weather of SLF), and a region holds its sub-regions the same way (`store.region_keys`: `CH-4` holds
+  the weather of SLF), and a region holds its sub-regions the same way (`region_ids.region_keys`: `CH-4` holds
   `CH-4231`).
 - The language asked, else English, else the one published, by provider.
 
@@ -378,7 +378,7 @@ service covers (`region_registry.regions_of`/`service_for_region`) are **derived
   `public/micro-regions_properties/*.json` (id and `end_date` only): the **explicit** region ids of each service,
   since a micro-region id does not always nest under the service id looking like its prefix (`ES-CT-L-04` is
   ICGC's, `ES-CT`, not Lauegi's, `ES-CT-L`). A region not listed itself but holding listed ones (`CH-11` holds
-  `CH-1112`, `CH-1113`) resolves to their service through `store.region_keys`, the same "holds" relationship the
+  `CH-1112`, `CH-1113`) resolves to their service through `region_ids.region_keys`, the same "holds" relationship the
   read path already uses, never through a prefix match on the service id.
 
 ### Adding a non-EAWS service (avalanche.ca, avalanche.org, NZ, Japan...)
