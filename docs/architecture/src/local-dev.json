@@ -28,7 +28,7 @@
       ]
     },
     {
-      "id": "redis", "type": "messagebus", "label": "Redis 8.6", "sublabel": ":6379 · queue db 6, cache db 7",
+      "id": "redis", "type": "messagebus", "label": "Redis 8.12", "sublabel": ":6379 · queue db 6, cache db 7",
       "pos": [680, 40], "size": [180, 64],
       "sources": [
         { "path": ".devcontainer/docker-compose.yml", "line": 75, "end_line": 81, "label": "dev container" },

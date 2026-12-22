@@ -239,11 +239,11 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
-    # image of the production database) and Redis 8.6. Elasticsearch (9.5) is
+    # image of the production database) and Redis 8.12. Elasticsearch (9.5.7) is
     # set in docker/Dockerfile.elasticsearch. Bump them together with production.
     services:
       redis:
-        image: redis:8.6
+        image: redis:8.12.2
         # Set health checks to wait until redis has started
         options: >-
           --health-cmd "redis-cli ping"
