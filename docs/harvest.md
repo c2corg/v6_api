@@ -237,7 +237,8 @@ the key of an openAIP account in the header `x-openaip-api-key`.
   until openAIP gives no `nextPage` (at most 30). The payload is the airspaces sorted by id, so the runner skips a
   country whose airspaces did not change.
 - **Kept**: the types that matter to free flight (restricted, danger, prohibited, CTR, TMZ, RMZ, TMA, TRA, TSA,
-  ATZ, MATZ, MTA, CTA, low altitude overflight restriction, MCTR: `KEPT_TYPES`) whose floor is below FL195, or
+  ATZ, MATZ, gliding sector, MTA, CTA, aerial sporting or recreational activity (parachuting, winches, free flight:
+  ENR 5.5), low altitude overflight restriction, LTA, MCTR: `KEPT_TYPES`) whose floor is below FL195, or
   unknown (better shown than missed). The vertical limits are stored as openAIP gives them (value, unit 0 m / 1 ft /
   6 FL, reference datum 0 GND / 1 MSL / 2 STD).
 - **Table** `airspaces`: PK `(country, openaip_id)`, `geom` a `geometry(MultiPolygon, 3857)` (made valid, polygonal

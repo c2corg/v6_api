@@ -113,6 +113,12 @@ def test_row_of_keeps_free_flight_types_below_fl195():
     assert row_of(airspace(type=1, lowerLimit=limit(115, FLIGHT_LEVEL)))
     # an unknown floor: kept
     assert row_of(airspace(lowerLimit=None))
+    # a gliding sector, a drop zone, a Swiss LTA from FL130: kept
+    assert row_of(airspace(type=21))
+    assert row_of(airspace(type=28, lowerLimit=limit(0, FEET, 0)))
+    assert row_of(airspace(type=34, lowerLimit=limit(130, FLIGHT_LEVEL)))
+    # but not a Swiss LTA from FL195
+    assert row_of(airspace(type=34, lowerLimit=limit(195, FLIGHT_LEVEL))) is None
     # a FIR, an airway: not kept
     assert row_of(airspace(type=10)) is None
     assert row_of(airspace(type=15)) is None
