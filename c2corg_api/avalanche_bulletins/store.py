@@ -18,8 +18,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, distinct_on, insert
 
-from c2corg_api.avalanche_bulletins import weather
+from c2corg_api.avalanche_bulletins import snow, weather
 from c2corg_api.avalanche_bulletins.cache import CET, STALE_AFTER, main_date
+from c2corg_api.avalanche_bulletins.region_ids import region_keys
 from c2corg_api.models.avalanche_bulletin import (
     AvalancheBulletin,
     AvalancheBulletinRegion,
@@ -27,6 +28,7 @@ from c2corg_api.models.avalanche_bulletin import (
 
 RATINGS = {'low': 1, 'moderate': 2, 'considerable': 3, 'high': 4, 'very_high': 5}
 ASPECTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+TRENDS = ('decreasing', 'steady', 'increasing')
 
 # the publications superseded the same day are kept this long
 SUPERSEDED_RETENTION = timedelta(days=7)
@@ -86,6 +88,7 @@ def save(session, provider, lang, bulletins, source_id=None):
                 row['publication_time'],
                 region_weather,
             )
+        save_snow(session, row, bulletin, region_weather)
         if id is None:
             continue
         new = True
@@ -93,7 +96,18 @@ def save(session, provider, lang, bulletins, source_id=None):
         days = main_dates(row['valid_start'], row['valid_end'], row['main_date'])
         for region_id in row['region_ids']:
             for day in days:
-                _save_region(session, region_id, {**row, 'main_date': day}, id, danger)
+                _save_region(
+                    session,
+                    region_id,
+                    {**row, 'main_date': day},
+                    id,
+                    {
+                        **danger,
+                        'trend': day_trend(
+                            bulletin.get('tendency'), day, row['main_date']
+                        ),
+                    },
+                )
         # A correction can drop regions as well as days. Remove only rows this
         # publication still owns; leave any later publication untouched.
         dropped = session.execute(
@@ -112,6 +126,39 @@ def save(session, provider, lang, bulletins, source_id=None):
         for region_id, day in dropped:
             _restore_region(session, region_id, day, id)
     return new
+
+
+def save_snow(session, row, bulletin, region_weather=None):
+    """Store the snow figures of a publication (`row`, as `_row`)."""
+    # Météo-France gives its figures in the bulletin, SLF in its weather
+    custom = bulletin.get('customData') or {}
+    new, cover = snow.from_meteofrance(
+        custom.get('MeteoFrance'), row['publication_time']
+    )
+    new.update(snow.from_weather(region_weather, row['publication_time']))
+    snow.save(session, row['region_ids'], row['publication_time'], new, cover)
+
+
+def day_trend(tendency, day, main_day):
+    """Return the trend of the danger after a day of a bulletin (None without).
+
+    `tendency`: the CAAML one of the bulletin, a list, an object or None; the
+    first `tendencyType` of it. A bulletin of several days (main_dates) tells
+    the trend after its last one, `main_day`, only.
+    """
+    if day != main_day:
+        return None
+    if isinstance(tendency, dict):
+        tendency = [tendency]
+    found = next(
+        (
+            t['tendencyType']
+            for t in tendency or []
+            if isinstance(t, dict) and t.get('tendencyType')
+        ),
+        None,
+    )
+    return found if found in TRENDS else None
 
 
 def main_dates(valid_start, valid_end, day):
@@ -140,17 +187,6 @@ def main_dates(valid_start, valid_end, day):
         if remaining < timedelta(days=2) and current.hour <= 12:
             break
     return days if days and days[-1] == day else [day]
-
-
-def region_keys(region_id):
-    """Return a region id and the ids of the regions holding it."""
-    # AT-07-14-01: AT-07-14, AT-07, AT; the micro-regions of SLF nest by
-    # digit too: CH-4231 is in CH-423, CH-42, CH-4
-    parts = region_id.split('-')
-    keys = ['-'.join(parts[:i]) for i in range(1, len(parts) + 1)]
-    if parts[0] == 'CH' and len(parts) == 2:
-        keys += [f'CH-{parts[1][:i]}' for i in range(1, len(parts[1]))]
-    return sorted(keys)
 
 
 def summary(bulletin):
@@ -511,7 +547,14 @@ def _restore_region(session, region_id, day, excluded_id):
                 'valid_end': other.valid_end,
                 'publication_time': other.publication_time,
             }
-            _save_region(session, region_id, row, other.id, summary(other.caaml))
+            trend = day_trend(other.caaml.get('tendency'), day, other.main_date)
+            _save_region(
+                session,
+                region_id,
+                row,
+                other.id,
+                {**summary(other.caaml), 'trend': trend},
+            )
             return
 
 
