@@ -18,6 +18,14 @@ def test_stop_waits_for_the_job_in_progress():
     scheduler.start()
     scheduler.add_job(job, trigger='date')
     assert started.wait(5)
+    # The scheduler thread removes the one-off job from its store just after
+    # starting it; a shutdown before that empties the store first, and the
+    # removal then fails in that thread (JobLookupError): wait for it.
+    deadline = time.monotonic() + 5
+    while scheduler.get_jobs() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not scheduler.get_jobs()
+    assert not ended.is_set()
 
     stop_scheduler(scheduler)
 
