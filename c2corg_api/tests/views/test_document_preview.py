@@ -200,13 +200,38 @@ def test_description_without_summary(client, session, book, empty):
     assert _summary(client, book) == 'From the hut, **go up**.'
 
 
-@pytest.mark.parametrize('repeated', ['\n', '[img=', '[img=1]', '!'])
+@pytest.mark.parametrize('repeated', ['\n', '[img=', '[img=1]', '[[', '!'])
 def test_long_text(client, session, book, repeated):
     # in a time that grows with the length: seconds or minutes otherwise
     start = time.perf_counter()
     _set(session, book, summary=None, description=repeated * 50_000)
     _summary(client, book)
     assert time.perf_counter() - start < 2
+
+
+# almost all that is read, and not shown
+_ADDRESS = 'Go https://a.org/' + 'a' * 4960 + ' '
+
+
+@pytest.mark.parametrize(
+    ('description', 'expected'),
+    [
+        # after a long start that is not text
+        ('L# | 5c | 30 m\n' * 400 + 'Nice route.', 'Nice route.'),
+        ('[img=12]' + 'a' * 5100 + '[/img] Nice route.', 'Nice route.'),
+        # a link cut where the reading stops
+        (_ADDRESS + '[[routes/12/fr/a-long-slug|the route]]', 'Go'),
+        (_ADDRESS + '[the route](/routes/12/fr/a-long-slug)', 'Go'),
+        (_ADDRESS + 'www.abc [[routes/12|a]] then', 'Go'),
+    ],
+)
+def test_long_description(client, session, book, description, expected):
+    _set(session, book, summary=None, description=description)
+    assert _summary(client, book) == expected
+    # the same for a summary, whose lines are all text
+    if not description.startswith('L#'):
+        _set(session, book, summary=description, description=None)
+        assert _summary(client, book) == expected
 
 
 def test_no_text(client, session, book):
