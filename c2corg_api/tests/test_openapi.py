@@ -720,8 +720,15 @@ class TestOpenApiResponses:
             'redirects_to',
             'available_langs',
         }
-        # the five types with a preview: the fields of a listing, and the image
-        for prefix in ('articles', 'books', 'outings', 'routes', 'waypoints'):
+        # the types with a preview: the fields of a listing, and the image
+        for prefix in (
+            'articles',
+            'books',
+            'images',
+            'outings',
+            'routes',
+            'waypoints',
+        ):
             key = ('GET', f'/{prefix}/{{id}}/{{lang}}/preview')
             assert _schema_of_200(operations[key]) == {
                 '$ref': '#/components/schemas/DocumentPreview'

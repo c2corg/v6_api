@@ -451,6 +451,7 @@ def include(app):
         (image.list_images, image.get_image),
         image.get_image_version,
         image.get_image_info,
+        get_preview=image.get_image_preview,
         doc_type=IMAGE_TYPE,
         listing_parameters=[
             {

@@ -229,6 +229,34 @@ def test_image(client, book, add_image):
     }
 
 
+def test_image_document(client, book, add_image):
+    # its texts from the start: its first version gives its creator
+    texts = DocumentLocale(lang='en', title='The summit', description='At dawn')
+    image = add_image(
+        book, 'summit', width=1600, height=1067, author='Ann', locales=[texts]
+    )
+    body = _preview(client, f'/images/{image.document_id}/en').json
+    assert body['type'] == 'i'
+    # itself
+    assert body['image'] == {
+        'document_id': image.document_id,
+        'filename': 'summit.jpg',
+        'width': 1600,
+        'height': 1067,
+    }
+    assert body['author'] == 'Ann'
+    assert body['creator']['name'] == 'Contributor'
+    (locale,) = body['locales']
+    assert (locale['title'], locale['summary']) == ('The summit', 'At dawn')
+
+
+def test_image_document_without_text(client, book, add_image):
+    image = add_image(book, 'untitled')
+    body = _preview(client, f'/images/{image.document_id}/en').json
+    assert body['locales'] == []
+    assert body['image']['width'] is None
+
+
 def test_image_without_date(client, session, book, add_image):
     add_image(book, 'undated').date_time = None
     dated = add_image(book, 'dated')
@@ -288,6 +316,6 @@ def test_not_found(client, book):
     _preview(client, f'/books/{book.document_id}/xx', status=422)
 
 
-@pytest.mark.parametrize('prefix', ['areas', 'images', 'maps', 'profiles', 'xreports'])
+@pytest.mark.parametrize('prefix', ['areas', 'maps', 'profiles', 'xreports'])
 def test_types_without_preview(client, prefix):
     _preview(client, f'/{prefix}/1/en', status=404)
