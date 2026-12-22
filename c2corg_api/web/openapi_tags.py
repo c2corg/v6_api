@@ -90,8 +90,8 @@ TAGS = [
     },
     {
         'name': AVALANCHE_BULLETINS,
-        'description': 'The avalanche bulletins of the regions, from their '
-        'official services.',
+        'description': 'The avalanche regions, their danger and snow by day, '
+        'and the bulletins of their official services.',
     },
     {
         'name': PARTNER_SITES,

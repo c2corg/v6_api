@@ -1,0 +1,39 @@
+{
+  "body": {
+    "days": [
+      {
+        "danger": {
+          "any_of": [
+            "\"null\"",
+            "{\"aspects\": [\"str\"], \"bands\": [{\"lower\": \"null\", \"period\": \"null\", \"rating\": \"int\", \"upper\": \"null\"}], \"elevationBound\": \"null\", \"groupId\": \"str\", \"high\": \"int\", \"low\": \"int\", \"max\": \"int\", \"problems\": [\"str\"], \"trend\": \"null\", \"validEnd\": \"str\"}"
+          ]
+        },
+        "date": "str",
+        "region": "str",
+        "snow": {
+          "any_of": [
+            "\"null\"",
+            "{\"depth\": [{\"elevation\": \"int\", \"north\": \"int\", \"south\": \"int\"}], \"limit\": {\"north\": \"int\", \"south\": \"int\"}, \"new\": [{\"elevation\": \"int\", \"forecast\": \"bool\", \"max\": \"int\", \"min\": \"int\"}]}"
+          ],
+          "depth": [],
+          "limit": "null",
+          "new": [
+            {
+              "elevation": "int",
+              "forecast": "bool",
+              "max": "int",
+              "min": "int"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Cache-Control": "public, max-age=300",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}

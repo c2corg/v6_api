@@ -16,7 +16,7 @@ from sqlalchemy import (
     tuple_,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, distinct_on, insert
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 
 from c2corg_api.avalanche_bulletins import snow, weather
 from c2corg_api.avalanche_bulletins.cache import CET, STALE_AFTER, main_date
@@ -280,17 +280,6 @@ def version(session, region_id, day):
     return f'{count}:{last_id}:{updated.isoformat()}' if count else None
 
 
-def ratings_version(session, region_id, date_from, date_to):
-    """Return what changes with the danger of a region over days."""
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.region_keys.contains([region_id]),
-            AvalancheBulletinRegion.main_date.between(date_from, date_to),
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
 def for_region_and_date(session, region_id, day, lang):
     """Return the bulletins covering a region on a day, as CAAML (or [])."""
     rows = session.execute(
@@ -307,109 +296,6 @@ def for_region_and_date(session, region_id, day, lang):
         .order_by(AvalancheBulletin.publication_time.desc(), AvalancheBulletin.id)
     ).all()
     return _latest(rows, region_id, lang)
-
-
-def ratings(session, region_id, date_from, date_to):
-    """Return the danger of a region and its sub-regions each day of a period.
-
-    By day (both dates included, the days without bulletin left out): the
-    highest rating of the regions, for a chart of the region, and the danger
-    of each (micro-)region covered.
-    """
-    found = session.scalars(
-        select(AvalancheBulletinRegion)
-        .where(
-            AvalancheBulletinRegion.region_keys.contains([region_id]),
-            AvalancheBulletinRegion.main_date.between(date_from, date_to),
-        )
-        .order_by(AvalancheBulletinRegion.main_date, AvalancheBulletinRegion.region_id)
-    )
-    days = {}
-    for row in found:
-        days.setdefault(row.main_date, []).append(
-            {
-                'regionId': row.region_id,
-                'maxRating': row.max_rating,
-                'ratingLow': row.rating_low,
-                'ratingHigh': row.rating_high,
-                'elevationBound': row.elevation_bound,
-                'bands': row.bands,
-                'problems': row.problems,
-                'aspects': row.aspects,
-            }
-        )
-    return [
-        {
-            'date': day.isoformat(),
-            'maxRating': max(
-                (r['maxRating'] for r in regions if r['maxRating']), default=None
-            ),
-            'regions': regions,
-        }
-        for day, regions in days.items()
-    ]
-
-
-def ratings_all_version(session, day):
-    """Return what changes with the danger of every region on a day."""
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.main_date == day
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
-def ratings_all(session, day):
-    """Return the danger of every region with a rating on a day."""
-    found = session.scalars(
-        select(AvalancheBulletinRegion)
-        .where(AvalancheBulletinRegion.main_date == day)
-        .order_by(AvalancheBulletinRegion.region_id)
-    )
-    return [_region_rating(row) for row in found]
-
-
-def ratings_latest_version(session, now=None):
-    """Return what changes with the latest danger of any region.
-
-    Bound to the same recent window as `ratings_latest` (RECENT_DAYS): not a
-    scan of the whole history. The staleness of a day already stored does
-    not change this (store.STALE_AFTER depends on `now`, not on a row): the
-    cache of `/ratings/latest` expires on its own (web.avalanche_bulletins).
-    """
-    now = now or datetime.now(UTC)
-    today = now.astimezone(CET).date()
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.main_date >= today - RECENT_DAYS
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
-def ratings_latest(session, now=None):
-    """Return the latest danger of every region, not stale.
-
-    Per region, the newest day within the recent window (RECENT_DAYS) whose
-    validity is not stale (STALE_AFTER, the rule of `latest_day`): a region
-    whose newest day is stale falls back to an earlier one of the window
-    still current, else is left out (no current rating).
-    """
-    now = now or datetime.now(UTC)
-    today = now.astimezone(CET).date()
-    rows = session.scalars(
-        select(AvalancheBulletinRegion)
-        .ext(distinct_on(AvalancheBulletinRegion.region_id))
-        .where(
-            AvalancheBulletinRegion.main_date >= today - RECENT_DAYS,
-            AvalancheBulletinRegion.valid_end > now - STALE_AFTER,
-        )
-        .order_by(
-            AvalancheBulletinRegion.region_id, AvalancheBulletinRegion.main_date.desc()
-        )
-    )
-    return [_region_rating(row) for row in rows]
 
 
 def prune_superseded(session, now=None):
@@ -597,24 +483,6 @@ def _save_region(session, region_id, row, bulletin_id, danger):
             ),
         )
     )
-
-
-def _region_rating(row):
-    # groupId: a display hint only (store.save's bulletin FK, the provider's
-    # grouping), null for a ratings-only row (no bulletin stored, not
-    # implemented yet: the hook of c2corg/v6_api#2684)
-    return {
-        'regionId': row.region_id,
-        'mainDate': row.main_date.isoformat(),
-        'maxRating': row.max_rating,
-        'ratingLow': row.rating_low,
-        'ratingHigh': row.rating_high,
-        'elevationBound': row.elevation_bound,
-        'problems': row.problems,
-        'aspects': row.aspects,
-        'validEnd': row.valid_end.isoformat() if row.valid_end else None,
-        'groupId': str(row.bulletin) if row.bulletin is not None else None,
-    }
 
 
 def _latest(rows, region_id, lang):

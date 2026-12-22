@@ -62,6 +62,7 @@ class Feed:
     source for the service. `url`: the template of the URL (`{date}`, today
     in CET; `{micro_region}`, the key without its service), by default the
     `api` of the EAWS metadata. `lang`: the language the bulletins are in.
+    `coverage`: what it publishes, `bulletin`, or `rating` for the danger only.
     """
 
     id: str
@@ -69,6 +70,7 @@ class Feed:
     lang: str = 'en'
     keys: tuple = ()
     url: str = ''
+    coverage: str = 'bulletin'
 
     @property
     def service(self):
@@ -184,7 +186,7 @@ FEEDS = {
         Feed('PL', _polish),
         Feed('PL-12', _topr, lang='pl'),
         # the ratings only
-        Feed('AD', _xml(processor_AD.Processor())),
+        Feed('AD', _xml(processor_AD.Processor()), coverage='rating'),
         Feed('ES-CT', _icgc),
     )
 }

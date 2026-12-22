@@ -24,6 +24,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import DBAPIError
 
 from c2corg_api.avalanche_bulletins.cache import TIMEOUT, USER_AGENT
+from c2corg_api.avalanche_bulletins.region_ids import region_keys
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.models.avalanche_region import AvalancheRegion
@@ -72,13 +73,16 @@ def regions_for_geometry(session, geometry, day):
     """
     return session.scalars(
         select(AvalancheRegion.region_id)
-        .where(
-            func.ST_Intersects(AvalancheRegion.geom, geometry),
-            AvalancheRegion.start_date <= day,
-            or_(AvalancheRegion.end_date.is_(None), AvalancheRegion.end_date > day),
-        )
+        .where(func.ST_Intersects(AvalancheRegion.geom, geometry), *_valid_on(day))
         .order_by(AvalancheRegion.region_id)
     ).all()
+
+
+def _valid_on(day):
+    return (
+        AvalancheRegion.start_date <= day,
+        or_(AvalancheRegion.end_date.is_(None), AvalancheRegion.end_date > day),
+    )
 
 
 def version(session, day, bbox, simplified):
@@ -94,6 +98,51 @@ def version(session, day, bbox, simplified):
         {'day': day, 'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy},
     ).one()
     return f'{count}:{fingerprint}'
+
+
+def exists(session, region_id, day):
+    """Tell whether a region of this id, with its polygon, is valid on `day`."""
+    return session.scalar(
+        select(
+            select(AvalancheRegion.region_id)
+            .where(AvalancheRegion.region_id == region_id, *_valid_on(day))
+            .exists()
+        )
+    )
+
+
+def is_stored(session, region_id):
+    """Tell whether a region, retired or not, or one it holds, has a polygon."""
+    found = session.scalars(
+        select(AvalancheRegion.region_id)
+        # the ids it holds start with it (region_keys)
+        .where(AvalancheRegion.region_id.startswith(region_id))
+        .distinct()
+    )
+    return any(region_id in region_keys(other) for other in found)
+
+
+def summaries(session, day, lang):
+    """Return the regions valid on `day` without geometry, sorted by id.
+
+    `center`: a point inside the region, `bbox`: its box; WGS84.
+    """
+    rows = session.execute(_SUMMARIES_QUERY, {'day': day, 'lang': lang}).mappings()
+    return sorted(
+        (
+            {
+                'id': row['region_id'],
+                'name': row['name'],
+                'country': row['country'],
+                'center': [round(row['lon'], 4), round(row['lat'], 4)],
+                'bbox': [
+                    round(row[name], 4) for name in ('west', 'south', 'east', 'north')
+                ],
+            }
+            for row in rows
+        ),
+        key=lambda region: region['id'],
+    )
 
 
 def feature_collection(session, day, bbox, simplified, lang):
@@ -135,6 +184,25 @@ def feature_collection(session, day, bbox, simplified, lang):
         ],
     }
 
+
+# one row by id: the latest polygon, if two were ever valid the same day
+_SUMMARIES_QUERY = text(
+    """
+    SELECT region_id, country, name,
+           ST_X(point) AS lon, ST_Y(point) AS lat,
+           ST_XMin(box) AS west, ST_YMin(box) AS south,
+           ST_XMax(box) AS east, ST_YMax(box) AS north
+    FROM (
+        SELECT DISTINCT ON (region_id) region_id, country,
+               COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
+               ST_Transform(ST_PointOnSurface(geom), 4326) AS point,
+               ST_Transform(ST_Envelope(geom), 4326) AS box
+        FROM guidebook.avalanche_regions
+        WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
+        ORDER BY region_id, start_date DESC
+    ) regions
+    """
+)
 
 # the bbox is an optional filter (`:minx IS NULL`: no box, matches all):
 # written out once per column, with no SQL built from a variable or f-string
