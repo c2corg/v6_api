@@ -42,7 +42,11 @@ from c2corg_api.models import Base, DBSession
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association, AssociationLog
-from c2corg_api.models.cache_version import update_cache_version_full
+from c2corg_api.models.cache_version import (
+    continue_cache_versions,
+    get_cache_versions,
+    update_cache_version_full,
+)
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.common.document_types import (
     ARTICLE_TYPE,
@@ -123,6 +127,8 @@ class Snapshot:
         # the personal images deleted with the document (see
         # views.document_delete.personal_images_deleted_with)
         self.deleted_images = []
+        # the versions of the documents in the cache: {document id: version}
+        self.cache_versions = {}
 
     def capture(self, model, condition):
         """Keep the rows of the table of a model that match a condition."""
@@ -158,6 +164,7 @@ class Snapshot:
             'main_waypoint_of': {str(k): v for k, v in self.main_waypoint_of.items()},
             'redirects_of': {str(k): v for k, v in self.redirects_of.items()},
             'deleted_images': self.deleted_images,
+            'cache_versions': {str(k): v for k, v in self.cache_versions.items()},
         }
 
 
@@ -203,6 +210,9 @@ def keep_deleted_document(request, document_id, document_type, image_ids=()):
         for image_id in image_ids:
             _capture_document(snapshot, image_id, IMAGE_TYPE, redirecting=False)
     snapshot.deleted_images = list(image_ids)
+    snapshot.cache_versions = get_cache_versions(
+        [row['document_id'] for row in snapshot.tables['guidebook.documents']]
+    )
     _add_entry(request, snapshot, document_id, document_type, None)
     hide_topics(request, _topic_ids(snapshot.as_json()), hidden=True)
 
@@ -428,9 +438,12 @@ def restore(request, entry):
     DBSession.expire_all()
     document = DBSession.get(Document, document_id)
     if entry.lang is None:
+        restored_ids = [row['document_id'] for row in tables['guidebook.documents']]
+        # the entries kept before have no `cache_versions`
+        versions = entry.snapshot.get('cache_versions', {})
+        continue_cache_versions(restored_ids, {int(k): v for k, v in versions.items()})
         # a deletion not yet synced would remove the document from the index
         # after it is restored
-        restored_ids = [row['document_id'] for row in tables['guidebook.documents']]
         DBSession.query(ESDeletedDocument).filter(
             ESDeletedDocument.document_id.in_(restored_ids)
         ).delete(synchronize_session=False)
