@@ -10,6 +10,7 @@ from c2corg_api.harvest.runner import enabled_harvesters, harvest_tick
 # would hide the submodule (`c2corg_api.jobs.harvest_partner_outings`)
 from c2corg_api.jobs import harvest_partner_outings as partner_outings
 from c2corg_api.jobs.harvest import compact_avalanche_bulletins, prune_harvest
+from c2corg_api.jobs.increment_documents_views import increment_documents_views
 from c2corg_api.jobs.link_checker import check_links, link_checker_enabled
 from c2corg_api.jobs.link_suggestions import link_suggestions_enabled, suggest_links
 from c2corg_api.jobs.participant_notifications import notify_added_participants
@@ -18,6 +19,7 @@ from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
 from c2corg_api.jobs.purge_non_activated_accounts import purge_account
 from c2corg_api.jobs.video_checker import check_videos, video_checker_enabled
+from c2corg_api.view_count import ViewCounter
 
 log = logging.getLogger(__name__)
 
@@ -201,6 +203,16 @@ def configure_scheduler_from_config(settings):
     from c2corg_api.jobs.backfill_partner_outings import register_backfill_job
 
     register_backfill_job(scheduler, settings)
+
+    # run `increment_documents_views` job every 5 minutes
+    scheduler.add_job(
+        increment_documents_views,
+        id='increment_documents_views',
+        name='Increment documents views',
+        trigger='interval',
+        minutes=5,
+        kwargs={'view_counter': ViewCounter.from_settings(settings)},
+    )
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)
 

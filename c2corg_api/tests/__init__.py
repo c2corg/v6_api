@@ -60,7 +60,7 @@ def _isolate_queue(settings):
     # dev API, whose queue is the same in a common.ini) took or emptied its
     # notifications, and the tests checking them failed at random.
     run = uuid4().hex[:8]
-    for key in ('redis.exchange', 'redis.queue_es_sync'):
+    for key in ('redis.exchange', 'redis.queue_es_sync', 'redis.documents_views_key'):
         settings[key] = f'{settings[key]}_{run}'
 
 
