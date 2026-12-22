@@ -113,7 +113,7 @@ class DocumentPreview(Document):
     image: PreviewImage = Field(
         None,
         description='The associated image of the best quality, the most recent of '
-        'them; `null` without image.',
+        'them; `null` without image. For an image, itself.',
     )
     redirects_to: int = Field(
         None, description='The document this one was merged into.'

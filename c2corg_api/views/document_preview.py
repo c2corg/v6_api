@@ -12,7 +12,8 @@ from c2corg_api.models.document import (
     DocumentLocale,
     get_available_langs,
 )
-from c2corg_api.models.image import Image
+from c2corg_api.models.document_history import get_creators
+from c2corg_api.models.image import IMAGE_TYPE, Image
 from c2corg_api.search.utils import to_plain_text
 from c2corg_api.views import etag_cache
 from c2corg_api.views.document_listings import get_documents_for_ids
@@ -85,7 +86,15 @@ def load_document_preview(document_id, lang, documents_config):
     document = documents[0]
     for locale in document['locales']:
         locale['summary'] = _get_summary(document_id, locale)
-    document['image'] = _get_image(document_id)
+    if documents_config.document_type == IMAGE_TYPE:
+        document['image'] = {
+            name: document[name]
+            for name in ('document_id', 'filename', 'width', 'height')
+        }
+        # who uploaded it: its `author` is a free text, often empty
+        document['creator'] = get_creators([document_id]).get(document_id)
+    else:
+        document['image'] = _get_image(document_id)
     return document
 
 

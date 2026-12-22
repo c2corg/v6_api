@@ -28,7 +28,7 @@ DOCUMENT_TYPES = [
 # the types with an /{id}/{lang}/info route
 WITH_INFO = DOCUMENT_TYPES
 # the types with an /{id}/{lang}/preview route
-WITH_PREVIEW = ['articles', 'books', 'outings', 'routes', 'waypoints']
+WITH_PREVIEW = ['articles', 'books', 'images', 'outings', 'routes', 'waypoints']
 # the types with an /{id}/{lang}/{version_id} route
 WITH_VERSION = [t for t in DOCUMENT_TYPES if t not in ('maps', 'profiles')]
 
