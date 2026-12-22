@@ -15,7 +15,6 @@ from starlette.convertors import IntegerConvertor
 import c2corg_api
 from c2corg_api.app import create_fastapi_app
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
-from c2corg_api.models.common.attributes import mailinglists
 from c2corg_api.scripts import export_openapi
 from c2corg_api.security import rate_limiting
 from c2corg_api.tests import configfile as test_configfile
@@ -130,7 +129,6 @@ WRITES_OF_PHASE_3 = {
     ('POST', '/users/validate_change_email/{nonce}'): (['nonce'], None, None),
     ('POST', '/users/renew'): ([], None, 'authenticated'),
     ('POST', '/users/logout'): ([], None, 'authenticated'),
-    ('POST', '/users/mailinglists'): ([], 'MailinglistStatuses', 'authenticated'),
     ('DELETE', '/favourites/folders/{id}'): (['id'], None, 'authenticated'),
     ('DELETE', '/documents/delete/{id}'): (['id'], None, 'authenticated'),
     ('DELETE', '/documents/delete/{id}/{lang}'): (['id', 'lang'], None, 'moderator'),
@@ -191,13 +189,6 @@ class TestOpenApiWriteRoutes:
         markdowns = schemas['Markdowns']
         assert markdowns['type'] == 'object'
         assert markdowns['additionalProperties'] is True
-        # every known list, a boolean, none required, no other one
-        statuses = schemas['MailinglistStatuses']
-        assert set(statuses['properties']) == set(mailinglists)
-        assert {p['type'] for p in statuses['properties'].values()} == {'boolean'}
-        assert not any('default' in p for p in statuses['properties'].values())
-        assert 'required' not in statuses
-        assert statuses['additionalProperties'] is False
 
 
 class TestOpenApiDocument:
@@ -614,8 +605,6 @@ class TestOpenApiResponses:
             ('GET', '/users/following-user/{id}'): 'IsFollowing',
             ('POST', '/users/login'): 'Login',
             ('POST', '/users/logout'): 'Logout',
-            ('GET', '/users/mailinglists'): 'Mailinglists',
-            ('POST', '/users/mailinglists'): 'Empty',
             ('GET', '/users/partners'): 'Partners',
             ('GET', '/users/preferences'): 'FeedPreferences',
             ('POST', '/users/preferences'): 'Empty',
@@ -639,10 +628,6 @@ class TestOpenApiResponses:
                 '$ref': f'#/components/schemas/{component}'
             }, key
         schemas = _document(_app())['components']['schemas']
-        # the mailing lists by their names, which are not Python names
-        assert {'avalanche.en', 'meteofrance-38'} <= set(
-            schemas['Mailinglists']['properties']
-        )
         assert schemas['Null']['type'] == 'null'
         assert schemas['Empty']['additionalProperties'] is False
 

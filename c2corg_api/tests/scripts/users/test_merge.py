@@ -2,7 +2,7 @@ import datetime
 from dataclasses import dataclass
 
 import pytest
-from sqlalchemy.sql.expression import any_, exists, or_
+from sqlalchemy.sql.expression import any_, or_
 
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
@@ -19,7 +19,6 @@ from c2corg_api.models.document_history import HistoryMetaData
 from c2corg_api.models.favourite import Favourite, FavouriteFolder, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, update_feed_document_create
 from c2corg_api.models.image import Image
-from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
 from c2corg_api.models.token import Token
@@ -53,13 +52,6 @@ class Docs:
 def docs(session, user_ids) -> Docs:
     contributor = session.get(User, user_ids['contributor'])
     contributor2 = session.get(User, user_ids['contributor2'])
-
-    ml = Mailinglist(
-        listname='avalanche',
-        user_id=contributor.id,
-        email=contributor.email,
-    )
-    session.add(ml)
 
     area = Area(
         area_type='range',
@@ -219,9 +211,6 @@ def test_merge_user_accounts(session, user_ids, queue_config, docs):
     # the target has the history entry of its own profile
     assert _count_metadata_entries(session, target_id) == 1
 
-    assert _is_registered_to_ml(session, docs.contributor)
-    assert not _is_registered_to_ml(session, docs.contributor2)
-
     assert 1 == _count_favourites(session, source_id)
     assert 1 == _count_favourite_logs(session, source_id)
     assert 0 == _count_favourites(session, target_id)
@@ -244,9 +233,6 @@ def test_merge_user_accounts(session, user_ids, queue_config, docs):
 
     assert _count_metadata_entries(session, source_id) == 0
     assert _count_metadata_entries(session, target_id) == 4 + 1
-
-    assert not _is_registered_to_ml(session, docs.contributor)
-    assert not _is_registered_to_ml(session, docs.contributor2)
 
     # Check that the profile document and archives have been deleted
     count = (
@@ -495,7 +481,3 @@ def _count_metadata_entries(session, user_id):
         .filter(HistoryMetaData.user_id == user_id)
         .count()
     )
-
-
-def _is_registered_to_ml(session, user):
-    return session.query(exists().where(Mailinglist.email == user.email)).scalar()

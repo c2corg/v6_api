@@ -47,8 +47,8 @@ truncate users.token;
 -- the partner SSO tables, dropped by the migration 2026-12 (a dump made before it has them)
 drop table if exists users.sso_external_id, users.sso_key;
 
--- Remove all snow reports subscriptions
-truncate sympa.subscriber_table;
+-- the mailing list subscriptions (Sympa), dropped by the migration 2026-12 (a dump made before it has them)
+drop schema if exists sympa cascade;
 
 -- Remove personal data in xreports
 update guidebook.xreports set author_status = null, activity_rate = null, age = null, gender = null, previous_injuries = null, autonomy = null, supervision = null, qualification = null;

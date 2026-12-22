@@ -212,7 +212,7 @@
       "id": "pg",
       "type": "database",
       "label": "PostgreSQL + PostGIS",
-      "sublabel": "guidebook · users · sympa",
+      "sublabel": "guidebook · users",
       "pos": [
         360,
         940
