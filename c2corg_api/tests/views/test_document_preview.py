@@ -223,6 +223,9 @@ _ADDRESS = 'Go https://a.org/' + 'a' * 4960 + ' '
         (_ADDRESS + '[[routes/12/fr/a-long-slug|the route]]', 'Go'),
         (_ADDRESS + '[the route](/routes/12/fr/a-long-slug)', 'Go'),
         (_ADDRESS + 'www.abc [[routes/12|a]] then', 'Go'),
+        # brackets that are not a link
+        ('In [0, 1). ' + _ADDRESS.strip() + 'a' * 100, 'In [0, 1). Go'),
+        ('In [[0, 1). ' + _ADDRESS.strip() + 'a' * 100, 'In [[0, 1). Go'),
     ],
 )
 def test_long_description(client, session, book, description, expected):

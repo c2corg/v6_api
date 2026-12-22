@@ -43,8 +43,8 @@ _EMBEDDED_IMAGE = re.compile(
 
 # the start of a notice: !! (info), !!! (warning), !!!! (danger)
 _NOTICE_MARK = re.compile(r'^[^\S\n]*!{2,4}[^\S\n]*', re.MULTILINE)
-# a link cut at the end of what is read: [[routes/12, [[routes/12|a route], [a](http
-_CUT_LINK = re.compile(r'\[{1,2}[^\[\]]*(?:\](?:\([^()]*)?)?\Z')
+# a link: [[routes/12|a route]], [a route](http://...)
+_LINK = re.compile(r'\[\[[^\[\]]*\]\]|\[[^\[\]]*\]\([^()]*\)')
 
 
 def document_preview(request, documents_config):
@@ -119,9 +119,18 @@ def _get_summary(document_id, locale):
 def _shorten(text):
     text = _NOTICE_MARK.sub('', _EMBEDDED_IMAGE.sub('', text or ''))
     if len(text) > READ_MAX_LENGTH:
-        text = _CUT_LINK.sub('', text[:READ_MAX_LENGTH])
+        text = text[: _get_read_length(text)]
     # the links before the cut: one cut in the middle would show its address
     return truncate_text(to_plain_text(text), SUMMARY_MAX_LENGTH)
+
+
+def _get_read_length(text):
+    """Return where to stop reading a long text: before a link, not in its middle."""
+    start = text.rfind('[', 0, READ_MAX_LENGTH)
+    if start > 0 and text[start - 1] == '[':
+        start -= 1
+    link = _LINK.match(text, start) if start >= 0 else None
+    return start if link and link.end() > READ_MAX_LENGTH else READ_MAX_LENGTH
 
 
 def _get_image(document_id):
