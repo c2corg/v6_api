@@ -93,11 +93,14 @@ class TestTypedParameterErrors:
 
     def test_histories(self):
         # an invalid pagination token, not a secret
-        params = {'token': '1,2', 'u': 'x'}  # nosec B105
+        params = {'token': '1,2', 'u': 'x', 't': 'u', 'l': 'xx', 'qa': 'x'}  # nosec B105
         response = _client().get('/documents/changes', params=params, status=422)
         assert _invalid(response) == [
             ('query', 'token', 'invalid format'),
             ('query', 'u', 'invalid u'),
+            ('query', 't', 'invalid t'),
+            ('query', 'l', 'invalid l'),
+            ('query', 'qa', 'invalid qa'),
         ]
         response = _client().get(
             '/associations-history', params={'d': 'x', 'offset': 'y'}, status=422
