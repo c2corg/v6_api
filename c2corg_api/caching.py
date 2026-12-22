@@ -42,6 +42,8 @@ cache_listing_total = create_region('listing_total')
 cache_avalanche_bulletin = create_region('avalanche_bulletin')
 # the GeoJSON of the EAWS micro-regions (see avalanche_bulletins.region_polygons)
 cache_avalanche_regions = create_region('avalanche_regions')
+# the vector tiles of the airspaces (see airspaces.tiles)
+cache_airspace_tiles = create_region('airspace_tiles')
 # the sets of duplicate images (see views.image_duplicates)
 cache_image_duplicates = create_region('image_duplicates')
 # the listing of the partner outings (see views.partner_outings)
@@ -64,6 +66,7 @@ caches = [
     cache_listing_total,
     cache_avalanche_bulletin,
     cache_avalanche_regions,
+    cache_airspace_tiles,
     cache_image_duplicates,
     cache_partner_outings,
 ]
