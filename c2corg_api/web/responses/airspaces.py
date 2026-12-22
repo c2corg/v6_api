@@ -12,7 +12,8 @@ AIRSPACE_TILE = RawAnswer(
         '3 prohibited, 4 CTR, 7 TMA...), `icao_class` (0 A ... 6 G, 8 SUA) '
         'and the limits `lower_value`, `lower_unit`, `lower_datum`, '
         '`upper_value`, `upper_unit`, `upper_datum` (unit 0 m, 1 ft, 6 FL; '
-        'datum 0 GND, 1 MSL, 2 STD). Empty under zoom 5.'
+        'datum 0 GND, 1 MSL, 2 STD). Empty under zoom 5, none above zoom 12 '
+        '(the map overzooms).'
     ),
     media_type=MEDIA_TYPE,
     schema={'type': 'string', 'format': 'binary'},

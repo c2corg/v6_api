@@ -58,7 +58,7 @@ class TestAirspaceTiles:
     @pytest.mark.parametrize(
         'path',
         [
-            '/airspaces/tiles/23/0/0.mvt',
+            '/airspaces/tiles/13/0/0.mvt',
             '/airspaces/tiles/a/0/0.mvt',
             '/airspaces/tiles/3/-1/0.mvt',
         ],

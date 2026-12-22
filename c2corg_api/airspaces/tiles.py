@@ -18,7 +18,8 @@ BUFFER = 64
 # under this zoom, a tile would hold the airspaces of whole countries: an
 # empty tile instead (the layer is not drawn that far out)
 MIN_ZOOM = 5
-MAX_ZOOM = 22
+# at 12, the 4096 extent is already about 2 m: the map overzooms from there
+MAX_ZOOM = 12
 
 
 def tile(session, z, x, y):
