@@ -24,7 +24,6 @@
       "date_end": "str",
       "date_start": "str",
       "disable_comments": "null",
-      "disable_view_count": "bool",
       "document_id": "int",
       "elevation_access": "null",
       "elevation_max": "int",
@@ -67,6 +66,7 @@
       "participant_count": "null",
       "protected": "bool",
       "public_transport": "null",
+      "public_view_count": "bool",
       "quality": "str",
       "type": "str",
       "version": "int"

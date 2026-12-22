@@ -784,8 +784,8 @@ def read_document(
                 etag_cache(request, cache_key)
                 return get_or_create(cache, cache_key, create_response)
 
-            # the cached document, completed for this reader: the etag also
-            # depends on what was added
+            # the cached document, completed for this reader (not the edit
+            # form): the etag also depends on what was added
             response, etag = adapt_response(
                 request, get_or_create(cache, cache_key, create_response)
             )
@@ -793,10 +793,7 @@ def read_document(
             return response
 
     # don't cache if requesting a document for editing
-    response = create_response()
-    if adapt_response is not None:
-        response, _ = adapt_response(request, response)
-    return response
+    return create_response()
 
 
 def document_in_lang(
