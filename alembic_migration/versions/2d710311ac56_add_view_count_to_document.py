@@ -1,7 +1,7 @@
 """Add view count to document.
 
 Revision ID: 2d710311ac56
-Revises: 8e1f3a5c7b92
+Revises: c4e9a2f7b1d3
 Create Date: 2024-01-08 13:28:50.090334
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = '2d710311ac56'
-down_revision = '8e1f3a5c7b92'
+down_revision = 'c4e9a2f7b1d3'
 branch_labels = None
 depends_on = None
 
