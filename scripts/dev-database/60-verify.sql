@@ -17,15 +17,24 @@ begin
   select count(*) into n from users.user where email_to_validate is not null or validation_nonce is not null;
   if n > 0 then raise exception '% users have a pending validation', n; end if;
 
-  -- tables that must be empty
+  -- tables that must be empty (the anonymization empties every table which it does not list as kept: these are the ones
+  -- with personal data, or data of the moderators). They may not exist in an older dump.
   foreach t in array array[
-    'users.token',
+    'users.token', 'users.account_removal_request',
+    'guidebook.deleted_documents', 'guidebook.merged_documents', 'guidebook.dismissed_image_duplicates',
+    'guidebook.link_suggestions', 'guidebook.link_suggestion_decisions', 'guidebook.link_suggestion_locales',
+    'guidebook.link_suggestion_targets', 'guidebook.link_suggestion_cap_rates', 'guidebook.link_suggestion_key_overrides',
+    'guidebook.link_suggestion_key_levels', 'guidebook.link_suggestion_runs',
+    'guidebook.link_checks', 'guidebook.link_hosts', 'guidebook.external_links', 'guidebook.video_checks',
+    'guidebook.participant_notifications', 'guidebook.harvest_payloads',
+    'guidebook.partner_outings', 'guidebook.partner_routes', 'guidebook.partner_tracks', 'guidebook.partner_lookups',
     'tracking.users', 'tracking.activities', 'tracking.polar', 'tracking.strava',
     'guidebook.feed_followed_users', 'guidebook.feed_filter_area', 'guidebook.favourites',
     'guidebook.favourites_log', 'guidebook.favourite_folders', 'guidebook.documents_topics',
     'guidebook.es_deleted_documents',
     'guidebook.es_deleted_locales'
   ] loop
+    continue when to_regclass(t) is null;
     execute format('select count(*) from %s', t) into n;
     if n > 0 then raise exception '% still contains % rows', t, n; end if;
   end loop;
@@ -59,6 +68,20 @@ begin
       and (summary is distinct from left(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. ', length(summary) / 57 + 1), length(summary))
         or description is distinct from left(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. ', length(description) / 57 + 1), length(description)));
   if n > 0 then raise exception '% xreports locales are not lorem ipsum', n; end if;
+
+  -- versions masked by the moderators: every text of their locales (same columns as in anonymize-data.sql)
+  for t, c in
+    select table_schema || '.' || table_name, column_name
+    from information_schema.columns
+    where table_schema = 'guidebook' and table_name ~ '_locales_archives$'
+      and data_type in ('text', 'character varying') and column_name not in ('lang', 'type')
+  loop
+    execute format(
+      'select count(*) from %1$s where id in (select document_locales_archive_id from guidebook.documents_versions group by 1 having bool_and(masked))
+         and %2$I is distinct from left(repeat(%3$L, length(%2$I) / 57 + 1), length(%2$I))',
+      t, c, 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. ') into n;
+    if n > 0 then raise exception '%.% has % texts of masked versions which are not lorem ipsum', t, c, n; end if;
+  end loop;
 
   -- profiles: nothing but the existence
   select count(*) into n from guidebook.user_profiles where activities is not null or categories is not null;
