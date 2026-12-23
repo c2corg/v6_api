@@ -5,7 +5,7 @@ from elasticsearch.dsl.search import MultiSearch
 from c2corg_api.search import (
     LEVEL_STRICT,
     SCORE_SORT,
-    add_close_aggregation,
+    add_level_aggregations,
     create_search,
     get_text_query,
     level_of_response,
@@ -97,7 +97,7 @@ def do_multi_search_for_types(search_types, search_term, limit, lang, excluded_i
         search = _text_search(
             document_type, search_term, limit, lang, LEVEL_STRICT, excluded_id
         )
-        add_close_aggregation(search, search_term)
+        add_level_aggregations(search, search_term, document_type)
         log.debug(f'Search filter for type {document_type}: {search.to_dict()}')
         multi_search = multi_search.add(search)
 

@@ -87,15 +87,12 @@ def _route(
     areas=(),
     outings=0,
     activities=('mountain_climbing',),
+    route_types=(),
 ):
-    return Doc(
-        'r',
-        {'fr': (prefix, title)},
-        quality,
-        areas,
-        outings=outings,
-        fields={'activities': list(activities)},
-    )
+    fields = {'activities': list(activities)}
+    if route_types:
+        fields['route_types'] = list(route_types)
+    return Doc('r', {'fr': (prefix, title)}, quality, areas, outings=outings, fields=fields)
 
 
 def _area(title):
@@ -256,6 +253,36 @@ CORPUS = {
     'summit_vanoise': _wp('Dôme de Chasseforêt', areas=('vanoise_area',)),
     'summit_vercors': _wp('Moucherotte', areas=('vercors_area',)),
     'gouter': _wp('Aiguille du Goûter', areas=('mb_area',)),
+    # [342561] "Traversée de la Corse": the titles of the traverses of Corsica
+    # seldom say "traversée", and "corse" with a typo found "Corne"
+    'corse_area': _area('Corse'),
+    'hr_corse': _route(
+        'Haute Route Corse',
+        'Calenzana - Conca',
+        activities=('hiking',),
+        areas=('corse_area',),
+        route_types=('traverse', 'raid'),
+    ),
+    'bavella_traverse': _route(
+        'Bavella - Punta Tafunata',
+        'Traversée S → N',
+        activities=('rock_climbing',),
+        areas=('corse_area',),
+        route_types=('loop',),
+    ),
+    'corne_traverse': _route('Rocher de Corne', 'Traversée Héroïque'),
+    'col_corne_traverse': _route(
+        'Col de la Corne', 'Traversée Mattes - Combe de Chemine'
+    ),
+    'corde_raide': _route('Cirque de Gavarnie - 1er Étage', 'La Corde Raide'),
+    # the loops, whose titles seldom say "boucle"
+    'loop_vercors': _route(
+        'Moucherotte',
+        'Par les Trois Pucelles',
+        activities=('hiking',),
+        areas=('vercors_area',),
+        route_types=('loop',),
+    ),
     'volodia': Doc(
         'b',
         {'fr': 'Alpes du Nord, les plus belles randonnées'},
@@ -579,6 +606,30 @@ CASES = [
         absent=('vf_vercors', 'climb_vercors'),
     ),
     Case('Mont Blanc', 'w', 'search index 2026-12', first='mb_wp', absent=('gouter',)),
+    # the type of a route and its area, beyond the title: the words all found
+    # there, the typos are not tolerated ("corse" is not "Corne")
+    Case(
+        'Traversée de la Corse',
+        'r',
+        '342561',
+        found=('hr_corse', 'bavella_traverse'),
+        absent=('corne_traverse', 'col_corne_traverse'),
+    ),
+    Case(
+        'traversee corse',
+        'r',
+        '342561',
+        found=('hr_corse', 'bavella_traverse'),
+        absent=('corne_traverse', 'col_corne_traverse'),
+    ),
+    Case('raid corse', 'r', '342561', first='hr_corse', absent=('corde_raide',)),
+    Case(
+        'boucle vercors',
+        'r',
+        '342561',
+        found=('loop_vercors',),
+        absent=('climb_vercors', 'vf_vercors'),
+    ),
     # the author of a book, the code of a map
     Case('Volodia Shahshahani', 'b', 'search index 2026-12', found=('volodia',)),
     Case('3333 OT', 'm', 'search index 2026-12', found=('map_3333',)),

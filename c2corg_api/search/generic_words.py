@@ -11,6 +11,21 @@ documents apart ("Grand Veymont", "Petit Veymont").
 
 import unicodedata
 
+# The articles and the prepositions: generic, and also optional where the other
+# words are required (the context of the documents, see search/context.py).
+# Compared after `fold`.
+SMALL_WORDS = frozenset(
+    {
+        'le', 'la', 'les', 'l', 'un', 'une', 'de', 'du', 'des', 'd', 'di',
+        'del', 'della', 'dei', 'delle', 'dello', 'degli', 'dell', 'el',
+        'los', 'las', 'lo', 'il', 'gli', 'en', 'au', 'aux', 'et', 'e', 'y',
+        'the', 'of', 'and', 'der', 'die', 'das', 'den', 'dem', 'von', 'vom',
+        'zum', 'zur', 'am', 'im', 'sur', 'sous', 'al', 'dal', 'da', 'dels',
+        'par', 'dans', 'avec', 'depuis', 'vers', 'per', 'por', 'con', 'mit',
+        'by', 'from', 'with',
+    }
+)  # fmt: skip
+
 # Compared after `fold` (lowercase, no accent): "tête" is written "tete" here.
 # fr, it, es, de, en and ca, without the names of the places themselves.
 GENERIC_WORDS = frozenset(
@@ -38,16 +53,8 @@ GENERIC_WORDS = frozenset(
         'lac', 'lacs', 'lago', 'llac', 'estany', 'glacier', 'glaciers',
         'ghiacciaio', 'glaciar', 'gletscher', 'crete', 'cretes', 'arete',
         'aretes', 'cresta', 'crestes', 'grat',
-        # articles and prepositions
-        'le', 'la', 'les', 'l', 'un', 'une', 'de', 'du', 'des', 'd', 'di',
-        'del', 'della', 'dei', 'delle', 'dello', 'degli', 'dell', 'el',
-        'los', 'las', 'lo', 'il', 'gli', 'en', 'au', 'aux', 'et', 'e', 'y',
-        'the', 'of', 'and', 'der', 'die', 'das', 'den', 'dem', 'von', 'vom',
-        'zum', 'zur', 'am', 'im', 'sur', 'sous', 'al', 'dal', 'da', 'dels',
-        'par', 'dans', 'avec', 'depuis', 'vers', 'per', 'por', 'con', 'mit',
-        'by', 'from', 'with',
     }
-)  # fmt: skip
+) | SMALL_WORDS  # fmt: skip
 
 
 def fold(word):
@@ -59,3 +66,8 @@ def fold(word):
 def is_generic(word):
     """Tell whether a word of a title only says what kind of place it is."""
     return fold(word) in GENERIC_WORDS
+
+
+def is_small_word(word):
+    """Tell whether a word is an article or a preposition ("de", "la", "von")."""
+    return fold(word) in SMALL_WORDS

@@ -2,6 +2,8 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from elasticsearch.dsl import Search
+from elasticsearch.dsl.response import Response
 
 from c2corg_api.models.area import AREA_TYPE
 from c2corg_api.models.article import ARTICLE_TYPE
@@ -15,11 +17,14 @@ from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.models.xreport import XREPORT_TYPE
 from c2corg_api.search import (
     CLOSE_AGGREGATION,
+    CONTEXT_AGGREGATION,
     LEVEL_CONTEXT,
     LEVEL_RELAXED,
     LEVEL_STRICT,
     LEVEL_TYPO,
+    add_level_aggregations,
     close_filter,
+    context_count_needed,
     context_possible,
     get_text_query,
     get_text_query_on_title,
@@ -164,6 +169,19 @@ def test_relax_level(term, total, close, level):
     assert relax_level(term, total, close) == level
 
 
+@pytest.mark.parametrize(
+    ('term', 'level'),
+    [
+        # all the words are found in the context of some documents: no guess
+        ('traversée corse', LEVEL_STRICT),
+        ('traversée de la corse', LEVEL_RELAXED),
+    ],
+)
+def test_no_typo_level_when_the_context_finds_the_words(term, level):
+    assert relax_level(term, 0, 0) == LEVEL_TYPO
+    assert relax_level(term, 0, 0, found_by_context=3) == level
+
+
 def test_adjectives_are_not_generic():
     for word in ('grand', 'petit', 'blanc', 'Verte', 'Noire'):
         assert not is_generic(word)
@@ -291,10 +309,15 @@ def test_close_filter_lets_the_last_word_be_incomplete():
     assert all('.contentheavy' in field for field in body['fields'])
 
 
-def _response(total, close=0):
+def _response(total, close=0, found_by_context=0):
     return SimpleNamespace(
         hits=SimpleNamespace(total=SimpleNamespace(value=total)),
-        aggregations={CLOSE_AGGREGATION: SimpleNamespace(doc_count=close)},
+        aggregations={
+            CLOSE_AGGREGATION: SimpleNamespace(doc_count=close),
+            CONTEXT_AGGREGATION: SimpleNamespace(
+                found=SimpleNamespace(doc_count=found_by_context)
+            ),
+        },
     )
 
 
@@ -317,6 +340,52 @@ def _response(total, close=0):
 )
 def test_level_of_response_adds_the_context(term, total, close, level):
     assert level_of_response(term, WAYPOINT_TYPE, _response(total, close)) == level
+
+
+def test_context_count_only_decides_between_the_typo_level_and_another():
+    assert context_count_needed('traversée corse', ROUTE_TYPE)
+    # no word of 5 letters: no typo level
+    assert not context_count_needed('Pic Olan', ROUTE_TYPE)
+    # one word: no context
+    assert not context_count_needed('traversée', ROUTE_TYPE)
+    assert not context_count_needed('traversée corse', ARTICLE_TYPE)
+
+
+def test_the_context_is_counted_among_all_the_documents():
+    aggs = add_level_aggregations(Search(), 'traversée corse', ROUTE_TYPE).to_dict()[
+        'aggs'
+    ]
+    # not among the hits of the strict search, which has none of them
+    found = aggs[CONTEXT_AGGREGATION]
+    assert found['global'] == {}
+    assert 'context_kind' in json.dumps(found['aggs']['found']['filter'])
+
+    aggs = add_level_aggregations(Search(), 'Pic Olan', ROUTE_TYPE).to_dict()['aggs']
+    assert CONTEXT_AGGREGATION not in aggs
+
+
+def test_level_of_response_reads_the_context_count():
+    search = add_level_aggregations(Search(), 'traversée corse', ROUTE_TYPE)
+
+    def response(found_by_context):
+        return Response(
+            search,
+            {
+                'hits': {'total': {'value': 0}, 'hits': []},
+                'aggregations': {
+                    CLOSE_AGGREGATION: {'doc_count': 0},
+                    CONTEXT_AGGREGATION: {
+                        'doc_count': 1000,
+                        'found': {'doc_count': found_by_context},
+                    },
+                },
+            },
+        )
+
+    level = level_of_response('traversée corse', ROUTE_TYPE, response(12))
+    assert level == LEVEL_CONTEXT
+    level = level_of_response('traversée corse', ROUTE_TYPE, response(0))
+    assert level == LEVEL_TYPO | LEVEL_CONTEXT
 
 
 @pytest.mark.parametrize(
@@ -374,6 +443,16 @@ def test_context_query_needs_every_word_and_a_title_or_a_kind_and_an_area():
         clause['multi_match']['fields'] for clause in kind_and_area['bool']['must']
     ]
     assert fields == [['context_kind'], ['context']]
+
+
+def test_context_query_leaves_out_the_articles_and_the_prepositions():
+    query = get_text_query_on_title('traversée de la corse', 'fr', LEVEL_CONTEXT)
+    strict, context = query.to_dict()['bool']['should']
+    must = context['constant_score']['filter']['bool']['must']
+
+    # "traversée" and "corse", then the title-or-kind-and-area condition
+    assert len(must) == 3
+    assert must[-1]['bool']['should'][0]['multi_match']['query'] == 'traversée corse'
 
 
 def test_articles_search_their_text_after_their_title():
