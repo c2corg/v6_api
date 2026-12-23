@@ -3,7 +3,7 @@
 import os
 import re
 import signal
-import subprocess
+import subprocess  # nosec B404: a fixed command, in a test
 import sys
 import threading
 from datetime import UTC, datetime, timedelta
@@ -859,7 +859,7 @@ def test_cpu_time_of_the_children():
         'end = time.process_time() + 0.3\n'
         'while time.process_time() < end: pass'
     )
-    subprocess.run([sys.executable, '-c', busy], check=True)
+    subprocess.run([sys.executable, '-c', busy], check=True)  # nosec B603
     assert runs._cpu_time() - before >= 0.25
 
 
