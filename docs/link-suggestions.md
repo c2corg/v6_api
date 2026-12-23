@@ -298,6 +298,13 @@ summer is busier (not measured). So:
   of the index. Tried without gain: the texts of the capitalization rates read by 500 (9 MB less while counting, the
   peak unchanged, 5 min longer), and 2 malloc arenas (`MALLOC_ARENA_MAX`: the same figures). 165 MB of the process
   are its imports, mostly what the other jobs need (the views, FastAPI, Elasticsearch).
+- **The full run in a child process** (`_full_run_in_child` of the job): on production, the scheduler kept what a full
+  run took (200 MB before the run of 2026-12-23, 340 MB after, until its restart). A few objects still alive among
+  those of the run keep their pages, which neither `gc.collect()` nor `malloc_trim` hand back. The job forks a child
+  for the full run, and loads the names again once it ends: the system gets all its memory back. Forked, not spawned:
+  the child shares the imports of the scheduler (165 MB) instead of loading them again. It makes its own connections
+  and ends with `os._exit`: those of the scheduler (the advisory lock, the pool) stay open. A child killed for lack of
+  memory is a failed run: the scheduler goes on.
 - **Without filter on the names**, a renamed target costs 28 s (6 600 texts within 30 km): the filter is needed.
 - **Disk**, measured with the production suggestions in the tables below: **about 115 MB with the indexes**, the
   decisions counted as if every suggestion had been decided (the database is 2 GB without the outings).

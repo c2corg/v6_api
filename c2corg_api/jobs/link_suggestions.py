@@ -1,11 +1,13 @@
 import logging
+import multiprocessing
 import os
 import threading
+import warnings
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from c2corg_api.linksuggest import runs
+from c2corg_api.linksuggest import load, runs
 from c2corg_api.models import DBSession
 
 log = logging.getLogger(__name__)
@@ -39,7 +41,9 @@ def suggest_links(settings=None):
             return None
         try:
             with Session(bind, expire_on_commit=False) as session:
-                return _low_priority(runs.run, session, _STATE)
+                return _low_priority(
+                    runs.run, session, _STATE, None, _full_run_in_child
+                )
         finally:
             lock.execute(text('select pg_advisory_unlock(:key)'), {'key': _LOCK_KEY})
 
@@ -70,3 +74,65 @@ def _low_priority(function, *args):
     if error:
         raise error[0]
     return result[0]
+
+
+def _full_run_in_child(session, state, now):
+    """Do the full run in a child process, then load the names; return its counts.
+
+    The memory of a run stays with the process that did it: a few objects still
+    alive (cache entries, names) among those of the run keep their pages, which
+    neither `gc.collect()` nor glibc's `malloc_trim` give back (2026-12-23: the
+    scheduler went from 200 to 340 MB and stayed so). A child gives everything
+    back when it ends. Forked, not spawned: it shares the imports of the
+    scheduler (165 MB) instead of loading them again, which the workers VM
+    (1 GB) has no room for. It inherits the niceness of the thread that forks
+    it (`_low_priority`).
+    """
+    bind = session.get_bind()
+    context = multiprocessing.get_context('fork')
+    receiver, sender = context.Pipe(duplex=False)
+
+    def child():
+        receiver.close()
+        # The connections of the parent stay its own: a new pool for the child
+        # (SQLAlchemy, "Using Connection Pools with Multiprocessing or
+        # os.fork()"). The old one stays referenced, and the child ends with
+        # os._exit: none of its connections is closed, which would end the
+        # parent's (they share the sockets).
+        parent_pool = bind.pool  # noqa: F841
+        bind.dispose(close=False)
+        try:
+            with Session(bind, expire_on_commit=False) as own:
+                result = (None, runs.full_run(own, runs.State(), now))
+        except BaseException as e:
+            result = (repr(e)[:2000], None)
+        sender.send(result)
+        sender.close()
+        # at once: no finalizer, no garbage collection (the old pool) after it
+        os._exit(0)
+
+    # the child loads its own names: the parent loads them again after it
+    state.names = None
+    load.release_memory()
+    process = context.Process(target=child, name='link-suggestions-full-run')
+    with warnings.catch_warnings():
+        # "use of fork() may lead to deadlocks in the child": the child takes
+        # no lock of the other threads, it only uses connections of its own
+        warnings.filterwarnings(
+            'ignore', 'This process .* is multi-threaded', DeprecationWarning
+        )
+        process.start()
+    sender.close()
+    try:
+        error, counts = receiver.recv()
+    except EOFError:
+        error, counts = None, None
+    finally:
+        receiver.close()
+    process.join()
+    if counts is None:
+        error = error or f'its process ended with code {process.exitcode}'
+        raise RuntimeError(f'Link suggestions: the full run failed: {error}')
+    state.names, _ = load.load_names(session)
+    state.since = now
+    return counts

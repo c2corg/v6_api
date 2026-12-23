@@ -1057,8 +1057,12 @@ def record_start(session, kind, started_at):
     return run_id
 
 
-def run(session, state, now=None):
-    """Run what is due: the full run, or the incremental; return its kind."""
+def run(session, state, now=None, full=None):
+    """Run what is due: the full run, or the incremental; return its kind.
+
+    full: the function doing the full run, `full_run` by default (the job does
+    it in a child process).
+    """
     now = now or datetime.now(UTC)
     last_full, last, last_attempt = last_runs(session)
     kind = FULL if full_run_due(last_full, now, last_attempt) else INCREMENTAL
@@ -1066,7 +1070,7 @@ def run(session, state, now=None):
     started, cpu = time.monotonic(), time.process_time()
     try:
         if kind == FULL:
-            counts = full_run(session, state, now)
+            counts = (full or full_run)(session, state, now)
         else:
             if state.names is None:
                 # no run done yet (the first full run killed): the edits since

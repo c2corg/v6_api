@@ -1,6 +1,8 @@
 """The runs of the job on the test database: full, incremental, feedback."""
 
+import os
 import re
+import signal
 import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -796,6 +798,62 @@ def test_run_not_niced_still_runs(monkeypatch):
 
     monkeypatch.setattr(job.os, 'setpriority', refused)
     assert job._low_priority(lambda: 'done') == 'done'
+
+
+class _Session:
+    """What a child of `_full_run_in_child` does with the session: nothing here."""
+
+    def __init__(self, *_, **__):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def _fake_session():
+    return SimpleNamespace(
+        get_bind=lambda: SimpleNamespace(pool=object(), dispose=lambda close: None)
+    )
+
+
+def test_full_run_in_a_child_process(monkeypatch):
+    """The full run in a process of its own; the names loaded again after it."""
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', lambda *_: ('counts', os.getpid()))
+    monkeypatch.setattr(job.load, 'load_names', lambda session: ('names', {}))
+    state = runs.State(names='old names')
+    counts, pid = job._full_run_in_child(_fake_session(), state, T0)
+    assert counts == 'counts'
+    assert pid != os.getpid()
+    assert state.names == 'names'
+    assert state.since == T0
+
+
+def test_full_run_in_a_child_process_failed(monkeypatch):
+    def failed(*_):
+        raise ValueError('failed')
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', failed)
+    state = runs.State(names='old names')
+    with pytest.raises(RuntimeError, match=re.escape("ValueError('failed')")):
+        job._full_run_in_child(_fake_session(), state, T0)
+    assert state.names is None
+
+
+def test_full_run_in_a_child_process_killed(monkeypatch):
+    """The child killed (lack of memory): a failed run, the scheduler goes on."""
+
+    def killed(*_):
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', killed)
+    with pytest.raises(RuntimeError, match='ended with code -9'):
+        job._full_run_in_child(_fake_session(), runs.State(), T0)
 
 
 def test_full_run_when_the_rules_change(session, data, monkeypatch):
