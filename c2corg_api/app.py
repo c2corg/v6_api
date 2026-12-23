@@ -33,6 +33,7 @@ from c2corg_api.web import (
     params,
     partner_outings,
     pwned_passwords,
+    route_crowding,
     route_suggestions,
     search,
     sitemaps,
@@ -133,6 +134,7 @@ def create_fastapi_app(settings, registry=None):
     document_map.include(app)
     stopareas.include(app)
     route_suggestions.include(app)
+    route_crowding.include(app)
     misc.include(app)
     users.include(app)
     navitia.include(app)

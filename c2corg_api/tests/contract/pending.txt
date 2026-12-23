@@ -1,1 +1,2 @@
 GET     /partner-outings/backfill  [public]
+GET     /routes/{id}/crowding  [public]
