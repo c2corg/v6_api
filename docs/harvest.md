@@ -189,6 +189,10 @@ weather periods, then the bulletin of each row of `avalanche_bulletin_regions`, 
 Idempotent, and safe while the harvest runs. What cannot be found again stays empty: the trend of a row whose bulletin
 was pruned, the snow of a compacted bulletin of Météo-France.
 
+In a deployment, run the script in the API container, with `production.ini`. The harvest does not fill what was stored
+before (a file unchanged since is not stored again): until the backfill, `/avalanche/days` has no snow for it and a
+null `trend`.
+
 ## Avalanche regions
 
 The EAWS micro-region **polygons** (gitlab.com/eaws/eaws-regions, `public/micro-regions`), not the bulletins: a
@@ -412,14 +416,15 @@ the processors of pyAvaCore (`avacore/processor_*.py`: `parse_json` and the like
 bulletins), while the request stays ours (the harvest framework: user agent, timeout, conditional `GET`, one source
 by URL, lanes by host). The bulletins of the processor are exported as CAAML v6 (`Bulletins.to_json()`), given the
 provider of the EAWS metadata when they give none (`caaml._normalized`) and `customData.ALBINA.mainDate`, then stored by
-`store.save` under the EAWS ids, so ratings, `/regions/{id}/latest` and the coverage work as for any service. Same
-`AVALANCHE_POLICY` (season, windows) as the CAAML sources, and its own switch (`harvest_pyavacore_enabled`, see
-"Switching it on").
+`store.save` under the EAWS ids, so `/avalanche/days`, `/avalanche/bulletins` and the coverage work as for any
+service. Same `AVALANCHE_POLICY` (season, windows) as the CAAML sources, and its own switch
+(`harvest_pyavacore_enabled`, see "Switching it on").
 
 These services have **no on-demand fallback**: the stored bulletins are their only source (the on-demand fetch of the
-read path knows Météo-France and the native CAAML services). A region with nothing stored answers like a region without a service (a 404) until the
-harvest fills the store again; a database error answers 503 on the region day and ratings endpoints, and may be a 404
-on `/latest`.
+read path knows Météo-France and the native CAAML services). A region with nothing stored has no row in
+`/avalanche/days` and gets an empty list from `/avalanche/bulletins` (a 404 is for an unknown region only) until the
+harvest fills the store again. On a database error, `/avalanche/days` and `/avalanche/bulletins?date=YYYY-MM-DD`
+answer 503, and `date=latest` an empty list.
 
 A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `parse`, `keys`: one source each, none: a single source named
 as the service). Sources are `<service>:<key>` (`avalanche.pyavacore:NO:NO-3011`) or the service (`avalanche.pyavacore:CZ`).
