@@ -37,16 +37,18 @@ from bulletins the API harvests and stores. Tracking:
   snowshoeing:
   - a **route**: the latest bulletin, the danger at the route's `elevation_max`, links to the official bulletin and
     YETI ([c2c_ui#5217](https://github.com/c2corg/c2c_ui/pull/5217));
-  - an **outing**: the bulletin of its `date_start`, hidden until it is fetched; an empty list shows only *No
-    avalanche bulletin stored for this day*; no official/YETI links for a past day (they show the latest bulletin)
-    ([c2c_ui#5249](https://github.com/c2corg/c2c_ui/pull/5249)).
-- **Regions** (`src/components/yeti/bulletin-regions.ts`, `findBulletinRegions`): the document's geometry (an outing
-  without one: its routes') → the BRA zones → their EAWS region ids (`FR-16`, `CH-4231`...). Done in the UI until the
-  API has the EAWS polygons.
-- **API client** (`src/js/apis/avalanche-bulletin-service.ts`): `getLatestBulletins`, `getBulletinsOfDay`,
-  `pdfUrl`; the CAAML v6 types.
+  - an **outing**: the bulletins of its `date_start`; the box is shown only once one is there; no official/YETI
+    links (they show the latest bulletin) ([c2c_ui#5249](https://github.com/c2corg/c2c_ui/pull/5249)).
+- **Regions** (`src/components/yeti/bulletin-regions.ts`, `findBulletinRegions`): the EAWS micro-regions of today
+  (`/avalanche/regions/polygons`, fetched by `src/js/apis/avalanche-regions.ts`) which the document's geometry (an
+  outing without one: its routes') crosses, with a small buffer.
+- **API client** (`src/js/apis/avalanche-bulletin-service.ts`): `getBulletins`, `pdfUrl`, `getLatestDays`,
+  `getSnowDays`, `getRegions`, `getRegionPolygons`; the types of the answers, CAAML v6 included.
+- **Conditions page** (`/conditions`, `src/views/portals/conditions/`): the latest danger, its trend and the snow of
+  every region in a table; an open row shows its bulletin and the recent outings (`/partner-outings?region=`).
 - **Display**: `src/components/yeti/avalanche-bulletin.ts` (danger at an elevation), `BulletinDetail.vue` (the
-  bulletin; `historical` for a past day), and in YETI `SubPanelBra.vue` and `map-layers/AvalancheBulletinsLayer.vue`.
+  bulletin; `historical` for a past day), and the map layer `src/components/yeti/maplibre/bulletins-overlay.ts`
+  (the danger of each region, from `/avalanche/days?date=latest`).
 
 ## Infra (docker_compose)
 
