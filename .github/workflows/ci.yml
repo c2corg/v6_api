@@ -238,6 +238,8 @@ jobs:
     # DRAFT: not on a draft pull request
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    # ~10 minutes: a hung test (#3060) held the runner for hours
+    timeout-minutes: 30
     # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
     # image of the production database) and Redis 8.12. Elasticsearch (9.5.7) is
     # set in docker/Dockerfile.elasticsearch. Bump them together with production.
