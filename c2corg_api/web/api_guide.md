@@ -179,6 +179,7 @@ One exception: an invalid parameter or body (wrong type, missing field, not JSON
 | 404    | unknown route or document                                                                               |
 | 405    | method not allowed on this path: the `Allow` header lists those allowed                                 |
 | 409    | a concurrent change (see Editing documents), or the request was already made       |
+| 410    | a deleted document (restored, it answers again)                                                         |
 | 415    | the body is not sent as `application/json`                                                              |
 | 422    | invalid parameter or body                                                                               |
 | 429    | rate limited (see above)                                                                                |

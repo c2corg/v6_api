@@ -202,6 +202,29 @@ def test_restore_not_served_from_the_cache(client, session, docs):  # noqa: F811
         assert response.json['locales'][0]['title'] == title
 
 
+def test_deleted_document_gone_until_restored(client, session, docs):  # noqa: F811
+    # a deleted document answers 410 Gone, in every form the UI reads it in, and a
+    # document that never existed 404; restored, it is there again
+    document_id = docs.route3.document_id
+    urls = [
+        f'/routes/{document_id}',
+        f'/routes/{document_id}?l=fr',
+        f'/routes/{document_id}?cook=fr',
+    ]
+    _delete(client, document_id)
+
+    for url in urls:
+        response = client.get(url, status=410)
+        assert response.json['errors'][0]['description'] == 'document deleted'
+    client.get('/routes/9999999', status=404)
+    client.get('/routes/9999999?cook=fr', status=404)
+
+    _restore(client, _entry(session, document_id).id)
+
+    for url in urls:
+        client.get(url, status=200)
+
+
 @pytest.mark.parametrize('kept_before', [False, True])
 def test_restore_continues_the_cache_versions(client, session, docs, kept_before):  # noqa: F811
     # outing1b redirects to outing1: deleted and restored with it

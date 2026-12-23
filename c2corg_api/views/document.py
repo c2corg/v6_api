@@ -17,6 +17,7 @@ from c2corg_api.httpexceptions import (
     HTTPBadRequest,
     HTTPConflict,
     HTTPForbidden,
+    HTTPGone,
     HTTPNotFound,
 )
 from c2corg_api.models import DBSession
@@ -39,6 +40,7 @@ from c2corg_api.models.document import (
     set_available_langs,
 )
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
+from c2corg_api.models.es_sync import ESDeletedDocument
 from c2corg_api.models.feed import (
     update_feed_document_create,
     update_feed_document_update,
@@ -88,6 +90,16 @@ NUM_RECENT_OUTINGS = 10
 ES_MAX_RESULT_WINDOW = 10000
 
 
+def raise_not_found(document_id):
+    """Raise the error of a missing document: 410 Gone if it was deleted, else 404."""
+    # es_deleted_documents keeps every deleted document id, and loses it when the
+    # document is restored: a page of a deleted document is then dropped by the
+    # search engines instead of retried as a broken link
+    if DBSession.get(ESDeletedDocument, document_id) is not None:
+        raise HTTPGone('document deleted')
+    raise HTTPNotFound('document not found')
+
+
 def get_document_for_cooking(clazz, document_id, lang, clazz_locale=None):
     """Get a document with a single locale for cooking.
 
@@ -105,7 +117,7 @@ def get_document_for_cooking(clazz, document_id, lang, clazz_locale=None):
     document = document_query.first()
 
     if not document:
-        raise HTTPNotFound('document not found')
+        raise_not_found(document_id)
 
     set_best_locale([document], lang)
 
@@ -550,7 +562,7 @@ def get_document(clazz, id, clazz_locale=None, lang=None):
     Get a document with either a single locale (if `lang is given)
     or with all locales.
     If no document exists for the given id, a `HTTPNotFound` exception is
-    raised.
+    raised (`HTTPGone` for a deleted document).
     """
     if not lang:
         document_query = (
@@ -603,7 +615,7 @@ def get_document(clazz, id, clazz_locale=None, lang=None):
                 DBSession.expunge(document)
 
     if not document:
-        raise HTTPNotFound('document not found')
+        raise_not_found(id)
 
     return document
 
