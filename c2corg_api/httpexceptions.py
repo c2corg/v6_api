@@ -59,6 +59,11 @@ class HTTPNotFound(HTTPError):
     title = 'Not Found'
 
 
+class HTTPGone(HTTPError):
+    code = 410
+    title = 'Gone'
+
+
 class HTTPConflict(HTTPError):
     code = 409
     title = 'Conflict'
