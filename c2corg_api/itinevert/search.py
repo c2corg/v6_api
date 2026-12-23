@@ -292,14 +292,12 @@ def town_pages():
     )
 
 
-def designated_points(lon: float, lat: float) -> list[tuple[int, float, float, int]]:
-    """Return the hubs chosen by the members around a point.
+def _access_points(pages) -> list[tuple[int, float, float, int]]:
+    """Return the access waypoints associated to pages (query of their ids).
 
-    (waypoint id, lon, lat, page id): the access waypoints associated to a
-    page of a town (in either direction; the first page for a waypoint of
-    several), within DESIGNATED_RADIUS, the closest first, MAX_GATES at most.
+    (waypoint id, lon, lat, page id), in either direction of the association;
+    the first page for a waypoint of several.
     """
-    pages = town_pages()
     geom = func.ST_Transform(DocumentGeometry.geom, 4326)
     page = case(
         (
@@ -335,9 +333,19 @@ def designated_points(lon: float, lat: float) -> list[tuple[int, float, float, i
         .group_by(Waypoint.document_id, DocumentGeometry.geom)
         .all()
     )
+    return [tuple(row) for row in rows]
+
+
+def designated_points(lon: float, lat: float) -> list[tuple[int, float, float, int]]:
+    """Return the hubs chosen by the members around a point.
+
+    (waypoint id, lon, lat, page id): the access waypoints associated to a
+    page of a town, within DESIGNATED_RADIUS, the closest first, MAX_GATES at
+    most.
+    """
     near = sorted(
         (distance(lon, lat, x, y), document_id, x, y, page_id)
-        for document_id, x, y, page_id in rows
+        for document_id, x, y, page_id in _access_points(town_pages())
     )
     return [
         (document_id, x, y, page_id)
@@ -439,6 +447,32 @@ def town_hubs(lon: float, lat: float, insee: str | None = None):
                 days * 86400,
             )
     return insee, selected
+
+
+def page_hubs(page_id: int):
+    """Return the hubs of the page of a town: (centre, insee, hubs).
+
+    The centre is the middle of the access waypoints associated to the page,
+    the hubs the ones of the town there (town_hubs), which are these points.
+    The town of the page is kept: the next calls find its hubs in the cache,
+    without any Navitia call. (None, None, []) for a page without any access
+    waypoint, or which is not a page of a town.
+    """
+    points = _access_points(town_pages().where(Article.document_id == page_id))
+    if not points:
+        return None, None, []
+    lon = sum(point[1] for point in points) / len(points)
+    lat = sum(point[2] for point in points) / len(points)
+    r = redis_client()
+    # another key when the points change: the centre moves, maybe the town
+    chosen = ','.join(str(point[0]) for point in sorted(points))
+    key = f'{_PREFIX}:page:{page_id}:{zlib.crc32(chosen.encode()):08x}'
+    cached = _get_json(r, key)
+    insee, hubs = town_hubs(lon, lat, cached and cached['insee'])
+    if insee and not cached:
+        days = _days_setting('ITINEVERT_HUBS_CACHE_DAYS', HUBS_CACHE_DAYS_DEFAULT)
+        _set_json(r, key, {'insee': insee}, days * 86400)
+    return (lon, lat), insee, hubs
 
 
 def known_hub(origin: str) -> dict:

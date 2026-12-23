@@ -14,7 +14,9 @@ INSEE = re.compile(r'^(\d{5}|2[AB]\d{3})$')
 
 
 def _position(request):
-    lon, lat = request.validated['lon'], request.validated['lat']
+    lon, lat = request.validated.get('lon'), request.validated.get('lat')
+    if lon is None or lat is None:
+        raise HTTPBadRequest('missing_position')
     if not (-180 <= lon <= 180 and -90 <= lat <= 90):
         raise HTTPBadRequest('invalid_position')
     return lon, lat
@@ -41,9 +43,17 @@ def read_hubs(request):
     each says whether its search of the class of days of the date is already
     computed (an immediate answer, no Navitia call), and such a gate comes
     first when it is nearly as good as the best one.
+
+    With a page of a town instead of a position: the hubs of the page, the
+    access waypoints associated to it (search.page_hubs).
     """
-    lon, lat = _position(request)
-    insee, hubs = search.town_hubs(lon, lat, _insee(request))
+    page = request.validated.get('page')
+    if page is not None:
+        centre, insee, hubs = search.page_hubs(page)
+        lon, lat = centre or (0, 0)
+    else:
+        lon, lat = _position(request)
+        insee, hubs = search.town_hubs(lon, lat, _insee(request))
     cached = {}
     answer = {'insee': insee}
     if request.validated.get('date') and hubs:

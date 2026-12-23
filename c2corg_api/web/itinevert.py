@@ -81,8 +81,19 @@ _read_check = _limited(read_check, 'navitia')
 def hubs(
     request: Request,
     user: User,
-    lon: Lon,
-    lat: Lat,
+    lon: Annotated[
+        float | None, Query(description='The longitude (WGS84), without a page.')
+    ] = None,
+    lat: Annotated[
+        float | None, Query(description='The latitude (WGS84), without a page.')
+    ] = None,
+    page: Annotated[
+        int | None,
+        Query(
+            description='A page of a town (an article of the category soft '
+            'mobility) instead of a position: the hubs are its access waypoints.'
+        ),
+    ] = None,
     insee: Insee = None,
     date: Annotated[
         str | None,
@@ -90,7 +101,7 @@ def hubs(
     ] = None,
 ):
     """Return the transport hubs of the town at a position."""
-    validated = {'lon': lon, 'lat': lat, 'insee': insee, 'date': date}
+    validated = {'lon': lon, 'lat': lat, 'page': page, 'insee': insee, 'date': date}
     return serve_read(request, user, [typed_values(validated)], _read_hubs)
 
 

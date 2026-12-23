@@ -739,3 +739,32 @@ def test_hubs_computed_again_when_the_members_change_them(client, fakes, hubs_ar
     body = client.get('/itinevert/hubs', params=params, status=200).json
     assert fakes.call_count > calls
     assert 'stop_area:bus:5.75' in [h['id'] for h in body['hubs']]
+
+
+def test_hubs_of_a_page(client, fakes, hubs_article):
+    # the points of the page of a town, for its module of ideas
+    hubs_article(GRENOBLE[0] + 0.001, GRENOBLE[1])
+    hubs_article(5.75, 45.17)
+    page = search.designated_points(*GRENOBLE)[0][3]
+    body = client.get('/itinevert/hubs', params={'page': page}, status=200).json
+    assert body['insee'] == '38185'
+    assert {h['id'] for h in body['hubs']} == {ORIGIN, 'stop_area:bus:5.75'}
+    assert {h['page'] for h in body['hubs']} == {page}
+    calls = fakes.call_count
+    # the town of the page is kept: its hubs come from the cache
+    client.get('/itinevert/hubs', params={'page': page}, status=200)
+    assert fakes.call_count == calls
+
+
+def test_hubs_of_a_page_without_access(client, fakes, session):
+    page = _article(session, 'Depuis Lyon')
+    body = client.get(
+        '/itinevert/hubs', params={'page': page.document_id}, status=200
+    ).json
+    assert body['hubs'] == []
+    assert fakes.call_count == 0
+
+
+def test_hubs_without_position_nor_page(client, fakes):
+    client.get('/itinevert/hubs', status=400)
+    assert fakes.call_count == 0
