@@ -92,7 +92,9 @@ def _route(
     fields = {'activities': list(activities)}
     if route_types:
         fields['route_types'] = list(route_types)
-    return Doc('r', {'fr': (prefix, title)}, quality, areas, outings=outings, fields=fields)
+    return Doc(
+        'r', {'fr': (prefix, title)}, quality, areas, outings=outings, fields=fields
+    )
 
 
 def _area(title):
