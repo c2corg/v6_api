@@ -69,13 +69,19 @@ begin
         or description is distinct from left(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. ', length(description) / 57 + 1), length(description)));
   if n > 0 then raise exception '% xreports locales are not lorem ipsum', n; end if;
 
-  -- versions masked by the moderators
-  select count(*) into n from guidebook.documents_locales_archives l
-    where l.id in (select document_locales_archive_id from guidebook.documents_versions group by 1 having bool_and(masked))
-      and (l.title is distinct from left(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. ', length(l.title) / 57 + 1), length(l.title))
-        or l.description is distinct from left(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. ', length(l.description) / 57 + 1), length(l.description))
-        or l.summary is distinct from left(repeat('Lorem ipsum dolor sit amet, consectetur adipiscing elit. ', length(l.summary) / 57 + 1), length(l.summary)));
-  if n > 0 then raise exception '% masked versions are not lorem ipsum', n; end if;
+  -- versions masked by the moderators: every text of their locales (same columns as in anonymize-data.sql)
+  for t, c in
+    select table_schema || '.' || table_name, column_name
+    from information_schema.columns
+    where table_schema = 'guidebook' and table_name ~ '_locales_archives$'
+      and data_type in ('text', 'character varying') and column_name not in ('lang', 'type')
+  loop
+    execute format(
+      'select count(*) from %1$s where id in (select document_locales_archive_id from guidebook.documents_versions group by 1 having bool_and(masked))
+         and %2$I is distinct from left(repeat(%3$L, length(%2$I) / 57 + 1), length(%2$I))',
+      t, c, 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. ') into n;
+    if n > 0 then raise exception '%.% has % texts of masked versions which are not lorem ipsum', t, c, n; end if;
+  end loop;
 
   -- profiles: nothing but the existence
   select count(*) into n from guidebook.user_profiles where activities is not null or categories is not null;
