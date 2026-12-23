@@ -35,6 +35,9 @@
 						"type": "date",
 						"format": "strict_date_optional_time||epoch_millis"
 					},
+					"days": {
+						"type": "integer"
+					},
 					"description_ca": {
 						"type": "text",
 						"analyzer": "index_catalan",
