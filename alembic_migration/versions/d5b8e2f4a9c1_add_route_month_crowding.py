@@ -7,7 +7,7 @@ routes of the same activity. The rank follows the outings: no threshold to
 set. Refreshed every night by a job (jobs/route_crowding.py).
 
 Revision ID: d5b8e2f4a9c1
-Revises: c4e9a2f7b1d3
+Revises: d8a3f5c1e7b4
 Create Date: 2026-12-23 12:00:00.000000
 
 """
@@ -16,7 +16,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = 'd5b8e2f4a9c1'
-down_revision = 'c4e9a2f7b1d3'
+down_revision = 'd8a3f5c1e7b4'
 branch_labels = None
 depends_on = None
 
