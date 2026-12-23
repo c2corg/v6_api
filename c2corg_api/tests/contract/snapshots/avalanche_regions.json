@@ -1,32 +1,29 @@
 {
   "body": {
-    "features": [
+    "regions": [
       {
-        "geometry": {
-          "coordinates": [
-            [
-              [
-                [
-                  "int"
-                ]
-              ]
-            ]
-          ],
-          "type": "str"
-        },
+        "bbox": [
+          "float"
+        ],
+        "center": [
+          "float"
+        ],
+        "country": "str",
+        "hasPdf": "bool",
         "id": "str",
-        "properties": {
-          "country": "str",
-          "endDate": "null",
+        "name": "str",
+        "service": {
+          "any_of": [
+            "\"null\"",
+            "{\"coverage\": \"str\", \"id\": \"str\", \"name\": \"str\", \"url\": \"str\"}"
+          ],
+          "coverage": "str",
           "id": "str",
           "name": "str",
-          "provider": "null",
-          "startDate": "str"
-        },
-        "type": "str"
+          "url": "str"
+        }
       }
-    ],
-    "type": "str"
+    ]
   },
   "headers": {
     "Access-Control-Allow-Origin": "http://localhost:6553",

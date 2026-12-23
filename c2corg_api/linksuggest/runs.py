@@ -30,6 +30,7 @@ aside; a moderator's override wins. See docs/link-suggestions.md.
 
 import itertools
 import logging
+import os
 import re
 import time
 from contextlib import contextmanager
@@ -1057,16 +1058,29 @@ def record_start(session, kind, started_at):
     return run_id
 
 
-def run(session, state, now=None):
-    """Run what is due: the full run, or the incremental; return its kind."""
+def _cpu_time():
+    """Return the CPU time of the process and of its children waited for.
+
+    The job does the full run in a child process (`full`).
+    """
+    times = os.times()
+    return times.user + times.system + times.children_user + times.children_system
+
+
+def run(session, state, now=None, full=None):
+    """Run what is due: the full run, or the incremental; return its kind.
+
+    full: the function doing the full run, `full_run` by default (the job does
+    it in a child process).
+    """
     now = now or datetime.now(UTC)
     last_full, last, last_attempt = last_runs(session)
     kind = FULL if full_run_due(last_full, now, last_attempt) else INCREMENTAL
     run_id = record_start(session, kind, now) if kind == FULL else None
-    started, cpu = time.monotonic(), time.process_time()
+    started, cpu = time.monotonic(), _cpu_time()
     try:
         if kind == FULL:
-            counts = full_run(session, state, now)
+            counts = (full or full_run)(session, state, now)
         else:
             if state.names is None:
                 # no run done yet (the first full run killed): the edits since
@@ -1090,7 +1104,7 @@ def run(session, state, now=None):
                 kind,
                 now,
                 time.monotonic() - started,
-                time.process_time() - cpu,
+                _cpu_time() - cpu,
                 error=repr(e)[:2000],
                 run_id=run_id,
             )
@@ -1103,7 +1117,7 @@ def run(session, state, now=None):
         kind,
         now,
         time.monotonic() - started,
-        time.process_time() - cpu,
+        _cpu_time() - cpu,
         counts,
         run_id=run_id,
     )

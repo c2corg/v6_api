@@ -30,8 +30,8 @@ import importlib.resources
 import json
 from functools import cache
 
-from c2corg_api.avalanche_bulletins import store
 from c2corg_api.avalanche_bulletins.eaws_metadata import EXTRA_SERVICES
+from c2corg_api.avalanche_bulletins.region_ids import region_keys
 
 _PACKAGE = 'c2corg_api.avalanche_bulletins.eaws_regions'
 
@@ -44,6 +44,11 @@ def regions_of(service_id, *, current=True):
     )
 
 
+def is_known(region_id):
+    """Tell whether a region, retired or not, or one holding some, is listed."""
+    return region_id in _all_keys()
+
+
 def service_for_region(region_id):
     """Return the id of the service a region belongs to, None if unknown."""
     service_id = _by_region().get(region_id)
@@ -54,7 +59,7 @@ def service_for_region(region_id):
 def _by_ancestor():
     # a region id not listed itself (CH-11), but the ancestor of ones that
     # are (CH-1112, CH-1113): resolved from the explicit leaves of its service
-    # (store.region_keys: the same "holds" relationship bulletins are
+    # (region_keys: the same "holds" relationship bulletins are
     # filtered by), never from the service id alone (the bug ES-CT-L-04
     # showed). Only when one service holds it: AT, IT or IT-32 span several
     # services, none of which covers it whole. Computed once, so that a
@@ -62,13 +67,22 @@ def _by_ancestor():
     holders = {}
     for service_id, regions in _by_service().items():
         for region_id in regions:
-            for key in store.region_keys(region_id):
+            for key in region_keys(region_id):
                 holders.setdefault(key, set()).add(service_id)
     return {
         key: next(iter(services))
         for key, services in holders.items()
         if len(services) == 1
     }
+
+
+@cache
+def _all_keys():
+    # every region listed and every region holding one (AT, which several
+    # services share, too)
+    return frozenset(
+        key for region_id in _by_region() for key in region_keys(region_id)
+    )
 
 
 @cache

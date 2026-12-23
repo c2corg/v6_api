@@ -1,4 +1,4 @@
-"""The answer of the avalanche regions (web.avalanche_regions, #2684)."""
+"""The answers of the avalanche regions (web.avalanche_regions, #2684)."""
 
 import datetime
 from typing import Literal
@@ -41,7 +41,7 @@ class RegionFeature(Inline):
     properties: RegionProperties
 
 
-class AvalancheRegions(ResponseModel):
+class AvalancheRegionPolygons(ResponseModel):
     """The EAWS micro-regions valid on `date`, as a GeoJSON FeatureCollection.
 
     In EPSG:4326 (`simplified=1`: generalized for display, see
@@ -51,3 +51,38 @@ class AvalancheRegions(ResponseModel):
 
     type: Literal['FeatureCollection']
     features: list[RegionFeature]
+
+
+class RegionService(Inline):
+    id: str = Field(description='The EAWS id of the service (`FR`, `CH`, `AT-07`).')
+    name: str
+    url: str | None = Field(
+        description='Its page, in the language asked, else its default one.'
+    )
+    coverage: Literal['bulletin', 'rating'] = Field(
+        description='`rating`: the danger only, without bulletin text (Andorra).'
+    )
+
+
+class RegionSummary(Inline):
+    id: str = Field(description='The EAWS region id.')
+    name: str = Field(description='In the language asked, else English, else the id.')
+    country: str = Field(description='The id prefix (`CH`, `IT-25`).')
+    center: Position = Field(
+        description='A point inside the region, `[lon, lat]` (WGS84).'
+    )
+    bbox: tuple[float, float, float, float] = Field(
+        description='`[west, south, east, north]` (WGS84).'
+    )
+    service: RegionService | None = Field(
+        description='`null` when no service c2c reads covers the region.'
+    )
+    hasPdf: bool = Field(  # noqa: N815
+        description='`/avalanche/bulletins/{region_id}/pdf` exists for it.'
+    )
+
+
+class AvalancheRegions(ResponseModel):
+    """The EAWS micro-regions valid today, without geometry, sorted by id."""
+
+    regions: list[RegionSummary]

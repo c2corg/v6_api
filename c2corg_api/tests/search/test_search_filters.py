@@ -399,6 +399,16 @@ def test_build_query_public_transport_off(monkeypatch):
         assert 'query' not in build_query(params, meta_params, doc_type).to_dict()
 
 
+def test_create_filter_outing_days():
+    # the trips: two days at least
+    assert create_filter('odays', '2', SearchOuting) == Range(days={'gte': 2})
+    assert create_filter('odays', '2,3', SearchOuting) == Range(
+        days={'gte': 2, 'lte': 3}
+    )
+    assert create_filter('odays', 'many', SearchOuting) is None
+    assert create_filter('odays', '2', SearchRoute) is None
+
+
 def test_create_filter_area_ids():
     assert create_filter('a', '', SearchWaypoint) is None
     assert create_filter('a', 'invalid id', SearchWaypoint) is None
