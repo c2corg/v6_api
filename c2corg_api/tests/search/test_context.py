@@ -28,6 +28,21 @@ def test_route_context():
         assert word in kind.split()
 
 
+def test_route_types_context():
+    document = SimpleNamespace(
+        type=ROUTE_TYPE,
+        activities=['hiking'],
+        route_types=['traverse', 'raid'],
+        _areas=[_area('Corse', 'Corsica')],
+    )
+    _, kind = get_context(document)
+
+    for word in ('traversée', 'traversata', 'raid', 'itinérance', 'randonnée'):
+        assert word in kind.split()
+    # "tour" is also a summit ("Tour Ronde")
+    assert 'tour' not in kind.split()
+
+
 def test_waypoint_context():
     document = SimpleNamespace(
         type=WAYPOINT_TYPE,
@@ -67,11 +82,15 @@ def test_other_types_have_no_context():
 
 
 def test_every_activity_has_its_words():
-    from c2corg_api.models.common.attributes import activities, waypoint_types
+    from c2corg_api.models.common.attributes import (
+        activities,
+        route_types,
+        waypoint_types,
+    )
 
     # the types without a word of their own are the ones that say nothing
     without = {'virtual', 'misc'}
-    for value in [*activities, *waypoint_types]:
+    for value in [*activities, *waypoint_types, *route_types]:
         assert (value in KIND_WORDS) or value in without, value
 
 
