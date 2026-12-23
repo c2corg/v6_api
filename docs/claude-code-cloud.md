@@ -8,6 +8,10 @@ built from it by `setup.sh` (`make init-elastic`, a minute or two), there is no 
 
 Only `c2corg/v6_api` and `c2corg/c2c_ui` are needed; the infra repo (`docker_compose`, CD) is not.
 
+Commits are authored by the person behind the session, not by Claude: set `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+`GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` in your own cloud environment (not a shared one). The hooks and the
+pull request check refuse commits by `Claude <noreply@anthropic.com>` and generated branch names.
+
 ## One command
 
 ```bash
@@ -36,7 +40,7 @@ Other containers named `c2c-db` / `c2c-es` may already exist in the environment:
   image) and `artifacts.elastic.co` (the plugin): the package managers setting does not cover them.
 - An environment setup script which pre-pulls images should pull
   `docker.elastic.co/elasticsearch/elasticsearch:9.5.7` (the base of `docker/Dockerfile.elasticsearch`),
-  `ghcr.io/c2corg/c2corg-dev-db:latest` and `docker.io/library/redis:8.6`.
+  `ghcr.io/c2corg/c2corg-dev-db:latest` and `docker.io/library/redis:8.12.2`.
 - Do not use `ghcr.io/c2corg/c2corg-dev-es` in place of the build: it is no longer published, and its last
   image is Elasticsearch 2.4, which the API's client refuses (`elasticsearch.UnsupportedProductError` in
   `make init-elastic`, `"es": "error"` in `/health`, HTTP 500 on the lists with a `bbox`).

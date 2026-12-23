@@ -5,7 +5,7 @@ from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion
 from c2corg_api.models.image_embed import ImageEmbed
 from c2corg_api.models.route import RouteLocale
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_trash import _delete, _entry, _restore
 from c2corg_api.views.markdown import get_locale_image_ids
@@ -160,7 +160,7 @@ def test_rebuild(session, article_id):
     )
     DBSession.flush()
 
-    locales, embeds, links, external = rebuild_image_embeds(DBSession, batch_size=1)
+    locales, embeds, links, external = rebuild_text_references(DBSession, batch_size=1)
 
     assert (locales, embeds, links, external) == (2, 3, 0, 0)
     assert _embeds(session, article_id) == {'fr': [1, 2, 3]}

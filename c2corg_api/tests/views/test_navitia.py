@@ -13,6 +13,7 @@ import requests
 from anyio import to_thread
 from dotenv import load_dotenv
 from shapely.geometry import Polygon
+from sqlalchemy import text
 
 from c2corg_api.httpexceptions import (
     HTTPBadRequest,
@@ -2226,7 +2227,7 @@ def test_waypoint_stops_lookup_counted():
             'c2corg_api.views.navitia.consume_navitia_budget',
             side_effect=HTTPServiceUnavailable('navitia_budget_exceeded'),
         ),
-        mock.patch('c2corg_api.requests.get') as mock_get,
+        mock.patch('requests.get') as mock_get,
         pytest.raises(HTTPServiceUnavailable),
     ):
         c2corg_api._counted_navitia_get('https://api.navitia.io/v1/places/x')
@@ -2287,3 +2288,93 @@ def test_waypoint_keeps_its_stops_when_a_lookup_is_refused():
     ):
         c2corg_api.process_new_waypoint(None, connection, mock.Mock(document_id=42))
     delete.assert_not_called()
+
+
+def test_a_stop_too_far_to_walk_is_not_kept():
+    # Navitia answers walks longer than the max duration asked for
+    import c2corg_api
+
+    connection = mock.Mock()
+    # document type, waypoint type, coordinates
+    connection.execute.return_value.scalar.side_effect = ['w', 'access', '5.0,45.0']
+    places = mock.Mock()
+    places.json.return_value = {
+        'places_nearby': [
+            {
+                'embedded_type': 'stop_area',
+                'id': 'stop_area:1',
+                'name': 'Stop',
+                'stop_area': {'coord': {'lat': '45.0', 'lon': '5.0'}},
+            }
+        ]
+    }
+    stop_info = mock.Mock()
+    stop_info.json.return_value = {
+        'places': [{'stop_area': {'lines': [{'code': '1', 'name': 'Line'}]}}]
+    }
+    journey = mock.Mock()
+    # 1000 m at 1 m/s: 1000 s at most
+    journey.json.return_value = {'journeys': [{'duration': 1001}]}
+    environ = {
+        'NAVITIA_API_KEY': 'a-key',
+        'MAX_DISTANCE_WAYPOINT_TO_STOPAREA': '1000',
+        'WALKING_SPEED': '1',
+        'MAX_STOP_AREA_FOR_1_WAYPOINT': '1',
+    }
+    with (
+        mock.patch.dict(os.environ, environ),
+        mock.patch(
+            'c2corg_api._counted_navitia_get',
+            side_effect=[places, stop_info, journey],
+        ),
+        mock.patch('c2corg_api.delete_waypoint_stopareas') as delete,
+        mock.patch('c2corg_api.link_existing_stop') as link,
+    ):
+        c2corg_api.process_new_waypoint(None, connection, mock.Mock(document_id=42))
+    delete.assert_called_once()
+    link.assert_not_called()
+    assert not any(
+        'INSERT' in str(c.args[0]) for c in connection.execute.call_args_list
+    )
+
+
+def test_a_waypoint_near_a_saved_stop_gets_all_its_lines(session):
+    import c2corg_api
+    from c2corg_api.models.waypoint import Waypoint, WaypointLocale
+
+    waypoint = Waypoint(waypoint_type='access', elevation=1000)
+    waypoint.locales.append(WaypointLocale(lang='fr', title='Parking'))
+    session.add(waypoint)
+    session.flush()
+    connection = session.connection()
+    for line in ('Bus 1 - One', 'Bus 2 - Two'):
+        connection.execute(
+            text(
+                """
+                INSERT INTO guidebook.stopareas
+                    (navitia_id, stoparea_name, line, operator)
+                VALUES ('stop_area:shared', 'Stop', :line, 'Network')
+                """
+            ),
+            {'line': line},
+        )
+
+    c2corg_api.link_existing_stop(
+        connection, 'stop_area:shared', waypoint.document_id, 0.5
+    )
+
+    lines = (
+        connection.execute(
+            text(
+                """
+            SELECT s.line FROM guidebook.waypoints_stopareas ws
+            JOIN guidebook.stopareas s ON s.stoparea_id = ws.stoparea_id
+            WHERE ws.waypoint_id = :waypoint_id ORDER BY s.line
+            """
+            ),
+            {'waypoint_id': waypoint.document_id},
+        )
+        .scalars()
+        .all()
+    )
+    assert lines == ['Bus 1 - One', 'Bus 2 - Two']

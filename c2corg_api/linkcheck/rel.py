@@ -7,7 +7,7 @@ fine lately, reviewed genuine by a moderator, or of a site they trust.
 Never a link taken over, gone (said so by a moderator too) or doubtful
 (dead, failing, parked, suspect), but a suspect one reviewed genuine since
 (the checker clears that review when the page changes again). The copies
-of the Wayback Machine are not checked: never credited (as Wikipedia does;
+of the Wayback Machine, checked or not: never credited (as Wikipedia does;
 anyone can archive a page, and the credit would go to the archive only).
 The rendering (views.markdown.cook) and the invalidation of the cache of
 the documents showing a link (when the checker or a review changes it) use
@@ -20,6 +20,7 @@ from datetime import timedelta
 
 from sqlalchemy import and_, func, or_, select, text
 
+from c2corg_api.linkcheck.wayback import ARCHIVE_HOST
 from c2corg_api.markdown.bare_urls import URL_PATTERN, bare_url_href
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import (
@@ -55,6 +56,8 @@ def is_credited(check, host_review, now):
     """Tell whether a link may be credited, from its check (LinkCheck)."""
     if check is None:
         return host_review == TRUSTED
+    if check.host == ARCHIVE_HOST:
+        return False
     if check.review in NOT_CREDITED_REVIEWS:
         return False
     if check.status == SUSPECT and check.review == GENUINE:
@@ -76,6 +79,7 @@ def credited_condition(now):
         LinkCheck.status == SUSPECT, func.coalesce(LinkCheck.review, '') == GENUINE
     )
     return and_(
+        LinkCheck.host != ARCHIVE_HOST,
         func.coalesce(LinkCheck.review, '').notin_(NOT_CREDITED_REVIEWS),
         or_(LinkCheck.status.notin_(NOT_CREDITED), reviewed_suspect),
         or_(

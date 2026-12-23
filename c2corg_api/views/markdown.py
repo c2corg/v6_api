@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy import inspect, select
 
 from c2corg_api.httpexceptions import HTTPBadRequest
+from c2corg_api.linkcheck.labels import is_other_site_label
 from c2corg_api.linkcheck.rel import credited_urls, text_urls
 from c2corg_api.markdown import (
     MAX_MARKDOWN_LENGTH,
@@ -18,6 +19,8 @@ from c2corg_api.markdown.img import (
     make_image_size_resolver,
     make_image_url_resolver,
 )
+from c2corg_api.markdown.video import canonical as canonical_video
+from c2corg_api.markdown.video import parse as parse_video
 from c2corg_api.models import DBSession
 from c2corg_api.models.common.document_types import BOOK_TYPE, WAYPOINT_TYPE
 from c2corg_api.models.common.fields_waypoint import fields_waypoint
@@ -186,7 +189,7 @@ def get_locale_references(locale):
             ids, text_links, text_urls = get_text_references(value)
             image_ids.update(ids)
             for url, label in text_urls.items():
-                urls[url] = better_label(urls.get(url), label)
+                urls[url] = better_label(urls.get(url), label, url)
             for target_type, target_id, is_url in text_links:
                 # a link written both ways counts as [[type/id|label]]
                 link = (target_id, target_type)
@@ -197,6 +200,20 @@ def get_locale_references(locale):
         {link: is_url for link, is_url in links.items() if link[0] <= _MAX_DOCUMENT_ID},
         urls,
     )
+
+
+def canonical_url(url):
+    """Return the address a text stores for a link (a video: canonical)."""
+    ref = parse_video(url)
+    return canonical_video(ref) if ref else url
+
+
+def _earlier(date, than):
+    """Tell whether a date of addition is before another one."""
+    # None: added before the dates were recorded, so the first
+    if than is None:
+        return False
+    return date is None or date < than
 
 
 def update_text_references(locales, user_id=None, record_new=True):
@@ -212,17 +229,27 @@ def update_text_references(locales, user_id=None, record_new=True):
     embeds = ImageEmbed.__table__
     links = DocumentLink.__table__
     external_links = ExternalLink.__table__
-    added = {
-        (row.document_locale_id, row.url): (row.added_at, row.added_by)
-        for row in DBSession.execute(
-            select(
-                external_links.c.document_locale_id,
-                external_links.c.url,
-                external_links.c.added_at,
-                external_links.c.added_by,
-            ).where(external_links.c.document_locale_id.in_(ids))
-        )
-    }
+    added = {}
+    for row in DBSession.execute(
+        select(
+            external_links.c.document_locale_id,
+            external_links.c.url,
+            external_links.c.added_at,
+            external_links.c.added_by,
+            external_links.c.label,
+        ).where(external_links.c.document_locale_id.in_(ids))
+    ):
+        # a video stored as written before its canonical address (#2978):
+        # the same link, its date and author kept; of several addresses of a
+        # video, the first added, and the labels of all (one of them kept is
+        # no new label)
+        key = (row.document_locale_id, canonical_url(row.url))
+        known = added.get(key)
+        labels = (known[2] if known else set()) | {row.label}
+        if known is None or _earlier(row.added_at, known[0]):
+            added[key] = (row.added_at, row.added_by, labels)
+        else:
+            added[key] = (*known[:2], labels)
     now = datetime.now(UTC) if record_new else None
     for table in (embeds, links, external_links):
         DBSession.execute(table.delete().where(table.c.document_locale_id.in_(ids)))
@@ -247,9 +274,16 @@ def update_text_references(locales, user_id=None, record_new=True):
             for (target_id, target_type), is_url in sorted(locale_links.items())
         ]
         for url in sorted(urls):
-            added_at, added_by = added.get(
-                (locale.id, url), (now, user_id if record_new else None)
-            )
+            new = (now, user_id if record_new else None)
+            added_at, added_by, labels = added.get((locale.id, url), (*new, set()))
+            if (
+                record_new
+                and urls[url] not in labels
+                and is_other_site_label(urls[url], url)
+            ):
+                # its label changed to the address of another site: a new link
+                # to review (see linkcheck.labels)
+                added_at, added_by = new
             external_rows.append(
                 {
                     **common,

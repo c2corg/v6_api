@@ -15,7 +15,6 @@ from starlette.convertors import IntegerConvertor
 import c2corg_api
 from c2corg_api.app import create_fastapi_app
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
-from c2corg_api.models.common.attributes import mailinglists
 from c2corg_api.scripts import export_openapi
 from c2corg_api.security import rate_limiting
 from c2corg_api.tests import configfile as test_configfile
@@ -130,7 +129,6 @@ WRITES_OF_PHASE_3 = {
     ('POST', '/users/validate_change_email/{nonce}'): (['nonce'], None, None),
     ('POST', '/users/renew'): ([], None, 'authenticated'),
     ('POST', '/users/logout'): ([], None, 'authenticated'),
-    ('POST', '/users/mailinglists'): ([], 'MailinglistStatuses', 'authenticated'),
     ('DELETE', '/favourites/folders/{id}'): (['id'], None, 'authenticated'),
     ('DELETE', '/documents/delete/{id}'): (['id'], None, 'authenticated'),
     ('DELETE', '/documents/delete/{id}/{lang}'): (['id', 'lang'], None, 'moderator'),
@@ -191,13 +189,6 @@ class TestOpenApiWriteRoutes:
         markdowns = schemas['Markdowns']
         assert markdowns['type'] == 'object'
         assert markdowns['additionalProperties'] is True
-        # every known list, a boolean, none required, no other one
-        statuses = schemas['MailinglistStatuses']
-        assert set(statuses['properties']) == set(mailinglists)
-        assert {p['type'] for p in statuses['properties'].values()} == {'boolean'}
-        assert not any('default' in p for p in statuses['properties'].values())
-        assert 'required' not in statuses
-        assert statuses['additionalProperties'] is False
 
 
 class TestOpenApiDocument:
@@ -232,6 +223,7 @@ class TestOpenApiDocument:
 SUMMARY_MAX_LENGTH = 60
 SUMMARY_VERBS = {
     'Add',
+    'Apply',
     'Associate',
     'Block',
     'Cancel',
@@ -586,6 +578,8 @@ class TestOpenApiResponses:
             ('GET', '/avalanche-bulletins/regions/{region_id}/ratings'): (
                 'AvalancheRatings'
             ),
+            ('GET', '/avalanche-bulletins/ratings/latest'): 'AvalancheRatingsAll',
+            ('GET', '/avalanche-bulletins/ratings/{day}'): 'AvalancheRatingsAll',
         }.items():
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
@@ -611,8 +605,6 @@ class TestOpenApiResponses:
             ('GET', '/users/following-user/{id}'): 'IsFollowing',
             ('POST', '/users/login'): 'Login',
             ('POST', '/users/logout'): 'Logout',
-            ('GET', '/users/mailinglists'): 'Mailinglists',
-            ('POST', '/users/mailinglists'): 'Empty',
             ('GET', '/users/partners'): 'Partners',
             ('GET', '/users/preferences'): 'FeedPreferences',
             ('POST', '/users/preferences'): 'Empty',
@@ -636,10 +628,6 @@ class TestOpenApiResponses:
                 '$ref': f'#/components/schemas/{component}'
             }, key
         schemas = _document(_app())['components']['schemas']
-        # the mailing lists by their names, which are not Python names
-        assert {'avalanche.en', 'meteofrance-38'} <= set(
-            schemas['Mailinglists']['properties']
-        )
         assert schemas['Null']['type'] == 'null'
         assert schemas['Empty']['additionalProperties'] is False
 
@@ -717,6 +705,22 @@ class TestOpenApiResponses:
             'redirects_to',
             'available_langs',
         }
+        # the types with a preview: the fields of a listing, and the image
+        for prefix in (
+            'articles',
+            'books',
+            'images',
+            'outings',
+            'routes',
+            'waypoints',
+        ):
+            key = ('GET', f'/{prefix}/{{id}}/{{lang}}/preview')
+            assert _schema_of_200(operations[key]) == {
+                '$ref': '#/components/schemas/DocumentPreview'
+            }
+        preview = schemas['DocumentPreview']
+        assert preview['additionalProperties'] is True
+        assert preview['properties']['image']['type'] == ['object', 'null']
         title_prefix = info['properties']['locales']['items']['properties'][
             'title_prefix'
         ]
@@ -848,6 +852,7 @@ _LIMITERS = {
     'navitia_rate_limited',
     'pwned_range_limited',
     'favourites_rate_limited',
+    'user_rate_limited',
     '_check_anonymous_rate_limit',
     'rate_limit_error',
 }
@@ -907,7 +912,8 @@ def _own_nodes(function):
 class TestOpenApiRateLimits:
     def test_every_write_is_rate_limited(self):
         # serve_write counts every write in the quota of its token's account
-        # (or of its favourites): a 429 on each, with its bucket
+        # (or of its favourites, or of the link suggestions of the editor): a
+        # 429 on each, with its bucket
         operations = _operations(_document(_app()))
         writes = {k: op for k, op in operations.items() if k[0] != 'GET'}
         assert writes
@@ -916,11 +922,13 @@ class TestOpenApiRateLimits:
                 '$ref': '#/components/responses/TooManyRequests'
             }, key
             buckets = [limit['bucket'] for limit in operation['x-rate-limit']]
-            assert buckets[-1] == (
-                'favourites'
-                if key[1].startswith(('/favourites/', '/tags/'))
-                else 'write'
-            ), key
+            if key[1].startswith(('/favourites/', '/tags/')):
+                expected = 'favourites'
+            elif key[1] == '/documents/link-suggestions/match':
+                expected = 'link_suggestions_match'
+            else:
+                expected = 'write'
+            assert buckets[-1] == expected, key
 
     def test_sensitive_routes(self):
         app = _app()

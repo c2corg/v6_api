@@ -1,10 +1,11 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.search import index_name, search_documents
+from c2corg_api.security.discourse_client import APIDiscourseClient
 from c2corg_api.tests import (
     assert_body_equal,
     assert_errors_contain,
@@ -103,6 +104,75 @@ def test_update_account_email_discourse_down(client, settings, passwords, discou
     _update_account_field_discourse_down(
         discourse, client, settings, passwords, 'email', new_email
     )
+
+
+def _forum_answers(discourse, settings, by_external_id_status):
+    """Use the real client, with a forum whose lookup of the account answers so."""
+    calls = []
+
+    def answer(verb, url, **kwargs):
+        calls.append((verb, url))
+        response = MagicMock(status_code=by_external_id_status, reason='error')
+        response.ok = by_external_id_status == 200
+        response.headers = {'content-type': 'application/json; charset=utf-8'}
+        if '/users/by-external/' in url:
+            response.json.return_value = {'user': {'id': 42}}
+        else:
+            response.json.return_value = {'id': 42}
+        if not response.ok:
+            response.json.side_effect = ValueError
+        return response
+
+    discourse.use(APIDiscourseClient(settings))
+    return calls, patch('pydiscourse.client.requests.request', side_effect=answer)
+
+
+def test_update_account_name_without_forum_account(
+    client, session, user_ids, passwords, queue_config, discourse, settings
+):
+    """Change the name of a user without a forum account, creating nothing."""
+    calls, forum = _forum_answers(discourse, settings, 404)
+    with forum:
+        data = {'currentpassword': passwords['contributor'], 'name': 'changed'}
+        post_json_with_contributor(client, '/users/account', data, status=200)
+
+    assert [verb for verb, _ in calls] == ['GET']
+    user_id = user_ids['contributor']
+    user = session.get(User, user_id)
+    session.refresh(user)
+    assert user.name == 'changed'
+
+    # the search index and the cache version still follow the change
+    sync_es_queue(session, queue_config)
+    search_doc = search_documents[USERPROFILE_TYPE].get(
+        id=user_id, index=index_name(USERPROFILE_TYPE)
+    )
+    assert search_doc['title_en'] == 'changed contributor'
+    scenarios.check_cache_version(session, user_id, 3)
+
+
+def test_update_account_name_forum_account_synced(
+    client, session, user_ids, passwords, queue_config, discourse, settings
+):
+    """Sync the forum account when there is one."""
+    calls, forum = _forum_answers(discourse, settings, 200)
+    with forum:
+        data = {'currentpassword': passwords['contributor'], 'name': 'changed'}
+        post_json_with_contributor(client, '/users/account', data, status=200)
+
+    assert [verb for verb, _ in calls] == ['GET', 'POST']
+
+
+def test_update_account_name_forum_error(
+    client, session, user_ids, passwords, discourse, settings
+):
+    """Refuse the change when the forum fails, as before."""
+    calls, forum = _forum_answers(discourse, settings, 502)
+    with forum:
+        data = {'currentpassword': passwords['contributor'], 'name': 'changed'}
+        post_json_with_contributor(client, '/users/account', data, status=500)
+
+    assert [verb for verb, _ in calls] == ['GET']
 
 
 def test_update_account_name_discourse_up(

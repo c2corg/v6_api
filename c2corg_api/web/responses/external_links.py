@@ -34,6 +34,14 @@ class LinkArchive(ResponseModel):
     review: Literal['validated', 'refused'] | None = None
     reviewed_at: datetime.datetime | None = None
     reviewed_by: UserSummary | None = None
+    copy_status: Literal['unchecked', 'ok', 'failing', 'dead'] | None = Field(
+        None,
+        description='The check of the copy the texts link (review validated): '
+        'whether the archive still shows it, checked again every 5 years once '
+        'fine; dead: it does not any more, to fix by hand. Null: not checked '
+        'yet, or no copy used.',
+    )
+    copy_checked_at: datetime.datetime | None = None
 
 
 class ArchiveDecision(ResponseModel):
@@ -77,11 +85,37 @@ class ExternalLinkDocument(TitledDocument):
     langs: list[str] = Field(description='The languages of its texts linking it.')
     fields: list[str] = Field(description='Its fields holding it (`url`...).')
     labels: list[str] = Field(description='The labels of the link in its texts.')
+    other_site_labels: list[str] = Field(
+        description='Its labels that are the address of another site than the '
+        'link: a link half updated, or deceptive.'
+    )
     bare: bool = Field(description='A text writes the address alone.')
     added_at: datetime.datetime | None = Field(
         description='When the link was last added to it; null: before it was recorded.'
     )
     added_by: UserSummary | None
+
+
+class LinkVideo(ResponseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            'description': (
+                'The video of a link to YouTube, Vimeo or Dailymotion, as its site '
+                'says (oEmbed, asked by the video checker); null: not a video.'
+            ),
+            'type': ['object', 'null'],
+        }
+    )
+
+    provider: Literal['youtube', 'vimeo', 'dailymotion']
+    video_id: str
+    status: Literal['ok', 'gone', 'restricted', 'unchecked'] = Field(
+        description='`ok`: it plays; `gone`: removed; `restricted`: private, or '
+        'not playable on other sites; `unchecked`: not asked yet.'
+    )
+    title: str | None = Field(description='`ok` only.')
+    author_name: str | None = Field(description='`ok` only.')
+    checked_at: datetime.datetime | None
 
 
 class ExternalLink(ResponseModel):
@@ -124,6 +158,7 @@ class ExternalLink(ResponseModel):
     )
     hand_check_due: bool
     new: bool = Field(description='Added lately by a contributor, and not reviewed.')
+    video: LinkVideo | None
 
 
 class ExternalLinks(ResponseModel):
@@ -135,6 +170,9 @@ class ExternalLinks(ResponseModel):
     new_links: int = Field(description='The links added lately (`new`).')
     archived_links: int = Field(
         description='The links replaced by their archived copy (`archived`).'
+    )
+    videos_not_playable: int = Field(
+        description='The links of videos removed or not playable (`video`).'
     )
     links: list[ExternalLink]
 

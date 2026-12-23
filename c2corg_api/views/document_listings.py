@@ -1,4 +1,4 @@
-from sqlalchemy.orm import contains_eager, joinedload, load_only, subqueryload
+from sqlalchemy.orm import joinedload, load_only, subqueryload
 from sqlalchemy.sql.expression import and_
 from sqlalchemy.sql.functions import func
 
@@ -14,8 +14,7 @@ from c2corg_api.models.document import (
 )
 from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.outing import Outing
-from c2corg_api.models.user import User
-from c2corg_api.models.user_profile import UserProfile
+from c2corg_api.models.user import add_load_for_profiles, add_profile_filter
 from c2corg_api.schemas.area import area_listing_schema
 from c2corg_api.views import set_best_locale, to_json_dict
 from c2corg_api.views.license import get_license
@@ -192,24 +191,6 @@ def _load_documents(document_ids, clazz, base_query):
     documents = base_query.filter(clazz.document_id.in_(document_ids)).all()
 
     return documents
-
-
-def add_load_for_profiles(document_query, clazz):
-    if clazz == UserProfile:
-        # for profiles load names together from the associated user
-        document_query = add_profile_filter(document_query, clazz).options(
-            contains_eager(UserProfile.user).load_only(
-                User.id, User.name, User.forum_username
-            )
-        )
-    return document_query
-
-
-def add_profile_filter(document_query, clazz):
-    if clazz == UserProfile:
-        # make sure only confirmed accounts are returned
-        document_query = document_query.join(User).filter(User.email_validated)
-    return document_query
 
 
 def add_load_for_locales(base_query, clazz, clazz_locale, load_only_fields=None):

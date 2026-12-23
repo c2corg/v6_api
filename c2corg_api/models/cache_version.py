@@ -1,6 +1,7 @@
 import logging
+import time
 
-from sqlalchemy import text
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql.functions import func
 from sqlalchemy.sql.schema import Column, ForeignKey
@@ -9,11 +10,15 @@ from sqlalchemy.sql.sqltypes import DateTime, Integer
 from c2corg_api import caching
 from c2corg_api.models import Base, DBSession, schema
 from c2corg_api.models.document import Document
+from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 
 log = logging.getLogger(__name__)
+
+# 2020-01-01, UTC: the versions from the time fit in an integer until 2088
+VERSIONS_EPOCH = 1577836800
 
 
 class CacheVersion(Base):
@@ -67,6 +72,38 @@ def update_cache_version_direct(document_id):
     )
 
 
+def get_cache_versions(document_ids):
+    """Return the versions of documents, by document id."""
+    return dict(
+        DBSession.query(CacheVersion.document_id, CacheVersion.version)
+        .filter(CacheVersion.document_id.in_(document_ids))
+        .all()
+    )
+
+
+def continue_cache_versions(document_ids, former_versions):
+    """Put the versions of documents inserted again after their former ones.
+
+    The version of a document goes with it when it is deleted: restored, it
+    would start again from 1, and go through the cache keys and ETags of its
+    former texts.
+    `former_versions` are the ones when deleted, by document id. For a document
+    without one, the version comes from the time, in seconds since 2020: far
+    above the number of changes of any document.
+    """
+    from_time = int(time.time()) - VERSIONS_EPOCH
+    for document_id in document_ids:
+        former = former_versions.get(document_id, from_time)
+        # never lower than the current one: a document may be restored by two
+        # requests at once
+        DBSession.query(CacheVersion).filter(
+            CacheVersion.document_id == document_id
+        ).update(
+            {CacheVersion.version: func.greatest(CacheVersion.version, former + 1)},
+            synchronize_session=False,
+        )
+
+
 def update_cache_version_for_area(area):
     """Invalidate the cache keys of the documents in an area.
 
@@ -92,6 +129,33 @@ def update_cache_version_for_map(topo_map):
     DBSession.execute(
         text('SELECT guidebook.update_cache_version_for_map(:document_id)'),
         {'document_id': topo_map.document_id},
+    )
+
+
+def update_cache_version_of_contributions(user_id):
+    """Invalidate the cache keys of the documents that show the name of a user.
+
+    That is, the documents the user created or changed. The author of an outing
+    is also shown where it is listed (its routes, waypoints...): the documents
+    that depend on the outings are updated too.
+    """
+    document_ids = (
+        select(DocumentVersion.document_id)
+        .join(
+            HistoryMetaData, HistoryMetaData.id == DocumentVersion.history_metadata_id
+        )
+        .where(HistoryMetaData.user_id == user_id)
+    )
+    DBSession.execute(
+        update(CacheVersion)
+        .where(CacheVersion.document_id.in_(document_ids))
+        .values(version=CacheVersion.version + 1)
+        .execution_options(synchronize_session=False)
+    )
+    DBSession.execute(
+        select(func.guidebook.update_cache_version(Document.document_id, Document.type))
+        .where(Document.document_id.in_(document_ids))
+        .where(Document.type == OUTING_TYPE)
     )
 
 

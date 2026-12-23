@@ -306,7 +306,9 @@ def checked_links(session, documents, user_ids, monkeypatch):
         content_type='text/html',
         title='Topo',
     )
-    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: answer)
+    monkeypatch.setattr(
+        checker, 'fetch', lambda url, read_body=True, timeout=None: answer
+    )
 
 
 @pytest.mark.usefixtures('checked_links')

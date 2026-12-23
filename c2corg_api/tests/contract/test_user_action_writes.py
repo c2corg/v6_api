@@ -83,7 +83,7 @@ class TestFollowAndBlockWrites:
 
 
 @pytest.mark.usefixtures('discourse')
-class TestPreferencesAndMailinglistsWrites:
+class TestPreferencesWrites:
     @contract(('POST', '/users/preferences'))
     def test_invalid_preferences(self, browser):
         body = {'followed_only': 'maybe', 'activities': ['flying'], 'langs': ['xx']}
@@ -91,18 +91,6 @@ class TestPreferencesAndMailinglistsWrites:
             '/users/preferences', body, user='contributor', status=422
         )
         check_snapshot('users_preferences_invalid', response)
-
-    @contract(('POST', '/users/mailinglists'))
-    def test_unknown_mailinglist(self, browser):
-        with patch('c2corg_api.emails.email_service.EmailService._send_email'):
-            response = browser.post(
-                '/users/mailinglists',
-                {'no-such-list': True},
-                user='contributor',
-                # refused by the schema of the body (#2878)
-                status=422,
-            )
-        check_snapshot('users_mailinglists_unknown', response)
 
 
 REMOVAL_ROUTES = [

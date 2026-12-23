@@ -81,7 +81,7 @@ TAGS = [
     {
         'name': MAP_LAYERS,
         'description': 'The heatmaps, tracks and peaks a map shows for the '
-        'documents in a box.',
+        'documents in a box, and the tiles of the airspaces.',
     },
     {
         'name': PUBLIC_TRANSPORT,
@@ -126,7 +126,8 @@ TAGS = [
     {
         'name': LINK_AND_IMAGE_CHECKS,
         'description': 'For the moderators: the broken or suspicious links '
-        'of the texts, and the orphan, broken or duplicate images.',
+        'of the texts, the internal links to add, and the orphan, broken or '
+        'duplicate images.',
     },
     {
         'name': SERVICE,

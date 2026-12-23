@@ -18,7 +18,7 @@ a schema yet, and the query parameters a write route reads in its view are not d
 [#2878](https://github.com/c2corg/v6_api/issues/2878) tracks the rest.
 
 The body of a write route comes from the schema of its body validator (`body_validator`). A view that checks the rules
-of its body itself (e.g. `POST /cooker`, `POST /users/mailinglists`) declares its schema with `@write(body=...)`: the
+of its body itself (e.g. `POST /cooker`) declares its schema with `@write(body=...)`: the
 body is validated against it first (an invalid body answers 422, as a `body_validator`), then the view's validators
 check the rest (400). A write without a body (`POST /users/logout`, `DELETE /documents/delete/{id}`,
 `POST /documents/deleted/{id}/restore`...) has no `requestBody`; `DELETE /associations` has one.

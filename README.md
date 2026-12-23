@@ -203,9 +203,11 @@ make lint     # ruff check + ruff format --check, as in CI
 make audit    # known vulnerabilities of the locked dependencies (exceptions: AUDIT_IGNORE in the Makefile)
 ```
 
-A git pre-commit hook runs ruff before each commit (installed by the setup). It uses the Python of the
-app container: commit from the dev container (VS Code does), or install `pre-commit` on the host too
-(`uv tool install pre-commit` or `brew install pre-commit`) to commit from a host terminal.
+Git hooks run ruff before each commit and refuse commits authored by Claude and generated `claude/...` or
+`ccr-...` branch names (`scripts/check-authorship.sh`), at commit and at push. The setup installs them; in an
+existing clone, run `pre-commit install` again. They use the Python of the app container: commit from the dev
+container (VS Code does), or install `pre-commit` on the host too (`uv tool install pre-commit` or
+`brew install pre-commit`) to commit from a host terminal.
 
 ### Other
 
@@ -220,6 +222,25 @@ app container: commit from the dev container (VS Code does), or install `pre-com
   then the names of the document types (`c2corg_w`...) are switched to them as aliases, atomically.
   The first time, if they are still real indices, run once with `--replace-index` (short search gap).
   `--keep-old` keeps the previous indices instead of deleting them.
+- What the indices hold for the text search (mapping version 2):
+  - the titles of every language, in three fields (`raw` whole words, `ngram` prefixes, `contentheavy` stemmed). The
+    analyzers of the queries expand the synonyms of `c2corg_api/search/synonyms.py` (`st`/`saint`, `mt`/`mont`,
+    `aig`/`aiguille`...; the orientations `n`/`nord`/`north`... in the `raw` fields only), the index keeps the
+    titles as written. The rules are Elasticsearch synonym sets: once changed, `update_es_synonyms production.ini`
+    applies them to the live indices, without a reindex;
+  - `context` and `context_kind` of the waypoints, routes, outings, books and maps (`c2corg_api/search/context.py`):
+    the titles of their areas, the words of their type and activities (`KIND_WORDS`, in fr, en, it, de, es), the
+    author, editor and ISBN of the books, the code and editor of the maps. They are searched only when the strict
+    search of several words finds fewer than 5 documents of a type (not one word: every keystroke would search
+    twice), never in the strict query;
+  - `content_<lang>` of the articles: their summary and description without bbcodes, Markdown links and URLs,
+    searched after their title;
+  - `popularity` of the waypoints and routes, `1 + 0.02 * log10(1 + number of outings)` (at most 1.05; the outings of
+    a waypoint are those of its routes), a factor of the score. The one of a route is refreshed when an outing is
+    (un)associated; the one of a waypoint when it is indexed for another reason and by `reindex_es`.
+  - Known staleness, until a full reindex: the `context` of a document keeps the old title of an area that was
+    renamed; the popularity is refreshed when a route or a waypoint is indexed and by a full reindex, not when an
+    outing is deleted.
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
 
@@ -231,9 +252,7 @@ migrations compatible with the version still serving.
 - `c2corg_api_preflight [--check-es-mapping] [config_uri]`, run in the image before `alembic upgrade head`.
   It lists the environment variables that are missing (`REQUIREMENTS` in `c2corg_api/scripts/preflight.py`:
   the ones whose default in `config/env.default` is wrong in a deployed API, like `jwt_secret_key` or
-  `db_password`; `NAME_FILE=/path` gives `NAME` from a file, as for Docker secrets, for the names of
-  `config/env.default`; the container environment then `.env` are read as `scripts/env_replace` does, see
-  `c2corg_api/envfiles.py`). Exit status: 0 ok,
+  `db_password`; they are read from the container environment). Exit status: 0 ok,
   1 variables missing, 2 a check could not run, 3 the indices have no mapping version, 4 their mapping version
   is not the one of the image. `--check-es-mapping` is the last two checks.
 - `c2corg_api_smoke [--revision SHA] [base_url]`, run by the infra repository after each instance is
@@ -266,7 +285,7 @@ Production and the dev stack run the same versions:
 | Web framework | FastAPI, served by uvicorn                                                                    |
 | PostgreSQL    | PostgreSQL 18 + PostGIS 3.6 (dev: image `ghcr.io/c2corg/c2corg-dev-db`, an anonymized extract) |
 | Elasticsearch | 9.5 (+ analysis-icu, `docker/Dockerfile.elasticsearch`), the dev index built locally          |
-| Redis         | 8.6                                                                                           |
+| Redis         | 8.12.2                                                                                        |
 
 The `prod` job of the CI (`.github/workflows/ci.yml`) runs the tests on these versions; bump them together.
 

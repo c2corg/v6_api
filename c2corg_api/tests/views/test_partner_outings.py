@@ -667,15 +667,15 @@ class TestItems:
 
 def test_credits_come_from_the_adapters():
     from c2corg_api.partners.sources import REGISTRY
-    from c2corg_api.views import partner_outings as view
+    from c2corg_api.views import partner_common as view
 
     assert set(view.SITES) == {view.C2C, *REGISTRY}
     for name, adapter in REGISTRY.items():
-        assert view._credit(name) == {
+        assert view.credit(name) == {
             'site': adapter.site_name,
             'site_url': adapter.site_url,
         }
-    assert view._credit(view.C2C)['site'] == 'camptocamp.org'
+    assert view.credit(view.C2C)['site'] == 'camptocamp.org'
 
 
 class TestSources:

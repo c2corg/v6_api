@@ -12,10 +12,13 @@ The code is in two parts:
 - `c2corg_api/harvest/`: the generic part. `harvester.py` (what a harvester is), `policy.py` (when to fetch a source
   again), `runner.py` (the tick, the claims, the errors, the health status).
 - `c2corg_api/avalanche_bulletins/`: the avalanche harvesters (`harvesters.py`), the requests and parsing shared with
-  the on-demand fetch (`meteofrance.py`, `caaml.py`), the storage (`store.py`, `weather.py`) and the read path
-  (`regions.py`, `cache.py`, routes in `c2corg_api/web/avalanche_bulletins.py`).
+  the on-demand fetch (`meteofrance.py`, `caaml.py`, `pyavacore.py`), the storage (`store.py`, `weather.py`) and the read path
+  (`regions.py`, `cache.py`, routes in `c2corg_api/web/avalanche_bulletins.py`). `region_polygons.py` harvests the
+  EAWS micro-region *polygons* (a different table, `avalanche_regions`: see "Avalanche regions" below), not the
+  bulletins.
 
-The tables are created by the migration `5e3c1a7b9d42` (`alembic_migration/versions/`). See the
+The tables are created by the migration `5e3c1a7b9d42` (`alembic_migration/versions/`; `avalanche_regions`:
+`b3f0c6a2d7e1`). See the
 [background jobs diagram](https://c2corg.github.io/v6_api/architecture/batch.html) (the scheduler, the harvest tick, the
 harvesters and where a new one plugs in) and the
 [backend diagram](https://c2corg.github.io/v6_api/architecture/backend.html).
@@ -78,14 +81,18 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
 
 - `harvest.enabled` (`common.ini.in`, from `harvest_enabled` in `config/env.default`, `false` by default) switches on
   all the harvesters; `harvest.<name>.enabled` (`harvest.avalanche.meteofrance.enabled` from
-  `harvest_meteofrance_enabled`, `harvest.avalanche.caaml.enabled` from `harvest_caaml_enabled`) overrides it for one
+  `harvest_meteofrance_enabled`, `harvest.avalanche.caaml.enabled` from `harvest_caaml_enabled`,
+  `harvest.avalanche.pyavacore.enabled` from `harvest_pyavacore_enabled`) overrides it for one
   harvester: `true` or `false`, empty (the default) to follow `harvest.enabled`. The most specific switch set wins:
   for `partners.skitour`, `harvest.partners.skitour.enabled`, else `harvest.partners.enabled` (a group), else
   `harvest.enabled`. `config/env.default` sets `harvest.partners.enabled` to `true` (`false` in `env.test`): the
-  partner sources run whatever `harvest.enabled`, unless switched off. Set them in an env file
+  partner sources run whatever `harvest.enabled`, unless switched off. `harvest.avalanche.regions.enabled`
+  (`harvest_regions_enabled`, #2684) is on the same footing: `true` by default (`env.default`), since serving the
+  micro-region polygons does not need a bulletin harvester switched on. Set them in an env file
   (`config/env.local`, or the one given with `make CONFIG=... load-env`), then `make load-env`.
 - With no harvester switched on, the scheduler registers none of the harvest jobs (tick, pruning, compaction).
 - Without `METEOFRANCE_API_KEY`, the Météo-France harvester lists no source: its sources get disabled.
+  `OPENAIP_API_KEY` does the same for `openaip.airspaces`, whose switch is off by default (see "Airspaces").
 
 ## State and health
 
@@ -105,7 +112,9 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
 A disabled source is deleted 30 days later, with its payloads; its bulletins stay (`source_id` set to null).
 
 `GET /health` has a `harvest` section: by harvester, its enabled `sources`, those `failing` (`error_count > 0`) and
-`last_run`, the latest run that raised no error (column `last_success`). It is not a proof of data: a partner source
+`last_run`, the latest run that raised no error (column `last_success`), and `errors`: the first 20 failing source
+IDs, sorted by ID (`failing` is the whole count). Detailed errors stay in the logs and database because they can
+contain sensitive data. This is not a proof of data: a partner source
 `disabled` for a missing key also runs without error. Its real state is in `GET /partner-outings/sources`. A failing source does not fail the health check (the last data is still read); `harvest` is
 `null` if the query fails, `{}` while nothing is harvested.
 
@@ -123,8 +132,16 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   regions and all the regions holding them (`AT-07-14-01`: `AT-07-14`, `AT-07`, `AT`), GIN-indexed, to find the
   bulletins of a region at any level.
 - **`avalanche_bulletin_regions`**: the danger of each region on each day, from its latest publication of the day: the
-  maximum rating (1-5), the ratings below and above the elevation bound, all the bands, the problems and the aspects.
-  A few hundred rows a day, **kept forever** for the history of the danger.
+  maximum rating (1-5), the ratings below and above the elevation bound, all the bands, the problems and the aspects,
+  and the `valid_start`/`valid_end` of the publication it is from (backfilled by the migration from
+  `avalanche_bulletins.valid_start`/`valid_end` through the `bulletin` FK; null when that publication was already
+  pruned, so the row is never current). A few hundred rows a day, **kept forever** for the history of the danger.
+- **Day fan-out**: a bulletin whose validity spans several days (ICGC, Romania...) is stored for every day it covers,
+  one row each, not only its `main_date` (`store.main_dates`, the same rule as pyAvaCore's `main_dates()`): the first
+  day is the one after `valid_start` from 15:00 CET (an overnight bulletin), one more per full day of validity, until
+  less than a day is left; `main_date` itself is always the last day written, whatever the computed run ends on. A
+  later publication of the same region and day replaces the earlier one by `publication_time` (ties included), the
+  other days of a multi-day bulletin untouched.
 - **Superseded publications**: a publication whose regions are all in a later publication of the same provider,
   language and day is deleted after **7 days** (`prune_harvest`, 02:00).
 - **Compaction**: the 1st of each month at 03:00, `compact_avalanche_bulletins` removes the bulky `customData` of the
@@ -141,7 +158,135 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   new snow by day). The latest publication wins, a forecast hour becoming an observed one; a correction at the same
   publication time too; the other languages, the same, write nothing. `weather.weather()` reads it (no route yet).
 
+## Avalanche regions
+
+The EAWS micro-region **polygons** (gitlab.com/eaws/eaws-regions, `public/micro-regions`), not the bulletins: a
+different table (`avalanche_regions`), a different harvester (`avalanche.regions`,
+`avalanche_bulletins/region_polygons.py`), and a different route (`GET /avalanche-regions`). Decision (#2684, #2685):
+the API serves these polygons, not `@eaws/pmtiles` (used by the UI for the bulletins, c2corg/c2c_ui#5171): answering
+"which avalanche region is a route/outing in" needs PostGIS, server-side.
+
+- **Table**: `region_id`, `start_date`/`end_date` (half-open, `start_date <= day < end_date`, `end_date` null: still
+  current; 166 EAWS features have no `start_date`, defaulted to `1900-01-01`), `names` (`{lang: name}`), `country`
+  (the id prefix), `source` (the EAWS file, e.g. `ES-CT`: **never** derived from the id prefix — `ES-CT-L-04` is
+  ICGC's, not Lauegi's `ES-CT-L`, which only publishes `L-01..03`), `geom` and `geom_simplified`
+  (`geometry(MultiPolygon, 3857)`, the SRID of `documents_geometries`, GiST-indexed), `updated_at`. PK
+  `(region_id, start_date)`: a region re-cut between seasons keeps its former polygon, a past day needs it.
+- **Harvester** (`avalanche.regions`, its own switch, see "Switching it on"): weekly (`Policy(default_every=10080)`,
+  no season, no window: a region is re-cut a few times a year at most), `keep_payloads_days = 0` (the files are a few
+  MB, not worth keeping). One source per EAWS country file (all of them except `IT-MeteoMont`, whose regions mostly
+  overlap AINEVA's: a documented gap, not a harvested one), plus one per language of `micro-regions_names`: the two
+  kinds of sources are fetched and stored independently, so a names file harvested before or after the polygons of
+  its regions converges either way (the `UPDATE` of `_store_names` merges into whatever rows already exist). A
+  country file groups its features by `(id, start_date, end_date)` and unions the duplicates (a few ids of some files
+  are split in several features of the same validity) before storing. Each feature is first normalised in Python
+  (`_polygonal`): `shapely.force_2d` (IT-23, IT-25, IT-36, SI and FR mix 2D and 3D features, which PostGIS cannot
+  collect into one coverage), `make_valid`, then only its polygonal parts are kept (a self-intersecting ring is made
+  valid as a polygon plus a line, which a `MultiPolygon` column refuses); a feature with no polygon left fails the
+  source with a `ValueError`. The staging insert keeps `ST_CollectionExtract(ST_MakeValid(ST_Force2D(...)), 3)` as a
+  last guard. `geom_simplified` is `ST_CoverageSimplify` (PostGIS >= 3.4: the regions of a file tile each other, so
+  simplifying them together avoids the slivers of a per-polygon simplify) when `ST_CoverageInvalidEdges` finds the
+  coverage valid, else `ST_SimplifyPreserveTopology` (same tolerance, `0.0005°`). The current regions
+  (`end_date IS NULL`) and the retired ones are two coverages checked and simplified apart (they overlap each other by
+  construction), and any PostGIS error, the validity check included, falls back for its group instead of failing the
+  source.
+  The upsert never deletes a row.
+- **Route**: `GET /avalanche-regions?date=&bbox=&simplified=&lang=` answers the regions valid on `date` (default
+  today CET) as a GeoJSON `FeatureCollection` (`ST_Transform` to WGS84, coordinates rounded to 5 decimals); `bbox`
+  (WGS84) filters by bounding box (`&&`, GiST); `properties.provider` is `null` for now (the coverage/provider
+  registry is #2683/#2684 PR 3b); `properties.name` in the language asked, else English, else the region id. Redis
+  (`cache_avalanche_regions`), keyed by `(date, bbox, simplified, lang, version)` (`region_polygons.version`: the
+  rows and the last `updated_at` of the period and box asked), with an `ETag` of the same key: kept an hour, a
+  browser revalidates with `If-None-Match` after that.
+- **#2685** ("which avalanche region is this route/outing in"): `region_polygons.regions_for_geometry(session,
+  geometry, day)` answers the region ids a geometry intersects on a day (`ST_Intersects`), `geometry` being anything
+  PostGIS accepts where a geometry column is expected — a WKBElement, or a column/subquery expression in the same
+  SRID (3857) as `documents_geometries.geom`/`geom_detail`. Example, the regions of a route's `geom_detail`:
+
+  ```python
+  from sqlalchemy import select
+  from c2corg_api.avalanche_bulletins.region_polygons import regions_for_geometry
+  from c2corg_api.models.document import DocumentGeometry
+
+  geom_detail = (
+      select(DocumentGeometry.geom_detail)
+      .where(DocumentGeometry.document_id == route_id)
+      .scalar_subquery()
+  )
+  region_ids = regions_for_geometry(session, geom_detail, date.today())
+  ```
+
+  Not plugged into the route/outing answers yet (no field added to them by this PR): #2685 will call it when a
+  route or outing is read or written, most likely storing the result (a day it was computed changes with the
+  regions, not with the route) rather than joining at every read.
+
+## Waypoint restrictions
+
+The status and restrictions of the paragliding sites (#2806): a harvester (`restrictions.ffvl`,
+`c2corg_api/waypoint_restrictions/ffvl.py`) and a table outside the wiki tables and their archives,
+`waypoint_restrictions` (migration `4f2b8d6e1a93`), as decided on the issue.
+
+- **Source**: the FFVL open data on data.gouv.fr (« Terrains de pratique de la FFVL », Licence Ouverte 2.0), one JSON
+  file of all its sites (about 2,600, a few MB), republished every night under a new address: the harvester reads the
+  dataset first (`DATASET_URL`), then the file. Once a day (`Policy(default_every=1440)`), no payload kept. A file of
+  fewer than `MIN_SITES` sites is an error, not the end of the sites.
+- **Matching**: a `paragliding_takeoff` or `paragliding_landing` whose `url` is the page of an FFVL site (a host
+  `ffvl.fr` or `*.ffvl.fr`, the site id last in the path or as `suid`/`id` in the query), not merged. No matching by
+  name or distance: a contributor links the two.
+- **Table**: one row by waypoint and source (PK `(waypoint_id, source)`, FK on `waypoints` with `ON DELETE CASCADE`):
+  `source_ref` (the FFVL `suid`), `status` (`actif`, `interdit`, `interdit_sauf_autorisation`,
+  `actif_autorisation_systematique_requise`, `non_praticable_temporaire`), `restrictions`, `warnings`, `alert` (the
+  texts as published: `restrictions`, `warnings`, `alert_msg`), `source_updated_at` (`last_modification_datetime`)
+  and `fetched_at` (the last time the row was written).
+- **Writes**: only the rows that changed, and the rows of the waypoints no longer linked are deleted; the cache
+  version of those waypoints only is incremented, so their pages are answered again.
+- **Read**: `GET /waypoints/{id}` (not in the editing view) of a take-off or landing has `restrictions`, a list of
+  these rows (empty without any); the other waypoint types have no such key.
+- **Switch**: `harvest.restrictions.ffvl.enabled` (`harvest_restrictions_ffvl_enabled`, empty: as `harvest.enabled`).
+
+## Airspaces (openAIP)
+
+The airspaces shown on the maps for free flight (c2corg/c2c_ui#5359), from openAIP (www.openaip.net, CC BY-NC 4.0:
+credit openAIP wherever they are shown). The country exports of its site are signed links valid 24 hours: the
+harvester reads its Core API instead (`GET https://api.core.openaip.net/api/airspaces?country=&page=&limit=`), with
+the key of an openAIP account in the header `x-openaip-api-key`.
+
+- **Key and switch**: `OPENAIP_API_KEY` (environment variable, never in an .ini or a file of the repository);
+  without it, the harvester lists no source and its sources get disabled. `harvest.openaip.airspaces.enabled`
+  (`harvest_openaip_airspaces_enabled`) is `false` in `env.default`, whatever `harvest.enabled`: switch it on once
+  the key is set.
+- **Harvester** (`openaip.airspaces`, `c2corg_api/airspaces/openaip.py`): one source per country (`FR`, `CH`, `IT`,
+  `AT`, `ES`), weekly (`Policy(default_every=10080)`, an airspace changes with the AIRAC cycles at most), a country
+  a tick (`requests_per_minute = 1`: each reads a few pages of 1000), `keep_payloads_days = 0`. The pages are read
+  until openAIP gives no `nextPage` (at most 30). The payload is the airspaces sorted by id, so the runner skips a
+  country whose airspaces did not change.
+- **Kept**: the types that matter to free flight (restricted, danger, prohibited, CTR, TMZ, RMZ, TMA, TRA, TSA,
+  ATZ, MATZ, gliding sector, MTA, CTA, aerial sporting or recreational activity (parachuting, winches, free flight:
+  ENR 5.5), low altitude overflight restriction, LTA, MCTR: `KEPT_TYPES`) whose floor is below FL195, or
+  unknown (better shown than missed). The vertical limits are stored as openAIP gives them (value, unit 0 m / 1 ft /
+  6 FL, reference datum 0 GND / 1 MSL / 2 STD).
+- **Table** `airspaces`: PK `(country, openaip_id)`, `geom` a `geometry(MultiPolygon, 3857)` (made valid, polygonal
+  parts only, GiST-indexed). An airspace across a border is listed by both countries, one row each: each country
+  deletes only its own rows, so one cannot remove what the other still lists; a reader takes one row by
+  `openaip_id`. An airspace that did not change is not written (`updated_at` stays).
+- **Guards**: an empty answer, or one without any airspace of a kept type (every country has CTRs), or none whose
+  geometry is left a polygon (only `Polygon`/`MultiPolygon` are read), fails the source instead of deleting its
+  airspaces (the polygons the answer brings are counted, not the rows already stored); so does an incomplete one (a
+  page without `items`, or fewer distinct airspaces than its `totalCount`), or one slower than 5 minutes for all its
+  pages (read by a thread given up when the time is out: the timeouts only bound each read); an HTTP
+  error (401: a wrong key, 429: the rate limit of openAIP) fails it too,
+  retried by the backoff (up to every 12 hours).
+- **Tiles**: `GET /airspaces/tiles/{z}/{x}/{y}.mvt` (`web/airspaces.py`, `airspaces/tiles.py`) answers a Mapbox
+  vector tile (`application/vnd.mapbox-vector-tile`) of one layer, `airspaces`: a polygon by airspace (`ST_AsMVT`,
+  extent 4096, buffer 64), an airspace listed by two countries drawn once, with `openaip_id`, `name`, `type`,
+  `icao_class` and the six limit columns. Empty under zoom 5 (whole countries per tile), no tile
+  above zoom 12 (422: the map overzooms); `x`/`y` outside the zoom level: 400. Redis (`cache_airspace_tiles`), keyed by
+  the tile and the version of the rows (their count and last `updated_at`), with an `ETag` of the bytes answered: kept a
+  day, a browser revalidates with `If-None-Match` after that. Credit openAIP (CC BY-NC 4.0) wherever the layer is shown.
+  The layer of c2c_ui comes next.
+
 ## Read path and caching
+
 
 | Route | Reads |
 | --- | --- |
@@ -149,6 +294,8 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
 | `GET /avalanche-bulletins/regions/{region_id}/latest/pdf` | the PDF of Météo-France, always on demand |
 | `GET /avalanche-bulletins/regions/{region_id}/{date}` | the stored bulletins of a day (`YYYY-MM-DD`, else 400), 404 without |
 | `GET /avalanche-bulletins/regions/{region_id}/ratings?from&to` | the danger by day from `avalanche_bulletin_regions` (7 days by default, a year at most) |
+| `GET /avalanche-bulletins/ratings/latest` | the latest current rating of every region (`store.ratings_latest`), one row each |
+| `GET /avalanche-bulletins/ratings/{date}` | the rating of every region for a day (`YYYY-MM-DD`, else 400), `store.ratings_all` |
 
 - **Stored bulletins** go through Redis (`cache_avalanche_bulletin`) under a key holding a version of the region and
   day (`store.version`: the rows, the last id, the last `updated_at`, set at each insert and change): a new
@@ -156,6 +303,16 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   over, without expiry for a day over (answered with `Cache-Control: immutable`, a week).
 - **Ratings** too, keyed by region, period and `store.ratings_version` (the rows and the last `updated_at` of
   `avalanche_bulletin_regions`): without expiry for a period over, 10 minutes otherwise.
+- **`/ratings/latest` and `/ratings/{date}`** (every region, for the Yeti map): keyed by a version bound to the same
+  recent window they read (`store.ratings_latest_version`, `store.ratings_all_version`: the count and last
+  `updated_at` of `avalanche_bulletin_regions` in the window, never a scan of the whole table). `/ratings/latest` is
+  routed before `/ratings/{date}` (a literal path segment first, else `latest` would be parsed as a day and answer
+  400). `/ratings/latest` leaves out a region with nothing current (not harvested, stale, pruned without a
+  backfilled `valid_end`) rather than showing it stale; `/ratings/{date}` answers the stored rows of that date as
+  they are, `valid_end` included, whatever its staleness now (a history, like `/regions/{id}/ratings`: never marked
+  `immutable`, a late harvest or correction of that day changes its answer). `groupId` is the `bulletin` FK as a
+  string, a display hint only (`null` without a stored bulletin: the ratings-only hook of #2684, not implemented
+  yet).
 - **On demand**: a region with nothing stored still valid (not harvested yet, harvest off, the next bulletin not
   harvested yet) or a database error falls back to the services, as before the harvester, cached in Redis 10 minutes
   around the publications and an hour otherwise; the last copy is answered while the service fails. The database
@@ -163,6 +320,126 @@ payloads older than `Harvester.keep_payloads_days` (30 days; 0 keeps none).
   the weather of SLF), and a region holds its sub-regions the same way (`store.region_keys`: `CH-4` holds
   `CH-4231`).
 - The language asked, else English, else the one published, by provider.
+
+## Avalanche services
+
+`c2corg_api.avalanche_bulletins.caaml.SERVICES` (the native CAAML v6 ones, read by `caaml.py`) and the regions each
+service covers (`region_registry.regions_of`/`service_for_region`) are **derived**, not hand-written:
+
+- `eaws_metadata.py` reads `avacore/pyAvaCore.py.json`, a package data file shipped by the `pyavacore` dependency
+  (itself a pinned copy of eaws-regions' `outline_properties/index.json`): one entry by EAWS id, each with the `aws`
+  (services) publishing for it. A **native CAAML v6** service is picked by its `aws` **name** (ids repeat across
+  entries: `IT-21`, `IT-23`... each list several `aws`), never by id, and only if its `api` URL contains `CAAMLv6`
+  and it declares `api:lang` (else it is "not sane": `IT-25-SO-LI`'s only CAAMLv6-looking `aws` has none, dead on
+  every language anyway). `LANG_OVERRIDES`/`_NATIVE_CAAML_OVERRIDE`/`_CUSTOM_KIND`/`_DEAD_AWS` hold the few verified
+  exceptions to this metadata (Aragon's real languages, SLF not spelling "CAAMLv6", Météo-France staying on its own
+  mapper, IT-25-SO-LI's dead entry); they are not meant to grow without a live check first (see below).
+- `region_registry.py` reads `eaws_regions/*.json`, a pinned, trimmed copy of eaws-regions'
+  `public/micro-regions_properties/*.json` (id and `end_date` only): the **explicit** region ids of each service,
+  since a micro-region id does not always nest under the service id looking like its prefix (`ES-CT-L-04` is
+  ICGC's, `ES-CT`, not Lauegi's, `ES-CT-L`). A region not listed itself but holding listed ones (`CH-11` holds
+  `CH-1112`, `CH-1113`) resolves to their service through `store.region_keys`, the same "holds" relationship the
+  read path already uses, never through a prefix match on the service id.
+
+### Adding a non-EAWS service (avalanche.ca, avalanche.org, NZ, Japan...)
+
+The registry is open past the EAWS/pyAvaCore metadata: add an entry to `eaws_metadata.EXTRA_SERVICES`, merged after
+the derived ones (overriding the same id if it collides). Give it directly, never assuming an EAWS id pattern or
+tile:
+
+```python
+EXTRA_SERVICES = {
+    'CA-BC': {
+        'name': 'Avalanche Canada',
+        'kind': KIND_CAAML6,  # or KIND_PYAVACORE (PR 2), or KIND_CUSTOM (its own mapper)
+        'urls': {
+            'en': 'https://www.avalanche.ca',
+            'api': 'https://api.avalanche.ca/forecasts/{lang}/{region}.json',
+            'api:lang': ['en', 'fr'],
+        },
+        'regions': ('CA-BC-01', 'CA-BC-02'),  # its own ids, not nested under any EAWS file
+    },
+}
+```
+
+`kind: caaml6` is read by `caaml.py` like any derived service (same `url_for`/`lang_for`); `pyavacore` is read by
+`pyavacore.py` (below), `custom` by an own mapper (as `meteofrance.py`).
+
+### Services read through pyAvaCore (`avalanche.pyavacore`)
+
+The `kind: pyavacore` services publish no CAAML v6 (a JSON, XML or HTML of their own): `pyavacore.py` reads them with
+the processors of pyAvaCore (`avacore/processor_*.py`: `parse_json` and the like turn the format of the service into
+bulletins), while the request stays ours (the harvest framework: user agent, timeout, conditional `GET`, one source
+by URL, lanes by host). The bulletins of the processor are exported as CAAML v6 (`Bulletins.to_json()`), given the
+provider of the EAWS metadata when they give none (`caaml._normalized`) and `customData.ALBINA.mainDate`, then stored by
+`store.save` under the EAWS ids, so ratings, `/regions/{id}/latest` and the coverage work as for any service. Same
+`AVALANCHE_POLICY` (season, windows) as the CAAML sources, and its own switch (`harvest_pyavacore_enabled`, see
+"Switching it on").
+
+These services have **no on-demand fallback**: the stored bulletins are their only source (the on-demand fetch of the
+read path knows Météo-France and the native CAAML services). A region with nothing stored answers like a region without a service (a 404) until the
+harvest fills the store again; a database error answers 503 on the region day and ratings endpoints, and may be a 404
+on `/latest`.
+
+A service is a `Feed` of `FEEDS` (`id`, `lang` stored, `parse`, `keys`: one source each, none: a single source named
+as the service). Sources are `<service>:<key>` (`avalanche.pyavacore:NO:NO-3011`) or the service (`avalanche.pyavacore:CZ`).
+The bulletins of a region absent from the EAWS files (`region_registry`: `CZ-07` of Czechia) are left out: no polygon
+draws them. Normally `customData.ALBINA.mainDate` is pyAvaCore's `main_date()` (the day after a bulletin's
+validity starts at or after 15:00 local time, otherwise the date it starts). ICGC supplies an inclusive end date:
+the adapter gives `store.main_dates` the last covered day and a midnight end boundary so all days are indexed.
+Downloads are size-limited (4 MiB) and time-limited (30 s in all, so a slow stream cannot hold the tick), and XML with a DTD or entities is rejected.
+
+- **`NO`** (NVE, <https://www.varsom.no>): one source by region, the 24 of `no_regions` of pyAvaCore, which are the 24
+  current EAWS `NO-30xx` ids (type `A` regions of NVE; a test compares them with the region registry). The pinned
+  `processor_NO` does *not* read NVE's bulk call (`RegionSummary/Simple`, danger level only, no texts or problems) but
+  `AvalancheWarningByRegion/Detail/{region}/2/` (English), once per region: hence one source, one conditional request
+  (NVE sends no `ETag`: an unchanged body is skipped by its SHA-256) per region. `avalanche.pyavacore` claims at
+  most 12 sources per tick, with at most two concurrent requests per host. The adapter stores every actual forecast
+  in the response (typically today and tomorrow), including a final forecast without a following tendency.
+  `IsTendency` entries are never rated. Dates get separate bulletin IDs even when publication times are shared.
+  Timestamps without an offset are interpreted in `Europe/Oslo`.
+  The bulletin is stored as English, but NVE's detailed comments (`avalancheActivity.comment`,
+  `snowpackStructure.comment`) are Norwegian only: they are kept as given, a better fallback than nothing (a client
+  can translate them), and the text language is not recorded.
+- **`IS`** (IMO, XML, English): one source; the areas without forecast (out of season) are skipped by the processor.
+  Probed 2026-12-17: all four areas empty, so the test fixture of a forecast (`IS_forecast.xml`) is that answer with
+  one area filled in by hand.
+- **`CZ`** (Horská služba, JSON, Czech): one source; the regions are `CZ-04` and `CZ-06` (the answer also holds Beskydy,
+  `CZ-07`, which is no EAWS region: left out). A bulletin is valid 24 hours from its publication in the morning.
+- **`PL`** (GOPR, JSON, the English bulletins) and **`PL-12`** (TOPR, the Tatra, Polish): `PL-01`..`PL-03`, and
+  `PL-12`. TOPR publishes one forecast for both current Tatra polygons (`PL-12-01` and `PL-12-02`); both get
+  the same bulletin. Only the size-limited bulletin article is passed to the TOPR regex parser; missing required markup
+  or ratings show as a failing source in `/health`.
+- **`AD`** (SMA, XML): ratings only (a danger level by area, no text, no problem); `no_snow` out of season.
+- **`ES-CT`** (ICGC, JSON, English): the Catalan Pyrenees, `ES-CT-L-04` and the other six, asked for today
+  (`values={date};3`). Since the URL changes daily, it does not reuse conditional headers from a previous fetch.
+
+Left out: `IT-MeteoMont` (also a pyAvaCore processor, but its regions overlap AINEVA's, see "Avalanche regions"),
+`FI`, `GB`, `SE`, `UA` and `IT-25-SO-LI`, which no issue asked for yet: add the `Feed`.
+
+### Bumping `pyavacore`
+
+Pin a new commit archive in `pyproject.toml` (`uv lock -P pyavacore` after changing the URL, hash-locked, no git
+needed in `docker/Dockerfile`), then re-run the derivation (`eaws_metadata.native_services()`) and **probe every
+declared language of every derived service live** (a plain `GET`, 200 kept, 404 dropped via `LANG_OVERRIDES` or
+`_DEAD_AWS`, anything else investigated) before trusting the new metadata: upstream services have shipped wrong
+`api:lang` lists before (Aragon).
+
+### Updating the region files
+
+Fetch the tag/commit to use from <https://github.com/eaws-regions/eaws-regions>, then for each
+`micro-regions_properties/<id>_micro-regions.json`, write `c2corg_api/avalanche_bulletins/eaws_regions/<id>_micro-
+regions.json` keeping only `id` and (when present) `end_date`:
+
+```python
+import json
+
+src = json.load(open('micro-regions_properties/CH_micro-regions.json'))
+dst = [{'id': e['id'], **({'end_date': e['end_date']} if e.get('end_date') else {})} for e in src]
+json.dump(dst, open('c2corg_api/avalanche_bulletins/eaws_regions/CH_micro-regions.json', 'w'))
+```
+
+Use the same tag/commit as the pmtiles the UI self-hosts, so the region ids line up.
 
 ## Adding a harvester
 
@@ -229,7 +506,10 @@ class SnowHeightHarvester(Harvester):
   ```
 
   It fetches only the due sources: to fetch some now, `UPDATE guidebook.harvest_sources SET next_run_at = now() WHERE
-  harvester = 'avalanche.caaml';` first.
+  harvester = 'avalanche.caaml';` first. An individual `.enabled` switch can override the global setting;
+  use `harvest.avalanche.caaml.enabled` or `harvest.avalanche.pyavacore.enabled` to explicitly enable them.
+  One tick is limited to 60 sources total and 12 pyAvaCore sources. Run subsequent ticks a minute apart to drain
+  a full backlog.
 
 ## Partner outings
 

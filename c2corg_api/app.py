@@ -15,7 +15,9 @@ from starlette.routing import Match
 
 from c2corg_api.views import cors_policy
 from c2corg_api.web import (
+    airspaces,
     avalanche_bulletins,
+    avalanche_regions,
     backfill_partner_outings,
     document_actions,
     document_map,
@@ -37,6 +39,7 @@ from c2corg_api.web import (
     stopareas,
     user_actions,
     users,
+    videos,
 )
 from c2corg_api.web.auth import TokenValidationMiddleware
 from c2corg_api.web.checks import Refused, refused_response
@@ -135,6 +138,9 @@ def create_fastapi_app(settings, registry=None):
     navitia.include(app)
     itinevert.include(app)
     avalanche_bulletins.include(app)
+    avalanche_regions.include(app)
+    airspaces.include(app)
+    videos.include(app)
     pwned_passwords.include(app)
     partner_outings.include(app)
     # TEMPORARY (backfill of the partner outings): delete with the backfill_* files

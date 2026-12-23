@@ -6,7 +6,6 @@ from c2corg_api.views.association import add_association, remove_association
 from c2corg_api.views.favourite import add_favourite, remove_favourite
 from c2corg_api.views.user_block import block_user, unblock_user
 from c2corg_api.views.user_follow import follow_user, unfollow_user
-from c2corg_api.views.user_mailinglists import update_mailinglists
 from c2corg_api.views.user_preferences import update_preferences
 from c2corg_api.views.user_removal import (
     cancel_removal_request,
@@ -80,13 +79,6 @@ WRITES = [
         update_preferences,
         tags.ACCOUNT,
         'Update the filters of your feed',
-    ),
-    (
-        '/users/mailinglists',
-        'POST',
-        update_mailinglists,
-        tags.ACCOUNT,
-        'Update your mailing list subscriptions',
     ),
     (
         '/users/ui-preferences',

@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 import pytest
 
 from c2corg_api.linkcheck import classify as c
@@ -27,6 +29,21 @@ def test_replace_in_text(text, expected, count):
         assert replaced == expected
     if not count:
         assert replaced == text
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('see http://a.example/A_(b) here', 'see https://b.example/A_(b) here'),
+        ('[topo](http://a.example/A_(b))', '[topo](https://b.example/A_(b))'),
+        ('<http://a.example/A_(b)>', '<https://b.example/A_(b)>'),
+        ('(see http://a.example/A_(b)).', '(see https://b.example/A_(b)).'),
+    ],
+)
+def test_replace_in_text_parentheses(text, expected):
+    # an address with parentheses in pairs (a Wikipedia page), both ways
+    old, new = 'http://a.example/A_(b)', 'https://b.example/A_(b)'
+    assert r.replace_in_text(text, old, new) == (expected, 1)
 
 
 def _check(status='moved', review=None, final_url='https://a.example/y', **kwargs):
@@ -126,7 +143,17 @@ OLD = 'http://a.example/x'
             _answer([301, 200], [OLD + '#topo', 'https://a.example/y']),
             'https://a.example/y#topo',
         ),
-        (_check(), _answer([301, 200], [OLD, 'https://a.example/a(b)']), r.UNUSABLE),
+        # parentheses in pairs: written whole in a text (a Wikipedia page)
+        (
+            _check(),
+            _answer([301, 200], [OLD, 'https://a.example/a_(b)']),
+            'https://a.example/a_(b)',
+        ),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a(b']), r.UNUSABLE),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a)b']), r.UNUSABLE),
+        # a final period would be read as the end of the sentence
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a_(b).']), r.UNUSABLE),
+        (_check(), _answer([301, 200], [OLD, 'https://a.example/a.']), r.UNUSABLE),
     ],
 )
 def test_new_address(check, answer, result):
@@ -208,6 +235,25 @@ def test_google_short_addresses_kept(host):
         host=host,
         status='ok',
         final_url='https://www.youtube.com/watch?v=abc&feature=youtu.be',
+    )
+    assert not r.can_replace(check)
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        'https://vimeo.com/8654134',
+        'https://www.dailymotion.com/video/x28z33',
+    ],
+)
+def test_videos_kept(url):
+    # the texts link a video by its canonical address (markdown.video)
+    check = LinkCheck(
+        url=url,
+        host=urlsplit(url).hostname,
+        status='moved',
+        final_url=url + '&x' if '?' in url else url + '/x',
     )
     assert not r.can_replace(check)
 

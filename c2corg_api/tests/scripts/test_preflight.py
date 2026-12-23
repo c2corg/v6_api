@@ -1,7 +1,5 @@
-import pytest
-
 from c2corg_api.scripts import preflight
-from c2corg_api.scripts.preflight import REQUIREMENTS, check_environment, read_variable
+from c2corg_api.scripts.preflight import REQUIREMENTS, check_environment
 
 GOOD = {r.name: f'value-of-{r.name}' for r in REQUIREMENTS}
 
@@ -37,25 +35,6 @@ def test_captcha_secret_not_needed_when_skipped():
     assert check_environment({**env, 'skip_captcha_validation': 'true'}) == []
 
 
-def test_file_variable(tmp_path):
-    secret = tmp_path / 'secret'
-    secret.write_text('s3cret\n')
-    assert read_variable('K', {'K_FILE': str(secret)}) == ('s3cret', None)
-    # the variable itself wins
-    assert read_variable('K', {'K': 'v', 'K_FILE': str(secret)}) == ('v', None)
-    env = {k: v for k, v in GOOD.items() if k != 'db_password'}
-    assert check_environment({**env, 'db_password_FILE': str(secret)}) == []
-
-
-def test_unreadable_or_empty_file(tmp_path):
-    empty = tmp_path / 'empty'
-    empty.write_text('\n')
-    assert read_variable('K', {'K_FILE': str(tmp_path / 'nope')})[1] == (
-        'K_FILE cannot be read (FileNotFoundError)'
-    )
-    assert read_variable('K', {'K_FILE': str(empty)}) == (None, 'K_FILE is empty')
-
-
 def test_main_exit_status_and_message(monkeypatch, capsys, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
@@ -67,35 +46,6 @@ def test_main_exit_status_and_message(monkeypatch, capsys, tmp_path):
         assert e.code == preflight.EXIT_MISSING_ENV
     err = capsys.readouterr().err
     assert 'db_host' in err and 'FAILED' in err
-
-
-def test_dotenv_cannot_give_what_env_default_defines(monkeypatch, capsys, tmp_path):
-    # entrypoint.sh: `env_replace config/env.default --keep-env .env`: the first file
-    # wins, so the default is what is rendered, whatever `.env` says
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / 'config').mkdir()
-    (tmp_path / 'config' / 'env.default').write_text('db_host="localhost"\n')
-    (tmp_path / '.env').write_text('db_host=from_dotenv\n')
-    monkeypatch.setattr(
-        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_host'}
-    )
-    with pytest.raises(SystemExit) as e:
-        preflight.main(['preflight'])
-    assert e.value.code == preflight.EXIT_MISSING_ENV
-    assert 'db_host' in capsys.readouterr().err
-
-
-def test_file_variable_of_the_dotenv_file_counts(monkeypatch, capsys, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / 'config').mkdir()
-    (tmp_path / 'config' / 'env.default').write_text('db_host="localhost"\n')
-    (tmp_path / 'secret').write_text('dbhost.internal\n')
-    (tmp_path / '.env').write_text(f'db_host_FILE={tmp_path / "secret"}\n')
-    monkeypatch.setattr(
-        preflight.os, 'environ', {k: v for k, v in GOOD.items() if k != 'db_host'}
-    )
-    preflight.main(['preflight'])
-    assert 'Environment: ok' in capsys.readouterr().out
 
 
 def test_main_ok(monkeypatch, capsys, tmp_path):

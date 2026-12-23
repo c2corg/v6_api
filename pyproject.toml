@@ -32,7 +32,7 @@ dependencies = [
     "pyproj==3.8.0",
     "python-json-logger==4.2.0",
     "python-slugify==9.2.1",
-    "redis==8.2.0",
+    "redis==8.2.1",
     "requests==2.34.2",
     "shapely==2.2.0",
     "sqlalchemy==2.1.10",
@@ -40,17 +40,21 @@ dependencies = [
     # parses the big Navitia answers while reading them (Itinevert)
     "ijson==3.6.0",
     # the ASGI server, run by gunicorn: -k uvicorn_worker.UvicornWorker
-    "uvicorn==0.55.0",
+    "uvicorn==0.56.0",
     "uvicorn-worker==0.4.0",
     "python-dotenv==1.2.4",
     # Discourse API client
     "pydiscourse==1.7.0",
     "pydantic==2.14.4",
-    "fastapi==0.165.2",
+    "fastapi==0.167.0",
     # parses the XML of the Météo-France avalanche bulletins
     "defusedxml==0.7.1",
     "tldextract==5.4.0",
     "beautifulsoup4==4.15.0",
+    # the EAWS services metadata (c2corg_api.avalanche_bulletins.caaml):
+    # pinned to a commit archive (no git in docker/Dockerfile), bump with
+    # `uv lock -P pyavacore` after changing the URL below (see docs/harvest.md)
+    "pyavacore @ https://gitlab.com/albina-euregio/pyAvaCore/-/archive/753b5cb0201326cd9e4e9186bd5c0748e23d591e/pyAvaCore-753b5cb0201326cd9e4e9186bd5c0748e23d591e.tar.gz",
 ]
 
 [dependency-groups]
@@ -68,7 +72,7 @@ dev = [
     "jsonschema[format-nongpl]==4.26.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
 ]
 
 [project.scripts]
@@ -78,11 +82,16 @@ fill_es_index = "c2corg_api.scripts.es.fill_index:main"
 reindex_es = "c2corg_api.scripts.es.reindex:main"
 es_index_fingerprint = "c2corg_api.scripts.es.fingerprint:main"
 es_mapping_version = "c2corg_api.scripts.es.mapping_version:main"
+update_es_synonyms = "c2corg_api.scripts.es.update_synonyms:main"
 c2corg_api_preflight = "c2corg_api.scripts.preflight:main"
 c2corg_api_smoke = "c2corg_api.scripts.smoke:main"
 recompute_outing_quality = "c2corg_api.scripts.outings.recompute_quality:main"
-rebuild_image_embeds = "c2corg_api.scripts.images.rebuild_embeds:main"
+rebuild_text_references = "c2corg_api.scripts.rebuild_text_references:main"
+# its former name, kept for the runbooks and habits
+rebuild_image_embeds = "c2corg_api.scripts.rebuild_text_references:main"
 update_navitia_coverages = "c2corg_api.scripts.navitia.update_coverages:main"
+compute_route_durations = "c2corg_api.scripts.routes.compute_durations:main"
+update_navitia_stopareas = "c2corg_api.scripts.navitia.update_stopareas:main"
 
 [tool.setuptools]
 zip-safe = false
@@ -94,6 +103,8 @@ include = ["c2corg_api*"]
 # the guide to the API, the description of its OpenAPI document (web.openapi)
 [tool.setuptools.package-data]
 "c2corg_api.web" = ["api_guide.md"]
+# the pinned eaws-regions micro-regions_properties copy (region_registry.py)
+"c2corg_api.avalanche_bulletins.eaws_regions" = ["*.json"]
 
 [tool.uv]
 # openapi-spec-validator's dependencies, held to a release older than two

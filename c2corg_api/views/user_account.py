@@ -143,7 +143,7 @@ def update_account(request):
             client = get_discourse_client(request.registry.settings)
             client.sync_sso(user)
         except Exception as e:
-            log.error('Error syncing with discourse', exc_info=True)
+            log.error('Error syncing the account with the forum: %s', e, exc_info=True)
             raise HTTPInternalServerError('Error with Discourse') from e
 
     try:

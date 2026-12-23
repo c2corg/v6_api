@@ -101,6 +101,13 @@ DELETED_DOCUMENT_ROUTES = [
     ('POST', '/documents/external-links/recheck'),
     ('POST', '/documents/external-links/replace'),
     ('POST', '/documents/external-links/archive'),
+    ('GET', '/documents/link-suggestions'),
+    ('GET', '/documents/link-suggestions/{id}'),
+    ('GET', '/documents/link-suggestions/stats'),
+    ('POST', '/documents/link-suggestions/apply'),
+    ('POST', '/documents/link-suggestions/dismiss'),
+    ('POST', '/documents/link-suggestions/undo'),
+    ('POST', '/documents/link-suggestions/name'),
 ]
 
 

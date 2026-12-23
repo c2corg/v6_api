@@ -8,7 +8,6 @@ from sqlalchemy.orm import (
 
 schema = 'guidebook'
 users_schema = 'users'
-sympa_schema = 'sympa'
 
 DBSession = scoped_session(sessionmaker())
 
@@ -56,20 +55,24 @@ from c2corg_api.models import xreport  # noqa
 from c2corg_api.models import article  # noqa
 from c2corg_api.models import book  # noqa
 from c2corg_api.models import feed  # noqa
-from c2corg_api.models import mailinglist  # noqa
 from c2corg_api.models import account_removal  # noqa
 from c2corg_api.models import deleted_document  # noqa
 from c2corg_api.models import document_link  # noqa
 from c2corg_api.models import external_link  # noqa
 from c2corg_api.models import link_check  # noqa
+from c2corg_api.models import video_check  # noqa
 from c2corg_api.models import merged_document  # noqa
 from c2corg_api.models import image_embed  # noqa
 from c2corg_api.models import image_duplicate  # noqa
 from c2corg_api.models import harvest  # noqa
 from c2corg_api.models import avalanche_bulletin  # noqa
+from c2corg_api.models import avalanche_region  # noqa
 from c2corg_api.models import region_weather  # noqa
 from c2corg_api.models import partner_outing  # noqa
 from c2corg_api.models import participant_notification  # noqa
+from c2corg_api.models import link_suggestion  # noqa
+from c2corg_api.models import waypoint_restriction  # noqa
+from c2corg_api.models import airspace  # noqa
 
 document_types = {
     xreport.XREPORT_TYPE: xreport.Xreport,

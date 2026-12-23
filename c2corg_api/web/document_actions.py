@@ -41,6 +41,16 @@ from c2corg_api.views.image_duplicates import (
 from c2corg_api.views.image_embeds import read_broken_embeds
 from c2corg_api.views.image_orphans import read_orphan_images
 from c2corg_api.views.image_rotate import rotate_image
+from c2corg_api.views.link_suggestions import (
+    apply_link_suggestions,
+    dismiss_link_suggestion,
+    match_link_suggestions_view,
+    read_document_link_suggestions,
+    read_link_suggestion_stats,
+    read_link_suggestions,
+    set_link_suggestion_name,
+    undo_link_suggestion,
+)
 from c2corg_api.views.site_addresses import (
     read_document_link,
     read_site_addresses,
@@ -65,6 +75,11 @@ from c2corg_api.web.responses import moderation
 from c2corg_api.web.responses.external_links import (
     DocumentExternalLinks,
     ExternalLinks,
+)
+from c2corg_api.web.responses.link_suggestions import (
+    DocumentLinkSuggestions,
+    LinkSuggestions,
+    LinkSuggestionStats,
 )
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
@@ -193,6 +208,41 @@ WRITES = [
         'Decide on the archived copy of a link',
     ),
     (
+        '/documents/link-suggestions/apply',
+        'POST',
+        apply_link_suggestions,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Apply suggested internal links to a text',
+    ),
+    (
+        '/documents/link-suggestions/dismiss',
+        'POST',
+        dismiss_link_suggestion,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Dismiss a suggested internal link',
+    ),
+    (
+        '/documents/link-suggestions/match',
+        'POST',
+        match_link_suggestions_view,
+        tags.DOCUMENTS,
+        'List the names to link in a text being edited',
+    ),
+    (
+        '/documents/link-suggestions/undo',
+        'POST',
+        undo_link_suggestion,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Undo a decision on a suggested internal link',
+    ),
+    (
+        '/documents/link-suggestions/name',
+        'POST',
+        set_link_suggestion_name,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Set how a name is suggested as an internal link',
+    ),
+    (
         '/documents/site-addresses/rewrite',
         'POST',
         rewrite_site_addresses,
@@ -258,6 +308,24 @@ def include(app):
             document_external_links,
             tags.LINK_AND_IMAGE_CHECKS,
             'List the links of a document that need a look',
+        ),
+        (
+            '/documents/link-suggestions',
+            link_suggestions,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the suggested internal links, by text',
+        ),
+        (
+            '/documents/link-suggestions/stats',
+            link_suggestion_stats,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'Count the decisions on the suggested internal links',
+        ),
+        (
+            '/documents/link-suggestions/{id:int}',
+            document_link_suggestions,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the suggested internal links of a document',
         ),
         (
             '/images/duplicates',
@@ -449,6 +517,14 @@ def external_links(
             'copy.'
         ),
     ] = None,
+    video: Annotated[
+        bool | None,
+        Query(
+            description='The links of the video sites (YouTube, Vimeo, '
+            'Dailymotion), whatever their status, the videos their site says '
+            'removed or not playable on other sites first.'
+        ),
+    ] = None,
     offset: Annotated[
         Offset | None, Query(description='The first link, from 0.')
     ] = None,
@@ -465,6 +541,7 @@ def external_links(
         'hand': hand,
         'new': new,
         'archived': archived,
+        'video': video,
         'offset': offset,
         'limit': limit,
     }
@@ -476,6 +553,80 @@ def document_external_links(request: Request, user: User, _: Moderator, id: Id):
     validated = {'id': id}
     return serve_read(
         request, user, [typed_values(validated)], read_document_external_links
+    )
+
+
+def link_suggestions(
+    request: Request,
+    user: User,
+    _: Moderator,
+    level: Annotated[
+        Literal['high', 'check'] | None,
+        Query(description='high: reliable; check: to look at.'),
+    ] = None,
+    rule: Annotated[
+        str | None,
+        Query(
+            max_length=30,
+            description='One rule, e.g. `assoc_full`, `generic_parking`, `duplicate`.',
+        ),
+    ] = None,
+    action: Annotated[
+        Literal['add', 'remove', 'retarget'] | None,
+        Query(description='A link to add, to remove or to retarget.'),
+    ] = None,
+    doc_type: Annotated[
+        DocType | None, Query(description='The texts of one document type.')
+    ] = None,
+    lang: Annotated[
+        Lang | None, Query(description='The texts in one language.')
+    ] = None,
+    area: Annotated[
+        int | None,
+        Query(ge=0, description='The texts of the documents in this area (its id).'),
+    ] = None,
+    offset: Annotated[
+        Offset | None, Query(description='The first text, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the suggested internal links of the texts, the most first."""
+    validated = {
+        'level': level,
+        'rule': rule,
+        'action': action,
+        'doc_type': doc_type,
+        'lang': lang,
+        'area': area,
+        'offset': offset,
+        'limit': limit,
+    }
+    return serve_read(request, user, [typed_values(validated)], read_link_suggestions)
+
+
+def document_link_suggestions(request: Request, user: User, _: Moderator, id: Id):
+    """Return the suggested internal links of a document, with its texts."""
+    validated = {'id': id}
+    return serve_read(
+        request, user, [typed_values(validated)], read_document_link_suggestions
+    )
+
+
+def link_suggestion_stats(
+    request: Request,
+    user: User,
+    _: Moderator,
+    days: Annotated[
+        int | None,
+        Query(ge=1, le=3650, description='The decisions of the last days: 90.'),
+    ] = None,
+):
+    """Return the measures of the rules, the names dismissed and the runs."""
+    validated = {'days': days}
+    return serve_read(
+        request, user, [typed_values(validated)], read_link_suggestion_stats
     )
 
 
@@ -562,6 +713,9 @@ for _endpoint in (
     broken_links,
     external_links,
     document_external_links,
+    link_suggestions,
+    document_link_suggestions,
+    link_suggestion_stats,
     site_addresses,
     duplicate_images,
 ):
@@ -578,6 +732,9 @@ for _endpoint, _schema in (
     (broken_links, moderation.BrokenLinks),
     (external_links, ExternalLinks),
     (document_external_links, DocumentExternalLinks),
+    (link_suggestions, LinkSuggestions),
+    (document_link_suggestions, DocumentLinkSuggestions),
+    (link_suggestion_stats, LinkSuggestionStats),
     (site_addresses, moderation.SiteAddresses),
     (document_link, moderation.DocumentLink),
     (duplicate_images, moderation.DuplicateImages),

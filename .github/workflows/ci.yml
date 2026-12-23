@@ -10,7 +10,16 @@ on:
     branches: [master]
     tags: ['*']
   pull_request:
+    # ready_for_review: nothing runs on a draft pull request (see DRAFT below),
+    # its first run starts when it is marked ready for review
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+# A newer push to a pull request cancels the run of the previous one. master
+# and tag runs each get their own group (run_id): never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Default to the minimum permissions the GITHUB_TOKEN needs. Jobs that
 # need more (e.g. pushing container images) grant it explicitly below.
@@ -20,6 +29,8 @@ permissions:
 jobs:
   audit:
     name: audit
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -32,6 +43,8 @@ jobs:
 
   migrations:
     name: migrations
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -56,6 +69,8 @@ jobs:
     # (docs/openapi.md): uploaded as the `openapi.json` artifact; on a pull
     # request, what it changes compared with the branch it targets.
     name: openapi
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     env:
       SERVER_URL: https://api.camptocamp.org
@@ -167,6 +182,8 @@ jobs:
       # to deploy to Pages, with the OIDC token deploy-pages verifies
       pages: write
       id-token: write
+      # to see the artifact of the site listed before deploying it
+      actions: read
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -184,23 +201,49 @@ jobs:
         with:
           name: openapi.json
           path: docs
+      # One artifact per attempt: a job re-run finds the artifact of the
+      # failed attempt in the run too, and deploy-pages refuses two of a name.
       - name: Upload the site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs
+          name: github-pages-${{ github.run_attempt }}
+      # The list of the artifacts of the run lags behind the upload: asked at
+      # once, deploy-pages sometimes does not find it ("No artifacts named
+      # github-pages were found"). Wait until it is listed (2 minutes at most:
+      # the step timeout, requests included).
+      - name: Wait for the artifact to be listed
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT: github-pages-${{ github.run_attempt }}
+        run: |
+          for _ in $(seq 60); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT" --jq .total_count)
+            if [ "$count" -ge 1 ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the artifact $ARTIFACT is still not listed" >&2
+          exit 1
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   test:
     name: test
+    # DRAFT: not on a draft pull request
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # Same versions as production: PostgreSQL 18 with PostGIS 3.6 (the base
-    # image of the production database) and Redis 8.6. Elasticsearch (9.5) is
+    # image of the production database) and Redis 8.12. Elasticsearch (9.5.7) is
     # set in docker/Dockerfile.elasticsearch. Bump them together with production.
     services:
       redis:
-        image: redis:8.6
+        image: redis:8.12.2
         # Set health checks to wait until redis has started
         options: >-
           --health-cmd "redis-cli ping"
@@ -224,6 +267,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start elasticsearch
+        # Elasticsearch 9 with the ICU analysis plugin the index settings
+        # need. Built here rather than started as a service container,
+        # because a service cannot install the plugin first. In the
+        # background: the build (~25 s) and the start (~15 s) overlap the
+        # steps below, "Wait for elasticsearch" waits for it before the tests.
+        run: |
+          ( docker build --tag c2corg_es --file docker/Dockerfile.elasticsearch docker \
+            && docker run --detach --name elasticsearch --publish 9200:9200 \
+              --env discovery.type=single-node --env xpack.security.enabled=false \
+              --env ES_JAVA_OPTS='-Xms512m -Xmx512m' \
+              c2corg_es \
+            ; echo "exit $?" ) > "$RUNNER_TEMP/es.log" 2>&1 &
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
@@ -249,21 +305,17 @@ jobs:
           PGPORT: 5432
       - name: Create config from templates
         run: make CONFIG=config/env.test load-env
-      - name: Run elasticsearch
-        # Elasticsearch 9 with the ICU analysis plugin the index settings
-        # need. Built here rather than started as a service container,
-        # because a service cannot install the plugin first.
+      - name: Wait for elasticsearch
+        # bounded: build, start and health together, at most 3 minutes; stops
+        # early when the build or the run failed (`exit N` in its log)
         run: |
-          docker build --tag c2corg_es --file docker/Dockerfile.elasticsearch docker
-          docker run --detach --name elasticsearch --publish 9200:9200 \
-            --env discovery.type=single-node --env xpack.security.enabled=false \
-            --env ES_JAVA_OPTS='-Xms512m -Xmx512m' \
-            c2corg_es
-          for i in $(seq 1 90); do
+          for i in $(seq 1 180); do
             if curl -sf http://localhost:9200; then exit 0; fi
+            if grep -q '^exit [1-9]' "$RUNNER_TEMP/es.log"; then break; fi
             sleep 1
           done
-          docker logs elasticsearch
+          cat "$RUNNER_TEMP/es.log"
+          docker logs elasticsearch || true
           exit 1
       - name: Run tests (with secrets)
         # Dependabot runs do not get the repository secrets
@@ -273,15 +325,16 @@ jobs:
         run: |
           export $(cat .env | grep -v "^#" | grep -v "^NAVITIA_API_KEY" | xargs)
           export NAVITIA_API_KEY="${NAVITIA_API_KEY:-test-key}"
-          # coverage floor just below the baseline (90%, see pyproject.toml)
-          pytest -n 4 --cov-report term --cov-report xml --cov=c2corg_api --cov-fail-under=89
+          # coverage floor just below the baseline (90%, see pyproject.toml);
+          # --durations: the slowest tests (and fixtures) in the log
+          pytest -n 4 --durations=50 --cov-report term --cov-report xml --cov=c2corg_api --cov-fail-under=89
       - name: Run tests (without secrets)
         # secrets are not available for dependabot runs
         if: ${{ github.actor == 'dependabot[bot]' }}
         run: |
           export $(cat .env | grep -v "^#" | xargs)
           export NAVITIA_API_KEY="${NAVITIA_API_KEY:-test-key}"
-          pytest -n 4 --cov-report term --cov-report xml --cov=c2corg_api -k "not test_navitia"
+          pytest -n 4 --durations=50 --cov-report term --cov-report xml --cov=c2corg_api -k "not test_navitia"
       - name: Send coverage to codacy
         # secrets are not available for PR from forks, and dependabot PRs
         if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}

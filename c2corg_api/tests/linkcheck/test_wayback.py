@@ -2,8 +2,9 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from sqlalchemy import select
 
-from c2corg_api.linkcheck import checker, wayback
+from c2corg_api.linkcheck import checker, rel, wayback
 from c2corg_api.linkcheck import fetch as f
 from c2corg_api.linkcheck.replace import archive_in_text, unarchive_in_text
 from c2corg_api.models.document import UpdateType
@@ -13,6 +14,7 @@ from c2corg_api.models.link_check import LinkCheck, LinkHost
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_external_links_tab import _check, _write
 from c2corg_api.views.document import update_version
+from c2corg_api.views.external_links import _uncheckable
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=UTC)
 URL = 'http://www.isere-annuaire.com/curiosite/pierre-percee.htm'
@@ -50,6 +52,11 @@ class FakeArchive(wayback.Archive):
         if answer.http_status == 429 or answer.http_status >= 500:
             raise wayback.Refused(str(answer.http_status))
         return answer
+
+    def copy(self, url):
+        self.asked.append(url)
+        self.requests += 1
+        return wayback.copy_answer(self.answer(url, {}))
 
 
 def _archive(captures, pages=None):
@@ -229,6 +236,17 @@ def test_added_at_whole_address_only(session, docs, user_ids):  # noqa: F811
     assert wayback.added_at(session, URL) == when
 
 
+def test_added_at_history_before_a_later_record(session, docs, user_ids):  # noqa: F811
+    # in a text since 2015, its record dated again later (its label changed
+    # to the address of another site): the history counts
+    when = datetime(2015, 1, 1, tzinfo=UTC)
+    _version(session, docs.route1, f'voir {URL}', user_ids['contributor'], when)
+    for link in session.query(ExternalLink).filter(ExternalLink.url == URL):
+        link.added_at = datetime(2026, 12, 1, tzinfo=UTC)
+    session.flush()
+    assert wayback.added_at(session, URL) == when
+
+
 def test_after_re_added_later_than_last_seen_fine():
     # no copy before the page was last seen fine: the first after it was
     # added again, not one of the days between
@@ -306,9 +324,22 @@ def test_due_lookups(session):
         archive_looked_up_at=NOW - timedelta(days=200),
         archive_url='https://web.archive.org/web/20100101000000/http://a.example/copy',
     )
+    # a video: never sent to the archive
+    _due(session, 'https://www.youtube.com/watch?v=aaaaaaaaaaa', 'dead')
+    _due(session, 'https://youtu.be/aaaaaaaaaaa', 'dead')
+    _due(session, 'https://vimeo.com/1', 'dead')
+    _due(session, 'https://www.dailymotion.com/video/x1', 'dead')
+    _due(
+        session,
+        'http://a.example/to-a-video',
+        'dead',
+        final_url='https://m.YouTube.com/watch?v=aaaaaaaaaaa',
+    )
+    _due(session, 'http://notyoutube.com/dead', 'dead')
     urls = [check.url for check in wayback.due_lookups(session, NOW, 10)]
     assert urls == [
         'http://a.example/dead',
+        'http://notyoutube.com/dead',
         'http://a.example/failing-long',
         'http://a.example/parked',
         'http://a.example/no-copy-long-ago',
@@ -341,19 +372,217 @@ def test_checker_runs_the_lookups(session, docs, monkeypatch):  # noqa: F811
     monkeypatch.setattr(checker, 'network_ok', lambda: True)
     calls = []
     monkeypatch.setattr(
-        wayback, 'run', lambda session, now, lookups: calls.append(lookups) or 0
+        wayback,
+        'run',
+        lambda session, now, lookups, archive: calls.append(lookups) or 0,
     )
     checker.run_in(session, 0, NOW)
     checker.run_in(session, 0, NOW, archive_lookups=3)
     assert calls == [3]
 
 
-def test_copies_not_checked(session, docs):  # noqa: F811
-    copy = 'https://web.archive.org/web/20100101000000/http://a.example/x'
-    _write(session, docs.route1, f'[x]({copy}) [y](http://b.example/)')
+CAPTURED = 'https://web.archive.org/web/20100101000000/http://a.example/x'
+
+
+def test_copies_checked_apart(session, docs):  # noqa: F811
+    _write(session, docs.route1, f'[x]({CAPTURED}) [y](http://b.example/)')
     checker.sync_link_checks(session, NOW)
-    assert session.get(LinkCheck, copy) is None
-    assert session.get(LinkCheck, 'http://b.example/') is not None
+    assert session.get(LinkCheck, CAPTURED).status == 'unchecked'
+    # not by the checks of the other links: by check_copies
+    assert [check.url for check in checker.due_checks(session, NOW, 10)] == [
+        'http://b.example/'
+    ]
+    assert [check.url for check in wayback.due_copies(session, NOW, 10)] == [CAPTURED]
+    # never looked up in the archive itself, even dead
+    session.get(LinkCheck, CAPTURED).status = 'dead'
+    session.get(LinkCheck, CAPTURED).last_seen_at = NOW
+    session.flush()
+    assert wayback.due_lookups(session, NOW, 10) == []
+
+
+def _shown(final_url, status=200):
+    return f.Answer(url=CAPTURED, urls=[CAPTURED, final_url], http_status=status)
+
+
+@pytest.mark.parametrize(
+    ('url', 'final_url', 'status', 'expected'),
+    [
+        (CAPTURED, CAPTURED, 200, True),
+        # the closest capture, https, www.: the same copy
+        (
+            CAPTURED,
+            'https://web.archive.org/web/20100215000000/https://www.a.example/x/',
+            200,
+            True,
+        ),
+        # months away: another capture (the one chosen is gone)
+        (
+            CAPTURED,
+            'https://web.archive.org/web/20120101000000/http://a.example/x',
+            200,
+            False,
+        ),
+        # another page
+        (
+            CAPTURED,
+            'https://web.archive.org/web/20100101000000/http://a.example/',
+            200,
+            False,
+        ),
+        # not archived, excluded
+        (CAPTURED, CAPTURED, 404, False),
+        (CAPTURED, CAPTURED, 403, False),
+        # an address without its 14 digits: any page of the archive
+        (
+            'https://web.archive.org/web/2010/http://a.example/x',
+            'https://web.archive.org/web/20100101000000/http://a.example/x',
+            200,
+            True,
+        ),
+        (
+            'https://web.archive.org/web/2010/http://a.example/x',
+            'https://archive.org/',
+            200,
+            False,
+        ),
+        # but a shortened one of another page
+        (
+            'https://web.archive.org/web/2010/http://a.example/x',
+            'https://web.archive.org/web/20100101000000/http://a.example/y',
+            200,
+            False,
+        ),
+        # the default port, the host in capitals: the same copy
+        (
+            'https://web.archive.org:443/web/20100101000000/http://a.example/x',
+            'https://WEB.archive.org:443/web/20100101000000/http://a.example/x',
+            200,
+            True,
+        ),
+        (
+            'https://web.archive.org:443/web/20100101000000/http://a.example/x',
+            'https://web.archive.org/web/20150101000000/http://a.example/x',
+            200,
+            False,
+        ),
+        # a page of the archive that is no copy: shown when it answers
+        ('https://web.archive.org/', 'https://web.archive.org/', 200, True),
+    ],
+)
+def test_shows_copy(url, final_url, status, expected):
+    answer = f.Answer(url=url, urls=[url, final_url], http_status=status)
+    assert wayback.shows_copy(url, answer) is expected
+
+
+def _copy(session, **kwargs):
+    _check(session, CAPTURED, kwargs.pop('status', 'unchecked'), **kwargs)
+    check = session.get(LinkCheck, CAPTURED)
+    check.next_check_at = None
+    session.flush()
+    return check
+
+
+def _archive_answering(final_url, status=200):
+    return FakeArchive(
+        lambda url, query: f.Answer(
+            url=url, urls=[url, final_url], http_status=status, title='Voie'
+        )
+    )
+
+
+def test_check_copies_shown(session):
+    check = _copy(session)
+    archive = _archive_answering(
+        'https://web.archive.org/web/20100102000000/http://a.example/x'
+    )
+    checker.check_copies(session, archive, NOW)
+    assert archive.asked == [CAPTURED]
+    assert (check.status, check.last_ok_at, check.final_url) == ('ok', NOW, None)
+    # again after years
+    assert check.next_check_at > NOW + 4 * timedelta(days=365)
+    # never credited (as Wikipedia)
+    assert rel.credited_urls(session, [CAPTURED], NOW) == set()
+    assert not rel.is_credited(check, None, NOW)
+
+
+def test_check_copies_lost(session):
+    check = _copy(session, status='ok', last_ok_at=NOW - timedelta(days=2000))
+    archive = _archive_answering(CAPTURED, status=403)
+    for days in (0, 10, 20):
+        checker.check_copies(session, archive, NOW + timedelta(days=days))
+    # dead after failing weeks apart, as any link: to fix by hand
+    assert (check.status, check.http_status, check.failures) == ('dead', 403, 3)
+
+
+def test_check_copies_other_capture(session):
+    check = _copy(session)
+    archive = _archive_answering(
+        'https://web.archive.org/web/20150101000000/http://a.example/x'
+    )
+    checker.check_copies(session, archive, NOW)
+    assert (check.status, check.error) == ('failing', wayback.OTHER_CAPTURE)
+
+
+def test_check_copies_address_error(session):
+    # an error of the address only (a port...): this copy fails, the archive
+    # does not wait (the next copy, the lookups go on)
+    check = _copy(session)
+    archive = FakeArchive(
+        lambda url, query: f.Answer(url=url, urls=[url], error=f.PORT)
+    )
+    checker.check_copies(session, archive, NOW)
+    assert (check.status, check.error, check.failures) == ('failing', 'port', 1)
+    host = session.get(LinkHost, wayback.ARCHIVE_HOST)
+    assert host.next_request_at is None
+
+
+@pytest.mark.parametrize(
+    ('answer', 'refused'),
+    [
+        (f.Answer(url='', error=f.TIMEOUT), True),
+        (f.Answer(url='', error=f.CONNECTION), True),
+        (f.Answer(url='', http_status=429), True),
+        (f.Answer(url='', http_status=503), True),
+        (f.Answer(url='', error=f.PORT), False),
+        (f.Answer(url='', error=f.TOO_MANY_REDIRECTS), False),
+        (f.Answer(url='', http_status=404), False),
+    ],
+)
+def test_archive_copy_refused(monkeypatch, answer, refused):
+    monkeypatch.setattr(wayback, 'fetch', lambda url: answer)
+    archive = wayback.Archive(pause=0)
+    if refused:
+        with pytest.raises(wayback.Refused):
+            archive.copy(CAPTURED)
+    else:
+        assert archive.copy(CAPTURED) is answer
+
+
+def test_check_copies_refused(session):
+    check = _copy(session)
+    archive = _archive_answering(CAPTURED, status=503)
+    checker.check_copies(session, archive, NOW)
+    assert (check.status, check.next_check_at) == ('unchecked', None)
+    host = session.get(LinkHost, wayback.ARCHIVE_HOST)
+    assert host.next_request_at == NOW + wayback.REFUSED_WAIT
+    # nothing asked while waiting
+    checker.check_copies(session, archive, NOW)
+    assert len(archive.asked) == 1
+
+
+def test_archive_never_to_check_by_hand(session):
+    # the archive made us wait many times: its copies are not to check by hand
+    session.add(LinkHost(host=wayback.ARCHIVE_HOST, inconclusive=9))
+    session.add(LinkHost(host='refusing.example', inconclusive=9))
+    session.flush()
+    rows = dict(
+        session.execute(
+            select(LinkHost.host, _uncheckable).where(
+                LinkHost.host.in_((wayback.ARCHIVE_HOST, 'refusing.example'))
+            )
+        ).all()
+    )
+    assert rows == {wayback.ARCHIVE_HOST: False, 'refusing.example': True}
 
 
 def test_decided_links_not_forgotten(session):

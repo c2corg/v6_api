@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from c2corg_api.models.external_link import ExternalLink
 from c2corg_api.models.link_check import LinkCheck, LinkHost
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.views.markdown import update_text_references
@@ -69,6 +69,40 @@ def test_added_kept_while_the_text_keeps_the_link(session, docs, user_ids):  # n
     assert _added(session, route_id)['http://a.example/'][1] == moderator
 
 
+def _age(session, url, days=31):
+    session.query(ExternalLink).filter(ExternalLink.url == url).update(
+        {ExternalLink.added_at: datetime.now(UTC) - timedelta(days=days)}
+    )
+    session.flush()
+
+
+def test_label_changed_to_another_site_is_new(session, docs, user_ids):  # noqa: F811
+    contributor, moderator = user_ids['contributor'], user_ids['moderator']
+    route_id = docs.route1.document_id
+    url = 'http://spam.example/'
+    _write(session, docs.route1, f'[a topo]({url})', moderator)
+    _age(session, url)
+    old = _added(session, route_id)[url]
+    # another label, not an address: kept
+    _write(session, docs.route1, f'[the topo]({url})', contributor)
+    assert _added(session, route_id)[url] == old
+    # the address of another site: added now, by its author
+    _write(session, docs.route1, f'[trusted.org]({url})', contributor)
+    at, by = _added(session, route_id)[url]
+    assert by == contributor and datetime.now(UTC) - at < timedelta(minutes=5)
+    # the same label again: kept
+    _age(session, url)
+    kept = _added(session, route_id)[url]
+    _write(session, docs.route1, f'more [trusted.org]({url})', moderator)
+    assert _added(session, route_id)[url] == kept
+    # not by a restore
+    _write(session, docs.route1, f'[a topo]({url})', moderator)
+    _age(session, url)
+    kept = _added(session, route_id)[url]
+    _write(session, docs.route1, f'[other.org]({url})', record_new=False)
+    assert _added(session, route_id)[url] == kept
+
+
 def test_not_added_by_a_restore_nor_a_rebuild(session, docs, user_ids):  # noqa: F811
     route_id = docs.route1.document_id
     # not added now (a restore): no date
@@ -80,7 +114,7 @@ def test_not_added_by_a_restore_nor_a_rebuild(session, docs, user_ids):  # noqa:
     # found again by the rebuild: the dates kept, a link found now has none
     docs.route1.locales[0].description = '[a](http://a.example/) [c](http://c.example/)'
     session.flush()
-    rebuild_image_embeds(session, batch_size=1)
+    rebuild_text_references(session, batch_size=1)
     added = _added(session, route_id)
     assert added['http://a.example/'] == kept
     assert added['http://c.example/'] == (None, None)
@@ -164,6 +198,21 @@ def test_new_links(client, session, docs, user_ids):  # noqa: F811
     assert _list(client)['new_links'] == 0
 
 
+def test_new_links_other_site_labels(client, session, docs, user_ids):  # noqa: F811
+    _write(
+        session,
+        docs.route1,
+        '[trusted.org](http://spam.example/) [x](http://spam.example/) '
+        '[www.ok.example](http://ok.example/a)',
+        user_ids['contributor'],
+    )
+    _checked(session, 'http://spam.example/')
+    _checked(session, 'http://ok.example/a')
+    documents = {link['url']: link['documents'][0] for link in _list(client)['links']}
+    assert documents['http://spam.example/']['other_site_labels'] == ['trusted.org']
+    assert documents['http://ok.example/a']['other_site_labels'] == []
+
+
 def test_new_links_last_added_first(client, session, docs, user_ids):  # noqa: F811
     contributor = user_ids['contributor']
     _write(session, docs.route1, '[a](http://a.example/)', contributor)
@@ -177,3 +226,68 @@ def test_new_links_last_added_first(client, session, docs, user_ids):  # noqa: F
         'http://b.example/',
         'http://a.example/',
     ]
+
+
+def test_a_video_keeps_who_added_it_as_written(session, docs, user_ids):  # noqa: F811
+    # stored as written before the videos were canonical (#2978): the same
+    # link, saved again by somebody else or rebuilt, keeps its date and author
+    contributor, moderator = user_ids['contributor'], user_ids['moderator']
+    written = 'https://youtu.be/3xMk3RNSbcc?si=tracker'
+    canonical = 'https://www.youtube.com/watch?v=3xMk3RNSbcc'
+    locale = docs.route1.locales[0]
+    locale.description = f'[v]({written})'
+    session.flush()
+    when = datetime(2026, 1, 2, tzinfo=UTC)
+    session.add(
+        ExternalLink(
+            document_locale_id=locale.id,
+            document_id=docs.route1.document_id,
+            lang=locale.lang,
+            url=written,
+            host='youtu.be',
+            label='v',
+            added_at=when,
+            added_by=contributor,
+        )
+    )
+    session.flush()
+
+    update_text_references([locale], moderator)
+    session.flush()
+
+    assert _added(session, docs.route1.document_id) == {canonical: (when, contributor)}
+
+
+def test_a_video_keeps_who_added_it_whatever_label_is_kept(session, docs, user_ids):  # noqa: F811
+    # two addresses of one video: the first added keeps the date and author,
+    # the label kept (the address of a site) may be the one of the other
+    contributor, moderator = user_ids['contributor'], user_ids['moderator']
+    first = 'https://youtu.be/3xMk3RNSbcc?si=tracker'
+    second = 'https://www.youtube.com/watch?v=3xMk3RNSbcc&feature=share'
+    canonical = 'https://www.youtube.com/watch?v=3xMk3RNSbcc'
+    locale = docs.route1.locales[0]
+    locale.description = f'[v]({first}) [trusted.org]({second})'
+    session.flush()
+    when = datetime(2026, 1, 2, tzinfo=UTC)
+    for url, label, added_at in (
+        (first, 'v', when),
+        (second, 'trusted.org', datetime(2026, 3, 4, tzinfo=UTC)),
+    ):
+        session.add(
+            ExternalLink(
+                document_locale_id=locale.id,
+                document_id=docs.route1.document_id,
+                lang=locale.lang,
+                url=url,
+                host=url.split('/')[2],
+                label=label,
+                added_at=added_at,
+                added_by=contributor,
+            )
+        )
+    session.flush()
+
+    update_text_references([locale], moderator)
+    session.flush()
+
+    assert _added(session, docs.route1.document_id) == {canonical: (when, contributor)}

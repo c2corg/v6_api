@@ -14,11 +14,11 @@ from c2corg_api.models.association import AssociationLog
 from c2corg_api.models.cache_version import (
     update_cache_version_direct,
     update_cache_version_full,
+    update_cache_version_of_contributions,
 )
 from c2corg_api.models.document_history import HistoryMetaData
 from c2corg_api.models.favourite import Favourite, FavouriteFolder, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, FilterArea, FollowedUser
-from c2corg_api.models.mailinglist import Mailinglist
 from c2corg_api.models.token import Token
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import (
@@ -129,8 +129,6 @@ def merge_user_accounts(source_user_id, target_user_id, queue_config):
     print('Updating deleted documents...')
     removed, rewritten = forget_user(source_user_id, target_user_id)
     print(f'{removed} removed (only by this user), {rewritten} transferred')
-    print('Unregistering from mailing lists...')
-    _unregister_from_mailinglists(source_user_id)
     print('Removing profile and user account...')
     _remove_user_account(source_user_id)
 
@@ -316,14 +314,12 @@ def _update_feed_entries(source_user_id, target_user_id):
 
 
 def _update_history_metadata(source_user_id, target_user_id):
+    # these documents show the name of the source user: their author, their
+    # history. Before the update, which leaves no trace of who made them.
+    update_cache_version_of_contributions(source_user_id)
     DBSession.query(HistoryMetaData).filter(
         HistoryMetaData.user_id == source_user_id
     ).update({HistoryMetaData.user_id: target_user_id})
-
-
-def _unregister_from_mailinglists(user_id):
-    email = DBSession.query(User.email).filter(User.id == user_id).scalar_subquery()
-    DBSession.execute(Mailinglist.__table__.delete().where(Mailinglist.email == email))
 
 
 def _remove_user_account(user_id):

@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -17,6 +18,7 @@ from c2corg_api.tests.views.test_external_links_tab import (
     _urls,
     _write,
 )
+from c2corg_api.views import external_links
 
 OLD = 'http://moved.example/old'
 NEW = 'https://moved.example/new'
@@ -47,7 +49,9 @@ def moved(session, docs, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         checker,
         'fetch',
-        lambda url, read_body=True: answers.get(url) or f.Answer(url=url, error='dns'),
+        lambda url, read_body=True, timeout=None: (
+            answers.get(url) or f.Answer(url=url, error='dns')
+        ),
     )
     return answers
 
@@ -149,7 +153,9 @@ def test_replace_skips_a_text_written_otherwise(client, session, docs, monkeypat
     session.get(LinkHost, 'moved.example').robots_fetched_at = datetime.now(UTC)
     session.flush()
     answer = _answer([301, 200], [old, NEW])
-    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: answer)
+    monkeypatch.setattr(
+        checker, 'fetch', lambda url, read_body=True, timeout=None: answer
+    )
     body = _post(client, 'replace', {'url': old, 'new_url': NEW}).json
     assert body['documents'] == []
     assert body['skipped'] == [{'document_id': docs.route1.document_id, 'lang': 'en'}]
@@ -236,6 +242,54 @@ def test_replace_robots(client, session, moved):
     session.flush()
     body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
     assert 'refuses the link checker' in str(body)
+
+
+def test_replace_robots_read_again(client, session, moved):
+    # a robots.txt read more than a week ago: requested again
+    host = session.get(LinkHost, 'moved.example')
+    host.robots_fetched_at = None
+    session.flush()
+    moved['http://moved.example/robots.txt'] = f.Answer(
+        url='http://moved.example/robots.txt',
+        urls=['http://moved.example/robots.txt'],
+        statuses=[200],
+        http_status=200,
+        content_type='text/plain',
+        text='User-agent: *\nDisallow: /',
+    )
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
+    assert 'refuses the link checker' in str(body)
+
+
+def test_replace_too_slow(client, session, docs, moved, monkeypatch):  # noqa: F811
+    # a site slower than the time given to a replacement: refused before
+    # HAProxy gives up, no document changed
+    monkeypatch.setattr(external_links, 'REPLACE_BUDGET', 0.2)
+
+    def slow(url, read_body=True, timeout=None):
+        time.sleep(1)
+        return moved[OLD]
+
+    monkeypatch.setattr(checker, 'fetch', slow)
+    body = _post(client, 'replace', {'url': OLD, 'new_url': NEW}, status=400).json
+    assert 'answers too slowly' in str(body)
+    session.expire_all()
+    assert docs.route1.locales[0].description == f'[m]({OLD}) et {OLD}/sub, {OLD}.'
+
+
+def test_replace_requests_within_budget(client, docs, moved, monkeypatch):  # noqa: F811
+    # each request to the site ends with the time left: none holds a thread
+    # of the pool after the replacement gave up
+    timeouts = []
+
+    def fetch(url, read_body=True, timeout=None):
+        timeouts.append(timeout)
+        return moved[OLD]
+
+    monkeypatch.setattr(checker, 'fetch', fetch)
+    _post(client, 'replace', {'url': OLD, 'new_url': NEW})
+    assert timeouts
+    assert all(0 < t <= external_links.REPLACE_BUDGET for t in timeouts)
 
 
 def test_replace_reserved_to_the_moderators(client, moved):

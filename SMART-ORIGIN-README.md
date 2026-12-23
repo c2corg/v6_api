@@ -22,41 +22,19 @@ This section is used to search for public transport stops around 'access' waypoi
 The public transport data comes from an external API called Navitia, which is stored in the CamptoCamp database.
 
 **IF YOU DON'T HAVE ANY RESULT ON THE "Public Transports Access" section** : this means that your imported database does not contain Navitia data.
-To populate it, run one of the two scripts in `scripts/`:
-
-| Script | When to use |
-|--------|-------------|
-| `scripts/public_transport/get_public_transports.sh [region]` | Run **from the host** (outside containers) — uses `podman-compose`/`docker-compose` to reach the database |
-| `scripts/public_transport/get_public_transports.bm.sh [region]` | Run **from within a container** or any machine with direct database access — uses `psql` directly |
-
-The `[region]` argument is optional (default: `france`). Valid values:
-
-| Value | Coverage | Approximate duration |
-|-------|----------|----------------------|
-| `france` | All of France | ~3h |
-| `isere` | Isère department only | ~18 min (useful for local dev) |
-| `rhone` | Rhône department only | ~15 min |
-
-**Required environment variables** (set before running the script):
+To populate it, run the command `update_navitia_stopareas` (`c2corg_api/scripts/navitia/update_stopareas.py`) in the API container,
+where `NAVITIA_API_KEY`, `MAX_DISTANCE_WAYPOINT_TO_STOPAREA`, `WALKING_SPEED` and `MAX_STOP_AREA_FOR_1_WAYPOINT` are set:
 
 ```sh
-NAVITIA_API_KEY=...                    # Navitia API key
-MAX_DISTANCE_WAYPOINT_TO_STOPAREA=5000 # Max distance in meters
-WALKING_SPEED=1.12                     # Walking speed in m/s
-MAX_STOP_AREA_FOR_1_WAYPOINT=5         # Max stop areas per waypoint
+update_navitia_stopareas production.ini --limit 20 --dry-run   # try it: 20 waypoints, save nothing
+update_navitia_stopareas production.ini                        # all the access waypoints of France
+update_navitia_stopareas production.ini --area 14328           # Isère only (useful for local dev)
 ```
 
-**Examples:**
-
-Production (from within the container, full France):
-```sh
-sh scripts/public_transport/get_public_transports.bm.sh france
-```
-
-Local dev (from the host, Isère only):
-```sh
-sh scripts/public_transport/get_public_transports.sh isere
-```
+In production, run it after the yearly timetable change (mid-December) and once the summer lines are
+published (early July). Its Navitia calls are not counted in the daily budget of the API (below): it
+prints them. The stops are replaced in one transaction at the end; a waypoint whose calls failed keeps
+its stops, and nothing is saved above 5 % of failures (`--max-failures`).
 
 ### Files created / used for this section :
 
@@ -101,28 +79,16 @@ BACK-END :
 
 This section is used to plan a trip by calling the Navitia API.
 Unlike the previous section, we don't store the results in the database; we query Navitia directly by launching a query from the backend.
-This section uses the calculated_duration attribute, **which is calculated with the `calcul_duration_for_routes.bm.sh` script in the backend (see backend documentation)**
+This section uses the `calculated_duration` attribute of the routes (in days), computed by the API each
+time a route is saved (`calculate_route_duration` in `c2corg_api/__init__.py`: DIN 33466 for walking
+activities, difficulties and approach for climbing; none when under 30 min or over 18 h).
 
-Note that the `calcul_duration_for_routes.bm.sh` is intended to run from within the container. A variant named `calcul_duration_for_routes.sh` can be used to launch the script from the host.
+To initialize it for the routes saved before (an imported database), or to compute it again after a
+change of the formula, run the command `compute_route_durations` in the API container:
 
-If you need to update the calculated duration of itineraries, you can run this :
-
-1) Go on `v6_api/c2corg_api/views/document.py` and put the LIMIT_MAX to 100000 :
-```python
-# the maximum number of documents that can be returned in a request
-LIMIT_MAX = 100000
-```
-
-
-2) Run the script
-```
-(on api_v6/ )
-sh calcul_duration_for_routes.bm.sh
-```
-3) Put the limit back to 100
-```python
-# the maximum number of documents that can be returned in a request
-LIMIT_MAX = 100
+```sh
+compute_route_durations production.ini --dry-run   # count the durations that change, save nothing
+compute_route_durations production.ini
 ```
 
 Files created / used :

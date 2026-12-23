@@ -19,7 +19,7 @@
         "archive": {
           "any_of": [
             "\"null\"",
-            "{\"captured_at\": \"str\", \"doubts\": [\"str\"], \"looked_up_at\": \"str\", \"review\": \"str\", \"reviewed_at\": \"str\", \"reviewed_by\": {\"forum_username\": \"str\", \"moderator\": \"bool\", \"name\": \"str\", \"user_id\": \"int\"}, \"title\": \"str\", \"url\": \"str\"}"
+            "{\"captured_at\": \"str\", \"copy_checked_at\": \"null\", \"copy_status\": \"null\", \"doubts\": [\"str\"], \"looked_up_at\": \"str\", \"review\": \"str\", \"reviewed_at\": \"str\", \"reviewed_by\": {\"forum_username\": \"str\", \"moderator\": \"bool\", \"name\": \"str\", \"user_id\": \"int\"}, \"title\": \"str\", \"url\": \"str\"}"
           ]
         },
         "documents": [
@@ -41,6 +41,7 @@
             "langs": [
               "str"
             ],
+            "other_site_labels": [],
             "title": "str",
             "title_prefix": "str"
           }
@@ -97,11 +98,13 @@
         "reviewed_at": "null",
         "reviewed_by": "null",
         "status": "str",
-        "url": "str"
+        "url": "str",
+        "video": "null"
       }
     ],
     "new_links": "int",
-    "total": "int"
+    "total": "int",
+    "videos_not_playable": "int"
   },
   "headers": {
     "Access-Control-Allow-Origin": "http://localhost:6553",

@@ -1,9 +1,12 @@
-"""Link the partner outings to the c2c waypoints they pass by.
+"""Link the partner outings and routes to the c2c waypoints they pass by.
 
 `partner_outing_waypoints`, written in the same transaction as the outings
-(`link_waypoints(session, outings)`, after their upsert). There is no backfill:
-the places of an outing are not stored, so the outings are linked when a run
-reads them. The rules and the cost are in docs/partner-outings.md.
+(`link_waypoints(session, lookups, outings)`, after their upsert), and
+`partner_route_waypoints` for the routes (`link_route_waypoints`, in
+jobs/partner_routes.py): both resolve the places of a `Subject` (`resolve_links`)
+and replace its links (`replace_links`). There is no backfill: the places of an
+outing are not stored, so the outings are linked when a run reads them. The rules
+and the cost are in docs/partner-outings.md.
 
 The places of an outing (`places_of`) are the ones the adapter gives
 (`HarvestedOuting.places`), else those derived from the hints every adapter
@@ -32,6 +35,9 @@ What a place matches is cached in `partner_lookups` (`link:summit:...`,
 import logging
 import math
 from collections import Counter
+from collections.abc import Hashable
+from dataclasses import dataclass
+from typing import NamedTuple
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
@@ -75,6 +81,29 @@ NEAREST_SQL = f"""
     LIMIT 1"""  # nosec B608 (constant SQL, values bound)
 
 
+@dataclass(frozen=True, slots=True)
+class Subject:
+    """What is linked to waypoints: an outing or a route, and the places it has.
+
+    `key` is the caller's (the id of the stored row). `places` as `places_of`.
+    """
+
+    key: Hashable
+    activities: tuple[str, ...]
+    country: str | None
+    places: tuple[HarvestedPlace, ...]
+
+
+class Link(NamedTuple):
+    """A link found: the waypoint, the part it plays, how it was found."""
+
+    document_id: int
+    role: str
+    position: int
+    method: str
+    score: float | None
+
+
 def _distance(lon1, lat1, lon2, lat2):
     """Return the distance in metres between two WGS 84 points (haversine)."""
     p1, p2 = math.radians(lat1), math.radians(lat2)
@@ -111,11 +140,11 @@ def places_of(outing):
     return tuple(derived) or None
 
 
-def _hint(outing, place):
+def _hint(subject, place):
     full, short = places.keys(place.name)
     if not full:
         return None
-    country = (outing.country or '').strip().upper()
+    country = (subject.country or '').strip().upper()
     return _Hint(
         full,
         short,
@@ -193,9 +222,9 @@ def _pick_start(session, lookups, place):
     return _pick_nearest(session, lookups, key, place, ('access',), ACCESS_DISTANCE)
 
 
-def _pick_crag(session, lookups, outing, start):
+def _pick_crag(session, lookups, subject, start):
     """Return `(document_id, 'geom', distance)` of the crag of a climbing start."""
-    types = sorted({t for a in outing.activities or () for t in CRAG_TYPES.get(a, ())})
+    types = sorted({t for a in subject.activities or () for t in CRAG_TYPES.get(a, ())})
     if not types or start is None:
         return None
     key = f'link:crag:{",".join(types)}:{start.lon!r},{start.lat!r}'
@@ -234,6 +263,86 @@ def _nearest(session, place, types, distance):
     )
 
 
+def resolve_links(session, lookups, subjects):
+    """Return `{subject key: [Link]}`: the waypoints the places of the subjects match.
+
+    A subject with no place that matches gets an empty list (its links are then
+    cleared by `replace_links`). Writes the lookups, never the links.
+    """
+    hints = {}
+    for subject in subjects:
+        for place in subject.places:
+            if place.role == 'summit':
+                hint = _hint(subject, place)
+                if hint is not None:
+                    hints[hint] = None
+    summits = _summit_matches(session, lookups, list(hints))
+
+    result = {}
+    for subject in subjects:
+        links = result.setdefault(subject.key, [])
+        # `position` is the rank of the place among the places of its role in the
+        # order of the source, the ones that matched no waypoint counted too:
+        # gaps are fine, the order is what is kept (never "n-th link")
+        positions = Counter()
+        start = next(
+            (p for p in subject.places if p.role == 'start' and p.lon is not None),
+            None,
+        )
+        for place in subject.places:
+            found = None
+            if place.role == 'summit':
+                hint = _hint(subject, place)
+                if hint is not None:
+                    found = _pick_summit(place, summits[hint], start)
+            elif place.role == 'start' and place.lon is not None:
+                found = _pick_start(session, lookups, place)
+            if found:
+                links.append(
+                    Link(found[0], place.role, positions[place.role], *found[1:])
+                )
+            positions[place.role] += 1
+        if not any(link.role == 'summit' for link in links):
+            found = _pick_crag(session, lookups, subject, start)
+            if found:
+                links.append(Link(found[0], 'summit', positions['summit'], *found[1:]))
+    return result
+
+
+def replace_links(session, model, owner, links, replaced_methods=None):
+    """Replace the links of the owners `links` (`{id: [Link]}`) in the table `model`.
+
+    `owner` is the name of the column of the owner (`outing_id`, `route_id`).
+    The `manual` links are never replaced; with `replaced_methods`, only the
+    links of those methods are. A waypoint twice for a role (two summits named
+    alike): the first stays, and a link that stays (a manual one) too. Returns a
+    Counter by role of the rows really written, not of the links found.
+    """
+    column = getattr(model, owner)
+    kept = model.method != 'manual'
+    if replaced_methods is not None:
+        kept = model.method.in_(replaced_methods)
+    session.execute(delete(model).where(column.in_(list(links)), kept))
+    values = [
+        {owner: owner_id, **link._asdict()}
+        for owner_id, owner_links in links.items()
+        for link in owner_links
+    ]
+    inserted = []
+    if values:
+        inserted = (
+            session.execute(
+                insert(model)
+                .values(values)
+                .on_conflict_do_nothing()
+                .returning(model.role)
+            )
+            .scalars()
+            .all()
+        )
+    return Counter(inserted)
+
+
 def link_waypoints(session, lookups, outings):
     """Link the outings to the c2c waypoints; return a Counter by role.
 
@@ -245,79 +354,18 @@ def link_waypoints(session, lookups, outings):
     if not read:
         return Counter()
     ids = _outing_ids(session, [o for o, _ in read])
-    hints = {}
-    for outing, outing_places in read:
-        for place in outing_places:
-            if place.role == 'summit':
-                hint = _hint(outing, place)
-                if hint is not None:
-                    hints[hint] = None
-    summits = _summit_matches(session, lookups, list(hints))
-
-    rows = {}  # outing id -> [(document id, role, position, method, score)]
-    for outing, outing_places in read:
-        outing_id = ids.get((outing.source, outing.external_id))
-        if outing_id is None:
-            continue
-        links = rows.setdefault(outing_id, [])
-        # `position` is the rank of the place among the places of its role in the
-        # order of the source, the ones that matched no waypoint counted too:
-        # gaps are fine, the order is what is kept (never "n-th link")
-        positions = Counter()
-        start = next(
-            (p for p in outing_places if p.role == 'start' and p.lon is not None),
-            None,
-        )
-        for place in outing_places:
-            found = None
-            if place.role == 'summit':
-                hint = _hint(outing, place)
-                if hint is not None:
-                    found = _pick_summit(place, summits[hint], start)
-            elif place.role == 'start' and place.lon is not None:
-                found = _pick_start(session, lookups, place)
-            if found:
-                links.append((found[0], place.role, positions[place.role], *found[1:]))
-            positions[place.role] += 1
-        if not any(link[1] == 'summit' for link in links):
-            found = _pick_crag(session, lookups, outing, start)
-            if found:
-                links.append((found[0], 'summit', positions['summit'], *found[1:]))
-
-    session.execute(
-        delete(PartnerOutingWaypoint).where(
-            PartnerOutingWaypoint.outing_id.in_(list(rows)),
-            PartnerOutingWaypoint.method != 'manual',
-        )
-    )
-    values = [
-        {
-            'outing_id': outing_id,
-            'document_id': document_id,
-            'role': role,
-            'position': position,
-            'method': method,
-            'score': score,
-        }
-        for outing_id, links in rows.items()
-        for document_id, role, position, method, score in links
+    subjects = [
+        Subject(ids[o.source, o.external_id], o.activities, o.country, p)
+        for o, p in read
+        if (o.source, o.external_id) in ids
     ]
-    inserted = []
-    if values:
-        # the same waypoint twice for a role (two summits of an outing named
-        # alike): the first stays; a manual link of it too
-        inserted = (
-            session.execute(
-                insert(PartnerOutingWaypoint)
-                .values(values)
-                .on_conflict_do_nothing()
-                .returning(PartnerOutingWaypoint.role)
-            )
-            .scalars()
-            .all()
-        )
-    counts = Counter(inserted)  # the rows really written, not the links found
-    log.info('Partner waypoints: %d outings, %s', len(rows), dict(counts))
+    counts = replace_links(
+        session,
+        PartnerOutingWaypoint,
+        'outing_id',
+        resolve_links(session, lookups, subjects),
+    )
+    log.info('Partner waypoints: %d outings, %s', len(subjects), dict(counts))
     return counts
 
 

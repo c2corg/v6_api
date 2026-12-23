@@ -92,7 +92,8 @@ class LinkCheck(Base):
     # of a hosting platform saying the site is no more; title_changed /
     # spam_title: why a page is suspect; local_file: a file of
     # the computer of the writer, http://file:///C:/...; malformed: the scheme
-    # written twice, http://http://...)
+    # written twice, http://http://...; other_capture: a copy of the Wayback
+    # Machine the archive shows at another time only, or another page)
     http_status = Column(SmallInteger)
     error = Column(String(30))
 

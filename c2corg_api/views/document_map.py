@@ -4,6 +4,7 @@ import os
 import re
 
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
+from c2corg_api.models import DBSession
 from c2corg_api.models.document_map_queries import (
     get_most_recent_ids,
     get_peaks,
@@ -14,8 +15,9 @@ from c2corg_api.models.document_map_queries import (
 from c2corg_api.models.outing import OUTING_TYPE, Outing, OutingLocale
 from c2corg_api.models.route import ROUTE_TYPE, Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
-from c2corg_api.search.search_filters import build_query
+from c2corg_api.search.search_filters import build_query, text_search_level
 from c2corg_api.views import get_best_locale
+from c2corg_api.views.partner_map_tracks import get_partner_tracks, wants_partners
 
 log = logging.getLogger(__name__)
 
@@ -79,8 +81,19 @@ GEOHASH_BASE32 = '0123456789bcdefghjkmnpqrstuvwxyz'
 # url parameters that are not search filters: `ids` is read here, `zoom` was the
 # one of the first version of the heatmap, and the sort and the pagination of
 # the listing mean nothing for a map (a `sort` on an unknown field is an error
-# of the search index)
-NON_FILTER_PARAMS = ('zoom', 'bbox', 'pl', 'ids', 'recent', 'sort', 'offset', 'limit')
+# of the search index). `partners` adds the tracks of the partner outings (see
+# `_with_partner_tracks`).
+NON_FILTER_PARAMS = (
+    'zoom',
+    'bbox',
+    'pl',
+    'ids',
+    'recent',
+    'sort',
+    'offset',
+    'limit',
+    'partners',
+)
 
 
 def _search_params(request):
@@ -223,8 +236,10 @@ def get_heatmap(doc_type, params, bbox, document_ids):
 
     They are those of the documents matching the search filters in the bbox.
     """
+    # the relaxed text search of the listing, whatever the viewport
+    level = text_search_level(params, doc_type)
     search = build_query(
-        dict(params, bbox=_bbox_param(bbox)), {'limit': 0, 'offset': 0}, doc_type
+        dict(params, bbox=_bbox_param(bbox)), {'limit': 0, 'offset': 0}, doc_type, level
     )
     if document_ids is not None:
         search = search.filter('ids', values=document_ids)
@@ -249,7 +264,10 @@ def get_heatmap(doc_type, params, bbox, document_ids):
 def _filtered_ids(doc_type, params, document_ids):
     """Return those of the ids that match the search filters."""
     # ids only, in any order: nothing is sorted nor read
-    search = build_query(params, {'limit': len(document_ids), 'offset': 0}, doc_type)
+    level = text_search_level(params, doc_type)
+    search = build_query(
+        params, {'limit': len(document_ids), 'offset': 0}, doc_type, level
+    )
     search = search.filter('ids', values=document_ids).sort()
     return [int(doc.meta.id) for doc in search.execute()]
 
@@ -260,7 +278,8 @@ def _matching_ids(doc_type, params, cap):
     # are: the database then has only these to look at.
     # The count comes first: a broad filter (`act=skitouring`) would otherwise
     # fetch `cap` hits only to drop them.
-    search = build_query(params, {'limit': 0, 'offset': 0}, doc_type).sort()
+    level = text_search_level(params, doc_type)
+    search = build_query(params, {'limit': 0, 'offset': 0}, doc_type, level).sort()
     if search.execute().hits.total.value > cap:
         return None
     return [int(doc.meta.id) for doc in search.extra(size=cap).execute()]
@@ -416,7 +435,40 @@ def get_tracks_response(doc_type, model, locale_model, request):
     if len(document_ids) > tracks_limit():
         return _too_many(len(document_ids))
 
-    return _tracks_answer(doc_type, model, locale_model, document_ids, bbox, lang)
+    answer = _tracks_answer(doc_type, model, locale_model, document_ids, bbox, lang)
+    # `ids=` as the request gave it, not the ones the search index matched
+    if (
+        doc_type == OUTING_TYPE
+        and _document_ids(request) is None
+        and wants_partners(request)
+    ):
+        _with_partner_tracks(answer, params, bbox)
+    return answer
+
+
+def _with_partner_tracks(answer, params, bbox):
+    """Add the tracks of the partner outings to the answer, if there is room.
+
+    Opt-in (`partners=1`), for the outings overlay only: not with `ids=` (the
+    outings of c2c asked for), `recent=` nor on the routes, and not on an answer
+    that is `truncated` (the map then shows the density of the c2c outings).
+    They fill what is left under `tracks_limit()` once the tracks of c2c are
+    counted, the most recent first: they never make an answer `truncated`, and
+    `count` is that of c2c. Of the filters, only `act`, `date` and `a` apply to
+    them (see views/partner_map_tracks.py): any other one is ignored.
+    """
+    documents = answer['documents']
+    tolerance, decimals = _simplification(bbox)
+    room = tracks_limit() - len(documents)
+    # an extra: whatever goes wrong with it, the tracks of c2c are returned. The
+    # savepoint keeps the transaction usable after a failed statement
+    try:
+        with DBSession.begin_nested():
+            partner = get_partner_tracks(params, bbox, tolerance, decimals, room)
+    except Exception:
+        log.exception('the partner tracks of the map failed')
+        return
+    documents.extend(partner)
 
 
 def _tracks_answer(
@@ -537,6 +589,14 @@ def get_heatmap_response(doc_type, request):
 #   of the tracks, a little more than those that cross the bbox) and
 #   `"count_capped"` (there are more than `TRACKS_CANDIDATES_MAX`). With
 #   `recent=N`, the N most recent ones instead of an empty list.
+#
+#   `partners=1` (outings only) adds the tracks of the partner outings
+#   (skitour.fr, gulliver.it...) that cross the bbox, after those of c2c: each
+#   has `id` (`<source>:<id on the source>`), `source` and `url` (its report on
+#   the partner site) and no `document_id`. Only `act`, `date` and `a` apply to
+#   them, the other filters are ignored; they fill the room left under
+#   `tracks_limit()` and never make the answer `truncated`. Ignored with `ids`,
+#   `recent` and on the routes.
 
 
 def tracks_limit():

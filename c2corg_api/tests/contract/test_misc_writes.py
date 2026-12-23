@@ -52,3 +52,18 @@ class TestCookerAndCoverageWrites:
         # no geom_detail: refused by the schema of the body (#2878)
         response = browser.post('/getpolygoncoverage', {}, status=422)
         check_snapshot('getpolygoncoverage_no_geom_detail', response)
+
+
+@pytest.mark.usefixtures('documents')
+class TestLinkSuggestionsMatch:
+    @contract(('POST', '/documents/link-suggestions/match'))
+    def test_match(self, browser):
+        path = '/documents/link-suggestions/match'
+        body = {'document_type': 'r', 'lang': 'fr', 'fields': {'description': 'Rien.'}}
+        response = browser.post(path, body, status=403)
+        check_snapshot('link_suggestions_match_anonymous', response)
+        response = browser.post(path, body, user='contributor')
+        check_snapshot('link_suggestions_match', response)
+        assert response.json == {'analysed': True, 'suggestions': []}
+        response = browser.post(path, {'lang': 'fr'}, user='contributor', status=422)
+        check_snapshot('link_suggestions_match_invalid', response)

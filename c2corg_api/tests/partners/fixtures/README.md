@@ -47,7 +47,7 @@ c2corg_api.partners shapes` to see what changed.
 
 | Source | From the dev sandbox | Fixtures in M1 |
 |---|---|---|
-| skitour.fr | reachable with an API key (`cle` header, `SKITOUR_API_KEY` or `SKITOUR_API_KEY_FILE`) | recorded 2026-11-25 (`skitour/`, `synthetic: false`) |
+| skitour.fr | reachable with an API key (`cle` header, `SKITOUR_API_KEY`) | recorded 2026-11-25 (`skitour/`, `synthetic: false`) |
 | gulliver.it | 403 Cloudflare "Just a moment..." JS challenge from cloud addresses; reachable from a home connection (camptocamp User-Agent) | recorded 2026-11-27 (`gulliver/`, texts redacted, authors pseudonymised) + `gulliver_synthetic/` |
 | gipfelbuch.ch | reachable | recorded 2026-11-25 (HTML, trimmed to the selectors of the adapter) |
 | bivouak.net | reachable | lists and detail pages recorded 2026-11-25, RSS feed 2026-11-27 (HTML and RSS, trimmed to the selectors of the adapter, 3 cards per list and 10 feed items: `RECORD_LIMITS`) |
@@ -108,6 +108,12 @@ are `[text N chars]`, the authors `user1`, `user2`...; of the tracks only the GP
 makes the recording hold every report the front page links to, so that the job of the demo (which asks 16 days back)
 finds them all; `shapes --offline` replays it with the default 7 days. `challenge_403.html` is a Cloudflare page kept
 by hand for the block tests (also used by the bivouak tests).
+
+`routes_id508114.json`, `168693`, `468311`, `829944`, `207814`, `938659` and `795484` were added on 2026-12-12 from the
+live site (one request each, trimmed by the allow-list): the routes of the other activities (MTB, hiking, climbing,
+alpinism, via ferrata, ice, a descending ride), whose `meta.data` has the grades and lengths the 24 ski routes do not.
+No report of the recording names them: `test_gulliver.py` reads them directly. Their fields are `OPTIONAL_PATHS` of the
+adapter (a sample of ski routes has none of them).
 
 `gulliver_synthetic/` (`synthetic: true`, note starts with `SYNTHETIC EDGE CASES`) is hand-written in the same format
 for what the recording does not hold: a steep grade, an empty route skeleton, unsafe GPX links, broken items, a failing

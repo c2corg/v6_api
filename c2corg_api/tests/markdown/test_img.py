@@ -33,6 +33,15 @@ class TestImageUrl:
             BASE_URL, '123.svg', 'SI'
         )
 
+    def test_get_image_url_avif(self):
+        # a photo stored as AVIF: the original as it is, JPEG thumbnails
+        assert 'https://media.example.org/123.avif' == get_image_url(
+            BASE_URL, '123.avif', ''
+        )
+        assert 'https://media.example.org/123MI.jpg' == get_image_url(
+            BASE_URL, '123.avif', 'MI'
+        )
+
 
 @pytest.fixture
 def resolver():

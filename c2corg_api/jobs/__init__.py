@@ -11,11 +11,13 @@ from c2corg_api.harvest.runner import enabled_harvesters, harvest_tick
 from c2corg_api.jobs import harvest_partner_outings as partner_outings
 from c2corg_api.jobs.harvest import compact_avalanche_bulletins, prune_harvest
 from c2corg_api.jobs.link_checker import check_links, link_checker_enabled
+from c2corg_api.jobs.link_suggestions import link_suggestions_enabled, suggest_links
 from c2corg_api.jobs.participant_notifications import notify_added_participants
 from c2corg_api.jobs.process_removals import process_removals, removals_auto
 from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
 from c2corg_api.jobs.purge_non_activated_accounts import purge_account
+from c2corg_api.jobs.video_checker import check_videos, video_checker_enabled
 
 log = logging.getLogger(__name__)
 
@@ -139,6 +141,38 @@ def configure_scheduler_from_config(settings):
             kwargs={'settings': settings},
         )
 
+    # ask the sites of the videos linked by the texts (YouTube, Vimeo,
+    # Dailymotion) what they say of them every 10 minutes, a few at a time, once
+    # switched on (video_checker.enabled); a run still going on makes the next
+    # wait
+    if video_checker_enabled(settings):
+        scheduler.add_job(
+            check_videos,
+            id='check_videos',
+            name='Ask about the videos linked by the texts',
+            trigger='interval',
+            minutes=10,
+            max_instances=1,
+            coalesce=True,
+            kwargs={'settings': settings},
+        )
+
+    # keep the suggestions of internal links up to date every 10 minutes, once
+    # switched on (link_suggestions.enabled): a full run at the first start,
+    # when the rules changed or a month after the last (15 min on production),
+    # else the documents edited since; a run still going on makes the next wait
+    if link_suggestions_enabled(settings):
+        scheduler.add_job(
+            suggest_links,
+            id='suggest_links',
+            name='Update the suggestions of internal links',
+            trigger='interval',
+            minutes=10,
+            max_instances=1,
+            coalesce=True,
+            kwargs={'settings': settings},
+        )
+
     # run `purge_partner_outings_job` at 1:40, whether the harvest is on or not:
     # it expires the lookup cache; the outings and their tracks are kept
     # forever unless a retention is set (`partners.retention_days`)
@@ -170,4 +204,14 @@ def configure_scheduler_from_config(settings):
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)
 
-    atexit.register(lambda: scheduler.shutdown())
+    # at exit, unless already stopped (stop_scheduler)
+    atexit.register(lambda: scheduler.running and scheduler.shutdown())
+    return scheduler
+
+
+def stop_scheduler(scheduler):
+    """Start no new job and wait for the ones in progress to end."""
+    if scheduler.running:
+        log.info('Stopping: no new job, waiting for the ones in progress')
+        scheduler.shutdown(wait=True)
+        log.info('Stopped')

@@ -27,6 +27,8 @@ DOCUMENT_TYPES = [
 ]
 # the types with an /{id}/{lang}/info route
 WITH_INFO = DOCUMENT_TYPES
+# the types with an /{id}/{lang}/preview route
+WITH_PREVIEW = ['articles', 'books', 'images', 'outings', 'routes', 'waypoints']
 # the types with an /{id}/{lang}/{version_id} route
 WITH_VERSION = [t for t in DOCUMENT_TYPES if t not in ('maps', 'profiles')]
 
@@ -147,6 +149,14 @@ class TestDocumentGet:
         check_snapshot(
             f'{prefix}_info',
             browser.get(documents.url(prefix, '/en/info')),
+        )
+
+    @contract(*_routes('GET', '/{prefix}/{{id}}/{{lang}}/preview', WITH_PREVIEW))
+    @pytest.mark.parametrize('prefix', WITH_PREVIEW)
+    def test_preview(self, prefix, browser, documents):
+        check_snapshot(
+            f'{prefix}_preview',
+            browser.get(documents.url(prefix, '/en/preview')),
         )
 
     @contract(('POST', '/documents/merge'), ('GET', '/articles/{id}/{lang}/info'))

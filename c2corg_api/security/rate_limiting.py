@@ -111,6 +111,17 @@ BUCKETS = {
         900,
         'The writes of the favourites of the account, instead of the above.',
     ),
+    # the suggestions of links of the editor (MATCH_PATH), instead of the write
+    # quota: a call after each pause in typing, which writes nothing
+    'link_suggestions_match': Bucket(
+        'user',
+        'rate_limiting.link_suggestions_match_limit',
+        200,
+        ('rate_limiting.link_suggestions_match_window_span',),
+        900,
+        'The suggestions of internal links asked by the editor for the account, '
+        'instead of the write quota.',
+    ),
     # ANONYMOUS_RATE_LIMITED_BUCKETS
     'login': Bucket(
         'ip',
@@ -199,7 +210,7 @@ def write_rate_limits(path, handler):
     if path in ANONYMOUS_RATE_LIMITED_BUCKETS:
         buckets.append(ANONYMOUS_RATE_LIMITED_BUCKETS[path])
     buckets.extend(getattr(handler, 'rate_limits', ()))
-    buckets.append('favourites' if path.startswith(FAVOURITES_PATHS) else 'write')
+    buckets.append(_user_bucket(path) or 'write')
     return tuple(buckets)
 
 
@@ -460,16 +471,33 @@ def pwned_range_limited(settings, client):
 FAVOURITES_PATHS = ('/favourites/', '/tags/add', '/tags/remove')
 
 
-def favourites_rate_limited(settings, user_id):
-    """Count a write of the favourites of the user: the seconds to wait, or 0."""
-    limit = BUCKETS['favourites'].limit_value(settings)
-    window_span = BUCKETS['favourites'].window_value(settings)
+MATCH_PATH = '/documents/link-suggestions/match'
+
+
+def _user_bucket(path):
+    """Return the bucket of a write route counted apart from the write quota."""
+    if path.startswith(FAVOURITES_PATHS):
+        return 'favourites'
+    if path == MATCH_PATH:
+        return 'link_suggestions_match'
+    return None
+
+
+def user_rate_limited(settings, bucket, user_id):
+    """Count a request of the user in a bucket of its own: the seconds to wait, or 0."""
+    limit = BUCKETS[bucket].limit_value(settings)
+    window_span = BUCKETS[bucket].window_value(settings)
     redis_client = _get_anonymous_rate_limit_redis_client()
-    key = _key(settings, 'favourites', user_id)
+    key = _key(settings, bucket, user_id)
     limited = _retry_after(redis_client, key, window_span, limit)
     if limited:
-        log.warning('FAVOURITES RATE LIMIT REACHED FOR USER %s', user_id)
+        log.warning('%s RATE LIMIT REACHED FOR USER %s', bucket.upper(), user_id)
     return limited
+
+
+def favourites_rate_limited(settings, user_id):
+    """Count a write of the favourites of the user: the seconds to wait, or 0."""
+    return user_rate_limited(settings, 'favourites', user_id)
 
 
 def rate_limit_error(request, settings):
@@ -491,8 +519,11 @@ def rate_limit_error(request, settings):
         # the route answers
         return None
 
-    if request.path.startswith(FAVOURITES_PATHS):
-        retry_after = favourites_rate_limited(settings, request.authenticated_userid)
+    own_bucket = _user_bucket(request.path)
+    if own_bucket is not None:
+        retry_after = user_rate_limited(
+            settings, own_bucket, request.authenticated_userid
+        )
         if retry_after:
             return too_many_requests(retry_after)
         return None

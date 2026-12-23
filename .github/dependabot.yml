@@ -56,6 +56,11 @@ updates:
     interval: "weekly"
   cooldown:
     default-days: 7
+  # Elasticsearch moves to a new minor version together with production
+  # (see the comment of the test job in ci.yml); patch releases come as PRs.
+  ignore:
+    - dependency-name: "docker.elastic.co/elasticsearch/elasticsearch"
+      update-types: ["version-update:semver-minor", "version-update:semver-major"]
 - package-ecosystem: github-actions
   directory: '/'
   schedule:

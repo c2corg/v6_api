@@ -33,7 +33,6 @@ from c2corg_api.views.user_follow import (
     read_following,
     read_following_user,
 )
-from c2corg_api.views.user_mailinglists import read_mailinglists
 from c2corg_api.views.user_partners import read_partners
 from c2corg_api.views.user_preferences import (
     read_preferences,
@@ -59,7 +58,6 @@ from c2corg_api.web.responses.users import (
     FollowedUsers,
     IsBlocked,
     IsFollowing,
-    Mailinglists,
     Partners,
     RemovalRequests,
     RemovalRequestsCount,
@@ -132,12 +130,6 @@ def include(app):
             ui_preferences,
             tags.ACCOUNT,
             'Get your UI preferences',
-        ),
-        (
-            '/users/mailinglists',
-            mailinglists,
-            tags.ACCOUNT,
-            'Get your mailing list subscriptions',
         ),
         ('/users/following', following, tags.USERS, 'List the users you follow'),
         (
@@ -263,13 +255,6 @@ def ui_preferences(request: Request, user: User):
     )
 
 
-def mailinglists(request: Request, user: User):
-    """Return the mailing list subscriptions of the authenticated user."""
-    return _not_cached(
-        serve_read(request, user, [], read_mailinglists, permission='authenticated')
-    )
-
-
 def following(
     request: Request,
     user: User,
@@ -382,7 +367,6 @@ for _endpoint in (
     token,
     preferences,
     ui_preferences,
-    mailinglists,
     following,
     is_following_user,
     partners,
@@ -394,7 +378,6 @@ for _endpoint, _schema in (
     (token, TokenInfo),
     (preferences, FeedPreferences),
     (ui_preferences, UiPreferences),
-    (mailinglists, Mailinglists),
     (following, FollowedUsers),
     (is_following_user, IsFollowing),
     (partners, Partners),
@@ -416,7 +399,6 @@ for _endpoint in (
     token,
     preferences,
     ui_preferences,
-    mailinglists,
     following,
     is_following_user,
     partners,

@@ -3,7 +3,7 @@ import pytest
 from c2corg_api.markdown import get_text_references, get_url_host
 from c2corg_api.models import DBSession
 from c2corg_api.models.external_link import ExternalLink
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_document_trash import _delete
@@ -163,9 +163,31 @@ def test_rebuild(session, docs):  # noqa: F811
     DBSession.query(ExternalLink).delete()
     DBSession.flush()
 
-    _, _, _, external = rebuild_image_embeds(DBSession, batch_size=1)
+    _, _, _, external = rebuild_text_references(DBSession, batch_size=1)
 
     assert external == 1
     assert _external(session, docs.route1.document_id) == [
         ('https://example.com/', 'example.com')
+    ]
+
+
+def test_rebuild_finds_the_videos(session, docs):  # noqa: F811
+    # texts saved before the videos were links (#2978): their [video] were
+    # cooked as players, not stored. The rebuild after the deployment stores
+    # them (canonical address), and the video checker then asks about them.
+    locale = docs.outing1.locales[0]
+    locale.description = (
+        '[video]https://youtu.be/aqz-KE-bpKQ?si=tracker[/video]\n\n'
+        'see [this](https://vimeo.com/76979871?share=copy)'
+    )
+    # stored without its references, as before the change
+    session.flush()
+    DBSession.query(ExternalLink).delete()
+    DBSession.flush()
+
+    rebuild_text_references(DBSession, batch_size=1)
+
+    assert _external(session, docs.outing1.document_id) == [
+        ('https://vimeo.com/76979871', 'vimeo.com'),
+        ('https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'www.youtube.com'),
     ]

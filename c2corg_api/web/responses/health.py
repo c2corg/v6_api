@@ -18,6 +18,9 @@ class HarvesterStatus(Inline):
     last_run: datetime | None = Field(
         description='The last fetch that succeeded, of any of them.'
     )
+    errors: list[str] = Field(
+        description='The first 20 failing source ids, sorted by id.'
+    )
 
 
 class Health(ResponseModel):

@@ -1,6 +1,6 @@
 import pytest
 
-from c2corg_api.tests import assert_notified_es, errors_of
+from c2corg_api.tests import assert_notified_es, errors_of, reset_queue
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.tests.contract.test_writes import writable
 
@@ -16,15 +16,9 @@ BOOK = {
 }
 
 
-def drain_es_notifications(queue_config):
-    queue = queue_config.queue(queue_config.connection)
-    while queue.get() is not None:
-        pass
-
-
 @contract(CREATE)
 def test_create_is_committed_and_synced(queue_config, browser):
-    drain_es_notifications(queue_config)
+    reset_queue(queue_config)
     response = browser.post('/books', BOOK, user='contributor')
     check_snapshot('books_create_committed', response)
     book_id = response.json['document_id']

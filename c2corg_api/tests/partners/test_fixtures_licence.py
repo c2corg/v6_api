@@ -191,10 +191,10 @@ def test_recorded_fixtures_only_hold_the_paths_the_adapter_reads(source):
 @pytest.mark.parametrize('source', sorted(REGISTRY))
 def test_required_paths_are_never_free_text_keys(source):
     """A path through a free-text key is redacted, a GPX link or a trimmed page."""
-    for endpoint, paths in REGISTRY[source].REQUIRED_PATHS.items():
+    for endpoint in REGISTRY[source].REQUIRED_PATHS:
         redacted = contract.redact_paths(source, endpoint)
         embedded = contract.embedded_html(source, endpoint)
-        for path in paths:
+        for path in contract.read_paths(source, endpoint):
             if (
                 path in redacted
                 or path in embedded

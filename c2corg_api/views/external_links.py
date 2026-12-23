@@ -9,10 +9,14 @@ links of a site the checker cannot read (it refuses robots) are checked by
 hand, again after a year (`hand`).
 """
 
+import logging
+import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 
 from c2corg_api.httpexceptions import HTTPBadRequest
@@ -20,8 +24,14 @@ from c2corg_api.linkcheck import checker, rel, replace, wayback
 from c2corg_api.linkcheck import classify as c
 from c2corg_api.linkcheck.checker import HOST_BACKOFF_AFTER, RECHECK_AT
 from c2corg_api.linkcheck.fetch import Answer
+from c2corg_api.linkcheck.labels import is_other_site_label
+from c2corg_api.linkcheck.video import video_key_sql
 from c2corg_api.markdown import get_url_host
+from c2corg_api.markdown.video import HOSTS_RE as VIDEO_HOSTS_RE
+from c2corg_api.markdown.video import canonical as canonical_video
+from c2corg_api.markdown.video import parse as parse_video
 from c2corg_api.models import DBSession
+from c2corg_api.models import video_check as v
 from c2corg_api.models.cache_version import update_cache_version
 from c2corg_api.models.document import Document
 from c2corg_api.models.external_link import ExternalLink
@@ -46,6 +56,7 @@ from c2corg_api.models.link_check import (
     LinkHost,
 )
 from c2corg_api.models.user import User
+from c2corg_api.models.video_check import VideoCheck
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Bool, OneOf, Str
 from c2corg_api.search.notify_sync import notify_es_syncer
@@ -94,8 +105,12 @@ HAND_CHECK_VALID = timedelta(days=365)
 # the status of a link in the list: gone when a moderator said so
 _listed_status = case((LinkCheck.review == GONE, GONE_STATUS), else_=LinkCheck.status)
 
-# a host the checker cannot read: it keeps answering nothing conclusive
-_uncheckable = LinkHost.inconclusive >= HOST_BACKOFF_AFTER
+# a host the checker cannot read: it keeps answering nothing conclusive (not
+# the archive: when it makes us wait, its copies are checked later)
+_uncheckable = and_(
+    LinkHost.inconclusive >= HOST_BACKOFF_AFTER,
+    LinkHost.host != wayback.ARCHIVE_HOST,
+)
 
 # the documents shown per link at most (the others are counted)
 DOCUMENTS_MAX = 20
@@ -123,9 +138,11 @@ def _search(q):
 def _hand_check_due(now):
     """Return the condition (SQL) of the links to check by hand (again)."""
     # of a site the checker cannot read, never checked by hand or a year ago,
-    # but those said gone or taken over (listed as such)
+    # but those said gone or taken over (listed as such), and those of a site
+    # a moderator trusts (Gallica behind a bot challenge...)
     return and_(
         _uncheckable,
+        func.coalesce(LinkHost.review, '') != TRUSTED,
         func.coalesce(LinkCheck.review, '').notin_((GONE, TAKEN_OVER)),
         or_(
             LinkCheck.reviewed_at.is_(None),
@@ -154,6 +171,26 @@ def _new_urls(now):
         )
         .group_by(ExternalLink.url)
         .subquery()
+    )
+
+
+# the videos their site says removed or not playable on other sites
+# (linkcheck.video): the first ones of the `video` list
+NOT_PLAYABLE = (v.GONE, v.RESTRICTED)
+
+
+def _video_host():
+    """Return the condition (SQL) of the links of the video sites."""
+    return LinkCheck.host.op('~')(VIDEO_HOSTS_RE)
+
+
+def _with_videos(base):
+    """Join the links of a select to their videos (video_checks), if any."""
+    provider, video_id = video_key_sql(LinkCheck.url)
+    return base.join(
+        VideoCheck,
+        and_(VideoCheck.provider == provider, VideoCheck.video_id == video_id),
+        isouter=True,
     )
 
 
@@ -218,6 +255,7 @@ def list_external_links(
     new=False,
     now=None,
     archived=False,
+    video=False,
 ):
     """Return the checked links to other sites of collaborative documents, by host."""
     # hand: the links to check by hand (again), whatever their status and
@@ -225,7 +263,9 @@ def list_external_links(
     # (NEW_LINKS_DAYS) and not reviewed, whatever their status, the last
     # added first. archived: the links replaced by their archived copy
     # (Wayback Machine), the last decided first, with the documents linking
-    # the copy.
+    # the copy. video: the links of the video sites, whatever their status,
+    # the ones their site says removed or not playable first (linkcheck.video:
+    # the checker of the links sees a page there).
     now = now or datetime.now(UTC)
     base = select(LinkCheck).join(
         LinkHost, LinkHost.host == LinkCheck.host, isouter=True
@@ -250,7 +290,25 @@ def list_external_links(
     archived_links = DBSession.execute(
         base.with_only_columns(func.count()).where(*_archived(host, q))
     ).scalar()
-    if archived:
+    with_videos = _with_videos(base)
+    videos_not_playable = DBSession.execute(
+        with_videos.with_only_columns(func.count()).where(
+            *searched, _video_host(), VideoCheck.status.in_(NOT_PLAYABLE)
+        )
+    ).scalar()
+    if video:
+        base = with_videos
+        selected = [*searched, _video_host()]
+        order = (
+            case(
+                (VideoCheck.status == v.GONE, 0),
+                (VideoCheck.status == v.RESTRICTED, 1),
+                else_=2,
+            ),
+            LinkCheck.host,
+            LinkCheck.url,
+        )
+    elif archived:
         selected = _archived(host, q)
         order = (LinkCheck.archive_reviewed_at.desc(), LinkCheck.url)
     elif new:
@@ -286,7 +344,9 @@ def list_external_links(
                 copies.get(row.LinkCheck.archive_url, [])
                 + documents.get(row.LinkCheck.url, [])
             )
+    copies = _copy_checks(rows)
     added_lately = _added_lately([row.LinkCheck.url for row in rows], new_urls)
+    videos = _videos([row.LinkCheck.url for row in rows])
     titles = document_locales(
         {d['document_id'] for docs in documents.values() for d in docs}
     )
@@ -314,6 +374,8 @@ def list_external_links(
         'new_links': new_links,
         # the links replaced by their archived copy (see `archived`)
         'archived_links': archived_links,
+        # the links of videos removed or not playable (see `video`)
+        'videos_not_playable': videos_not_playable,
         'links': [
             {
                 **_link(
@@ -323,18 +385,59 @@ def list_external_links(
                     titles,
                 ),
                 'reviewed_by': _user(users, row.LinkCheck.reviewed_by),
-                'archive': _archive(row.LinkCheck, users),
+                'archive': _archive(
+                    row.LinkCheck, users, copies.get(row.LinkCheck.archive_url)
+                ),
                 'host_uncheckable': row.uncheckable,
                 'hand_check_due': row.uncheckable
-                and _is_hand_check_due(row.LinkCheck, now),
+                and _is_hand_check_due(row.LinkCheck, now, row.host_review),
                 # one of the new links (see `new`), whatever the list
                 'new': row.LinkCheck.url in added_lately
                 and row.LinkCheck.review is None
                 and row.host_review != TRUSTED,
+                # what the site of the video says of it, whatever the list
+                'video': videos.get(row.LinkCheck.url),
             }
             for row in rows
         ],
     }
+
+
+def _videos(urls):
+    """Return what the sites say of the videos of some links: {url: video}."""
+    # (linkcheck.video) a link that is not a video: left out; a video not
+    # known yet: unchecked; an address not written as the texts store it (a
+    # field, youtu.be/...) is no video, as in the list (video_key_sql): its
+    # link is checked as any other (a missing YouTube video fails)
+    refs = {
+        url: ref
+        for url in urls
+        if (ref := parse_video(url)) and canonical_video(ref) == url
+    }
+    if not refs:
+        return {}
+    keys = {(ref.provider, ref.video_id) for ref in refs.values()}
+    known = {
+        (check.provider, check.video_id): check
+        for check in DBSession.execute(
+            select(VideoCheck).where(
+                tuple_(VideoCheck.provider, VideoCheck.video_id).in_(keys)
+            )
+        ).scalars()
+    }
+    videos = {}
+    for url, ref in refs.items():
+        check = known.get((ref.provider, ref.video_id))
+        playable = check is not None and check.status == v.OK
+        videos[url] = {
+            'provider': ref.provider,
+            'video_id': ref.video_id,
+            'status': check.status if check else v.UNCHECKED,
+            'title': check.title if playable else None,
+            'author_name': check.author_name if playable else None,
+            'checked_at': _iso(check.checked_at) if check else None,
+        }
+    return videos
 
 
 def _added_lately(urls, new_urls):
@@ -348,9 +451,9 @@ def _added_lately(urls, new_urls):
     )
 
 
-def _is_hand_check_due(check, now):
+def _is_hand_check_due(check, now, host_review=None):
     """Tell whether a link of a site the checker cannot read needs a hand check."""
-    if check.review in (GONE, TAKEN_OVER):
+    if check.review in (GONE, TAKEN_OVER) or host_review == TRUSTED:
         return False
     return check.reviewed_at is None or check.reviewed_at < now - HAND_CHECK_VALID
 
@@ -416,6 +519,11 @@ def _documents(urls):
                 'langs': langs or [],
                 'fields': fields or [],
                 'labels': labels or [],
+                # its labels that are the address of another site (a link half
+                # updated, or deceptive: see linkcheck.labels)
+                'other_site_labels': [
+                    label for label in labels or [] if is_other_site_label(label, url)
+                ],
                 'bare': bool(bare),
                 'added_at': _iso(added_at),
                 'added_by': added_by,
@@ -427,7 +535,7 @@ def _documents(urls):
 def _merged(documents):
     """Merge the entries of a same document (new dicts: not shared)."""
     # a document linking both a copy and its address: once, its langs,
-    # fields and labels together, the last addition
+    # fields and labels (other site ones too) together, the last addition
     merged = {}
     for document in documents:
         known = merged.get(document['document_id'])
@@ -437,9 +545,11 @@ def _merged(documents):
                 'langs': list(document['langs']),
                 'fields': list(document['fields']),
                 'labels': list(document['labels']),
+                'other_site_labels': list(document['other_site_labels']),
             }
             continue
-        for key in ('langs', 'fields', 'labels'):
+        # (each classified against its own address: the copy, the original)
+        for key in ('langs', 'fields', 'labels', 'other_site_labels'):
             known[key] = sorted(set(known[key]) | set(document[key]))
         known['bare'] = known['bare'] or document['bare']
         if (document['added_at'] or '') > (known['added_at'] or ''):
@@ -452,9 +562,26 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
-def _archive(check, users):
+def _copy_checks(rows):
+    """Return the checks of the copies the texts link instead of links: {url: check}."""
+    urls = [
+        row.LinkCheck.archive_url
+        for row in rows
+        if row.LinkCheck.archive_review == ARCHIVE_VALIDATED
+        and row.LinkCheck.archive_url
+    ]
+    if not urls:
+        return {}
+    return {
+        check.url: check
+        for check in DBSession.query(LinkCheck).filter(LinkCheck.url.in_(urls))
+    }
+
+
+def _archive(check, users, copy=None):
     """Return the archived copy proposed for a link and its decision, or None."""
-    # None: never looked up; url None: no copy found (looked_up_at)
+    # None: never looked up; url None: no copy found (looked_up_at). copy: the
+    # check of the copy the texts link (validated), None before the first one
     if check.archive_looked_up_at is None and check.archive_review is None:
         return None
     # import here: document_trash imports the views of the documents
@@ -469,6 +596,10 @@ def _archive(check, users):
         'review': check.archive_review,
         'reviewed_at': _iso(check.archive_reviewed_at),
         'reviewed_by': _user(users, check.archive_reviewed_by),
+        # whether the archive still shows the copy the texts link: dead, it
+        # does not any more (to fix by hand)
+        'copy_status': copy.status if copy else None,
+        'copy_checked_at': _iso(copy.last_checked_at) if copy else None,
     }
 
 
@@ -517,7 +648,7 @@ def _statuses(value):
 def read_external_links(request):
     """List the checked links to other sites of collaborative documents."""
     # GET /documents/external-links?status=dead,failing&host=&reviewed=&q=&hand=
-    # &new=&archived=&offset=&limit=
+    # &new=&archived=&video=&offset=&limit=
     validated = request.validated
     return list_external_links(
         _statuses(validated.get('status')),
@@ -529,6 +660,7 @@ def read_external_links(request):
         hand=bool(validated.get('hand')),
         new=bool(validated.get('new')),
         archived=bool(validated.get('archived')),
+        video=bool(validated.get('video')),
     )
 
 
@@ -554,7 +686,7 @@ def link_mark(check, host_review, uncheckable=False, now=None):
         return MARK_DOUBTFUL
     if check.status == OFFSITE and check.review is None and host_review != TRUSTED:
         return MARK_DOUBTFUL
-    if uncheckable and _is_hand_check_due(check, now or datetime.now(UTC)):
+    if uncheckable and _is_hand_check_due(check, now or datetime.now(UTC), host_review):
         return MARK_HAND
     if replace.can_replace(check):
         return MARK_MOVED
@@ -840,6 +972,11 @@ def _check_new_address(url, answer, now):
         check = LinkCheck(url=url, host=host, status=UNCHECKED, failures=0)
         DBSession.add(check)
     check.last_seen_at = now
+    if host == wayback.ARCHIVE_HOST:
+        # a copy of the archive: whether the archive shows it, checked apart
+        # (checker.check_copies), not what it shows
+        DBSession.flush()
+        return
     page = Answer(
         url=url,
         urls=[url],
@@ -851,6 +988,59 @@ def _check_new_address(url, answer, now):
     )
     checker.apply(check, c.classify(url, page, check.first_title), page, now)
     DBSession.flush()
+
+
+log = logging.getLogger(__name__)
+
+# the time a replacement may spend on the site of the link (its robots.txt,
+# the page, the same page over https), below the 50 s after which HAProxy
+# gives up (a 504): past it, a refusal and no document changed, instead of
+# a replacement done while the moderator is told it failed
+REPLACE_BUDGET = 40
+# a replacement slower than this is logged, with the time of each step
+REPLACE_SLOW = 10
+
+# the requests of the replacements to the sites, in threads, so that a
+# replacement waits for them until its deadline only; one still running then
+# ends by itself (fetch.TOTAL_TIMEOUT), its thread is free again
+_SITE_REQUESTS = ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix='linkcheck-replace'
+)
+
+
+def _before(deadline, url, func, *args):
+    """Return func(*args, deadline), run before the deadline; else a 400."""
+    # func bounds its own requests by the deadline too: one that outlives its
+    # caller would hold a thread of the pool (a running task is not cancelled)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise HTTPBadRequest(replace.TOO_SLOW)
+    request = _SITE_REQUESTS.submit(func, *args, deadline)
+    try:
+        return request.result(timeout=left)
+    except FutureTimeoutError as e:
+        request.cancel()
+        log.warning('replacement of %s: the site answers too slowly', url)
+        raise HTTPBadRequest(replace.TOO_SLOW) from e
+
+
+def _left(deadline):
+    """Return the seconds left before a deadline, at least a little to try."""
+    return max(0.1, deadline - time.monotonic())
+
+
+def _fetch_robots(url, deadline):
+    """Request the robots.txt of the site of a page."""
+    return checker.fetch(checker.robots_url(url), timeout=_left(deadline))
+
+
+def _fetch_page(url, deadline):
+    """Request a page, then the same page over https (Answer.upgraded)."""
+    answer = checker.fetch(url, timeout=_left(deadline))
+    # the same page over https: its address to write (not waiting: one request)
+    if deadline > time.monotonic():
+        checker.https_upgrade(answer, pause=False, timeout=_left(deadline))
+    return answer
 
 
 @write(
@@ -875,14 +1065,19 @@ def replace_external_link(request):
         raise HTTPBadRequest('this link cannot be replaced')
     host = DBSession.get(LinkHost, check.host)
     now = datetime.now(UTC)
-    allowed, _ = checker.robots_allow(host, check.url, now)
+    started = time.monotonic()
+    deadline = started + REPLACE_BUDGET
+    robots = None
+    if checker.robots_due(host, now):
+        robots = _before(deadline, check.url, _fetch_robots, check.url)
+    allowed = checker.robots_read(host, check.url, robots, now)
     if allowed is None:
         raise HTTPBadRequest(replace.NO_ROBOTS)
     if not allowed:
         raise HTTPBadRequest(replace.NOT_ALLOWED)
-    answer = checker.fetch(check.url)
-    # the same page over https: its address to write (not waiting: one request)
-    checker.https_upgrade(answer, pause=False)
+    robots_at = time.monotonic()
+    answer = _before(deadline, check.url, _fetch_page, check.url)
+    page_at = time.monotonic()
     try:
         url = replace.new_address(check, answer, request.validated['temporary'])
     except ValueError as e:
@@ -901,6 +1096,15 @@ def replace_external_link(request):
     rel.invalidate(DBSession, credited ^ rel.credited_urls(DBSession, [url], now))
     if changed:
         notify_es_syncer(request.registry.queue_config)
+    done_at = time.monotonic()
+    if done_at - started > REPLACE_SLOW:
+        log.warning(
+            'slow replacement of %s: robots.txt %.1f s, page %.1f s, documents %.1f s',
+            check.url,
+            robots_at - started,
+            page_at - robots_at,
+            done_at - page_at,
+        )
     return {
         'url': check.url,
         'new_url': url,
