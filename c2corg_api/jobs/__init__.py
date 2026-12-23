@@ -17,6 +17,7 @@ from c2corg_api.jobs.process_removals import process_removals, removals_auto
 from c2corg_api.jobs.purge_deleted_documents import purge_deleted_documents
 from c2corg_api.jobs.purge_expired_tokens import purge_token
 from c2corg_api.jobs.purge_non_activated_accounts import purge_account
+from c2corg_api.jobs.route_crowding import refresh_route_crowding
 from c2corg_api.jobs.video_checker import check_videos, video_checker_enabled
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,17 @@ def configure_scheduler_from_config(settings):
         trigger='cron',
         hour=1,
         minute=0,
+    )
+
+    # run `refresh_route_crowding` at 3:30: the box "When to go" of the routes
+    # (with the outings of the day before)
+    scheduler.add_job(
+        refresh_route_crowding,
+        id='refresh_route_crowding',
+        name='Compute again the crowding of the routes by month',
+        trigger='cron',
+        hour=3,
+        minute=30,
     )
 
     # run `process_removals` every hour, at :15, once switched on: the first

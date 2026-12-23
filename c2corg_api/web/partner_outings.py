@@ -81,6 +81,13 @@ def partner_outings(
     bbox: Annotated[
         Text, Query(description='`xmin,ymin,xmax,ymax` in EPSG:3857.')
     ] = None,
+    region: Annotated[
+        Text,
+        Query(
+            description='An avalanche region valid today (`FR-14`, see '
+            '`/avalanche/regions`): the outings located in its polygon.'
+        ),
+    ] = None,
     date: Annotated[
         Text,
         Query(
@@ -150,6 +157,7 @@ def partner_outings(
     raw = {
         'a': a,
         'bbox': bbox,
+        'region': region,
         'date': date,
         'act': act,
         'trat': trat,
@@ -170,7 +178,8 @@ def partner_outings(
         with request_session() as session:
             answer = list_partner_outings(session, params)
     except InvalidParam as e:
-        # the span of `date` of a reference that is unknown (see `_list`)
+        # an unknown `region`, or the span of `date` of a reference that is
+        # unknown (see `_list`)
         return _invalid(e.name, e.description)
     response.headers['Cache-Control'] = CACHE_CONTROL
     return answer

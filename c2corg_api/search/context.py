@@ -5,7 +5,8 @@ and "via ferrata vercors" the via ferratas of the Vercors although their titles
 name neither. Two fields hold it (see `get_context`):
 
 - `context_kind`: the words that say what the document is (its type, its
-  activities), in the languages of the site, see `KIND_WORDS`;
+  activities, the types of a route), in the languages of the site, see
+  `KIND_WORDS`;
 - `context`: where it is (the titles of its areas, in all the languages), and for
   the books and the maps what identifies them (author, editor, ISBN, code).
 
@@ -76,6 +77,16 @@ KIND_WORDS = {
     'multi': 'grande voie multi pitch multipitch',
     'bloc': 'bloc blocs bouldering boulder',
     'psicobloc': 'psicobloc deep water solo',
+    # the types of the routes (`route_types`): "traversée corse" finds the
+    # traverses of Corsica, whose titles seldom say "traversée". Not "tour", which
+    # is also a summit ("Tour Ronde"): the "Tour du..." are found by their title
+    'return_same_way': 'aller-retour aller retour andata ritorno hin zurück ida vuelta',
+    'loop': 'boucle boucles loop loops anello rundtour rundweg circular',
+    'loop_hut': 'boucle boucles loop loops anello rundtour rundweg circular',
+    'traverse': 'traversée traversées traverse traverses traversata traversate '
+    'überschreitung travesía travessa',
+    'raid': 'raid raids itinérance trek trekking',
+    'expedition': 'expédition expéditions expedition expeditions spedizione expedición',
 }
 
 
@@ -108,6 +119,7 @@ def get_context(document):
         kind += _kind_words(getattr(document, 'waypoint_type', None))
         kind += _kind_words(getattr(document, 'climbing_outdoor_types', None))
         kind += _kind_words(getattr(document, 'climbing_outdoor_type', None))
+        kind += _kind_words(getattr(document, 'route_types', None))
         return ' '.join(_area_titles(document)), ' '.join(kind)
     # what identifies them is the context and also what they are: a search of
     # the author alone is the only one that finds them

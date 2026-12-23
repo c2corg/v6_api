@@ -569,21 +569,18 @@ class TestOpenApiResponses:
             ('GET', '/navitia/journeyreachablewaypoints/result/{job_id}'): result,
             ('GET', '/getcoverage'): 'Coverage',
             ('POST', '/getpolygoncoverage'): 'Coverages',
-            ('GET', '/avalanche-bulletins/regions/{region_id}/latest'): (
-                'AvalancheBulletins'
-            ),
-            ('GET', '/avalanche-bulletins/regions/{region_id}/{day}'): (
-                'AvalancheBulletins'
-            ),
-            ('GET', '/avalanche-bulletins/regions/{region_id}/ratings'): (
-                'AvalancheRatings'
-            ),
-            ('GET', '/avalanche-bulletins/ratings/latest'): 'AvalancheRatingsAll',
-            ('GET', '/avalanche-bulletins/ratings/{day}'): 'AvalancheRatingsAll',
+            ('GET', '/avalanche/bulletins'): 'AvalancheBulletins',
+            ('GET', '/avalanche/days'): 'AvalancheDays',
+            ('GET', '/avalanche/regions'): 'AvalancheRegions',
+            ('GET', '/avalanche/regions/polygons'): 'AvalancheRegionPolygons',
         }.items():
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
             }, key
+        # the parameter the route answers 400 without, though `region: str |
+        # None` lets it answer in the error envelope
+        parameters = operations[('GET', '/avalanche/bulletins')]['parameters']
+        assert [p['name'] for p in parameters if p.get('required')] == ['region']
         # a pass-through answer of Navitia is left open
         schemas = _document(_app())['components']['schemas']
         assert schemas['NavitiaJourneys']['additionalProperties'] is True
@@ -809,7 +806,7 @@ class TestOpenApiResponses:
                 'text/xml',
                 {'type': 'string'},
             ),
-            ('GET', '/avalanche-bulletins/regions/{region_id}/latest/pdf'): (
+            ('GET', '/avalanche/bulletins/{region_id}/pdf'): (
                 'application/pdf',
                 {'type': 'string', 'format': 'binary'},
             ),

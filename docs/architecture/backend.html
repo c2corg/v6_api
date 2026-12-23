@@ -6358,7 +6358,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </g>
         <g data-graph-role="automatic-crossover" style="--step:19">
           <path data-graph-role="automatic-crossover-underlay" d="M 530 476 L 680 476" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="fastapi" data-edge-to="bulletins" data-edge-label="/avalanche-bulletins" data-edge-key="19" data-edge-id="c-bulletins" data-composition-points="530,476;680,476" data-composition-crossover="halo" data-composition-independent="true" d="M 530 476 L 680 476" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="fastapi" data-edge-to="bulletins" data-edge-label="/avalanche" data-edge-key="19" data-edge-id="c-bulletins" data-composition-points="530,476;680,476" data-composition-crossover="halo" data-composition-independent="true" d="M 530 476 L 680 476" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:20">
           <path data-graph-role="automatic-crossover-underlay" d="M 765 524 L 765 643" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -6712,9 +6712,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <rect x="263.2" y="812" width="43.6" height="14" rx="3" class="c-mask"/>
           <text x="285" y="822" class="t-edge-default" font-size="10" font-weight="500" textLength="39.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">on save</text>
         </g>
-        <g data-detail="context" data-edge-from="fastapi" data-edge-to="bulletins" data-edge-label="/avalanche-bulletins" data-edge-key="19" data-edge-id="c-bulletins">
-          <rect x="552" y="456" width="106" height="14" rx="3" class="c-mask"/>
-          <text x="605" y="466" class="t-edge-default" font-size="10" font-weight="500" textLength="102" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/avalanche-bulletins</text>
+        <g data-detail="context" data-edge-from="fastapi" data-edge-to="bulletins" data-edge-label="/avalanche" data-edge-key="19" data-edge-id="c-bulletins">
+          <rect x="577.5" y="456" width="55" height="14" rx="3" class="c-mask"/>
+          <text x="605" y="466" class="t-edge-default" font-size="10" font-weight="500" textLength="51" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/avalanche</text>
         </g>
         <g data-detail="context" data-edge-from="bulletins" data-edge-to="redis" data-edge-label="cache" data-edge-key="20" data-edge-id="c-bulletin-cache">
           <rect x="725" y="576.5" width="34" height="14" rx="3" class="c-mask"/>
@@ -6987,7 +6987,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>The scheduler ticks every minute: harvest_sources says which sources are due (claimed FOR UPDATE SKIP LOCKED)</li>
           <li>Météo-France DPBRA (35 massifs, METEOFRANCE_API_KEY) and the EAWS CAAML files (SLF, avalanche.report, lawinen-warnung, AINEVA...)</li>
-          <li>Tables: harvest_sources, harvest_payloads (30 days), avalanche_bulletins, avalanche_bulletin_regions (kept forever), region_weather_hours/_periods (SLF)</li>
+          <li>Tables: harvest_sources, harvest_payloads (30 days), avalanche_bulletins, avalanche_bulletin_regions and avalanche_region_snow (kept forever), region_weather_hours/_periods (SLF)</li>
           <li>Reads: Redis, then PostgreSQL; a region not harvested is fetched on demand as before</li>
           <li>Switched on by harvest.enabled (or harvest.&lt;name&gt;.enabled): see docs/harvest.md; every scheduled job and the harvest tick: batch.html (click the scheduler)</li>
         </ul>

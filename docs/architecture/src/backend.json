@@ -662,7 +662,7 @@
       "id": "c-bulletins",
       "from": "fastapi",
       "to": "bulletins",
-      "label": "/avalanche-bulletins"
+      "label": "/avalanche"
     },
     {
       "id": "c-bulletin-cache",
@@ -723,7 +723,7 @@
       "items": [
         "The scheduler ticks every minute: harvest_sources says which sources are due (claimed FOR UPDATE SKIP LOCKED)",
         "Météo-France DPBRA (35 massifs, METEOFRANCE_API_KEY) and the EAWS CAAML files (SLF, avalanche.report, lawinen-warnung, AINEVA...)",
-        "Tables: harvest_sources, harvest_payloads (30 days), avalanche_bulletins, avalanche_bulletin_regions (kept forever), region_weather_hours/_periods (SLF)",
+        "Tables: harvest_sources, harvest_payloads (30 days), avalanche_bulletins, avalanche_bulletin_regions and avalanche_region_snow (kept forever), region_weather_hours/_periods (SLF)",
         "Reads: Redis, then PostgreSQL; a region not harvested is fetched on demand as before",
         "Switched on by harvest.enabled (or harvest.<name>.enabled): see docs/harvest.md; every scheduled job and the harvest tick: batch.html (click the scheduler)"
       ]

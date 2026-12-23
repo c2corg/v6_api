@@ -12,6 +12,8 @@ import math
 
 from sqlalchemy import text
 
+from c2corg_api.avalanche_bulletins import region_ids, region_polygons
+from c2corg_api.avalanche_bulletins.cache import CET
 from c2corg_api.caching import cache_partner_outings, get_or_create
 from c2corg_api.models.common import attributes
 from c2corg_api.models.partner_outing import WAYPOINT_ROLES
@@ -59,6 +61,11 @@ def today():
     return datetime.datetime.now(datetime.UTC).date()
 
 
+def region_day():
+    """Return the day the region of `region` is valid on, in Europe/Paris."""
+    return datetime.datetime.now(CET).date()
+
+
 # parameters
 
 
@@ -86,6 +93,12 @@ def _bbox(value):
     return bbox
 
 
+def _region(value):
+    if not region_ids.is_region_id(value):
+        raise InvalidParam('region')
+    return value
+
+
 def _trat(value):
     parts = [part.strip() for part in value.split(',')]
     if len(parts) != 2 or not any(parts):
@@ -109,6 +122,8 @@ def _sources(value):
 _PARSERS = {
     'a': _a,
     'bbox': _bbox,
+    # an avalanche region, checked against the stored ones by the listing
+    'region': _region,
     'date': parse_date,
     'act': parse_act,
     'trat': _trat,
@@ -172,6 +187,15 @@ def parse_params(raw):
 # SQL
 
 
+# the polygon of the avalanche region asked for, the full one: a subquery the
+# planner reads once, then the spatial index of the positions
+_REGION_GEOM = (
+    '(SELECT ar.geom FROM guidebook.avalanche_regions ar'
+    ' WHERE ar.region_id = :region AND ar.start_date <= :region_day'
+    ' AND (ar.end_date IS NULL OR ar.end_date > :region_day)'
+    ' ORDER BY ar.start_date DESC LIMIT 1)'
+)
+
 # The relations of a listing with a reference, in the order of `rel` (the SQL
 # column): the useful ones first. The reference is bound by `_query_page`
 # (`ref_w_ids`, `ref_r_ids`, `ref_summit_outings`, `ref_route_outings`,
@@ -188,6 +212,8 @@ def _partner_side(params, binds, relation=False):
         selection.append('p.area_ids && CAST(:a AS integer[])')
     if params['bbox']:
         selection.append('p.geom && ST_MakeEnvelope(:xmin, :ymin, :xmax, :ymax, 3857)')
+    if params['region']:
+        selection.append(f'ST_Intersects(p.geom, {_REGION_GEOM})')
     if params['act']:
         where.append('p.activities && CAST(:act AS guidebook.activity_type[])')
     if params['trat']:
@@ -314,6 +340,8 @@ def _c2c_side(params, binds, relation=False):
         )
     if params['bbox']:
         where.append('g.geom && ST_MakeEnvelope(:xmin, :ymin, :xmax, :ymax, 3857)')
+    if params['region']:
+        where.append(f'ST_Intersects(g.geom, {_REGION_GEOM})')
     if params['act']:
         where.append('o.activities && CAST(:act AS guidebook.activity_type[])')
     if params['trat']:
@@ -377,6 +405,8 @@ def _union(params, binds, relation=False):
     binds.update(start=start, end=end)
     if params['bbox']:
         binds.update(zip(('xmin', 'ymin', 'xmax', 'ymax'), params['bbox'], strict=True))
+    if params['region']:
+        binds.update(region=params['region'], region_day=region_day())
     if params['act']:
         binds['act'] = array_literal(params['act'])
     sources = params['sources']
@@ -385,7 +415,7 @@ def _union(params, binds, relation=False):
         sides.append(_partner_side(params, binds, relation))
     # with a reference and no selection only the partner outings of the
     # reference are listed: the c2c outings are selected by the selection alone
-    selected = params['a'] or params['bbox'] or params['w']
+    selected = params['a'] or params['bbox'] or params['region'] or params['w']
     if (sources is None or C2C in sources) and (selected or not relation):
         sides.append(_c2c_side(params, binds, relation))
     return ' UNION ALL '.join(f'({side})' for side in sides)
@@ -889,6 +919,9 @@ def _list(session, params):
 
 def list_partner_outings(session, params):
     """Return {total, items, sources}, cached for `CACHE_EXPIRATION` seconds."""
+    region = params['region']
+    if region and not region_polygons.exists(session, region, region_day()):
+        raise InvalidParam('region')
     return get_or_create(
         cache_partner_outings,
         cache_key(params),

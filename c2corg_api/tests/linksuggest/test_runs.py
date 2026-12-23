@@ -1,6 +1,12 @@
 """The runs of the job on the test database: full, incremental, feedback."""
 
+import multiprocessing.connection
+import os
 import re
+import signal
+import struct
+import subprocess  # nosec B404: a fixed command, in a test
+import sys
 import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -796,6 +802,94 @@ def test_run_not_niced_still_runs(monkeypatch):
 
     monkeypatch.setattr(job.os, 'setpriority', refused)
     assert job._low_priority(lambda: 'done') == 'done'
+
+
+class _Session:
+    """What a child of `_full_run_in_child` does with the session: nothing here."""
+
+    def __init__(self, *_, **__):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def _fake_session():
+    return SimpleNamespace(
+        get_bind=lambda: SimpleNamespace(pool=object(), dispose=lambda close: None)
+    )
+
+
+def test_full_run_in_a_child_process(monkeypatch):
+    """The full run in a process of its own, which sends back its names."""
+
+    def full_run(session, state, now):
+        state.names = f'names of {os.getpid()}'
+        return 'counts', os.getpid()
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', full_run)
+    state = runs.State(names='old names')
+    counts, pid = job._full_run_in_child(_fake_session(), state, T0)
+    assert counts == 'counts'
+    assert pid != os.getpid()
+    # those of the signatures the child stored
+    assert state.names == f'names of {pid}'
+    assert state.since == T0
+
+
+def test_full_run_in_a_child_process_failed(monkeypatch):
+    def failed(*_):
+        raise ValueError('failed')
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', failed)
+    state = runs.State(names='old names')
+    with pytest.raises(RuntimeError, match=re.escape("ValueError('failed')")):
+        job._full_run_in_child(_fake_session(), state, T0)
+    assert state.names is None
+
+
+def test_full_run_in_a_child_process_killed_while_sending(monkeypatch):
+    """Killed during the transfer of its names: a failed run, the child waited for."""
+
+    def send(connection, obj):
+        # the start of a message of 1 MB (the length, then a few bytes)
+        connection._send(struct.pack('!i', 1_000_000) + b'names')
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', lambda *_: 'counts')
+    monkeypatch.setattr(multiprocessing.connection.Connection, 'send', send)
+    with pytest.raises(RuntimeError, match='ended with code -9'):
+        job._full_run_in_child(_fake_session(), runs.State(), T0)
+
+
+def test_cpu_time_of_the_children():
+    """The CPU of a full run done in a child process is counted (`run`)."""
+    before = runs._cpu_time()
+    busy = (
+        'import time\n'
+        'end = time.process_time() + 0.3\n'
+        'while time.process_time() < end: pass'
+    )
+    subprocess.run([sys.executable, '-c', busy], check=True)  # nosec B603
+    assert runs._cpu_time() - before >= 0.25
+
+
+def test_full_run_in_a_child_process_killed(monkeypatch):
+    """The child killed (lack of memory): a failed run, the scheduler goes on."""
+
+    def killed(*_):
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', killed)
+    with pytest.raises(RuntimeError, match='ended with code -9'):
+        job._full_run_in_child(_fake_session(), runs.State(), T0)
 
 
 def test_full_run_when_the_rules_change(session, data, monkeypatch):

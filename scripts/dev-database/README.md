@@ -68,6 +68,21 @@ The name displayed everywhere (`users.name`) is kept for these public accounts, 
 it looks like a real identity (an email, or `Firstname Lastname`): then it becomes `User <id>`. About a
 quarter of the accounts are then switched to private, to exercise the private profiles.
 
+### What is left out
+
+Every table which `../anonymize-database/anonymize-data.sql` does not list as kept is emptied, so that a new table is
+never exported by mistake:
+
+- the data of the moderation tools: account removals, deleted and merged documents, dismissed image duplicates, link
+  suggestions, link and video checks. The texts of the versions masked by the moderators become lorem ipsum;
+- what the jobs harvest (partner outings, avalanche bulletins, weather, airspaces...) and their state;
+- what users keep for themselves: favourites, followed users, notifications;
+- the links and images found in the texts (`document_links`, `external_links`, `image_embeds`): to work on them,
+  fill the tables again with `rebuild_text_references development.ini`.
+
+If developers need the rows of a new table, add it to that list, shrink it in `20-shrink.sql` if it references
+documents or users, and check that no personal data is left in it.
+
 Personal data is removed by `../anonymize-database/anonymize-data.sql`, then `60-verify.sql` fails the
 build if anything is left (emails, passwords, tokens, free texts, profiles...). Its blocking
 checks must be extended whenever a table with personal data is added.

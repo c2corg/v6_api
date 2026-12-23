@@ -27,7 +27,7 @@ from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE
 from c2corg_api.models.xreport import XREPORT_TYPE
-from c2corg_api.search.generic_words import is_generic
+from c2corg_api.search.generic_words import is_generic, is_small_word
 from c2corg_api.search.mappings.area_mapping import SearchArea
 from c2corg_api.search.mappings.article_mapping import SearchArticle
 from c2corg_api.search.mappings.book_mapping import SearchBook
@@ -369,6 +369,9 @@ _RELAX_BELOW_TOTAL = 5
 _CLOSE_SLOP = 2
 
 CLOSE_AGGREGATION = 'close'
+# the documents found by their context, among all the documents of the type: the
+# strict search found none of them, whose titles miss some words
+CONTEXT_AGGREGATION = 'context'
 
 
 def _split_words(search_term):
@@ -380,14 +383,16 @@ def _split_words(search_term):
     )
 
 
-def relax_level(search_term, total, close):
+def relax_level(search_term, total, close, found_by_context=0):
     """Decide how far a text search of several words is relaxed.
 
     The one place of the decision, for the search box, the listings and the
     maps. `total` is the number of documents of the strict search (of one
     document type) and `close` how many of them have the words close to each
     other (the `close` aggregation, which counts all the hits, not the page
-    returned: the decision is the same on every page).
+    returned: the decision is the same on every page). `found_by_context` is the
+    number of documents having all the words in their title or their context
+    (the `context` aggregation, see `context_count_needed`).
 
     Returns LEVEL_STRICT when the strict search is kept, which is also the case
     when the relaxed one would find the same documents.
@@ -401,7 +406,10 @@ def relax_level(search_term, total, close):
     can_relax = bool(generic)
     can_tolerate_typos = any(len(word) >= _FUZZY_MIN_LENGTH for word in core)
     if total == 0:
-        if can_tolerate_typos:
+        # a typo is a guess, worse than the words all found, in the context of
+        # the documents: "traversée corse" found "Col de la Corne" before the
+        # traverses of Corsica
+        if can_tolerate_typos and not found_by_context:
             return LEVEL_TYPO
         return LEVEL_RELAXED if can_relax else LEVEL_STRICT
     if total < _RELAX_BELOW_TOTAL and close == 0 and can_relax:
@@ -427,15 +435,6 @@ def close_filter(search_term):
     )
 
 
-def add_close_aggregation(search, search_term):
-    """Add the count of the close hits to a strict search (not to the others)."""
-    if relaxation_possible(search_term):
-        search.aggs.bucket(
-            CLOSE_AGGREGATION, 'filter', filter=close_filter(search_term)
-        )
-    return search
-
-
 def context_possible(search_term, doc_type):
     """Tell whether the context of the documents could be searched (see context.py).
 
@@ -444,13 +443,46 @@ def context_possible(search_term, doc_type):
     return doc_type in CONTEXT_TYPES and len(_WORD_RE.findall(search_term)) >= 2
 
 
+def context_count_needed(search_term, doc_type):
+    """Tell whether the documents found by their context must be counted.
+
+    Only when they decide between the typo level and another one (see
+    `relax_level`).
+    """
+    return relax_level(search_term, 0, 0) == LEVEL_TYPO and context_possible(
+        search_term, doc_type
+    )
+
+
+def add_level_aggregations(search, search_term, doc_type):
+    """Add to a strict search (not to the others) the counts deciding its level."""
+    if relaxation_possible(search_term):
+        search.aggs.bucket(
+            CLOSE_AGGREGATION, 'filter', filter=close_filter(search_term)
+        )
+    if context_count_needed(search_term, doc_type):
+        # `global`: among all the documents, not the hits of the strict search
+        search.aggs.bucket(CONTEXT_AGGREGATION, 'global').bucket(
+            'found', 'filter', filter=_context_filter(search_term, None)
+        )
+    return search
+
+
 def level_of_response(search_term, doc_type, response):
     """Return the level to search with, from the response of a strict search."""
     total = response.hits.total.value
     level = LEVEL_STRICT
     if relaxation_possible(search_term):
+        found_by_context = (
+            response.aggregations[CONTEXT_AGGREGATION].found.doc_count
+            if context_count_needed(search_term, doc_type)
+            else 0
+        )
         level = relax_level(
-            search_term, total, response.aggregations[CLOSE_AGGREGATION].doc_count
+            search_term,
+            total,
+            response.aggregations[CLOSE_AGGREGATION].doc_count,
+            found_by_context,
         )
     # whether or not the few hits are close
     if total < _RELAX_BELOW_TOTAL and context_possible(search_term, doc_type):
@@ -550,8 +582,8 @@ WAYPOINT_TYPE_WEIGHTS = {
 }
 
 
-def _context_query(search_term, search_lang):
-    """Return the query of the documents found by their context (see context.py).
+def _context_filter(search_term, search_lang):
+    """Return the filter of the documents found by their context (see context.py).
 
     Every word is in the title or the context, and the title has at least one of
     them or the document is of the kind searched (a type, an activity) in the area
@@ -559,7 +591,13 @@ def _context_query(search_term, search_lang):
     never do ("Vercors" would find every document of the range), nor the kind
     alone. Only for the fallback: in the strict query "Mont Blanc" would find the
     whole Mont-Blanc range.
+
+    The articles and the prepositions are left out: "traversée de la corse" is
+    "traversée corse", whose documents seldom have a "de" in their title.
     """
+    words = _WORD_RE.findall(search_term)
+    words = [word for word in words if not is_small_word(word)] or words
+    search_term = ' '.join(words)
     stemmed_fields = _title_fields('contentheavy', search_lang)
     # `raw` next to the stemmed fields: a stop word of some language ("col" in
     # Italian) is not in them, and must not match every document
@@ -577,7 +615,7 @@ def _context_query(search_term, search_lang):
             ],
             minimum_should_match=1,
         )
-        for word in _WORD_RE.findall(search_term)
+        for word in words
     ]
     about = Bool(
         should=[
@@ -596,7 +634,14 @@ def _context_query(search_term, search_lang):
         ],
         minimum_should_match=1,
     )
-    return ConstantScore(filter=Bool(must=[*every_word, about]), boost=_BOOST_CONTEXT)
+    return Bool(must=[*every_word, about])
+
+
+def _context_query(search_term, search_lang):
+    """Return the query of the documents found by their context (`_context_filter`)."""
+    return ConstantScore(
+        filter=_context_filter(search_term, search_lang), boost=_BOOST_CONTEXT
+    )
 
 
 def get_text_query_on_title(search_term, search_lang=None, level=LEVEL_STRICT):

@@ -248,9 +248,9 @@ answers `400` (`invalid limit`): keep it within the maximum.
 
 - Document reads, their `info`, their `preview` and their history answer with an `ETag`. Send it back in
   `If-None-Match`: `304 Not Modified`, with no body, if the document did not change.
-- Some answers say how long they can be kept (`Cache-Control`): avalanche bulletins (5 min, a week once over),
-  partner outings (2 min), map layers, the image proxy (1 day), `/openapi.json` (5 min). The answers about the user
-  are never kept (`no-store`).
+- Some answers say how long they can be kept (`Cache-Control`): avalanche bulletins (5 min, a week once over), the
+  danger and snow of the avalanche regions (5 min), their list and polygons (1 hour), partner outings (2 min), map
+  layers, the image proxy (1 day), `/openapi.json` (5 min). The answers about the user are never kept (`no-store`).
 - No cache stands in front of the API: cache on your side, and prefer `If-None-Match` to reading again.
 
 ## CORS

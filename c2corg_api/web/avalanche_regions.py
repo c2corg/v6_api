@@ -1,4 +1,4 @@
-"""The EAWS micro-region polygons, as GeoJSON (c2corg/v6_api#2684)."""
+"""The EAWS micro-regions: their list, and their polygons as GeoJSON."""
 # Served by the API, not the UI (c2corg/c2c_ui#5171, which only draws them):
 # answering "which avalanche region is a route/outing in" (#2685) needs
 # PostGIS, server-side (see avalanche_bulletins.region_polygons,
@@ -7,30 +7,30 @@
 import hashlib
 import logging
 import math
-import re
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
 from c2corg_api import caching
+from c2corg_api.avalanche_bulletins.cache import CET
 from c2corg_api.avalanche_bulletins.region_polygons import feature_collection, version
+from c2corg_api.avalanche_bulletins.regions import region_list
 from c2corg_api.httpexceptions import HTTPServiceUnavailable
 from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.answers import http_error
+from c2corg_api.web.avalanche_params import INVALID_DATE, parse_day
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
 from c2corg_api.web.params import Lang
 from c2corg_api.web.request import parse_if_none_match
-from c2corg_api.web.responses.avalanche_regions import AvalancheRegions
+from c2corg_api.web.responses.avalanche_regions import (
+    AvalancheRegionPolygons,
+    AvalancheRegions,
+)
 
 log = logging.getLogger(__name__)
-
-# the services of the Alps and the Pyrenees publish in this time zone
-CET = ZoneInfo('Europe/Paris')
-DATE = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
 
 # the polygons change at most a few times a season: a browser or a proxy
 # keeps an answer an hour, revalidated with its ETag after that
@@ -63,20 +63,58 @@ RegionLang = Annotated[
 
 
 def include(app):
-    """Add the route of this module to the FastAPI application."""
-    # described in the OpenAPI document (see web.openapi)
-    avalanche_regions.described = True
-    app.add_api_route(
-        '/avalanche-regions',
-        avalanche_regions,
-        methods=['GET', 'HEAD'],
-        operation_id=avalanche_regions.__name__,
-        summary='Get the EAWS micro-regions, as GeoJSON',
-        tags=[tags.AVALANCHE_BULLETINS],
-    )
+    """Add the routes of this module to the FastAPI application."""
+    for path, endpoint, summary, schema in (
+        (
+            '/avalanche/regions',
+            avalanche_regions,
+            'List the EAWS micro-regions of today',
+            AvalancheRegions,
+        ),
+        (
+            '/avalanche/regions/polygons',
+            avalanche_region_polygons,
+            'Get the EAWS micro-regions, as GeoJSON',
+            AvalancheRegionPolygons,
+        ),
+    ):
+        # described in the OpenAPI document (see web.openapi)
+        endpoint.described = True
+        endpoint.response_schema = schema
+        app.add_api_route(
+            path,
+            endpoint,
+            methods=['GET', 'HEAD'],
+            operation_id=endpoint.__name__,
+            summary=summary,
+            tags=[tags.AVALANCHE_BULLETINS],
+        )
 
 
-def avalanche_regions(
+def avalanche_regions(request: Request, response: Response, lang: RegionLang = None):
+    """Return the EAWS micro-regions valid today, without their geometry.
+
+    Sorted by id, with or without a bulletin: a point inside each, its box and
+    the service publishing its danger.
+    """
+    day = _today()
+    lang = lang or 'en'
+    try:
+        with request_session() as session:
+            # the version of the code too: the services are its own
+            data_version = version(session, day, None, False)
+            key = f'{caching.CACHE_VERSION}:list:{day}:{lang}:{data_version}'
+            return _answer(
+                request,
+                response,
+                key,
+                lambda: {'regions': region_list(session, day, lang)},
+            )
+    except SQLAlchemyError:
+        return _unavailable()
+
+
+def avalanche_region_polygons(
     request: Request,
     response: Response,
     date_param: Day = None,
@@ -85,9 +123,9 @@ def avalanche_regions(
     lang: RegionLang = None,
 ):
     """Return the EAWS micro-regions valid on a day, as a GeoJSON FeatureCollection."""
-    day = _date(date_param) if date_param else _today()
+    day = parse_day(date_param) if date_param else _today()
     if day is None:
-        return error_response([('querystring', 'date', 'invalid date (YYYY-MM-DD)')])
+        return error_response([('querystring', 'date', INVALID_DATE)])
     box = None
     if bbox:
         box = _bbox(bbox)
@@ -97,18 +135,22 @@ def avalanche_regions(
     try:
         with request_session() as session:
             data_version = version(session, day, box, simplified)
-            key = ':'.join(map(str, (day, box, simplified, lang, data_version)))
-            data = caching.get_or_create(
-                caching.cache_avalanche_regions,
-                key,
+            parts = ('polygons', day, box, simplified, lang, data_version)
+            return _answer(
+                request,
+                response,
+                ':'.join(map(str, parts)),
                 lambda: feature_collection(session, day, box, simplified, lang),
-                expiration_time=EXPIRATION,
             )
     except SQLAlchemyError:
-        log.exception('Reading the avalanche regions failed')
-        return http_error(
-            HTTPServiceUnavailable('the avalanche regions are not available')
-        )
+        return _unavailable()
+
+
+def _answer(request, response, key, creator):
+    # the answer of a key, which changes with the data: its ETag too
+    data = caching.get_or_create(
+        caching.cache_avalanche_regions, key, creator, expiration_time=EXPIRATION
+    )
     sent = parse_if_none_match(request.headers.get('If-None-Match'))
     etag = f'"{hashlib.sha256(key.encode()).hexdigest()[:32]}"'
     if etag.strip('"') in sent:
@@ -120,14 +162,9 @@ def avalanche_regions(
     return data
 
 
-def _date(value):
-    # YYYY-MM-DD only: fromisoformat takes 20261122 and 2026-W47 too
-    if not DATE.match(value):
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
+def _unavailable():
+    log.exception('Reading the avalanche regions failed')
+    return http_error(HTTPServiceUnavailable('the avalanche regions are not available'))
 
 
 def _today():
@@ -151,7 +188,3 @@ def _bbox(value):
     if not (-90 <= ymin <= 90 and -90 <= ymax <= 90):
         return None
     return (xmin, ymin, xmax, ymax)
-
-
-# the answer, for the OpenAPI document (web.responses)
-avalanche_regions.response_schema = AvalancheRegions

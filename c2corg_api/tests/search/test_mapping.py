@@ -1,4 +1,6 @@
 import json
+from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -61,6 +63,16 @@ def test_outing_mapping():
     assert 'act' in queryable_fields
     assert queryable_fields['act']._enum is not None
     assert queryable_fields['trk']._is_bool
+    assert queryable_fields['odays']._range
+
+
+def test_outing_days():
+    def outing(start, end):
+        return SimpleNamespace(date_start=start, date_end=end)
+
+    assert SearchOuting.days_of(outing(date(2026, 12, 5), date(2026, 12, 5))) == 1
+    assert SearchOuting.days_of(outing(date(2026, 10, 28), date(2026, 11, 1))) == 5
+    assert SearchOuting.days_of(outing(date(2026, 12, 5), None)) is None
 
 
 def test_area_mapping():
