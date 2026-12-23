@@ -90,12 +90,7 @@ class LayoutProcessor(BlockProcessor):
             return
 
         kind = _OPEN_RE.match(lines[start]).group(1)
-        # the block may span several blocks of the parser (blank lines)
-        text = '\n'.join(lines[start + 1 :])
-        if blocks:
-            text += '\n\n' + '\n\n'.join(blocks)
-            blocks.clear()
-        parts, rest = self._split(kind, text.split('\n'))
+        parts, rest = self._split(kind, lines[start + 1 :], blocks)
 
         if kind != CARDS:
             before = _text(parts[0][1])
@@ -131,15 +126,25 @@ class LayoutProcessor(BlockProcessor):
         if options:
             module.set('c2c:options', ' '.join(options))
 
-    def _split(self, kind, lines):
+    def _split(self, kind, lines, blocks):
         """Return the parts of a block, [(label, lines)], and the lines after it.
 
         The parts are cut at the [column] or [tab=...] markers of this block, not
-        at the ones of the blocks it holds.
+        at the ones of the blocks it holds. The block may span several blocks of
+        the parser (blank lines): they are taken from `blocks` up to its closing
+        marker only, so that a text of many blocks is read once.
         """
         parts = [(None, [])]
         opened = []
-        for i, line in enumerate(lines):
+        i = -1
+        while True:
+            i += 1
+            if i == len(lines):
+                if not blocks:
+                    return parts, []
+                lines = ['', *blocks.pop(0).split('\n')]
+                i = 0
+            line = lines[i]
             if match := _OPEN_RE.match(line):
                 opened.append(match.group(1))
             elif match := _CLOSE_RE.match(line):
@@ -154,7 +159,6 @@ class LayoutProcessor(BlockProcessor):
                 parts.append((match.group(1), []))
                 continue
             parts[-1][1].append(line)
-        return parts, []
 
 
 class C2CLayoutExtension(Extension):
