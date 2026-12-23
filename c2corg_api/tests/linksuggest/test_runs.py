@@ -1,8 +1,10 @@
 """The runs of the job on the test database: full, incremental, feedback."""
 
+import multiprocessing.connection
 import os
 import re
 import signal
+import struct
 import subprocess  # nosec B404: a fixed command, in a test
 import sys
 import threading
@@ -849,6 +851,21 @@ def test_full_run_in_a_child_process_failed(monkeypatch):
     with pytest.raises(RuntimeError, match=re.escape("ValueError('failed')")):
         job._full_run_in_child(_fake_session(), state, T0)
     assert state.names is None
+
+
+def test_full_run_in_a_child_process_killed_while_sending(monkeypatch):
+    """Killed during the transfer of its names: a failed run, the child waited for."""
+
+    def send(connection, obj):
+        # the start of a message of 1 MB (the length, then a few bytes)
+        connection._send(struct.pack('!i', 1_000_000) + b'names')
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    monkeypatch.setattr(job, 'Session', _Session)
+    monkeypatch.setattr(runs, 'full_run', lambda *_: 'counts')
+    monkeypatch.setattr(multiprocessing.connection.Connection, 'send', send)
+    with pytest.raises(RuntimeError, match='ended with code -9'):
+        job._full_run_in_child(_fake_session(), runs.State(), T0)
 
 
 def test_cpu_time_of_the_children():

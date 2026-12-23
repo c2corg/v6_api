@@ -128,11 +128,12 @@ def _full_run_in_child(session, state, now):
     sender.close()
     try:
         error, counts, names = receiver.recv()
-    except EOFError:
+    except EOFError, OSError:  # killed before sending, or while
         error, counts, names = None, None, None
     finally:
         receiver.close()
-    process.join()
+        # waited for whatever happens: its CPU counted (`runs.run`), no zombie
+        process.join()
     if counts is None:
         error = error or f'its process ended with code {process.exitcode}'
         raise RuntimeError(f'Link suggestions: the full run failed: {error}')
