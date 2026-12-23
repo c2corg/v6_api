@@ -42,6 +42,8 @@ class SearchOuting(SearchDocument):
 
     date_start = Date()
     date_end = Date()
+    # the number of days, the first and the last included: the trips
+    days = QInteger('odays', range=True)
 
     # array of waypoint ids
     waypoints = QLong('w', is_id=True)
@@ -177,6 +179,13 @@ class SearchOuting(SearchDocument):
     ]
 
     @staticmethod
+    def days_of(document):
+        """Return the number of days of an outing, None without its dates."""
+        if document.date_start is None or document.date_end is None:
+            return None
+        return max((document.date_end - document.date_start).days + 1, 1)
+
+    @staticmethod
     def to_search_document(document, index):
         search_document = SearchDocument.to_search_document(document, index)
 
@@ -185,6 +194,7 @@ class SearchOuting(SearchDocument):
 
         SearchDocument.copy_fields(search_document, document, SearchOuting.FIELDS)
         search_document['has_track'] = SearchDocument.has_track(document)
+        search_document['days'] = SearchOuting.days_of(document)
 
         SearchDocument.copy_enum_range_fields(
             search_document, document, SearchOuting.ENUM_RANGE_FIELDS, SearchOuting
