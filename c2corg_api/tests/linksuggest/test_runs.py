@@ -3,6 +3,8 @@
 import os
 import re
 import signal
+import subprocess
+import sys
 import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -820,15 +822,20 @@ def _fake_session():
 
 
 def test_full_run_in_a_child_process(monkeypatch):
-    """The full run in a process of its own; the names loaded again after it."""
+    """The full run in a process of its own, which sends back its names."""
+
+    def full_run(session, state, now):
+        state.names = f'names of {os.getpid()}'
+        return 'counts', os.getpid()
+
     monkeypatch.setattr(job, 'Session', _Session)
-    monkeypatch.setattr(runs, 'full_run', lambda *_: ('counts', os.getpid()))
-    monkeypatch.setattr(job.load, 'load_names', lambda session: ('names', {}))
+    monkeypatch.setattr(runs, 'full_run', full_run)
     state = runs.State(names='old names')
     counts, pid = job._full_run_in_child(_fake_session(), state, T0)
     assert counts == 'counts'
     assert pid != os.getpid()
-    assert state.names == 'names'
+    # those of the signatures the child stored
+    assert state.names == f'names of {pid}'
     assert state.since == T0
 
 
@@ -842,6 +849,18 @@ def test_full_run_in_a_child_process_failed(monkeypatch):
     with pytest.raises(RuntimeError, match=re.escape("ValueError('failed')")):
         job._full_run_in_child(_fake_session(), state, T0)
     assert state.names is None
+
+
+def test_cpu_time_of_the_children():
+    """The CPU of a full run done in a child process is counted (`run`)."""
+    before = runs._cpu_time()
+    busy = (
+        'import time\n'
+        'end = time.process_time() + 0.3\n'
+        'while time.process_time() < end: pass'
+    )
+    subprocess.run([sys.executable, '-c', busy], check=True)
+    assert runs._cpu_time() - before >= 0.25
 
 
 def test_full_run_in_a_child_process_killed(monkeypatch):

@@ -77,7 +77,7 @@ def _low_priority(function, *args):
 
 
 def _full_run_in_child(session, state, now):
-    """Do the full run in a child process, then load the names; return its counts.
+    """Do the full run in a child process; return its counts.
 
     The memory of a run stays with the process that did it: a few objects still
     alive (cache entries, names) among those of the run keep their pages, which
@@ -86,7 +86,8 @@ def _full_run_in_child(session, state, now):
     back when it ends. Forked, not spawned: it shares the imports of the
     scheduler (165 MB) instead of loading them again, which the workers VM
     (1 GB) has no room for. It inherits the niceness of the thread that forks
-    it (`_low_priority`).
+    it (`_low_priority`). It sends back its names (about 20 MB): those of the
+    signatures it stored, which the next runs compare with.
     """
     bind = session.get_bind()
     context = multiprocessing.get_context('fork')
@@ -102,16 +103,18 @@ def _full_run_in_child(session, state, now):
         parent_pool = bind.pool  # noqa: F841
         bind.dispose(close=False)
         try:
+            child_state = runs.State()
             with Session(bind, expire_on_commit=False) as own:
-                result = (None, runs.full_run(own, runs.State(), now))
+                counts = runs.full_run(own, child_state, now)
+            result = (None, counts, child_state.names)
         except BaseException as e:
-            result = (repr(e)[:2000], None)
+            result = (repr(e)[:2000], None, None)
         sender.send(result)
         sender.close()
         # at once: no finalizer, no garbage collection (the old pool) after it
         os._exit(0)
 
-    # the child loads its own names: the parent loads them again after it
+    # the child loads its own names, and sends them back
     state.names = None
     load.release_memory()
     process = context.Process(target=child, name='link-suggestions-full-run')
@@ -124,15 +127,15 @@ def _full_run_in_child(session, state, now):
         process.start()
     sender.close()
     try:
-        error, counts = receiver.recv()
+        error, counts, names = receiver.recv()
     except EOFError:
-        error, counts = None, None
+        error, counts, names = None, None, None
     finally:
         receiver.close()
     process.join()
     if counts is None:
         error = error or f'its process ended with code {process.exitcode}'
         raise RuntimeError(f'Link suggestions: the full run failed: {error}')
-    state.names, _ = load.load_names(session)
+    state.names = names
     state.since = now
     return counts

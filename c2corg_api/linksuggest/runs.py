@@ -30,6 +30,7 @@ aside; a moderator's override wins. See docs/link-suggestions.md.
 
 import itertools
 import logging
+import os
 import re
 import time
 from contextlib import contextmanager
@@ -1057,6 +1058,15 @@ def record_start(session, kind, started_at):
     return run_id
 
 
+def _cpu_time():
+    """Return the CPU time of the process and of its children waited for.
+
+    The job does the full run in a child process (`full`).
+    """
+    times = os.times()
+    return times.user + times.system + times.children_user + times.children_system
+
+
 def run(session, state, now=None, full=None):
     """Run what is due: the full run, or the incremental; return its kind.
 
@@ -1067,7 +1077,7 @@ def run(session, state, now=None, full=None):
     last_full, last, last_attempt = last_runs(session)
     kind = FULL if full_run_due(last_full, now, last_attempt) else INCREMENTAL
     run_id = record_start(session, kind, now) if kind == FULL else None
-    started, cpu = time.monotonic(), time.process_time()
+    started, cpu = time.monotonic(), _cpu_time()
     try:
         if kind == FULL:
             counts = (full or full_run)(session, state, now)
@@ -1094,7 +1104,7 @@ def run(session, state, now=None, full=None):
                 kind,
                 now,
                 time.monotonic() - started,
-                time.process_time() - cpu,
+                _cpu_time() - cpu,
                 error=repr(e)[:2000],
                 run_id=run_id,
             )
@@ -1107,7 +1117,7 @@ def run(session, state, now=None, full=None):
         kind,
         now,
         time.monotonic() - started,
-        time.process_time() - cpu,
+        _cpu_time() - cpu,
         counts,
         run_id=run_id,
     )
