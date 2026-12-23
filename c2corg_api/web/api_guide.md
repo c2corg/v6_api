@@ -178,6 +178,7 @@ One exception: an invalid parameter or body (wrong type, missing field, not JSON
 | 403    | an account or a role is needed, the document is protected or not yours, the account is blocked          |
 | 404    | unknown route or document                                                                               |
 | 405    | method not allowed on this path: the `Allow` header lists those allowed                                 |
+| 410    | a deleted document (restored, it answers again)                                                         |
 | 409    | a concurrent change (see Editing documents), or the request was already made       |
 | 415    | the body is not sent as `application/json`                                                              |
 | 422    | invalid parameter or body                                                                               |
