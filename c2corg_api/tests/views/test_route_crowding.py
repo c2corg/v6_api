@@ -63,7 +63,7 @@ def crowding(client, route):
     return client.get(f'/routes/{route.document_id}/crowding').json
 
 
-def test_months_ranked(client, routes):
+def test_months(client, routes):
     crowded, quiet, _ = routes
     body = crowding(client, crowded)
     assert (body['outings'], body['rated']) == (25, 25)
@@ -71,9 +71,11 @@ def test_months_ranked(client, routes):
     assert [m['month'] for m in months] == [1, 2, 3]
     assert [m['outings'] for m in months] == [10, 10, 5]
     assert all(m['in_season'] for m in months)
-    january, february, march = (m['rank'] for m in months)
-    # the quiet month of the crowded route ranks below its crowded months
-    assert march < january < february
+    assert [m['frequentation'] for m in months] == [
+        {'quiet': 0, 'some': 0, 'crowded': 10, 'overcrowded': 0},
+        {'quiet': 0, 'some': 0, 'crowded': 0, 'overcrowded': 10},
+        {'quiet': 5, 'some': 0, 'crowded': 0, 'overcrowded': 0},
+    ]
     # the quiet route is the least crowded of the skitouring routes
     assert crowding(client, quiet)['rank'] == 0.0
     assert body['rank'] == 1.0

@@ -23,9 +23,10 @@ CACHE_CONTROL = 'public, max-age=21600'
 RouteId = Annotated[int, Path(ge=0, description='The route id.')]
 
 QUERY = text(
-    'SELECT month, outings, rated, in_season, rank, route_outings, route_rated, '
-    'route_rank FROM guidebook.route_month_crowding WHERE route_id = :id '
-    'ORDER BY month'
+    'SELECT month, outings, frequentation_quiet, frequentation_some, '
+    'frequentation_crowded, frequentation_overcrowded, in_season, '
+    'route_outings, route_rated, route_rank FROM guidebook.route_month_crowding '
+    'WHERE route_id = :id ORDER BY month'
 )
 
 
@@ -66,9 +67,11 @@ def crowding_answer(rows):
             {
                 'month': row['month'],
                 'outings': row['outings'],
-                'rated': row['rated'],
+                'frequentation': {
+                    level: row[f'frequentation_{level}']
+                    for level in ('quiet', 'some', 'crowded', 'overcrowded')
+                },
                 'in_season': row['in_season'],
-                'rank': row['rank'],
             }
             for row in rows
         ],

@@ -1,9 +1,10 @@
 """Add the materialized view of the crowding of the routes by month.
 
-The box "When to go" of a route (c2corg/c2c_ui#5765): by month, its outings
-and how crowded the outings say it was (frequentation), ranked among the
-months of the routes of the same activity. The ranks follow the outings: no
-threshold to set. Refreshed every night by a job (jobs/route_crowding.py).
+The box "Frequentation" of a route (c2corg/c2c_ui#5765): by month, its
+outings and how many of them say it was quiet, a bit busy, crowded or
+overcrowded (frequentation), and how crowded the route is, ranked among the
+routes of the same activity. The rank follows the outings: no threshold to
+set. Refreshed every night by a job (jobs/route_crowding.py).
 
 Revision ID: d5b8e2f4a9c1
 Revises: c4e9a2f7b1d3
@@ -23,20 +24,20 @@ VIEW = 'guidebook.route_month_crowding'
 
 # - the outings of the last 5 years, or of the last 10 for a route with fewer
 #   than 20 outings in 5 years; a route needs 20 outings to be in the view
-# - the level of an outing: quiet 0, some 1, crowded 2, overcrowded 3; the score
-#   of a month is the mean of its levels, drawn towards the mean of the route
-#   (towards that of the site, for a route without levels) as if it had 5 more
-#   outings of that mean: a month of 2 outings does not stand out on its own
+# - by month, the outings and those of each level of frequentation
+#   (frequentation_<level>: SOME is a reserved word)
 # - a month is in season with 5 % of the outings of the route or more
-# - its rank: the share of the months in season of the routes of the same
-#   activity (the first of the route) that are less crowded, from 0 to 1
-# - the rank of the route: the same, for its mean level (drawn towards that of
-#   the site), among the routes of its activity with 10 levels or more
+# - the rank of the route: the share of the routes of the same activity (its
+#   first) less crowded, from 0 to 1, among those with 10 outings telling it;
+#   their level is quiet 0, some 1, crowded 2, overcrowded 3, and the mean of a
+#   route is drawn towards that of the site as if it had 5 more outings of that
+#   mean: a route of 10 outings does not stand out on its own
 SELECT = """
 WITH outing_months AS (
   SELECT DISTINCT a.parent_document_id AS route_id, o.document_id AS outing_id,
     extract(month FROM o.date_start)::int AS month,
     o.date_start >= current_date - interval '5 years' AS recent,
+    o.frequentation::text AS frequentation,
     CASE o.frequentation
       WHEN 'quiet' THEN 0 WHEN 'some' THEN 1
       WHEN 'crowded' THEN 2 WHEN 'overcrowded' THEN 3
@@ -74,38 +75,22 @@ routes_kept AS (
   HAVING count(*) >= 20
 ),
 routes_ranked AS (
-  SELECT route_id, outings, rated, activity,
+  SELECT route_id, outings, rated,
     CASE WHEN rated >= 10 THEN percent_rank() OVER (
       PARTITION BY activity, rated >= 10 ORDER BY score
     ) END AS rank
   FROM routes_kept
-),
-months AS (
-  SELECT k.route_id, k.month, count(*) AS outings, count(k.level) AS rated,
-    coalesce(sum(k.level), 0) AS points, avg(k.level) AS level
-  FROM kept k
-  JOIN routes_kept USING (route_id)
-  GROUP BY k.route_id, k.month
-),
-route_levels AS (
-  SELECT route_id, avg(level) AS level FROM kept GROUP BY route_id
-),
-scored AS (
-  SELECT m.route_id, m.month, m.outings, m.rated, r.activity,
-    m.outings >= 0.05 * r.outings AS in_season,
-    (m.points + 5 * coalesce(l.level, site.level)) / (m.rated + 5) AS score
-  FROM months m
-  JOIN routes_kept r USING (route_id)
-  JOIN route_levels l USING (route_id)
-  CROSS JOIN site
 )
-SELECT s.route_id, s.month, s.outings, s.rated, s.in_season,
-  CASE WHEN s.in_season THEN percent_rank() OVER (
-    PARTITION BY s.activity, s.in_season ORDER BY s.score
-  ) END::float AS rank,
+SELECT k.route_id, k.month, count(*) AS outings,
+  count(*) FILTER (WHERE k.frequentation = 'quiet') AS frequentation_quiet,
+  count(*) FILTER (WHERE k.frequentation = 'some') AS frequentation_some,
+  count(*) FILTER (WHERE k.frequentation = 'crowded') AS frequentation_crowded,
+  count(*) FILTER (WHERE k.frequentation = 'overcrowded') AS frequentation_overcrowded,
+  count(*) >= 0.05 * r.outings AS in_season,
   r.outings AS route_outings, r.rated AS route_rated, r.rank::float AS route_rank
-FROM scored s
+FROM kept k
 JOIN routes_ranked r USING (route_id)
+GROUP BY k.route_id, k.month, r.outings, r.rated, r.rank
 """
 
 
