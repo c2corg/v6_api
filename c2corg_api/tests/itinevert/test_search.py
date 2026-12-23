@@ -2,6 +2,7 @@
 
 import io
 import json
+import math
 from datetime import date
 from unittest import mock
 
@@ -10,8 +11,11 @@ import pytest
 from c2corg_api.httpexceptions import HTTPBadRequest, HTTPNotFound
 from c2corg_api.itinevert import search
 from c2corg_api.models.area import Area
-from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models.article import Article
+from c2corg_api.models.association import Association
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.stoparea import Stoparea
+from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.tests.search import reset_search_index
 from c2corg_api.tests.views.test_reachable import (
@@ -85,6 +89,33 @@ def _navitia(url, params=None, headers=None):
         if 'from' in params:
             return {'journeys': [_journey('to', '20261205T082700')]}
         return {'journeys': [_journey('from', '20261205T175500')]}
+    if url.endswith('/stop_areas') and params.get('distance') == (
+        search.DESIGNATED_STOP_RADIUS
+    ):
+        # around a hub chosen by the members: a bus stop at the point, in
+        # Grenoble west of 5.8, in another town east of it
+        lon, lat = (float(v) for v in url.split('/coords/')[1].split('/')[0].split(';'))
+        return {
+            'stop_areas': [
+                {
+                    'id': f'stop_area:bus:{lon}',
+                    'name': 'Arret de bus',
+                    'coord': {'lon': str(lon), 'lat': str(lat)},
+                    'administrative_regions': [
+                        {'insee': '38185' if lon < 5.8 else '38421'}
+                    ],
+                    'lines': [
+                        {
+                            'id': f'bus:{i}',
+                            'physical_modes': [
+                                {'id': 'physical_mode:Bus', 'name': 'Bus'}
+                            ],
+                        }
+                        for i in range(3)
+                    ],
+                }
+            ]
+        }
     if url.endswith('/stop_areas'):
         return {
             'stop_areas': [
@@ -608,3 +639,93 @@ def test_check_date_out_of_range(client, access, fakes):
     )
     assert response.json['errors'][0]['description'] == 'date_out_of_range'
     assert not _check_calls(fakes)
+
+
+def _mercator(lon, lat):
+    x = math.radians(lon) * 6378137
+    y = math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * 6378137
+    return f'SRID=3857;POINT({x} {y})'
+
+
+@pytest.fixture
+def hubs_article(session, monkeypatch):
+    """The article of the hubs chosen by the members: `choose` associates one."""
+    article = Article(
+        categories=['site_info'],
+        activities=['hiking'],
+        article_type='collab',
+        locales=[DocumentLocale(lang='fr', title='Pôles Itinévert')],
+    )
+    session.add(article)
+    session.flush()
+    monkeypatch.setenv('ITINEVERT_HUBS_ARTICLE_ID', str(article.document_id))
+
+    def choose(lon, lat, waypoint_type='access', article_parent=False):
+        waypoint = Waypoint(
+            waypoint_type=waypoint_type,
+            elevation=200,
+            geometry=DocumentGeometry(geom=_mercator(lon, lat)),
+            locales=[DocumentLocale(lang='fr', title='Pole')],
+        )
+        session.add(waypoint)
+        session.flush()
+        parent, child = (article, waypoint) if article_parent else (waypoint, article)
+        session.add(Association.create(parent, child))
+        session.flush()
+        return waypoint
+
+    return choose
+
+
+def test_hubs_article_setting(monkeypatch):
+    monkeypatch.delenv('ITINEVERT_HUBS_ARTICLE_ID', raising=False)
+    assert search.hubs_article_id() is None
+    monkeypatch.setenv('ITINEVERT_HUBS_ARTICLE_ID', 'none')
+    assert search.hubs_article_id() is None
+    monkeypatch.setenv('ITINEVERT_HUBS_ARTICLE_ID', '42')
+    assert search.hubs_article_id() == 42
+
+
+def test_designated_points(hubs_article):
+    near = hubs_article(5.72, 45.19)
+    other = hubs_article(5.70, 45.18, article_parent=True)
+    # not an access, too far
+    hubs_article(5.71, 45.19, waypoint_type='summit')
+    hubs_article(6.5, 45.19)
+    points = search.designated_points(*GRENOBLE)
+    assert [p[0] for p in points] == [near.document_id, other.document_id]
+    assert points[0][1:] == pytest.approx((5.72, 45.19))
+
+
+def test_hubs_chosen_by_the_members(client, fakes, hubs_article):
+    # at the station (a gate): no call more; a bus stop away from it: one
+    hubs_article(GRENOBLE[0] + 0.001, GRENOBLE[1])
+    hubs_article(5.75, 45.17)
+    body = client.get('/itinevert/hubs', params=HUB_PARAMS, status=200).json
+    assert [(h['id'], h['lines']) for h in body['hubs']] == [
+        (ORIGIN, 12),
+        ('stop_area:bus:5.75', 3),
+    ]
+    assert fakes.call_count == 2
+    # the search can start from the bus stop
+    assert search.known_hub('stop_area:bus:5.75')['insee'] == '38185'
+    # from the cache of the town
+    client.get('/itinevert/hubs', params={**HUB_PARAMS, 'insee': '38185'}, status=200)
+    assert fakes.call_count == 2
+
+
+def test_hubs_chosen_in_another_town_ignored(client, fakes, hubs_article):
+    hubs_article(5.85, 45.2)
+    body = client.get('/itinevert/hubs', params=HUB_PARAMS, status=200).json
+    # the gates of the rule
+    assert [h['id'] for h in body['hubs']] == [ORIGIN]
+
+
+def test_hubs_computed_again_when_the_members_change_them(client, fakes, hubs_article):
+    params = {**HUB_PARAMS, 'insee': '38185'}
+    client.get('/itinevert/hubs', params=params, status=200)
+    calls = fakes.call_count
+    hubs_article(5.75, 45.17)
+    body = client.get('/itinevert/hubs', params=params, status=200).json
+    assert fakes.call_count > calls
+    assert 'stop_area:bus:5.75' in [h['id'] for h in body['hubs']]

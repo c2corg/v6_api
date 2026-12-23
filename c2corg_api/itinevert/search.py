@@ -3,7 +3,9 @@
 Binds the plain modules (reachability, day_classes, hubs) to Navitia, Redis
 and the database. Every Navitia call goes through `navitia_get`, counted in
 the daily budget, and the answers are cached in Redis:
-- the exit gates of a zone: ITINEVERT_HUBS_CACHE_DAYS (they rarely change);
+- the exit gates of a zone: ITINEVERT_HUBS_CACHE_DAYS (they rarely change;
+  the hubs chosen by the members are part of the key: a change of them
+  computes the gates again);
 - the stop times of a search, by origin and class of days:
   ITINEVERT_SEARCH_CACHE_DAYS (the data of Navitia is reloaded every day, but
   the timetables of a class of days rarely change; the check of a chosen
@@ -21,6 +23,7 @@ import logging
 import os
 import time
 import zlib
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -50,6 +53,7 @@ from c2corg_api.itinevert.reachability import (
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.association import Association
+from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import Route
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint import Waypoint
@@ -91,6 +95,17 @@ LOCK_WAIT = 60  # seconds
 
 # the error of Navitia for a date out of its data (a 404)
 DATE_OUT_OF_BOUNDS = 'date_out_of_bounds'
+
+# The hubs chosen by the members: the access waypoints associated to a
+# collaborative article (setting ITINEVERT_HUBS_ARTICLE_ID; none: the rule of
+# the exit gates only). The members of a town know better than Navitia how its
+# people leave it. The ones within DESIGNATED_RADIUS of the centre of a search
+# and in its town replace the exit gates of the rule; each is the stop area
+# closest to it within DESIGNATED_STOP_RADIUS. At most MAX_GATES, the closest
+# to the centre first: each one away from a gate costs a light Navitia call,
+# on the first search of the town only (cached as the gates).
+DESIGNATED_RADIUS = hubs_module.GATE_WIDE_RADIUS
+DESIGNATED_STOP_RADIUS = 300  # meters
 
 _PREFIX = 'itinevert'
 PARIS = ZoneInfo('Europe/Paris')
@@ -257,23 +272,118 @@ def _town_of(stop_areas, lon, lat):
     )
 
 
+def hubs_article_id() -> int | None:
+    """Return the article of the hubs chosen by the members, None without."""
+    try:
+        article = int(os.getenv('ITINEVERT_HUBS_ARTICLE_ID', ''))
+    except ValueError:
+        return None
+    return article if article > 0 else None
+
+
+def designated_points(lon: float, lat: float) -> list[tuple[int, float, float]]:
+    """Return the hubs chosen by the members around a point: (id, lon, lat).
+
+    The access waypoints associated to the article of the hubs (in either
+    direction), within DESIGNATED_RADIUS, the closest first, MAX_GATES at
+    most.
+    """
+    article = hubs_article_id()
+    if article is None:
+        return []
+    geom = func.ST_Transform(DocumentGeometry.geom, 4326)
+    rows = (
+        DBSession.query(Waypoint.document_id, func.ST_X(geom), func.ST_Y(geom))
+        .join(
+            Association,
+            or_(
+                and_(
+                    Association.parent_document_id == article,
+                    Association.child_document_id == Waypoint.document_id,
+                ),
+                and_(
+                    Association.child_document_id == article,
+                    Association.parent_document_id == Waypoint.document_id,
+                ),
+            ),
+        )
+        .join(DocumentGeometry, DocumentGeometry.document_id == Waypoint.document_id)
+        .filter(
+            Waypoint.waypoint_type == 'access',
+            Waypoint.redirects_to.is_(None),
+            DocumentGeometry.geom.isnot(None),
+        )
+        .all()
+    )
+    near = sorted(
+        (distance(lon, lat, x, y), document_id, x, y) for document_id, x, y in rows
+    )
+    return [
+        (document_id, x, y) for d, document_id, x, y in near if d <= DESIGNATED_RADIUS
+    ][: hubs_module.MAX_GATES]
+
+
+def _designated_hubs(points, gate_stop_areas, centre, insee):
+    """Return the hubs of the points chosen by the members, in the town.
+
+    A point at a group of the stop areas already found around the centre (the
+    exit gates of the town) takes it; the others ask Navitia for the stop
+    areas around them, every mode.
+    """
+    known = hubs_module.rank_hubs(gate_stop_areas, centre, insee)
+    hubs: list[hubs_module.Hub] = []
+    for _, lon, lat in points:
+        hub = next(
+            (
+                h
+                for h in known
+                if distance(lon, lat, h.lon, h.lat) <= DESIGNATED_STOP_RADIUS
+            ),
+            None,
+        )
+        if hub is None:
+            around = hubs_module.rank_hubs(
+                _stop_areas_around(lon, lat, DESIGNATED_STOP_RADIUS),
+                (lon, lat),
+                insee,
+                modes=None,
+            )
+            hub = min(around, key=lambda h: h.distance, default=None)
+        if hub is not None and all(h.stop_area_id != hub.stop_area_id for h in hubs):
+            hubs.append(replace(hub, distance=distance(hub.lon, hub.lat, *centre)))
+    hubs.sort(key=lambda h: (-h.lines, h.distance))
+    return hubs
+
+
+def _gates_key(insee: str, points) -> str:
+    """Return the cache key of the gates of a town: with the hubs chosen."""
+    key = f'{_PREFIX}:gates:{insee}'
+    if points:
+        chosen = ','.join(str(document_id) for document_id, _, _ in sorted(points))
+        key += f':{zlib.crc32(chosen.encode()):08x}'
+    return key
+
+
 def town_hubs(lon: float, lat: float, insee: str | None = None):
     """Return the exit gates of the zone at a point: (insee, hubs).
 
     One light Navitia call, two in Ile-de-France (the long-distance lines),
-    more for a zone without any gate (a wider radius, then its bus stops).
+    more for a zone without any gate (a wider radius, then its bus stops), and
+    one per hub chosen by the members away from a gate.
     """
     r = redis_client()
-    key = f'{_PREFIX}:gates:{insee}' if insee else None
-    if key:
-        cached = _get_json(r, key)
+    # read from the database: a change of them is a new key, so new gates
+    points = designated_points(lon, lat)
+    if insee:
+        cached = _get_json(r, _gates_key(insee, points))
         if cached is not None:
             return insee, [hubs_module.Hub(**h) for h in cached]
 
     centre = (lon, lat)
     selected = []
+    gate_stop_areas = []
     for radius in (hubs_module.GATE_RADIUS, hubs_module.GATE_WIDE_RADIUS):
-        stop_areas = _gates_around(lon, lat, radius)
+        stop_areas = gate_stop_areas = _gates_around(lon, lat, radius)
         insee = insee or _town_of(stop_areas, lon, lat)
         selected = hubs_module.select_gates(hubs_module.rank_hubs(stop_areas, centre))
         if selected:
@@ -287,10 +397,13 @@ def town_hubs(lon: float, lat: float, insee: str | None = None):
             if insee
             else []
         )
+    if points and insee:
+        # the hubs chosen by the members, when one at least is in the town
+        selected = _designated_hubs(points, gate_stop_areas, centre, insee) or selected
     if insee:
         days = _days_setting('ITINEVERT_HUBS_CACHE_DAYS', HUBS_CACHE_DAYS_DEFAULT)
         _set_json(
-            r, f'{_PREFIX}:gates:{insee}', [vars(h) for h in selected], days * 86400
+            r, _gates_key(insee, points), [vars(h) for h in selected], days * 86400
         )
         # the hubs a search can start from: the ones proposed
         for hub in selected:
