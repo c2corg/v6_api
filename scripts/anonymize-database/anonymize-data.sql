@@ -42,8 +42,50 @@ begin
   end if;
 end $$;
 
--- Remove all authentication data
-truncate users.token;
+-- Only the documents, their history, their users and the reference data are exported. All the other tables are
+-- emptied: subscriptions, bookmarks and tokens of the users, tracking data, moderation tools (account removals,
+-- deleted and merged documents, link suggestions and checks...), state and results of the jobs (harvested data...).
+-- It is a list of what is KEPT, so that a new table is never exported by mistake: add a table here only if
+-- developers need its rows, and if no personal data is left in them (anonymize them below otherwise).
+-- All in one statement: it fails if a table which is kept references one which is not.
+do $$
+declare
+  kept constant text[] := array[
+    'users.user',
+    -- the documents and their history
+    'guidebook.documents', 'guidebook.documents_archives', 'guidebook.documents_versions', 'guidebook.history_metadata',
+    'guidebook.documents_locales', 'guidebook.documents_locales_archives',
+    'guidebook.documents_geometries', 'guidebook.documents_geometries_archives',
+    'guidebook.areas', 'guidebook.areas_archives', 'guidebook.articles', 'guidebook.articles_archives',
+    'guidebook.books', 'guidebook.books_archives', 'guidebook.images', 'guidebook.images_archives',
+    'guidebook.maps', 'guidebook.maps_archives', 'guidebook.user_profiles', 'guidebook.user_profiles_archives',
+    'guidebook.outings', 'guidebook.outings_archives', 'guidebook.outings_locales', 'guidebook.outings_locales_archives',
+    'guidebook.routes', 'guidebook.routes_archives', 'guidebook.routes_locales', 'guidebook.routes_locales_archives',
+    'guidebook.waypoints', 'guidebook.waypoints_archives', 'guidebook.waypoints_locales', 'guidebook.waypoints_locales_archives',
+    'guidebook.xreports', 'guidebook.xreports_archives', 'guidebook.xreports_locales', 'guidebook.xreports_locales_archives',
+    -- what links them, and the homepage feed
+    'guidebook.associations', 'guidebook.association_log', 'guidebook.area_associations', 'guidebook.map_associations',
+    'guidebook.documents_topics', 'guidebook.cache_versions', 'guidebook.feed_document_changes',
+    -- reference data (`coverages`: before the migration which made it `navitia_coverages`)
+    'guidebook.langs', 'guidebook.stopareas', 'guidebook.waypoints_stopareas', 'guidebook.navitia_coverages', 'guidebook.coverages',
+    -- the migrations already applied
+    'tracking.migrations', 'tracking.migrations_lock'
+  ];
+  emptied text;
+begin
+  -- the other schemas: PostgreSQL, PostGIS, alembic, and the working tables of dev-database/build.sh
+  select string_agg(format('%I.%I', schemaname, tablename), ', ' order by schemaname, tablename) into emptied
+  from pg_tables
+  where schemaname !~ '^pg_'
+    and schemaname not in ('information_schema', 'public', 'tiger', 'tiger_data', 'topology', 'alembic', 'devdb')
+    and schemaname || '.' || tablename <> all (kept);
+  raise notice 'emptied: %', emptied;
+  execute 'truncate ' || emptied;
+end $$;
+
+-- State of the synchronization with Elasticsearch: nothing indexed yet
+insert into guidebook.es_sync_status VALUES (to_timestamp(0), 1);
+
 -- the partner SSO tables, dropped by the migration 2026-12 (a dump made before it has them)
 drop table if exists users.sso_external_id, users.sso_key;
 
@@ -74,15 +116,25 @@ update guidebook.user_profiles_archives set activities = null, categories = null
 update guidebook.documents_locales_archives set summary = null, description = null where document_id in (select distinct d.document_id from guidebook.user_profiles_archives p join guidebook.documents_archives d using (id));
 update guidebook.documents_geometries_archives set geom = null, geom_detail = null where document_id in (select distinct d.document_id from guidebook.user_profiles_archives p join guidebook.documents_archives d using (id));
 
--- Remove user subscriptions, bookmarks and preferences
-truncate guidebook.feed_followed_users, guidebook.feed_filter_area, guidebook.favourites, guidebook.favourites_log, guidebook.favourite_folders;
-
--- Remove ES indexing related data
-truncate guidebook.es_deleted_documents, guidebook.es_deleted_locales, guidebook.es_sync_status;
-insert into guidebook.es_sync_status VALUES (to_timestamp(0), 1);
-
--- remove tracking data
-truncate tracking.users, tracking.activities, tracking.polar, tracking.strava;
+-- Replace the texts of the versions masked by the moderators (which only they can read) by lorem ipsum, unless a
+-- version which is not masked has the same texts
+create temp table masked_locales as
+  select document_locales_archive_id as id from guidebook.documents_versions
+  group by 1 having bool_and(masked);
+do $$
+declare
+  t text;
+  c text;
+begin
+  for t, c in
+    select table_name, column_name
+    from information_schema.columns
+    where table_schema = 'guidebook' and table_name ~ '_locales_archives$'
+      and data_type in ('text', 'character varying') and column_name not in ('lang', 'type')
+  loop
+    execute format('update guidebook.%1$I set %2$I = pg_temp.lorem(%2$I) where id in (select id from masked_locales) and %2$I <> ''''', t, c);
+  end loop;
+end $$;
 
 -- Pseudonymize the author of the images (free text, usually a real name)
 create temp table image_authors as

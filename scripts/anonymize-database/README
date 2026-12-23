@@ -2,6 +2,10 @@ Creates an anonymized dump of the production database: the dump is restored in a
 PostgreSQL 18 + PostGIS container (same base image as production), the personal data is removed
 by anonymize-data.sql, and a new dump is written.
 
+Only the tables listed in anonymize-data.sql (documents, history, users, reference data) keep their
+rows. All the others (moderation tools, harvested data, state of the jobs, subscriptions...) are
+emptied: the log says which ones ("emptied: ...").
+
 Put a dump from the backups in the current directory (custom format, as made by pg_dump -Fc;
 a tar dump works too, pg_restore detects the format; named c2corg.YYYY-MM-DD.dump; only one such file). Then run:
   docker compose build
