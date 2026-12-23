@@ -95,6 +95,9 @@ class Hub:
     distance: float = 0
     # the lines counted, to compare the hubs
     line_ids: list[str] = field(default_factory=list)
+    # the page of the town that chose it (an article): None for a gate of the
+    # rule
+    page: int | None = None
 
     def to_dict(self, distance=None):
         """Return the hub for the API: `distance` is the one to the address."""
@@ -106,6 +109,8 @@ class Hub:
             'lines': self.lines,
             'modes': self.modes,
         }
+        if self.page is not None:
+            answer['page'] = self.page
         if distance is not None:
             answer['distance'] = round(distance)
         return answer

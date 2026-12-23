@@ -22,6 +22,12 @@ class ExitGate(Inline):
         description='Whether the search of the date is already computed: an '
         'immediate answer. Only with a date.',
     )
+    page: int = Field(
+        None,
+        description='The page of the town (a collaborative article of soft '
+        'mobility) whose access waypoint chose this hub. Only for a hub chosen '
+        'by the members.',
+    )
 
 
 class ItinevertHubs(ResponseModel):

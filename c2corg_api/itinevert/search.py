@@ -27,7 +27,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, func, or_
+from sqlalchemy import and_, any_, case, exists, func, literal, or_, select
 
 from c2corg_api.httpexceptions import (
     HTTPBadRequest,
@@ -52,8 +52,10 @@ from c2corg_api.itinevert.reachability import (
     waypoint_access,
 )
 from c2corg_api.models import DBSession
+from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
-from c2corg_api.models.document import DocumentGeometry
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale
+from c2corg_api.models.enums import article_category
 from c2corg_api.models.route import Route
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint import Waypoint
@@ -96,16 +98,21 @@ LOCK_WAIT = 60  # seconds
 # the error of Navitia for a date out of its data (a 404)
 DATE_OUT_OF_BOUNDS = 'date_out_of_bounds'
 
-# The hubs chosen by the members: the access waypoints associated to a
-# collaborative article (setting ITINEVERT_HUBS_ARTICLE_ID; none: the rule of
-# the exit gates only). The members of a town know better than Navitia how its
-# people leave it. The ones within DESIGNATED_RADIUS of the centre of a search
+# The hubs chosen by the members: the access waypoints associated to the
+# pages of the towns, the collaborative articles of soft mobility ("Depuis
+# Grenoble - Changer d'approche" and its railway station), but the pages of
+# the lines (their titles start with LINE_PAGE_PREFIX, their waypoints are the
+# stops along the line). The town of a hub is the one of its stop area: the
+# pages need no town code. The members of a town know better than Navitia how
+# its people leave it. The ones within DESIGNATED_RADIUS of the centre of a search
 # and in its town replace the exit gates of the rule; each is the stop area
 # closest to it within DESIGNATED_STOP_RADIUS. At most MAX_GATES, the closest
 # to the centre first: each one away from a gate costs a light Navitia call,
 # on the first search of the town only (cached as the gates).
 DESIGNATED_RADIUS = hubs_module.GATE_WIDE_RADIUS
 DESIGNATED_STOP_RADIUS = 300  # meters
+TOWN_PAGE_CATEGORY = 'soft_mobility'
+LINE_PAGE_PREFIX = '[Ligne TC]'
 
 _PREFIX = 'itinevert'
 PARIS = ZoneInfo('Europe/Paris')
@@ -272,37 +279,49 @@ def _town_of(stop_areas, lon, lat):
     )
 
 
-def hubs_article_id() -> int | None:
-    """Return the article of the hubs chosen by the members, None without."""
-    try:
-        article = int(os.getenv('ITINEVERT_HUBS_ARTICLE_ID', ''))
-    except ValueError:
-        return None
-    return article if article > 0 else None
+def town_pages():
+    """Return the query of the pages of the towns: their document ids."""
+    return select(Article.document_id).where(
+        Article.article_type == 'collab',
+        literal(TOWN_PAGE_CATEGORY, article_category) == any_(Article.categories),
+        Article.redirects_to.is_(None),
+        ~exists().where(
+            DocumentLocale.document_id == Article.document_id,
+            DocumentLocale.title.startswith(LINE_PAGE_PREFIX, autoescape=True),
+        ),
+    )
 
 
-def designated_points(lon: float, lat: float) -> list[tuple[int, float, float]]:
-    """Return the hubs chosen by the members around a point: (id, lon, lat).
+def designated_points(lon: float, lat: float) -> list[tuple[int, float, float, int]]:
+    """Return the hubs chosen by the members around a point.
 
-    The access waypoints associated to the article of the hubs (in either
-    direction), within DESIGNATED_RADIUS, the closest first, MAX_GATES at
-    most.
+    (waypoint id, lon, lat, page id): the access waypoints associated to a
+    page of a town (in either direction; the first page for a waypoint of
+    several), within DESIGNATED_RADIUS, the closest first, MAX_GATES at most.
     """
-    article = hubs_article_id()
-    if article is None:
-        return []
+    pages = town_pages()
     geom = func.ST_Transform(DocumentGeometry.geom, 4326)
+    page = case(
+        (
+            Association.child_document_id == Waypoint.document_id,
+            Association.parent_document_id,
+        ),
+        else_=Association.child_document_id,
+    )
     rows = (
-        DBSession.query(Waypoint.document_id, func.ST_X(geom), func.ST_Y(geom))
+        DBSession.query(
+            Waypoint.document_id, func.ST_X(geom), func.ST_Y(geom), func.min(page)
+        )
+        .select_from(Waypoint)
         .join(
             Association,
             or_(
                 and_(
-                    Association.parent_document_id == article,
+                    Association.parent_document_id.in_(pages),
                     Association.child_document_id == Waypoint.document_id,
                 ),
                 and_(
-                    Association.child_document_id == article,
+                    Association.child_document_id.in_(pages),
                     Association.parent_document_id == Waypoint.document_id,
                 ),
             ),
@@ -313,13 +332,17 @@ def designated_points(lon: float, lat: float) -> list[tuple[int, float, float]]:
             Waypoint.redirects_to.is_(None),
             DocumentGeometry.geom.isnot(None),
         )
+        .group_by(Waypoint.document_id, DocumentGeometry.geom)
         .all()
     )
     near = sorted(
-        (distance(lon, lat, x, y), document_id, x, y) for document_id, x, y in rows
+        (distance(lon, lat, x, y), document_id, x, y, page_id)
+        for document_id, x, y, page_id in rows
     )
     return [
-        (document_id, x, y) for d, document_id, x, y in near if d <= DESIGNATED_RADIUS
+        (document_id, x, y, page_id)
+        for d, document_id, x, y, page_id in near
+        if d <= DESIGNATED_RADIUS
     ][: hubs_module.MAX_GATES]
 
 
@@ -332,7 +355,7 @@ def _designated_hubs(points, gate_stop_areas, centre, insee):
     """
     known = hubs_module.rank_hubs(gate_stop_areas, centre, insee)
     hubs: list[hubs_module.Hub] = []
-    for _, lon, lat in points:
+    for _, lon, lat, page_id in points:
         hub = next(
             (
                 h
@@ -350,7 +373,9 @@ def _designated_hubs(points, gate_stop_areas, centre, insee):
             )
             hub = min(around, key=lambda h: h.distance, default=None)
         if hub is not None and all(h.stop_area_id != hub.stop_area_id for h in hubs):
-            hubs.append(replace(hub, distance=distance(hub.lon, hub.lat, *centre)))
+            hubs.append(
+                replace(hub, distance=distance(hub.lon, hub.lat, *centre), page=page_id)
+            )
     hubs.sort(key=lambda h: (-h.lines, h.distance))
     return hubs
 
@@ -359,7 +384,7 @@ def _gates_key(insee: str, points) -> str:
     """Return the cache key of the gates of a town: with the hubs chosen."""
     key = f'{_PREFIX}:gates:{insee}'
     if points:
-        chosen = ','.join(str(document_id) for document_id, _, _ in sorted(points))
+        chosen = ','.join(f'{point[0]}:{point[3]}' for point in sorted(points))
         key += f':{zlib.crc32(chosen.encode()):08x}'
     return key
 

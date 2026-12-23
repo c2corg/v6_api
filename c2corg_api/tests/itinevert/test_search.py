@@ -647,20 +647,25 @@ def _mercator(lon, lat):
     return f'SRID=3857;POINT({x} {y})'
 
 
-@pytest.fixture
-def hubs_article(session, monkeypatch):
-    """The article of the hubs chosen by the members: `choose` associates one."""
+def _article(session, title, categories=('soft_mobility',), article_type='collab'):
     article = Article(
-        categories=['site_info'],
+        categories=list(categories),
         activities=['hiking'],
-        article_type='collab',
-        locales=[DocumentLocale(lang='fr', title='Pôles Itinévert')],
+        article_type=article_type,
+        locales=[DocumentLocale(lang='fr', title=title)],
     )
     session.add(article)
     session.flush()
-    monkeypatch.setenv('ITINEVERT_HUBS_ARTICLE_ID', str(article.document_id))
+    return article
 
-    def choose(lon, lat, waypoint_type='access', article_parent=False):
+
+@pytest.fixture
+def hubs_article(session):
+    """A page of a town: `choose` associates an access waypoint to it (or to
+    another article)."""
+    page = _article(session, "Depuis Grenoble - Changer d'approche")
+
+    def choose(lon, lat, waypoint_type='access', article_parent=False, article=None):
         waypoint = Waypoint(
             waypoint_type=waypoint_type,
             elevation=200,
@@ -669,21 +674,13 @@ def hubs_article(session, monkeypatch):
         )
         session.add(waypoint)
         session.flush()
-        parent, child = (article, waypoint) if article_parent else (waypoint, article)
+        linked = article or page
+        parent, child = (linked, waypoint) if article_parent else (waypoint, linked)
         session.add(Association.create(parent, child))
         session.flush()
         return waypoint
 
     return choose
-
-
-def test_hubs_article_setting(monkeypatch):
-    monkeypatch.delenv('ITINEVERT_HUBS_ARTICLE_ID', raising=False)
-    assert search.hubs_article_id() is None
-    monkeypatch.setenv('ITINEVERT_HUBS_ARTICLE_ID', 'none')
-    assert search.hubs_article_id() is None
-    monkeypatch.setenv('ITINEVERT_HUBS_ARTICLE_ID', '42')
-    assert search.hubs_article_id() == 42
 
 
 def test_designated_points(hubs_article):
@@ -694,7 +691,17 @@ def test_designated_points(hubs_article):
     hubs_article(6.5, 45.19)
     points = search.designated_points(*GRENOBLE)
     assert [p[0] for p in points] == [near.document_id, other.document_id]
-    assert points[0][1:] == pytest.approx((5.72, 45.19))
+    assert points[0][1:3] == pytest.approx((5.72, 45.19))
+
+
+def test_designated_points_of_the_pages_of_the_towns_only(session, hubs_article):
+    # the stops of a line, a personal article, an article of another category
+    hubs_article(5.72, 45.19, article=_article(session, '[Ligne TC] Bus T64'))
+    hubs_article(
+        5.72, 45.19, article=_article(session, 'Mes sorties', article_type='personal')
+    )
+    hubs_article(5.72, 45.19, article=_article(session, 'Gear', categories=['gear']))
+    assert search.designated_points(*GRENOBLE) == []
 
 
 def test_hubs_chosen_by_the_members(client, fakes, hubs_article):
@@ -706,6 +713,9 @@ def test_hubs_chosen_by_the_members(client, fakes, hubs_article):
         (ORIGIN, 12),
         ('stop_area:bus:5.75', 3),
     ]
+    # the page of the town, for the town pages of the interface
+    page = search.designated_points(*GRENOBLE)[0][3]
+    assert [h.get('page') for h in body['hubs']] == [page, page]
     assert fakes.call_count == 2
     # the search can start from the bus stop
     assert search.known_hub('stop_area:bus:5.75')['insee'] == '38185'
