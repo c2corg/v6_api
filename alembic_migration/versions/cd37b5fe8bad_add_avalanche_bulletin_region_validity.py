@@ -21,7 +21,7 @@ def upgrade():
     # store._save_region from then on. A row whose bulletin was already
     # pruned (store.prune_superseded, `bulletin` set NULL) has nothing to
     # backfill from and keeps NULL: its validity is unknown, so it is never
-    # current (/avalanche-bulletins/ratings/latest treats a NULL valid_end as
+    # current (the latest danger of /avalanche/days treats a NULL valid_end as
     # stale, the same as an over one).
     op.add_column(
         'avalanche_bulletin_regions',

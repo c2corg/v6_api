@@ -16,10 +16,11 @@ from sqlalchemy import (
     tuple_,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, distinct_on, insert
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 
-from c2corg_api.avalanche_bulletins import weather
+from c2corg_api.avalanche_bulletins import snow, weather
 from c2corg_api.avalanche_bulletins.cache import CET, STALE_AFTER, main_date
+from c2corg_api.avalanche_bulletins.region_ids import region_keys
 from c2corg_api.models.avalanche_bulletin import (
     AvalancheBulletin,
     AvalancheBulletinRegion,
@@ -27,6 +28,7 @@ from c2corg_api.models.avalanche_bulletin import (
 
 RATINGS = {'low': 1, 'moderate': 2, 'considerable': 3, 'high': 4, 'very_high': 5}
 ASPECTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+TRENDS = ('decreasing', 'steady', 'increasing')
 
 # the publications superseded the same day are kept this long
 SUPERSEDED_RETENTION = timedelta(days=7)
@@ -86,6 +88,7 @@ def save(session, provider, lang, bulletins, source_id=None):
                 row['publication_time'],
                 region_weather,
             )
+        save_snow(session, row, bulletin, region_weather)
         if id is None:
             continue
         new = True
@@ -93,7 +96,18 @@ def save(session, provider, lang, bulletins, source_id=None):
         days = main_dates(row['valid_start'], row['valid_end'], row['main_date'])
         for region_id in row['region_ids']:
             for day in days:
-                _save_region(session, region_id, {**row, 'main_date': day}, id, danger)
+                _save_region(
+                    session,
+                    region_id,
+                    {**row, 'main_date': day},
+                    id,
+                    {
+                        **danger,
+                        'trend': day_trend(
+                            bulletin.get('tendency'), day, row['main_date']
+                        ),
+                    },
+                )
         # A correction can drop regions as well as days. Remove only rows this
         # publication still owns; leave any later publication untouched.
         dropped = session.execute(
@@ -112,6 +126,39 @@ def save(session, provider, lang, bulletins, source_id=None):
         for region_id, day in dropped:
             _restore_region(session, region_id, day, id)
     return new
+
+
+def save_snow(session, row, bulletin, region_weather=None):
+    """Store the snow figures of a publication (`row`, as `_row`)."""
+    # Météo-France gives its figures in the bulletin, SLF in its weather
+    custom = bulletin.get('customData') or {}
+    new, cover = snow.from_meteofrance(
+        custom.get('MeteoFrance'), row['publication_time']
+    )
+    new.update(snow.from_weather(region_weather, row['publication_time']))
+    snow.save(session, row['region_ids'], row['publication_time'], new, cover)
+
+
+def day_trend(tendency, day, main_day):
+    """Return the trend of the danger after a day of a bulletin (None without).
+
+    `tendency`: the CAAML one of the bulletin, a list, an object or None; the
+    first `tendencyType` of it. A bulletin of several days (main_dates) tells
+    the trend after its last one, `main_day`, only.
+    """
+    if day != main_day:
+        return None
+    if isinstance(tendency, dict):
+        tendency = [tendency]
+    found = next(
+        (
+            t['tendencyType']
+            for t in tendency or []
+            if isinstance(t, dict) and t.get('tendencyType')
+        ),
+        None,
+    )
+    return found if found in TRENDS else None
 
 
 def main_dates(valid_start, valid_end, day):
@@ -140,17 +187,6 @@ def main_dates(valid_start, valid_end, day):
         if remaining < timedelta(days=2) and current.hour <= 12:
             break
     return days if days and days[-1] == day else [day]
-
-
-def region_keys(region_id):
-    """Return a region id and the ids of the regions holding it."""
-    # AT-07-14-01: AT-07-14, AT-07, AT; the micro-regions of SLF nest by
-    # digit too: CH-4231 is in CH-423, CH-42, CH-4
-    parts = region_id.split('-')
-    keys = ['-'.join(parts[:i]) for i in range(1, len(parts) + 1)]
-    if parts[0] == 'CH' and len(parts) == 2:
-        keys += [f'CH-{parts[1][:i]}' for i in range(1, len(parts[1]))]
-    return sorted(keys)
 
 
 def summary(bulletin):
@@ -244,17 +280,6 @@ def version(session, region_id, day):
     return f'{count}:{last_id}:{updated.isoformat()}' if count else None
 
 
-def ratings_version(session, region_id, date_from, date_to):
-    """Return what changes with the danger of a region over days."""
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.region_keys.contains([region_id]),
-            AvalancheBulletinRegion.main_date.between(date_from, date_to),
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
 def for_region_and_date(session, region_id, day, lang):
     """Return the bulletins covering a region on a day, as CAAML (or [])."""
     rows = session.execute(
@@ -271,109 +296,6 @@ def for_region_and_date(session, region_id, day, lang):
         .order_by(AvalancheBulletin.publication_time.desc(), AvalancheBulletin.id)
     ).all()
     return _latest(rows, region_id, lang)
-
-
-def ratings(session, region_id, date_from, date_to):
-    """Return the danger of a region and its sub-regions each day of a period.
-
-    By day (both dates included, the days without bulletin left out): the
-    highest rating of the regions, for a chart of the region, and the danger
-    of each (micro-)region covered.
-    """
-    found = session.scalars(
-        select(AvalancheBulletinRegion)
-        .where(
-            AvalancheBulletinRegion.region_keys.contains([region_id]),
-            AvalancheBulletinRegion.main_date.between(date_from, date_to),
-        )
-        .order_by(AvalancheBulletinRegion.main_date, AvalancheBulletinRegion.region_id)
-    )
-    days = {}
-    for row in found:
-        days.setdefault(row.main_date, []).append(
-            {
-                'regionId': row.region_id,
-                'maxRating': row.max_rating,
-                'ratingLow': row.rating_low,
-                'ratingHigh': row.rating_high,
-                'elevationBound': row.elevation_bound,
-                'bands': row.bands,
-                'problems': row.problems,
-                'aspects': row.aspects,
-            }
-        )
-    return [
-        {
-            'date': day.isoformat(),
-            'maxRating': max(
-                (r['maxRating'] for r in regions if r['maxRating']), default=None
-            ),
-            'regions': regions,
-        }
-        for day, regions in days.items()
-    ]
-
-
-def ratings_all_version(session, day):
-    """Return what changes with the danger of every region on a day."""
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.main_date == day
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
-def ratings_all(session, day):
-    """Return the danger of every region with a rating on a day."""
-    found = session.scalars(
-        select(AvalancheBulletinRegion)
-        .where(AvalancheBulletinRegion.main_date == day)
-        .order_by(AvalancheBulletinRegion.region_id)
-    )
-    return [_region_rating(row) for row in found]
-
-
-def ratings_latest_version(session, now=None):
-    """Return what changes with the latest danger of any region.
-
-    Bound to the same recent window as `ratings_latest` (RECENT_DAYS): not a
-    scan of the whole history. The staleness of a day already stored does
-    not change this (store.STALE_AFTER depends on `now`, not on a row): the
-    cache of `/ratings/latest` expires on its own (web.avalanche_bulletins).
-    """
-    now = now or datetime.now(UTC)
-    today = now.astimezone(CET).date()
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.main_date >= today - RECENT_DAYS
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
-def ratings_latest(session, now=None):
-    """Return the latest danger of every region, not stale.
-
-    Per region, the newest day within the recent window (RECENT_DAYS) whose
-    validity is not stale (STALE_AFTER, the rule of `latest_day`): a region
-    whose newest day is stale falls back to an earlier one of the window
-    still current, else is left out (no current rating).
-    """
-    now = now or datetime.now(UTC)
-    today = now.astimezone(CET).date()
-    rows = session.scalars(
-        select(AvalancheBulletinRegion)
-        .ext(distinct_on(AvalancheBulletinRegion.region_id))
-        .where(
-            AvalancheBulletinRegion.main_date >= today - RECENT_DAYS,
-            AvalancheBulletinRegion.valid_end > now - STALE_AFTER,
-        )
-        .order_by(
-            AvalancheBulletinRegion.region_id, AvalancheBulletinRegion.main_date.desc()
-        )
-    )
-    return [_region_rating(row) for row in rows]
 
 
 def prune_superseded(session, now=None):
@@ -401,7 +323,7 @@ def prune_superseded(session, now=None):
                 )
             ),
             -- touched before the FK cascade nulls `bulletin` below: a
-            -- cached `groupId` (store._region_rating) expires with it
+            -- cached `groupId` (days._danger) expires with it
             touched AS (
                 UPDATE guidebook.avalanche_bulletin_regions r
                 SET updated_at = clock_timestamp()
@@ -511,7 +433,14 @@ def _restore_region(session, region_id, day, excluded_id):
                 'valid_end': other.valid_end,
                 'publication_time': other.publication_time,
             }
-            _save_region(session, region_id, row, other.id, summary(other.caaml))
+            trend = day_trend(other.caaml.get('tendency'), day, other.main_date)
+            _save_region(
+                session,
+                region_id,
+                row,
+                other.id,
+                {**summary(other.caaml), 'trend': trend},
+            )
             return
 
 
@@ -554,24 +483,6 @@ def _save_region(session, region_id, row, bulletin_id, danger):
             ),
         )
     )
-
-
-def _region_rating(row):
-    # groupId: a display hint only (store.save's bulletin FK, the provider's
-    # grouping), null for a ratings-only row (no bulletin stored, not
-    # implemented yet: the hook of c2corg/v6_api#2684)
-    return {
-        'regionId': row.region_id,
-        'mainDate': row.main_date.isoformat(),
-        'maxRating': row.max_rating,
-        'ratingLow': row.rating_low,
-        'ratingHigh': row.rating_high,
-        'elevationBound': row.elevation_bound,
-        'problems': row.problems,
-        'aspects': row.aspects,
-        'validEnd': row.valid_end.isoformat() if row.valid_end else None,
-        'groupId': str(row.bulletin) if row.bulletin is not None else None,
-    }
 
 
 def _latest(rows, region_id, lang):

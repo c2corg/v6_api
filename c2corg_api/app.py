@@ -17,6 +17,7 @@ from c2corg_api.views import cors_policy
 from c2corg_api.web import (
     airspaces,
     avalanche_bulletins,
+    avalanche_days,
     avalanche_regions,
     backfill_partner_outings,
     document_actions,
@@ -136,6 +137,7 @@ def create_fastapi_app(settings, registry=None):
     users.include(app)
     navitia.include(app)
     avalanche_bulletins.include(app)
+    avalanche_days.include(app)
     avalanche_regions.include(app)
     airspaces.include(app)
     videos.include(app)

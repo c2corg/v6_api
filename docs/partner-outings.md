@@ -325,6 +325,17 @@ their outings (count and dates) by the GIN index of `partner_outings.routes`, th
 waypoints, the merges and the c2c routes of their summits (with the titles of the matches), the areas. The match is
 computed at every answer, not cached apart from the answer itself (2 minutes).
 
+### The outings of an avalanche region: `region`
+
+`GET /partner-outings?region=FR-14` lists the outings (c2c and partner sites) located in the polygon of an avalanche
+region (`GET /avalanche/regions`): `ST_Intersects` with the full polygon, through the spatial indexes of the positions,
+where a `bbox` would catch the neighbouring massifs. The outings without position are left out. It is not related to the
+`region` text column of `partner_outings` (the massif a site names).
+
+The id is that of **one region valid today** (Europe/Paris): a malformed, unknown or retired one, or one only holding
+others (`CH`), is a 400 `invalid region`. It combines with the other filters (AND) and counts as a selection, like `a`
+and `bbox`. The default window (14 days) and `limit` do not change.
+
 ### The outings of a route or a waypoint: `for_route`, `for_waypoint`
 
 The page of a c2c route or of a c2c waypoint shows "nearby outings, including other sites" with **one call** of
@@ -355,15 +366,15 @@ the route when `GET /partner-routes?r=<route>` gives it: same matcher, threshold
 
 **Selection.** The answer is the union of:
 
-1. what the listing selects without a reference: `bbox`, `a`, `w` (not applied to what follows),
+1. what the listing selects without a reference: `bbox`, `a`, `region`, `w` (not applied to what follows),
 2. the **partner outings linked to a waypoint of the reference** (as above), and
 3. for `for_route`, the **partner outings that name a partner route that is the route** (the containment of
    `[{"id": ...}]` in `partner_outings.routes`, same source), linked to a waypoint or not.
 
 Parts 2 and 3 are returned **wherever they are**: a long route can leave the radius of the page. The other filters
 (`date`, `act`, `trat`, `steep`, `sources`) apply to the three parts; c2c outings are only selected by part 1 (a c2c
-outing of the route far from the `bbox` is not added). **Without `bbox`, `a` and `w`** the answer is only parts 2 and 3
-(no c2c outing), not the whole date range. The default window stays 14 days.
+outing of the route far from the `bbox` is not added). **Without `bbox`, `a`, `region` and `w`** the answer is only
+parts 2 and 3 (no c2c outing), not the whole date range. The default window stays 14 days.
 
 **Order and paging.** The relation first (`route`, `summit`, `nearby`), then the usual order (`date` desc, `source`,
 id), **before** `limit` and `offset`: the outings of the route and of the summit are on the first pages whatever their

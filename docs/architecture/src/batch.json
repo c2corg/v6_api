@@ -1087,7 +1087,7 @@
       "title": "Not drawn",
       "items": [
         "The scheduler logs job crashes (EVENT_JOB_ERROR); harvest errors are kept in harvest_sources.last_error",
-        "Read by the API (/avalanche-bulletins, /health) and the on-demand fetch when nothing stored is still valid: see the backend diagram",
+        "Read by the API (/avalanche, /health) and the on-demand fetch when nothing stored is still valid: see the backend diagram",
         "Scripts run by hand: alembic, fill_es_index, scripts/users/process_removals.py"
       ]
     }

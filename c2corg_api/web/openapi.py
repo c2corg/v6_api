@@ -194,6 +194,19 @@ def request_bodies(document, routes):
     return document
 
 
+def required_parameters(document, routes):
+    """Mark as required the query parameters a view checks itself."""
+    # `endpoint.required_query`: FastAPI would answer their absence with its
+    # 422, the view answers 400
+    for route in routes:
+        names = getattr(route.endpoint, 'required_query', ())
+        for method in route.methods if names else ():
+            operation = document['paths'][route.path_format][method.lower()]
+            for parameter in operation['parameters']:
+                if parameter['name'] in names:
+                    parameter['required'] = True
+
+
 def _path_parameters(route, operation):
     declared = {p['name'] for p in operation.get('parameters', [])}
     for name, convertor in _PATH_PARAMETER.findall(route.path):
@@ -433,6 +446,7 @@ def include(app, excluded=()):
                 ),
                 routes,
             )
+            required_parameters(app.openapi_schema, routes)
             app.openapi_schema = security_requirements(app.openapi_schema, routes)
             app.openapi_schema = rate_limits(app.openapi_schema, routes, settings)
         return app.openapi_schema

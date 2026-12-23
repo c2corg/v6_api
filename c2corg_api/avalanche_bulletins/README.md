@@ -14,14 +14,19 @@ from bulletins the API harvests and stores. Tracking:
   Météo-France DPBRA API) and `avalanche.caaml` (CAAML v6 of the EAWS services: SLF, avalanche.report, AINEVA,
   Lauegi...). A `harvest_tick` every minute fetches the due sources, more often in the publication windows, November
   to June. Requests and parsing shared with the on-demand fetch: `meteofrance.py`, `caaml.py`.
-- **Storage** (`store.py`, `weather.py`; PostgreSQL, migration `5e3c1a7b9d42`): `avalanche_bulletins` (each
-  publication, `main_date`, `region_keys`), `avalanche_bulletin_regions` (the danger of each region each day, kept
-  forever), the SLF weather; pruning (02:00) and compaction after 18 months (monthly).
-- **Routes** (`../web/avalanche_bulletins.py`; `regions.py`, `cache.py`), cached in Redis:
-  - `GET /avalanche-bulletins/regions/{id}/latest`: stored, else on demand from the service;
-  - `GET /avalanche-bulletins/regions/{id}/{YYYY-MM-DD}`: stored only, 404 without;
-  - `GET /avalanche-bulletins/regions/{id}/ratings?from&to`: the danger by day;
-  - `GET /avalanche-bulletins/regions/{id}/latest/pdf`: the Météo-France PDF (the key stays on the server).
+- **Storage** (`store.py`, `snow.py`, `weather.py`; PostgreSQL, migrations `5e3c1a7b9d42`, `d8a3f5c1e7b4`):
+  `avalanche_bulletins` (each publication, `main_date`, `region_keys`), `avalanche_bulletin_regions` (the danger of
+  each region each day and its trend, kept forever), `avalanche_region_snow` (the new snow, depth and limits by day,
+  kept forever), the SLF weather; pruning (02:00) and compaction after 18 months (monthly). After the second
+  migration, `make backfill-avalanche-days` once.
+- **Routes** (`../web/avalanche_*.py`; `regions.py`, `days.py`, `region_polygons.py`), cached in Redis, joined on the
+  region id:
+  - `GET /avalanche/regions?lang=`: the regions of today, their service, centre and bounding box;
+    `/avalanche/regions/polygons` their GeoJSON;
+  - `GET /avalanche/days?date=|from=&to=&regions=&include=danger,snow`: the danger and snow by day;
+  - `GET /avalanche/bulletins?region=&date=latest|YYYY-MM-DD&lang=`: the CAAML bulletins (`latest`: stored, else on
+    demand from the service);
+  - `GET /avalanche/bulletins/{region_id}/pdf`: the Météo-France PDF (the key stays on the server).
 - Pull requests: storage and the day route [#2733](https://github.com/c2corg/v6_api/pull/2733); the feature
   [#2685](https://github.com/c2corg/v6_api/issues/2685); EAWS polygons, to find the regions server-side
   [#2684](https://github.com/c2corg/v6_api/issues/2684).
@@ -32,13 +37,13 @@ from bulletins the API harvests and stores. Tracking:
   snowshoeing:
   - a **route**: the latest bulletin, the danger at the route's `elevation_max`, links to the official bulletin and
     YETI ([c2c_ui#5217](https://github.com/c2corg/c2c_ui/pull/5217));
-  - an **outing**: the bulletin of its `date_start`, hidden until it is fetched; a 404 shows only *No avalanche
-    bulletin stored for this day*; no official/YETI links for a past day (they show the latest bulletin)
+  - an **outing**: the bulletin of its `date_start`, hidden until it is fetched; an empty list shows only *No
+    avalanche bulletin stored for this day*; no official/YETI links for a past day (they show the latest bulletin)
     ([c2c_ui#5249](https://github.com/c2corg/c2c_ui/pull/5249)).
 - **Regions** (`src/components/yeti/bulletin-regions.ts`, `findBulletinRegions`): the document's geometry (an outing
   without one: its routes') → the BRA zones → their EAWS region ids (`FR-16`, `CH-4231`...). Done in the UI until the
   API has the EAWS polygons.
-- **API client** (`src/js/apis/avalanche-bulletin-service.ts`): `getLatestBulletins`, `getBulletinsOfDay` (404 → none),
+- **API client** (`src/js/apis/avalanche-bulletin-service.ts`): `getLatestBulletins`, `getBulletinsOfDay`,
   `pdfUrl`; the CAAML v6 types.
 - **Display**: `src/components/yeti/avalanche-bulletin.ts` (danger at an elevation), `BulletinDetail.vue` (the
   bulletin; `historical` for a past day), and in YETI `SubPanelBra.vue` and `map-layers/AvalancheBulletinsLayer.vue`.

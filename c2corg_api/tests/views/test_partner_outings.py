@@ -8,6 +8,7 @@ import pytest
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
+from c2corg_api.models.avalanche_region import AvalancheRegion
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import (
@@ -857,6 +858,9 @@ class TestRequest:
             ('offset', '-1'),
             ('offset', 'x'),
             ('w', 'x'),
+            ('region', 'fr-14'),
+            ('region', 'FR-14,FR-15'),
+            ('region', 'FR-99'),
         ],
     )
     def test_invalid_parameters(self, client, name, value):
@@ -884,6 +888,86 @@ class TestRequest:
         assert listing(client, limit='2').json == first
         # another query is not
         assert listing(client, limit=3).json['total'] == 9
+
+
+# an L: the box of the whole square holds points the polygon does not
+L_SHAPE = 'MULTIPOLYGON(((0 0,1000 0,1000 200,200 200,200 1000,0 1000,0 0)))'
+
+
+def _region(session, region_id, wkt=L_SHAPE, **fields):
+    geom = f'SRID=3857;{wkt}'
+    session.add(
+        AvalancheRegion(
+            region_id=region_id,
+            country='FR',
+            source='FR',
+            geom=geom,
+            geom_simplified=geom,
+            **fields,
+        )
+    )
+    session.flush()
+
+
+class TestRegion:
+    @pytest.fixture(autouse=True)
+    def regions(self, session, monkeypatch):
+        monkeypatch.setattr(
+            'c2corg_api.views.partner_outings.region_day', lambda: TODAY
+        )
+        _region(session, 'FR-14')
+        _region(session, 'FR-15', end_date=date(2026, 9, 1))
+
+    def test_outings_in_the_polygon(self, client, data):
+        # the c2c and partner outings in the polygon: not those of its box
+        # (c4, at 300 300) nor without a position
+        assert ids(listing(client, region='FR-14')) == [
+            'skitour:ext1',
+            c2c_id(data.c1),
+            'gulliver:g2',
+        ]
+        assert listing(client, region='FR-14').json['total'] == 3
+        assert c2c_id(data.c4) in ids(listing(client, bbox='0,0,1000,1000'))
+
+    def test_combines_with_the_other_filters(self, client, data):
+        assert ids(listing(client, region='FR-14', act='snowshoeing')) == [
+            'gulliver:g2'
+        ]
+        assert ids(listing(client, region='FR-14', sources='c2c')) == [c2c_id(data.c1)]
+        assert ids(listing(client, region='FR-14', a=data.area_country)) == [
+            c2c_id(data.c1)
+        ]
+        assert ids(listing(client, region='FR-14', bbox='0,0,105,105')) == [
+            c2c_id(data.c1)
+        ]
+
+    def test_part_of_the_cache_key(self, client, data):
+        assert listing(client).json['total'] == 8
+        assert listing(client, region='FR-14').json['total'] == 3
+
+    def test_a_selection_of_a_reference(self, client, data, session):
+        summit = Waypoint(
+            waypoint_type='summit',
+            elevation=3000,
+            locales=[WaypointLocale(lang='fr', title='Sommet')],
+        )
+        session.add(summit)
+        session.flush()
+        response = listing(client, region='FR-14', for_waypoint=summit.document_id)
+        assert ids(response) == ['skitour:ext1', c2c_id(data.c1), 'gulliver:g2']
+        assert {i['relation'] for i in response.json['items']} == {'nearby'}
+
+    @pytest.mark.parametrize(
+        'region_id',
+        # retired, and one only holding others
+        ['FR-15', 'FR'],
+    )
+    def test_not_one_region_of_today(self, client, data, region_id):
+        response = client.get(
+            '/partner-outings', params={'region': region_id}, status=400
+        )
+        [error] = response.json['errors']
+        assert (error['name'], error['description']) == ('region', 'invalid region')
 
 
 class TestSql:
