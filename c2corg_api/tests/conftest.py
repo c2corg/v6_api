@@ -76,9 +76,14 @@ def db_connection(test_database, db_engine):
     connection.close()
 
 
-@pytest.fixture(scope='class')
+@pytest.fixture(scope='session')
 def fastapi_app(test_database):
-    """Build the API's application, once per test class."""
+    """Build the API's application, once per test run (per xdist worker)."""
+    # Once for all: building it (engine, configuration, 200+ routes) took a
+    # few hundred milliseconds, and a fixture of class scope is rebuilt for
+    # each test function outside of a class. A test that changes the
+    # application (a route added...) or the configuration create_app sets up
+    # restores it afterwards.
     from c2corg_api import create_app
     from c2corg_api.tests import settings
 
