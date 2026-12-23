@@ -28,7 +28,7 @@ from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.search import (
     LEVEL_STRICT,
     SCORE_SORT,
-    add_close_aggregation,
+    add_level_aggregations,
     context_possible,
     create_search,
     get_text_query,
@@ -164,7 +164,7 @@ def text_search_level(url_params, doc_type):
         .params(preference=search_preference(search_term))
         .extra(size=0, track_total_hits=True)
     )
-    response = add_close_aggregation(search, search_term).execute()
+    response = add_level_aggregations(search, search_term, doc_type).execute()
     return level_of_response(search_term, doc_type, response)
 
 
