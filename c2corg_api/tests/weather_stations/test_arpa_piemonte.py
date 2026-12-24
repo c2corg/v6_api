@@ -503,14 +503,26 @@ def test_harvested_by_the_runner(harvest_session, clock):  # noqa: F811
 
 
 def test_switched_off_by_default():
-    for harvester in runner.harvesters():
-        if harvester.name.startswith('weather.arpa_piemonte'):
-            on = {'harvest.enabled': 'true'}
-            assert runner.harvest_enabled(on, harvester.name)
-            off = {**on, 'harvest.weather.arpa_piemonte.enabled': 'false'}
-            assert not runner.harvest_enabled(off, harvester.name)
-    env = (Path(arpa.__file__).parents[2] / 'config/env.default').read_text()
-    assert 'harvest_weather_arpa_piemonte_enabled="false"' in env
+    root = Path(arpa.__file__).parents[2]
+    # said "false": an empty value would follow harvest.enabled, on in production
+    defaults = dict(
+        line.split('=', 1)
+        for line in (root / 'config' / 'env.default').read_text().splitlines()
+        if '=' in line and not line.startswith('#')
+    )
+    default = defaults['harvest_weather_arpa_piemonte_enabled']
+    assert default == '"false"'
+    key = 'harvest.weather.arpa_piemonte.enabled'
+    line = f'{key} = {{harvest_weather_arpa_piemonte_enabled}}'
+    assert line in (root / 'common.ini.in').read_text().splitlines()
+    settings = {'harvest.enabled': 'true', key: default.strip('"')}
+    names = [h.name for h in runner.harvesters()]
+    for name in (
+        'weather.arpa_piemonte.stations',
+        'weather.arpa_piemonte.observations',
+    ):
+        assert name in names
+        assert not runner.harvest_enabled(settings, name)
 
 
 def test_the_spread_of_the_requests():
