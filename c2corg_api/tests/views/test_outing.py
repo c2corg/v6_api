@@ -1424,6 +1424,46 @@ def test_put_keep_default_geom_same_track(client, user_ids, docs):
     _assert_default_geometry(body, x=635000, y=5723000)
 
 
+def test_put_new_elevations_only(client, user_ids, docs):
+    """Tests that a track which only got new elevations is saved, and that
+    one sent without them keeps the stored ones.
+    """
+    headers = auth_headers(username='moderator')
+    url = OUTINGS.prefix + '/' + str(docs.outing.document_id)
+
+    def put_track(positions):
+        outing = client.get(url, headers=headers, status=200).json
+        track = {'type': 'LineString', 'coordinates': positions}
+        body = _put_geometry_body(
+            docs,
+            user_ids,
+            {
+                'version': outing['geometry']['version'],
+                'geom_detail': json.dumps(track),
+                # moved by hand: kept with an unchanged track in 2D
+                'geom': '{"type": "Point", "coordinates": [635000, 5723000]}',
+            },
+        )
+        body['document']['version'] = outing['version']
+        body['document']['locales'][0]['version'] = outing['locales'][0]['version']
+        send_json(client, 'put', url, body, headers=headers, status=200)
+
+        saved = client.get(url, headers=headers, status=200).json
+        _assert_default_geometry(saved, x=635000, y=5723000)
+        geometry = saved['geometry']
+        return (geometry['version'], json.loads(geometry['geom_detail']))
+
+    version, _ = put_track([[635956, 5723604, 0], [635966, 5723644, 0]])
+
+    new_version, track = put_track([[635956, 5723604, 1500], [635966, 5723644, 1520]])
+    assert new_version == version + 1
+    assert [position[2] for position in track['coordinates']] == [1500, 1520]
+
+    last_version, track = put_track([[635956, 5723604], [635966, 5723644]])
+    assert last_version == new_version
+    assert [position[2] for position in track['coordinates']] == [1500, 1520]
+
+
 def test_put_new_track_updates_default_geom(client, session, user_ids, docs):
     """Tests that a new track moves an unchanged default geometry."""
     body = _put_geometry_body(

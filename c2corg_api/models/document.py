@@ -1,6 +1,8 @@
 import abc
 import enum
 
+import numpy
+import shapely
 from geoalchemy2 import Geometry, WKBElement
 from shapely import wkt
 from sqlalchemy import Boolean, Column, ForeignKey, Index, Integer, String, func, text
@@ -331,9 +333,35 @@ class DocumentGeometry(Base, _DocumentGeometryMixin):
         copy_attributes(other, self, DocumentGeometry._ATTRIBUTES)
 
     def almost_equals(self, other):
-        return self._almost_equals(self.geom, other.geom) and self._almost_equals(
-            self.geom_detail, other.geom_detail
+        return (
+            self._almost_equals(self.geom, other.geom)
+            and self._almost_equals(self.geom_detail, other.geom_detail)
+            # `_almost_equals` is 2D: new elevations only are a change too
+            and self._keeps_elevations_and_times(self.geom_detail, other.geom_detail)
         )
+
+    def _keeps_elevations_and_times(self, geom, other_geom):
+        """Tell if `other_geom` keeps the elevations and times of `geom`.
+
+        Both are equal in 2D. A value that `other_geom` does not give (3rd and
+        4th values of the positions) is no change: the stored one is kept.
+        """
+        if geom is None:
+            return True
+
+        values, other_values = (self._all_values(g) for g in (geom, other_geom))
+        given = ~numpy.isnan(other_values)
+        # within half a metre, or half a second
+        return numpy.allclose(values[given], other_values[given], rtol=0, atol=0.5)
+
+    def _all_values(self, geom):
+        """One (x, y, z, m) row per position, NaN for a missing value."""
+        if isinstance(geom, WKBElement):
+            shape = shapely.from_wkb(bytes(geom.data))
+        else:
+            # WKT are used in the tests.
+            shape = shapely.from_wkt(geom.split(';')[1])
+        return shapely.get_coordinates(shape, include_z=True, include_m=True)
 
     def get_shape(self, geom):
         if isinstance(geom, WKBElement):
