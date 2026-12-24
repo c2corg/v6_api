@@ -1,11 +1,12 @@
-# Harvesting (avalanche bulletins, partner outings)
+# Harvesting (avalanche bulletins, partner outings, weather stations)
 
 The scheduler (`make run-background-jobs`, `c2corg_api/scripts/jobs/scheduler.py`) fetches data from outside services
 in the background and stores it in PostgreSQL, so that the API reads it from the database instead of asking the
 services at each request. The first data harvested are the avalanche bulletins: the BRA of Météo-France (one per French
 massif) and the CAAML v6 files of the EAWS services of the Alps and the Pyrenees (SLF, avalanche.report,
 lawinen-warnung.eu, AINEVA, Lauegi...). The outings of the partner sites (skitour.fr, gulliver.it...) are harvested
-the same way: see [partner-outings.md](partner-outings.md) and [Partner outings](#partner-outings) below.
+the same way: see [partner-outings.md](partner-outings.md) and [Partner outings](#partner-outings) below, and so are
+the observations of the mountain weather stations: see [weather-stations.md](weather-stations.md).
 
 The code is in two parts:
 
@@ -94,6 +95,10 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
 - With no harvester switched on, the scheduler registers none of the harvest jobs (tick, pruning, compaction).
 - Without `METEOFRANCE_API_KEY`, the Météo-France harvester lists no source: its sources get disabled.
   `OPENAIP_API_KEY` does the same for `openaip.airspaces`, whose switch is off by default (see "Airspaces").
+- `weather.meteofrance` (the weather stations, open files without key) is off by default too:
+  `harvest.weather.meteofrance.enabled` (`harvest_weather_meteofrance_enabled`, `false` in `env.default`, whatever
+  `harvest.enabled`). Switch it on once the tables are migrated: its first run reads two years of files, one
+  département a minute, and stores about 1.5 million rows (see [weather-stations.md](weather-stations.md)).
 
 ## State and health
 
