@@ -164,7 +164,7 @@ Piemonte stations harvested from `dati_giornalieri_nivo` of the documented API
 2026-12-24). Run once after the station list is read; safe to run again. The API is slow: the whole history of a
 station (13,000 days) took about 100 s, so two hours for all of them.
 
-- `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`/`tmax` → the temperatures (empty on the days looked at); `data`
+- `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`/`tmax` → the temperatures (rarely there); `data`
   is the day. A value outside `model.PLAUSIBLE` goes to `extra`.
 - The station of the archive is found by `codice_stazione` (`004` for `PIE_004`), within 200 m and 30 m of altitude:
   the 66 Piemonte stations harvested on 2026-12-24 all matched one. Liguria and the Aosta Valley are not in it.
