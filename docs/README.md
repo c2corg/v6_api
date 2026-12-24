@@ -13,6 +13,7 @@ with the OpenAPI document at `openapi.json` (see [`openapi.md`](openapi.md)).
 
 Other documentation:
 
+- [`weather-stations.md`](weather-stations.md): the weather stations, one model for all their providers.
 - [`c2corg_api/avalanche_bulletins/README.md`](../c2corg_api/avalanche_bulletins/README.md): the avalanche
   bulletins feature, its backend, UI and infra pieces.
 - [`api.md`](api.md): the guide to the API (authentication, rate limiting, errors, caching, pagination...), for
