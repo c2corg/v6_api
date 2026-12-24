@@ -153,6 +153,36 @@ def test_the_hour_given_twice_in_october(db_session):
     assert station(db_session).latest['temperature']['value'] == 1
 
 
+def test_updated_only_when_something_changed(db_session):
+    store.save_stations(db_session, [ISOLA])
+    # what the read side looks at to answer again
+    first = station(db_session).updated_at
+    rows = [observation(0, snow_depth=54)]
+    store.save_observations(db_session, rows)
+    second = station(db_session).updated_at
+    assert second > first
+    store.save_observations(db_session, rows)
+    assert station(db_session).updated_at == second
+
+
+def test_written_as_given(db_session):
+    store.save_stations(db_session, [ISOLA])
+    # no extra, no doubt: NULL, not a JSON null; a direction is a whole number
+    store.save_observations(
+        db_session, [observation(0, wind_direction=270.0, temperature=-1.25)]
+    )
+    assert (
+        db_session.scalar(
+            select(func.count()).where(
+                WeatherObservation.extra.is_(None), WeatherObservation.suspect.is_(None)
+            )
+        )
+        == 1
+    )
+    row = db_session.get(WeatherObservation, (ISOLA.id, NOW))
+    assert (row.wind_direction, row.temperature) == (270, -1.25)
+
+
 def test_no_extra_is_null_in_sql(db_session):
     store.save_stations(db_session, [ISOLA])
     rows = [observation(1, temperature=-3), observation(0, temperature=-2, extra={})]

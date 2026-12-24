@@ -22,8 +22,9 @@ is listed below.
 ## Routes
 
 `GET /weather-stations`: a GeoJSON `FeatureCollection` (WGS84). Only the stations with an observation in the last 7 days,
-unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `snow=true` (has a snow depth sensor),
-`elevation_min=<m>`, `near=<lon>,<lat>` (nearest first, adds `distance`, in metres) and `limit` (with `near`).
+unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `snow=true` (has a snow depth sensor;
+`false`: no filter), `elevation_min=<m>` (leaves out the unknown elevations), `near=<lon>,<lat>` (nearest first, adds
+`distance`, in metres) and `limit` (1 to 100, with `near`; ignored without). Without `near`, the features are by id.
 
 ```json
 {"type": "Feature", "id": "meteofrance:06073005",
@@ -37,6 +38,9 @@ unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `sno
    "latest": {"snow_depth": {"value": 52, "time": "2026-12-24T03:00:00Z"}}}}
 ```
 
+`sensors` lists what the station measures, among `snow_depth`, `temperature`, `wind`, `humidity` and `precipitation`
+(`model.SENSORS`): no other value.
+
 `GET /weather-stations/{id}/observations?days=7` (1 to 31, back from now): the properties of the station, and the series
 as arrays of one length, at the cadence of the provider. A suspect value is null. Only the variables the station has:
 
@@ -46,8 +50,15 @@ as arrays of one length, at the cadence of the provider. A suspect value is null
  "series": {"snow_depth": [52, 52], "temperature": [-1.2, -1.4]}}
 ```
 
-The variables are the columns of the table below (`new_snow` comes with `new_snow_hours`). An unknown station: 404; a
-known one without observations: empty arrays. Units are those of the table: the UI converts the wind to km/h.
+The variables are the columns of the table below (`new_snow` comes with `new_snow_hours`, in `series` and in `latest`).
+A variable is in `series` when the station has a value of it in the days asked, and `latest` when it ever had one: a
+reader must not expect a key. A time without any column value (a row with fields of `extra` only) is left out. An
+unknown station: 404; a known one without observations in those days: `"times": []` and `"series": {}`. Units are those
+of the table: the UI converts the wind to km/h. Times are UTC.
+
+An invalid `bbox` or `near`: 400 (`errors`, as the other routes); another invalid parameter: 422; the database
+unreachable: 503. Both answers have an `ETag` and `Cache-Control: public, max-age=600`, and are kept up to an hour in
+Redis, under a key that changes as soon as a harvest writes something of the stations.
 
 ## Observations: `weather_observations`
 
@@ -72,7 +83,8 @@ series is made when reading, not when storing. `time` is the end of the measure,
 - **Doubtful values** are kept in their column and named in `suspect`: by the provider, or by the ranges of
   `model.PLAUSIBLE`. The charts, `latest` and the summaries leave them out.
 - **Quality codes** of Météo-France (one by field): `extra.Q` is `{"*": <the most frequent of the row>, "<field>":
-  <code>}`, the fields being only those that differ.
+  <code>}`, the fields being only those that differ, those that have a code but no value, and those with a value but no
+  code (`null`). A field with a value and not listed has the code `*`.
 - **ARPA rows overlap**: `P_1H` is given every 30 minutes for the hour before. A sum takes the rows on the hour.
 - **`DATA_ORA_HS_V`/`HS_V`** are a series of their own, of 7 days, going back further than `DATA_ORA` (3.5 days).
   A checked depth whose time has no row in the file is written alone (`save_observations(only=...)`): the rest of a
@@ -154,10 +166,31 @@ One row by station and day (Europe/Paris), **kept forever**; the observations ar
 the observations before they are pruned (`source = 'observations'`), or read from the archive of a provider
 (`archive`: ARPA `dati_giornalieri_nivo`), which does not replace the first.
 
+Computed by `weather_stations/days.py`, for all the providers; the suspect values are left out. What is read at a time
+(the depth, the temperature, the wind, the humidity) counts for the day of that time; what is measured over the hour
+before (the precipitation, the extremes, the gust, the new snow) for the day that hour is in: the row of midnight ends
+the day before.
+
+- `observations`: the rows of the day with a reading (a column other than `snow_depth_checked`); a day without any
+  row has no summary.
+- A day whose rows have **no reading** (ARPA gives the checked depth of 7 days, the rest of 3.5) is not a computed one:
+  `observations` null and `source = 'archive'`, added only where there is no row yet, so that the archive of the
+  provider and later readings replace it.
+- A day computed from observations replaces an `archive` row, but keeps its `new_snow_24h` when the observations give
+  none.
 - `snow_depth`: the reading of the morning (`snow_depth_checked` first, else the last one up to 08:00).
-- `new_snow_24h` is **measured** by the provider. A rise of the snow depth is not the same (it settles, it drifts):
-  a figure computed from the depth has another name wherever it is shown.
+  `snow_depth_min`, `snow_depth_max`: of `snow_depth`.
+- `new_snow_24h` is **measured** by the provider: the measures of the day that cover 24 hours without overlap, else
+  null. A rise of the snow depth is not the same (it settles, it drifts): a figure computed from the depth has another
+  name wherever it is shown. Météo-France measures over 6 hours, at 06:00 and 12:00 UTC at most: its days have none
+  today.
+- `temperature_min`, `temperature_max`: of the extremes of the hours, of the readings without them (ARPA);
+  `temperature_mean`, `wind_speed_mean`, `humidity_mean`: of the readings.
 - `precipitation`: the sum of the rows on the hour.
+
+The job `maintain_weather_observations` (`jobs/weather_stations.py`, daily at 02:30, with the harvest on) computes again
+the last 35 days of every station (further back when its last summary is older), then deletes the observations older
+than 400 days, station by station, never one whose day has no summary. A harvester may write days too, as it reads them.
 
 ### ARPA archive
 
@@ -180,5 +213,28 @@ station (13,000 days) took about 100 s, so two hours for all of them.
 3.6 million rows for 400 days, 1.6 GB with the index, of which 0.9 GB are `extra` (measured, 2026-12-24). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
-The scheduler runs on a VM of 1 GB without swap: a file of Météo-France is about 200 MB once unzipped, so it is read as
-a stream (`save_observations` takes a generator).
+The scheduler has little memory: a file of Météo-France is about 200 MB once unzipped, so it is read as a stream
+(`save_observations` takes a generator).
+
+## Météo-France (`weather.meteofrance`)
+
+`weather_stations/meteofrance.py`, switched on by `harvest.weather.meteofrance.enabled` ([harvest.md](harvest.md)).
+
+- **Files**: one by département,
+  `https://meteofrance.s3.sbg.io.cloud.ovh.net/data/synchro_ftp/BASE/HOR/H_<dep>_latest-<Y-1>-<Y>.csv.gz` (3 to
+  34 MB gzipped), written again every night before 07:00 UTC, the fields described in `H_descriptif_champs.csv` next to
+  them. The years change in January: the harvester asks for the current ones, then, on a 404, the ones before; a 404 for
+  both is an error. The 37 départements with a station to keep are listed in the module (checked on 2026-12-24: a new
+  station in another one needs adding it).
+- **Schedule**: once a day from 07:15 UTC, again every hour until 13:00 while the file has not changed; one département
+  a tick. A file is held as downloaded and read as a stream, twice (the stations, then their observations, a station at
+  a time).
+- **Window**: at the first harvest of a station, its observations of the last 400 days are stored and the summaries of
+  all its days in the file computed (from 2025-01-01 in the files of 2025-2026); afterwards the last 30 days only,
+  counted back from the last time of the previous harvest (values and quality codes are corrected later). Older
+  observations are never stored.
+- **Selection**: from 800 m up with a snow depth or a wind value in the file (of an unknown elevation: a snow depth).
+  `kind`: `manual` under 12 rows a day on average. `sensors`: the variables with a value in the file.
+- **Cost** (measured on a laptop, 2026-12-24, the files of 06, 20 and 73): 40 to 80 s for the first harvest of a
+  département, 10 to 15 s afterwards, and at most 75 MB more than the 135 MB of the process. In all, 340 stations (160
+  automatic) and 1.5 million observations within the 400 days: about 1 GB of table and index, at 620 bytes a row.

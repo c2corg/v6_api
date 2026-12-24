@@ -1,0 +1,69 @@
+{
+  "body": {
+    "features": [
+      {
+        "geometry": {
+          "coordinates": [
+            "float"
+          ],
+          "type": "str"
+        },
+        "id": "str",
+        "properties": {
+          "attribution": "str",
+          "code": "str",
+          "country": "str",
+          "distance": "int",
+          "elevation": "int",
+          "id": "str",
+          "kind": "str",
+          "last_observation": "str",
+          "latest": {
+            "new_snow": {
+              "time": "str",
+              "value": "int"
+            },
+            "new_snow_hours": {
+              "time": "str",
+              "value": "int"
+            },
+            "snow_depth": {
+              "time": "str",
+              "value": "int"
+            },
+            "temperature": {
+              "time": "str",
+              "value": "float"
+            },
+            "wind_direction": {
+              "time": "str",
+              "value": "int"
+            },
+            "wind_speed": {
+              "time": "str",
+              "value": "float"
+            }
+          },
+          "license": "str",
+          "metadata_url": "str",
+          "name": "str",
+          "network": "null",
+          "provider": "str",
+          "sensors": [
+            "str"
+          ]
+        },
+        "type": "str"
+      }
+    ],
+    "type": "str"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Cache-Control": "public, max-age=600",
+    "Content-Type": "application/json",
+    "ETag": "<etag>"
+  },
+  "status": 200
+}

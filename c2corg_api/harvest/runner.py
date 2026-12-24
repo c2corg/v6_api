@@ -64,6 +64,7 @@ def harvesters(settings=None):
         ArpaPiemonteObservationsHarvester,
         ArpaPiemonteStationsHarvester,
     )
+    from c2corg_api.weather_stations.meteofrance import MeteoFranceStationsHarvester
 
     return [
         MeteoFranceHarvester(),
@@ -72,6 +73,7 @@ def harvesters(settings=None):
         RegionsHarvester(),
         FfvlRestrictionsHarvester(),
         OpenAipAirspacesHarvester(),
+        MeteoFranceStationsHarvester(),
         *partner_harvesters(settings or {}),
         ArpaPiemonteStationsHarvester(),
         ArpaPiemonteObservationsHarvester(),

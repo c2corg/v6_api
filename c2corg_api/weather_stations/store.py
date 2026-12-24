@@ -1,10 +1,21 @@
 """Write the stations and their observations, whatever the provider."""
 
-from datetime import UTC, datetime, timedelta
+import json
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 
-from sqlalchemy import func, literal_column, or_, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import (
+    SmallInteger,
+    Text,
+    cast,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from c2corg_api.models.weather_station import WeatherObservation, WeatherStation
 from c2corg_api.weather_stations.model import OBSERVATION_COLUMNS, VARIABLES
@@ -12,6 +23,12 @@ from c2corg_api.weather_stations.model import OBSERVATION_COLUMNS, VARIABLES
 BATCH = 500
 # a clock a little ahead is not an error, a wrong time zone is
 FUTURE = timedelta(minutes=10)
+# a direction given with decimals is rounded, as PostgreSQL casts a number
+INTEGERS = [
+    c.name
+    for c in WeatherObservation.__table__.columns
+    if isinstance(c.type, SmallInteger)
+]
 
 
 def save_stations(session, stations):
@@ -58,6 +75,7 @@ def save_observations(session, observations, only=None):
         raise ValueError(f'not variables: {only}')
     limit = _now() + FUTURE
     latest = {}
+    changed = set()
     written = 0
     for batch in batched((o for o in observations if not o.empty), BATCH, strict=False):
         # once each: a time given twice would update its row twice
@@ -72,17 +90,30 @@ def save_observations(session, observations, only=None):
                 _check_only(o, only)
             row['suspect'] = o.all_suspect() or None
             row['extra'] = o.extra or None
+            for name in INTEGERS:
+                if row[name] is not None:
+                    row[name] = round(row[name])
             rows[o.station_id, row['time']] = row
         for row in rows.values():
             _keep_latest(latest.setdefault(row['station_id'], {}), row)
-        written += _upsert(
+        count = _upsert(
             session,
             WeatherObservation,
             list(rows.values()),
             ['station_id', 'time'],
             only=only,
         )
+        if count:
+            changed.update(station for station, _ in rows)
+        written += count
     _save_latest(session, latest)
+    if changed:
+        # what the read side looks at to tell that a station has something new
+        session.execute(
+            update(WeatherStation)
+            .where(WeatherStation.id.in_(changed))
+            .values(updated_at=func.clock_timestamp())
+        )
     return written
 
 
@@ -194,11 +225,14 @@ def _replace_latest(session, station, latest, name):
 
 def _upsert(session, model, rows, key, touch=False, only=None):
     # an unchanged row is not written: most of a file was read the day before
-    statement = insert(model).values(rows)
+    if model is WeatherStation:
+        statement = insert(model).values(rows)
+    else:
+        statement = insert_rows(model, rows)
     names = only or [name for name in rows[0] if name not in key]
     changes = {name: statement.excluded[name] for name in names}
     if only:
-        changes['suspect'] = _merged_suspect(statement, only)
+        changes['suspect'] = _merged_suspect(statement.excluded.suspect, only)
     changed = or_(
         *(
             getattr(model, name).is_distinct_from(value)
@@ -212,15 +246,36 @@ def _upsert(session, model, rows, key, touch=False, only=None):
     ).rowcount
 
 
-def _merged_suspect(statement, only):
+def _merged_suspect(incoming, only):
     # the doubts about the other variables stay, those about `only` are new
     kept = WeatherObservation.suspect
     for name in only:
         kept = func.array_remove(kept, name, type_=WeatherObservation.suspect.type)
-    merged = func.array_cat(
-        kept, statement.excluded.suspect, type_=WeatherObservation.suspect.type
-    )
+    merged = func.array_cat(kept, incoming, type_=WeatherObservation.suspect.type)
     return func.nullif(merged, literal_column("'{}'::text[]"))
+
+
+def insert_rows(model, rows):
+    """Return the insert of rows of the same columns, sent as one JSON parameter.
+
+    For the many observations and days: SQLAlchemy takes longer to build a
+    VALUES of thousands of parameters than the database to write them.
+    """
+    table = model.__table__
+    names = list(rows[0])
+    values = json.dumps(rows, default=_json_value, allow_nan=False)
+    records = func.jsonb_populate_recordset(
+        # the row type of the table, from the model
+        literal_column(f'NULL::{table.fullname}'),
+        cast(literal(values, Text), JSONB),
+    ).table_valued(*names)
+    return insert(model).from_select(names, select(*(records.c[n] for n in names)))
+
+
+def _json_value(value):
+    if isinstance(value, date):
+        return value.isoformat()
+    raise TypeError(f'{value!r} is not JSON serializable')
 
 
 def _now():
