@@ -1,5 +1,6 @@
 import gzip
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -420,7 +421,13 @@ def test_through_the_runner(monkeypatch, harvest_session, clock):
 def test_switched_off_by_default(settings):
     names = [h.name for h in runner.harvesters()]
     assert 'weather.meteofrance' in names
+    root = Path(__file__).parents[3]
+    # said "false": an empty value would follow harvest.enabled, on in production
+    defaults = (root / 'config' / 'env.default').read_text().splitlines()
+    assert 'harvest_weather_meteofrance_enabled="false"' in defaults
     key = 'harvest.weather.meteofrance.enabled'
+    line = f'{key} = {{harvest_weather_meteofrance_enabled}}'
+    assert line in (root / 'common.ini.in').read_text().splitlines()
     assert not runner.harvest_enabled(
         {**settings, 'harvest.enabled': 'true', key: 'false'}, 'weather.meteofrance'
     )

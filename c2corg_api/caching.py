@@ -55,6 +55,10 @@ cache_partner_outings = create_region('partner_outings')
 # documents of a type reads the whole table (about 1 s for the images)
 LISTING_TOTAL_EXPIRATION = 300
 
+# the regions whose keys change all day: Redis drops their values after these
+# seconds, not after redis.expiration_time (days: the old keys would pile up)
+REDIS_TTL = {cache_weather_stations: 3600}
+
 caches = [
     cache_document_cooked,
     cache_document_detail,
@@ -109,7 +113,9 @@ def configure_caches(settings):
                 'thread_local_lock': False,
                 'distributed_lock': True,
                 'lock_timeout': 15,  # 15 seconds (dogpile lock)
-                'redis_expiration_time': int(settings['redis.expiration_time']),
+                'redis_expiration_time': REDIS_TTL.get(
+                    cache, int(settings['redis.expiration_time'])
+                ),
             },
             replace_existing_backend=True,
         )
