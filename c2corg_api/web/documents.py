@@ -158,8 +158,16 @@ def include_document_type(
                 'the edit form, not cached.'
             ),
         ] = '0',
+        view: Annotated[
+            str,
+            Query(
+                description='0: the read is not a view of the document by someone '
+                '(a favourite, an offline copy, a print, a statistic...), not '
+                'counted in its views (`view_count` of the outings).'
+            ),
+        ] = '1',
     ):
-        # `e` is read by the view
+        # `e` and `view` are read by the view
         validated = {'id': id, 'lang': lang, 'cook': cook}
         return serve_read(request, user, [typed_values(validated)], get_one)
 

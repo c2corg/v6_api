@@ -54,6 +54,7 @@ from c2corg_api.schemas.area import area_listing_schema
 from c2corg_api.schemas.topo_map import topo_map_listing_schema
 from c2corg_api.search import advanced_search
 from c2corg_api.search.notify_sync import notify_es_syncer
+from c2corg_api.view_count import count_view
 from c2corg_api.views import etag_cache, set_best_locale, to_json_dict
 from c2corg_api.views.document_listings import (
     add_load_for_locales,
@@ -842,6 +843,9 @@ def read_document(
         )
 
         if cache_key:
+            # an existing document, read (not edited) by someone
+            count_view(request, id)
+
             # set and check the etag: if the etag value provided in the
             # request equals the current etag, return 'NotModified'
             etag_cache(request, cache_key)
