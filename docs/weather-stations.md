@@ -144,10 +144,12 @@ than 400 days, station by station, never one whose day has no summary. A harvest
 
 ## Volume
 
-About 340 stations of Météo-France (a number of them read by observers, a few days a year) and 130 of ARPA Piemonte,
-2 to 4 million rows for 400 days. No partitions: the pruning goes by station,
-through the primary key. The scheduler runs on a VM of 1 GB without swap: a file of Météo-France is about 200 MB once
-unzipped, so it is read as a stream (`save_observations` takes a generator).
+449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
+3.6 million rows for 400 days, 1.6 GB with the index, of which 0.9 GB are `extra` (measured, 2026-12-24). No partitions:
+the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
+
+The scheduler runs on a VM of 1 GB without swap: a file of Météo-France is about 200 MB once unzipped, so it is read as
+a stream (`save_observations` takes a generator).
 
 ## Météo-France (`weather.meteofrance`)
 
