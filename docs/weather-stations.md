@@ -214,7 +214,8 @@ station (13,000 days) took about 100 s, so two hours for all of them.
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
 The scheduler has little memory: a file of Météo-France is about 200 MB once unzipped, so it is read as a stream
-(`save_observations` takes a generator).
+(`save_observations` takes a generator). An observation which changes nothing is not written: it is left out of the
+insert, not only of the update, which would lock its row, and a lock goes to the WAL.
 
 ## Météo-France (`weather.meteofrance`)
 
