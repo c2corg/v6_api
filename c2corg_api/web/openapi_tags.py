@@ -20,6 +20,7 @@ ASSOCIATIONS_AND_HISTORY = 'Associations and history'
 MAP_LAYERS = 'Map layers'
 PUBLIC_TRANSPORT = 'Public transport'
 AVALANCHE_BULLETINS = 'Avalanche bulletins'
+WEATHER_STATIONS = 'Weather stations'
 PARTNER_SITES = 'Partner sites'
 FEEDS = 'Feeds'
 ACCOUNT = 'Account'
@@ -92,6 +93,11 @@ TAGS = [
         'name': AVALANCHE_BULLETINS,
         'description': 'The avalanche regions, their danger and snow by day, '
         'and the bulletins of their official services.',
+    },
+    {
+        'name': WEATHER_STATIONS,
+        'description': 'The mountain weather stations: their snow depth, '
+        'temperature, wind and precipitation.',
     },
     {
         'name': PARTNER_SITES,

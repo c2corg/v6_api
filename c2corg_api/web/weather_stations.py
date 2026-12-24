@@ -1,0 +1,336 @@
+"""The mountain weather stations and their observations (#3065).
+
+The contract: docs/weather-stations.md. The list of the stations is a few
+hundred rows: read whole, cached once, and filtered here, so that the
+parameters (a position...) make no key in Redis and no SQL.
+"""
+
+import hashlib
+import json
+import logging
+import math
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+
+from fastapi import Path, Query, Request, Response
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+
+from c2corg_api import caching
+from c2corg_api.httpexceptions import HTTPNotFound, HTTPServiceUnavailable
+from c2corg_api.models.weather_station import WeatherObservation, WeatherStation
+from c2corg_api.weather_stations.model import VARIABLES
+from c2corg_api.web import openapi_tags as tags
+from c2corg_api.web.answers import http_error
+from c2corg_api.web.db import request_session
+from c2corg_api.web.errors import error_response
+from c2corg_api.web.request import parse_if_none_match
+from c2corg_api.web.responses.weather_stations import (
+    WeatherObservations,
+    WeatherStations,
+)
+
+log = logging.getLogger(__name__)
+
+# a browser or a proxy keeps an answer 10 minutes, revalidated with its ETag
+# after that; Redis keeps it an hour, under a key that changes with the data
+CACHE_CONTROL = 'public, max-age=600'
+EXPIRATION = 3600
+# without an observation for this long, a station is not listed
+ACTIVE = timedelta(days=7)
+EARTH_RADIUS = 6371008.8
+# new_snow comes with the hours it is measured over
+SERIES = (*VARIABLES[:3], 'new_snow_hours', *VARIABLES[3:])
+
+Bbox = Annotated[
+    str | None, Query(description='`west,south,east,north` (WGS84, EPSG:4326).')
+]
+Snow = Annotated[
+    bool, Query(description='`true`: the stations with a snow depth sensor only.')
+]
+ElevationMin = Annotated[
+    int | None,
+    Query(
+        description='In metres; a station of an unknown elevation is left out.',
+    ),
+]
+Near = Annotated[
+    str | None,
+    Query(
+        description='`lon,lat` (WGS84): the nearest first, each with its `distance`.'
+    ),
+]
+NearLimit = Annotated[
+    int | None,
+    Query(ge=1, le=100, description='With `near`: how many stations at most.'),
+]
+Active = Annotated[
+    bool,
+    Query(
+        description='`false`: the stations without an observation in the last 7 '
+        'days too.'
+    ),
+]
+StationId = Annotated[
+    str, Path(description='The id of a station, `meteofrance:06073005`.')
+]
+Days = Annotated[int, Query(ge=1, le=31, description='How many days, back from now.')]
+
+
+def include(app):
+    """Add the routes of this module to the FastAPI application."""
+    for path, endpoint, summary, schema in (
+        (
+            '/weather-stations',
+            weather_stations,
+            'List the weather stations with their latest values',
+            WeatherStations,
+        ),
+        (
+            '/weather-stations/{id}/observations',
+            weather_station_observations,
+            'Get the last days of observations of a weather station',
+            WeatherObservations,
+        ),
+    ):
+        # described in the OpenAPI document (see web.openapi)
+        endpoint.described = True
+        endpoint.response_schema = schema
+        app.add_api_route(
+            path,
+            endpoint,
+            methods=['GET', 'HEAD'],
+            operation_id=endpoint.__name__,
+            summary=summary,
+            tags=[tags.WEATHER_STATIONS],
+        )
+
+
+def weather_stations(
+    request: Request,
+    bbox: Bbox = None,
+    snow: Snow = False,
+    elevation_min: ElevationMin = None,
+    near: Near = None,
+    limit: NearLimit = None,
+    active: Active = True,
+):
+    """Return the mountain weather stations, each with its latest values."""
+    box = position = None
+    if bbox is not None:
+        box = _bbox(bbox)
+        if box is None:
+            return error_response([('querystring', 'bbox', 'invalid bbox')])
+    if near is not None:
+        position = _position(near)
+        if position is None:
+            return error_response([('querystring', 'near', 'invalid near')])
+    try:
+        with request_session() as session:
+            count, updated = session.execute(
+                select(func.count(), func.max(WeatherStation.updated_at))
+            ).one()
+            features = _cached(
+                f'list:{count}:{updated}', lambda: _all_features(session)
+            )
+    except SQLAlchemyError:
+        return _unavailable()
+
+    if active:
+        since = _time(datetime.now(UTC) - ACTIVE)
+        # the times are all written the same way: they sort as strings
+        features = [
+            f
+            for f in features
+            if (last := f['properties']['last_observation']) and last >= since
+        ]
+    if box is not None:
+        west, south, east, north = box
+        features = [
+            f
+            for f in features
+            if west <= f['geometry']['coordinates'][0] <= east
+            and south <= f['geometry']['coordinates'][1] <= north
+        ]
+    if snow:
+        features = [f for f in features if 'snow_depth' in f['properties']['sensors']]
+    if elevation_min is not None:
+        features = [
+            f
+            for f in features
+            if (elevation := f['properties']['elevation']) is not None
+            and elevation >= elevation_min
+        ]
+    if position is not None:
+        features = sorted(
+            (
+                {**f, 'properties': {**f['properties'], 'distance': distance}}
+                for f in features
+                for distance in [
+                    round(_distance(position, f['geometry']['coordinates']))
+                ]
+            ),
+            key=lambda f: (f['properties']['distance'], f['id']),
+        )[:limit]
+    return _answer(request, {'type': 'FeatureCollection', 'features': features})
+
+
+def weather_station_observations(request: Request, id: StationId, days: Days = 7):
+    """Return the observations of a station over the last `days`."""
+    try:
+        with request_session() as session:
+            row = session.execute(
+                _station_query().where(WeatherStation.id == id)
+            ).one_or_none()
+            if row is None:
+                return http_error(HTTPNotFound('no such weather station'))
+            station, lon, lat = row
+            key = f'observations:{station.id}:{days}:{station.updated_at}'
+            data = _cached(key, lambda: _observations(session, station, days))
+    except SQLAlchemyError:
+        return _unavailable()
+    return _answer(request, data)
+
+
+def _station_query():
+    point = func.ST_Transform(WeatherStation.geom, 4326)
+    return select(WeatherStation, func.ST_X(point), func.ST_Y(point))
+
+
+def _all_features(session):
+    rows = session.execute(_station_query().order_by(WeatherStation.id))
+    return [
+        {
+            'type': 'Feature',
+            'id': station.id,
+            'geometry': {
+                'type': 'Point',
+                'coordinates': [round(lon, 5), round(lat, 5)],
+            },
+            'properties': _properties(station),
+        }
+        for station, lon, lat in rows
+    ]
+
+
+def _properties(station):
+    return {
+        'id': station.id,
+        'provider': station.provider,
+        'network': station.network,
+        'code': station.code,
+        'name': station.name,
+        'country': station.country,
+        'elevation': station.elevation,
+        'kind': station.kind,
+        'sensors': station.sensors,
+        'metadata_url': station.metadata_url,
+        'attribution': station.attribution,
+        'license': station.license,
+        'last_observation': (
+            _time(station.last_observation) if station.last_observation else None
+        ),
+        'latest': {
+            name: {
+                'value': value['value'],
+                'time': _time(datetime.fromisoformat(value['time'])),
+            }
+            for name, value in station.latest.items()
+        },
+    }
+
+
+def _observations(session, station, days):
+    since = datetime.now(UTC) - timedelta(days=days)
+    columns = [getattr(WeatherObservation, name) for name in SERIES]
+    rows = session.execute(
+        select(WeatherObservation.time, WeatherObservation.suspect, *columns)
+        .where(
+            WeatherObservation.station_id == station.id,
+            WeatherObservation.time >= since,
+        )
+        .order_by(WeatherObservation.time)
+    ).all()
+    # a row may only have fields of `extra`: nothing to draw
+    rows = [row for row in rows if any(value is not None for value in row[2:])]
+    series = {}
+    for index, name in enumerate(SERIES, start=2):
+        if not any(row[index] is not None for row in rows):
+            continue
+        doubted = 'new_snow' if name == 'new_snow_hours' else name
+        series[name] = [
+            None if doubted in (row.suspect or ()) else row[index] for row in rows
+        ]
+    return {
+        'station': _properties(station),
+        'times': [_time(row.time) for row in rows],
+        'series': series,
+    }
+
+
+def _cached(key, creator):
+    return caching.get_or_create(
+        caching.cache_weather_stations,
+        f'{caching.CACHE_VERSION}:{key}',
+        creator,
+        expiration_time=EXPIRATION,
+    )
+
+
+def _answer(request, data):
+    content = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()
+    etag = f'"{hashlib.sha256(content).hexdigest()[:32]}"'
+    headers = {'ETag': etag, 'Cache-Control': CACHE_CONTROL}
+    sent = parse_if_none_match(request.headers.get('If-None-Match'))
+    if etag.strip('"') in sent:
+        return Response(status_code=304, headers=headers)
+    return Response(content, media_type='application/json', headers=headers)
+
+
+def _unavailable():
+    log.exception('Reading the weather stations failed')
+    return http_error(HTTPServiceUnavailable('the weather stations are not available'))
+
+
+def _time(moment):
+    return moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _numbers(value, count):
+    parts = value.split(',')
+    if len(parts) != count:
+        return None
+    try:
+        numbers = [float(part) for part in parts]
+    except ValueError:
+        return None
+    return numbers if all(math.isfinite(n) for n in numbers) else None
+
+
+def _position(value):
+    numbers = _numbers(value, 2)
+    if numbers is None:
+        return None
+    lon, lat = numbers
+    return (lon, lat) if -180 <= lon <= 180 and -90 <= lat <= 90 else None
+
+
+def _bbox(value):
+    numbers = _numbers(value, 4)
+    if numbers is None:
+        return None
+    west, south, east, north = numbers
+    if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
+        return None
+    return (west, south, east, north)
+
+
+def _distance(position, coordinates):
+    """Return the great-circle distance in metres between two (lon, lat)."""
+    lon1, lat1 = map(math.radians, position)
+    lon2, lat2 = map(math.radians, coordinates)
+    half = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS * math.asin(math.sqrt(half))

@@ -44,6 +44,8 @@ cache_avalanche_bulletin = create_region('avalanche_bulletin')
 cache_avalanche_regions = create_region('avalanche_regions')
 # the vector tiles of the airspaces (see airspaces.tiles)
 cache_airspace_tiles = create_region('airspace_tiles')
+# the weather stations and their last observations (see web.weather_stations)
+cache_weather_stations = create_region('weather_stations')
 # the sets of duplicate images (see views.image_duplicates)
 cache_image_duplicates = create_region('image_duplicates')
 # the listing of the partner outings (see views.partner_outings)
@@ -67,6 +69,7 @@ caches = [
     cache_avalanche_bulletin,
     cache_avalanche_regions,
     cache_airspace_tiles,
+    cache_weather_stations,
     cache_image_duplicates,
     cache_partner_outings,
 ]
