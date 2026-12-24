@@ -156,6 +156,21 @@ the observations before they are pruned (`source = 'observations'`), or read fro
   a figure computed from the depth has another name wherever it is shown.
 - `precipitation`: the sum of the rows on the hour.
 
+### ARPA archive
+
+`scripts/jobs/backfill_weather_arpa_days.py <ini> [--since 2015-10-01] [--station PIE_004]` fills the days of the
+Piemonte stations harvested from `dati_giornalieri_nivo` of the documented API
+[meteoidro](https://utility.arpa.piemonte.it/docs/): validated, back to the 1980s, but months behind (2026-06-30 on
+2026-12-24). Run once after the station list is read; safe to run again. The API is slow: the whole history of a
+station (13,000 days) took about 100 s, so two hours for all of them.
+
+- `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`/`tmax` → the temperatures (empty on the days looked at); `data`
+  is the day. A value outside `model.PLAUSIBLE` goes to `extra`.
+- The station of the archive is found by `codice_stazione` (`004` for `PIE_004`), within 200 m and 30 m of altitude:
+  the 66 Piemonte stations harvested on 2026-12-24 all matched one. Liguria and the Aosta Valley are not in it.
+- A day computed from observations is never replaced, so it keeps no archived `new_snow_24h`. The job computing the
+  days must, the other way, replace an `archive` row.
+
 ## Volume
 
 About 240 stations of the two providers, 2 to 4 million rows for 400 days. No partitions: the pruning goes by station,
