@@ -19,6 +19,36 @@ The rule a harvester is tested on: **every non-empty field of the source is foun
 conversion that can be reversed) or from `extra`. What can be computed again from the rest is the only exception, and
 is listed below.
 
+## Routes
+
+`GET /weather-stations`: a GeoJSON `FeatureCollection` (WGS84). Only the stations with an observation in the last 7 days,
+unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `snow=true` (has a snow depth sensor),
+`elevation_min=<m>`, `near=<lon>,<lat>` (nearest first, adds `distance`, in metres) and `limit` (with `near`).
+
+```json
+{"type": "Feature", "id": "meteofrance:06073005",
+ "geometry": {"type": "Point", "coordinates": [7.15, 44.18]},
+ "properties": {
+   "id": "meteofrance:06073005", "provider": "meteofrance", "network": null, "code": "06073005",
+   "name": "ISOLA 2000", "country": "FR", "elevation": 1912, "kind": "automatic",
+   "sensors": ["snow_depth", "temperature"],
+   "metadata_url": "https://...", "attribution": "Météo-France", "license": "Licence Ouverte 2.0",
+   "last_observation": "2026-12-24T03:00:00Z",
+   "latest": {"snow_depth": {"value": 52, "time": "2026-12-24T03:00:00Z"}}}}
+```
+
+`GET /weather-stations/{id}/observations?days=7` (1 to 31, back from now): the properties of the station, and the series
+as arrays of one length, at the cadence of the provider. A suspect value is null. Only the variables the station has:
+
+```json
+{"station": {"id": "meteofrance:06073005", "name": "ISOLA 2000", "...": "as above"},
+ "times": ["2026-12-24T02:00:00Z", "2026-12-24T03:00:00Z"],
+ "series": {"snow_depth": [52, 52], "temperature": [-1.2, -1.4]}}
+```
+
+The variables are the columns of the table below (`new_snow` comes with `new_snow_hours`). An unknown station: 404; a
+known one without observations: empty arrays. Units are those of the table: the UI converts the wind to km/h.
+
 ## Observations: `weather_observations`
 
 One row by station and time, **at the cadence of the provider** (an hour, 30 minutes, twice a day): an hourly or daily
