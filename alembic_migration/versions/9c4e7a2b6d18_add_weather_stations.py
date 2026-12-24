@@ -92,6 +92,10 @@ def upgrade():
             name='weather_observations_new_snow_check',
         ),
         schema='guidebook',
+        postgresql_with={
+            'autovacuum_vacuum_scale_factor': 0.02,
+            'autovacuum_analyze_scale_factor': 0.02,
+        },
     )
     op.create_table(
         'weather_observation_days',

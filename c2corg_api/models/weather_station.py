@@ -15,6 +15,11 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
 
 from c2corg_api.models import Base, schema
 
+AUTOVACUUM = {
+    'autovacuum_vacuum_scale_factor': 0.02,
+    'autovacuum_analyze_scale_factor': 0.02,
+}
+
 
 class WeatherStation(Base):
     """A weather station of a provider (docs/weather-stations.md).
@@ -113,14 +118,17 @@ class WeatherObservation(Base):
     # the columns whose value is doubtful, for the provider or for our checks:
     # the value is kept, the charts and the summaries leave it out
     suspect = Column(ARRAY(Text))
-    extra = Column(JSONB)
+    # none_as_null: None is the NULL of SQL, not the null of JSON
+    extra = Column(JSONB(none_as_null=True))
 
     __table_args__ = (
         CheckConstraint(
             '(new_snow IS NULL) = (new_snow_hours IS NULL)',
             name='weather_observations_new_snow_check',
         ),
-        {'schema': schema},
+        # with the default 20 %, the rows pruned in some 80 days would wait for a
+        # vacuum before their space is used again
+        {'schema': schema, 'postgresql_with': AUTOVACUUM},
     )
 
 
@@ -157,7 +165,8 @@ class WeatherObservationDay(Base):
     wind_gust_max = Column(REAL)
     humidity_mean = Column(REAL)
     precipitation = Column(REAL)
-    extra = Column(JSONB)
+    # none_as_null: None is the NULL of SQL, not the null of JSON
+    extra = Column(JSONB(none_as_null=True))
 
     __table_args__ = (
         CheckConstraint(
