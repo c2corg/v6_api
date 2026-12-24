@@ -662,13 +662,21 @@ def _article(session, title, categories=('soft_mobility',), article_type='collab
 @pytest.fixture
 def hubs_article(session):
     """A page of a town: `choose` associates an access waypoint to it (or to
-    another article)."""
+    another article), served by the train and the bus unless told."""
     page = _article(session, "Depuis Grenoble - Changer d'approche")
 
-    def choose(lon, lat, waypoint_type='access', article_parent=False, article=None):
+    def choose(
+        lon,
+        lat,
+        waypoint_type='access',
+        article_parent=False,
+        article=None,
+        transports=('train', 'bus'),
+    ):
         waypoint = Waypoint(
             waypoint_type=waypoint_type,
             elevation=200,
+            public_transportation_types=list(transports),
             geometry=DocumentGeometry(geom=_mercator(lon, lat)),
             locales=[DocumentLocale(lang='fr', title='Pole')],
         )
@@ -692,6 +700,13 @@ def test_designated_points(hubs_article):
     points = search.designated_points(*GRENOBLE)
     assert [p[0] for p in points] == [near.document_id, other.document_id]
     assert points[0][1:3] == pytest.approx((5.72, 45.19))
+
+
+def test_designated_points_served_by_public_transport_only(hubs_article):
+    # the start of an outing the page also links: no hub
+    hubs_article(5.72, 45.19, transports=())
+    bus = hubs_article(5.73, 45.19, transports=('bus',))
+    assert [p[0] for p in search.designated_points(*GRENOBLE)] == [bus.document_id]
 
 
 def test_designated_points_of_the_pages_of_the_towns_only(session, hubs_article):
@@ -754,6 +769,29 @@ def test_hubs_of_a_page(client, fakes, hubs_article):
     # the town of the page is kept: its hubs come from the cache
     client.get('/itinevert/hubs', params={'page': page}, status=200)
     assert fakes.call_count == calls
+
+
+def test_hubs_of_a_page_around_its_stations(client, fakes, hubs_article):
+    # the station of the town, and the start of an outing far away served by
+    # the bus (the ski resort of the page of Clermont-Ferrand): the centre is
+    # the station, the start is no hub
+    hubs_article(GRENOBLE[0] + 0.001, GRENOBLE[1])
+    far = hubs_article(6.5, 45.4, transports=('bus',))
+    page = search.designated_points(*GRENOBLE)[0][3]
+    body = client.get('/itinevert/hubs', params={'page': page}, status=200).json
+    assert body['insee'] == '38185'
+    assert [h['id'] for h in body['hubs']] == [ORIGIN]
+    assert far.document_id not in [p[0] for p in search.designated_points(*GRENOBLE)]
+
+
+def test_hubs_of_a_page_without_station(client, fakes, hubs_article):
+    # starts of outings only, one served by the bus: no town to find
+    hubs_article(6.5, 45.4, transports=('bus',))
+    hubs_article(6.6, 45.5, transports=())
+    page = search._access_points(search.town_pages())[0][3]
+    body = client.get('/itinevert/hubs', params={'page': page}, status=200).json
+    assert body['hubs'] == []
+    assert fakes.call_count == 0
 
 
 def test_hubs_of_a_page_without_access(client, fakes, session):

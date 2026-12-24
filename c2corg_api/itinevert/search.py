@@ -55,7 +55,7 @@ from c2corg_api.models import DBSession
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
-from c2corg_api.models.enums import article_category
+from c2corg_api.models.enums import article_category, public_transportation_type
 from c2corg_api.models.route import Route
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint import Waypoint
@@ -292,12 +292,22 @@ def town_pages():
     )
 
 
-def _access_points(pages) -> list[tuple[int, float, float, int]]:
+def _access_points(pages, train_only=False) -> list[tuple[int, float, float, int]]:
     """Return the access waypoints associated to pages (query of their ids).
 
     (waypoint id, lon, lat, page id), in either direction of the association;
-    the first page for a waypoint of several.
+    the first page for a waypoint of several. Only the ones served by public
+    transport: a page also links the starts of its outings (a col, a ski
+    resort), which are no hub of its town. With train_only, the ones served by
+    the train: its stations.
     """
+    served = (
+        literal('train', public_transportation_type)
+        == any_(Waypoint.public_transportation_types)
+        if train_only
+        else func.coalesce(func.cardinality(Waypoint.public_transportation_types), 0)
+        > 0
+    )
     geom = func.ST_Transform(DocumentGeometry.geom, 4326)
     page = case(
         (
@@ -329,6 +339,7 @@ def _access_points(pages) -> list[tuple[int, float, float, int]]:
             Waypoint.waypoint_type == 'access',
             Waypoint.redirects_to.is_(None),
             DocumentGeometry.geom.isnot(None),
+            served,
         )
         .group_by(Waypoint.document_id, DocumentGeometry.geom)
         .all()
@@ -452,13 +463,18 @@ def town_hubs(lon: float, lat: float, insee: str | None = None):
 def page_hubs(page_id: int):
     """Return the hubs of the page of a town: (centre, insee, hubs).
 
-    The centre is the middle of the access waypoints associated to the page,
-    the hubs the ones of the town there (town_hubs), which are these points.
-    The town of the page is kept: the next calls find its hubs in the cache,
-    without any Navitia call. (None, None, []) for a page without any access
-    waypoint, or which is not a page of a town.
+    The centre is the middle of the stations associated to the page (access
+    waypoints served by the train): the starts of outings it also links, far
+    away, would move it out of the town. The hubs are the ones of the town
+    there (town_hubs): these stations, and the other access waypoints served
+    by public transport the pages link around. The town of the page is kept:
+    the next calls find its hubs in the cache, without any Navitia call.
+    (None, None, []) for a page without any station, or which is not a page of
+    a town: the interface asks to link one.
     """
-    points = _access_points(town_pages().where(Article.document_id == page_id))
+    points = _access_points(
+        town_pages().where(Article.document_id == page_id), train_only=True
+    )
     if not points:
         return None, None, []
     lon = sum(point[1] for point in points) / len(points)
