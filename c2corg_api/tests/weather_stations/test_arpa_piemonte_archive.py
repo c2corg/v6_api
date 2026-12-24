@@ -86,13 +86,23 @@ def test_a_failed_station_is_left_for_later(session):
 
 def test_backfill(session):
     store.save_stations(session, [STATION])
-    session.add(
-        WeatherObservationDay(
-            station_id=STATION.id, day=date(2026, 1, 2), snow_depth=10
+    # computed from observations: without and with a new snow of their own
+    for day, new_snow in ((date(2026, 1, 2), None), (date(2026, 1, 4), 7)):
+        session.add(
+            WeatherObservationDay(
+                station_id=STATION.id,
+                day=day,
+                snow_depth=10,
+                observations=48,
+                new_snow_24h=new_snow,
+            )
         )
-    )
     session.flush()
-    first = [record('2026-01-01', hs=1.0), record('2026-01-02', hs=2.0)]
+    first = [
+        record('2026-01-01', hs=1.0),
+        record('2026-01-02', hs=2.0, hn=5.0, tmin=-9.0),
+        record('2026-01-04', hs=4.0, hn=9.0),
+    ]
 
     def get(url, params=None, **kwargs):
         if 'stazione_nivologica' in url:
@@ -105,13 +115,20 @@ def test_backfill(session):
     with patch.object(archive.requests, 'get', side_effect=get):
         count = archive.backfill(session, progress=lambda line: None, pause=0)
         again = archive.backfill(session, progress=lambda line: None, pause=0)
-    assert count == {'stations': 1, 'unmatched': 0, 'failed': 0, 'days': 2}
+    assert count == {'stations': 1, 'unmatched': 0, 'failed': 0, 'days': 3}
     no_extra = select(func.count()).where(WeatherObservationDay.extra.is_(None))
-    assert session.scalar(no_extra) == 3
+    assert session.scalar(no_extra) == 4
     assert again['days'] == 0
-    # the day computed from the observations stays
+    # the days computed from the observations stay
     assert days(session) == [
         (1, 'archive', 1),
         (2, 'observations', 10),
         (3, 'archive', 3),
+        (4, 'observations', 10),
     ]
+    # only their empty new snow is filled
+    filled = session.get(WeatherObservationDay, (STATION.id, date(2026, 1, 2)))
+    assert (filled.new_snow_24h, filled.temperature_min) == (5, None)
+    assert filled.observations == 48
+    kept = session.get(WeatherObservationDay, (STATION.id, date(2026, 1, 4)))
+    assert kept.new_snow_24h == 7

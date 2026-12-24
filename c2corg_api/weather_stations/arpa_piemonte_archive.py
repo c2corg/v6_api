@@ -11,7 +11,7 @@ from datetime import date
 from itertools import batched
 
 import requests
-from sqlalchemy import func, null, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from c2corg_api.models.weather_station import WeatherObservationDay, WeatherStation
@@ -114,31 +114,40 @@ def day_of(station_id, record):
             doubtful[field] = value
     if not doubtful and all(row[column] is None for column, _ in COLUMN_OF.values()):
         return None
-    # null(): a None would be stored as the JSON null
-    row['extra'] = doubtful or null()
+    row['extra'] = doubtful or None
     return row
 
 
 def save_days(session, rows):
-    """Add or correct days of the archive, return how many changed."""
+    """Add or correct days of the archive, return how many changed.
+
+    A day computed from observations is not replaced: only its new snow is
+    filled, when it has none.
+    """
+    day = WeatherObservationDay
     written = 0
     for batch in batched(rows, BATCH, strict=False):
-        statement = insert(WeatherObservationDay).values(list(batch))
-        names = [name for name in batch[0] if name not in ('station_id', 'day')]
+        statement = insert(day).values(list(batch))
+        new = statement.excluded
+        archived = day.source == 'archive'
+        changes = {
+            name: case((archived, new[name]), else_=getattr(day, name))
+            for name in batch[0]
+            if name not in ('station_id', 'day', 'source')
+        }
+        changes['new_snow_24h'] = case(
+            (archived, new.new_snow_24h),
+            else_=func.coalesce(day.new_snow_24h, new.new_snow_24h),
+        )
         changed = or_(
             *(
-                getattr(WeatherObservationDay, name).is_distinct_from(
-                    statement.excluded[name]
-                )
-                for name in names
+                getattr(day, name).is_distinct_from(value)
+                for name, value in changes.items()
             )
         )
         written += session.execute(
             statement.on_conflict_do_update(
-                index_elements=['station_id', 'day'],
-                set_={name: statement.excluded[name] for name in names},
-                # never over a day computed from the observations
-                where=(WeatherObservationDay.source == 'archive') & changed,
+                index_elements=['station_id', 'day'], set_=changes, where=changed
             )
         ).rowcount
     return written

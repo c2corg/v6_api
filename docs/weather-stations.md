@@ -204,8 +204,8 @@ station (13,000 days) took about 100 s, so two hours for all of them.
   is the day. A value outside `model.PLAUSIBLE` goes to `extra`.
 - The station of the archive is found by `codice_stazione` (`004` for `PIE_004`), within 200 m and 30 m of altitude:
   the 66 Piemonte stations harvested on 2026-12-24 all matched one. Liguria and the Aosta Valley are not in it.
-- A day computed from observations is never replaced, so it keeps no archived `new_snow_24h`. The job computing the
-  days must, the other way, replace an `archive` row.
+- A day computed from observations is not replaced: only its `new_snow_24h` is filled, when it has none (the feed gives
+  no new snow, the daily job keeps the one filled).
 
 ## Volume
 
