@@ -113,7 +113,8 @@ class WeatherObservation(Base):
     # the columns whose value is doubtful, for the provider or for our checks:
     # the value is kept, the charts and the summaries leave it out
     suspect = Column(ARRAY(Text))
-    extra = Column(JSONB)
+    # none_as_null: None is the NULL of SQL, not the null of JSON
+    extra = Column(JSONB(none_as_null=True))
 
     __table_args__ = (
         CheckConstraint(
@@ -157,7 +158,8 @@ class WeatherObservationDay(Base):
     wind_gust_max = Column(REAL)
     humidity_mean = Column(REAL)
     precipitation = Column(REAL)
-    extra = Column(JSONB)
+    # none_as_null: None is the NULL of SQL, not the null of JSON
+    extra = Column(JSONB(none_as_null=True))
 
     __table_args__ = (
         CheckConstraint(

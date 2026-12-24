@@ -3,9 +3,13 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select, text
 
-from c2corg_api.models.weather_station import WeatherObservation, WeatherStation
+from c2corg_api.models.weather_station import (
+    WeatherObservation,
+    WeatherObservationDay,
+    WeatherStation,
+)
 from c2corg_api.weather_stations import store
 from c2corg_api.weather_stations.model import Observation, Station
 
@@ -147,3 +151,22 @@ def test_the_hour_given_twice_in_october(db_session):
     assert store.save_observations(db_session, rows) == 2
     # the second one is the latest, whatever the order
     assert station(db_session).latest['temperature']['value'] == 1
+
+
+def test_no_extra_is_null_in_sql(db_session):
+    store.save_stations(db_session, [ISOLA])
+    rows = [observation(1, temperature=-3), observation(0, temperature=-2, extra={})]
+    assert store.save_observations(db_session, rows) == 2
+    assert store.save_observations(db_session, rows) == 0
+    # not the JSON null
+    count = text(
+        'SELECT count(*) FROM guidebook.weather_observations WHERE extra IS NULL'
+    )
+    assert db_session.scalar(count) == 2
+
+    day = {'station_id': ISOLA.id, 'day': NOW.date(), 'extra': None}
+    db_session.execute(insert(WeatherObservationDay).values([day]))
+    count = text(
+        'SELECT count(*) FROM guidebook.weather_observation_days WHERE extra IS NULL'
+    )
+    assert db_session.scalar(count) == 1
