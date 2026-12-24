@@ -3,9 +3,9 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import literal_column, select
 
-from c2corg_api.models import schema
+from c2corg_api.models.weather_station import WeatherObservation, WeatherStation
 from c2corg_api.weather_stations import store
 from c2corg_api.weather_stations.model import Observation, Station
 
@@ -47,16 +47,16 @@ def observations(**last):
     ]
 
 
-def versions(session, table, order):
+def versions(session, model, order):
     """Where each row is, and who wrote or locked it: any write changes it."""
-    query = f'select ctid::text, xmin::text, xmax::text from {schema}.{table}'
-    return session.execute(text(f'{query} order by {order}')).all()
+    columns = (literal_column(f'{n}::text') for n in ('ctid', 'xmin', 'xmax'))
+    return session.execute(select(*columns).select_from(model).order_by(order)).all()
 
 
 def written(session):
     return (
-        versions(session, 'weather_observations', 'time'),
-        versions(session, 'weather_stations', 'id'),
+        versions(session, WeatherObservation, WeatherObservation.time),
+        versions(session, WeatherStation, WeatherStation.id),
     )
 
 
