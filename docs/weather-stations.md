@@ -169,5 +169,5 @@ unzipped, so it is read as a stream (`save_observations` takes a generator).
 - **Selection**: from 800 m up with a snow depth or a wind value in the file (of an unknown elevation: a snow depth).
   `kind`: `manual` under 12 rows a day on average. `sensors`: the variables with a value in the file.
 - **Cost** (measured on a laptop, 2026-12-24, the files of 06, 20 and 73): 40 to 80 s for the first harvest of a
-  département, 10 to 15 s afterwards, and at most 71 MB more than the 135 MB of the process. In all, 340 stations (160
+  département, 10 to 15 s afterwards, and at most 75 MB more than the 135 MB of the process. In all, 340 stations (160
   automatic) and 1.5 million observations within the 400 days: about 1 GB of table and index, at 620 bytes a row.
