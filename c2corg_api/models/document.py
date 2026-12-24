@@ -4,6 +4,7 @@ import enum
 import numpy
 import shapely
 from geoalchemy2 import Geometry, WKBElement
+from geomet import wkb
 from shapely import wkt
 from sqlalchemy import Boolean, Column, ForeignKey, Index, Integer, String, func, text
 from sqlalchemy.dialects import postgresql
@@ -11,6 +12,7 @@ from sqlalchemy.ext.associationproxy import association_proxy
 from sqlalchemy.orm import column_property, declared_attr, relationship
 from sqlalchemy.sql.schema import UniqueConstraint
 
+from c2corg_api.ext.wkb import wkbelement_from_geojson
 from c2corg_api.httpexceptions import HTTPInternalServerError
 from c2corg_api.models import Base, DBSession, enums, schema
 from c2corg_api.models.common import document_types
@@ -330,29 +332,70 @@ class DocumentGeometry(Base, _DocumentGeometryMixin):
         return geometry
 
     def update(self, other):
+        # an archive (a revert) is the track as it was: nothing is omitted
+        if not isinstance(other, ArchiveDocumentGeometry):
+            other.geom_detail = self._with_stored_values(other.geom_detail)
         copy_attributes(other, self, DocumentGeometry._ATTRIBUTES)
+
+    def _with_stored_values(self, geom_detail):
+        """Complete `geom_detail` with the elevations and times it omits.
+
+        They are taken from the stored track, if it is the same one in 2D.
+        """
+        if (
+            not isinstance(self.geom_detail, WKBElement)
+            or not isinstance(geom_detail, WKBElement)
+            or not self._almost_equals(self.geom_detail, geom_detail)
+        ):
+            return geom_detail
+
+        stored, given = (
+            wkb.loads(bytes(g.data)) for g in (self.geom_detail, geom_detail)
+        )
+
+        def complete(given, stored):
+            if given and isinstance(given[0], list):
+                return [complete(g, s) for g, s in zip(given, stored, strict=True)]
+            return given + stored[len(given) :]
+
+        coordinates = complete(given['coordinates'], stored['coordinates'])
+        if coordinates == given['coordinates']:
+            return geom_detail
+        return wkbelement_from_geojson(
+            {'type': given['type'], 'coordinates': coordinates}, geom_detail.srid
+        )
 
     def almost_equals(self, other):
         return (
             self._almost_equals(self.geom, other.geom)
             and self._almost_equals(self.geom_detail, other.geom_detail)
             # `_almost_equals` is 2D: new elevations only are a change too
-            and self._keeps_elevations_and_times(self.geom_detail, other.geom_detail)
+            and self._keeps_elevations_and_times(
+                self.geom_detail,
+                other.geom_detail,
+                restored=isinstance(other, ArchiveDocumentGeometry),
+            )
         )
 
-    def _keeps_elevations_and_times(self, geom, other_geom):
+    def _keeps_elevations_and_times(self, geom, other_geom, restored):
         """Tell if `other_geom` keeps the elevations and times of `geom`.
 
         Both are equal in 2D. A value that `other_geom` does not give (3rd and
         4th values of the positions) is no change: the stored one is kept.
+        Unless it is `restored` from an archive, which removes it.
         """
         if geom is None:
             return True
 
-        values, other_values = (self._all_values(g) for g in (geom, other_geom))
-        given = ~numpy.isnan(other_values)
+        # z and m only: x and y are compared above, with their own tolerance
+        values, other_values = (self._all_values(g)[:, 2:] for g in (geom, other_geom))
+        compared = ~numpy.isnan(other_values)
+        if restored:
+            compared |= ~numpy.isnan(values)
         # within half a metre, or half a second
-        return numpy.allclose(values[given], other_values[given], rtol=0, atol=0.5)
+        return numpy.allclose(
+            values[compared], other_values[compared], rtol=0, atol=0.5
+        )
 
     def _all_values(self, geom):
         """One (x, y, z, m) row per position, NaN for a missing value."""

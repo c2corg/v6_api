@@ -1453,7 +1453,8 @@ def test_put_new_elevations_only(client, user_ids, docs):
         geometry = saved['geometry']
         return (geometry['version'], json.loads(geometry['geom_detail']))
 
-    version, _ = put_track([[635956, 5723604, 0], [635966, 5723644, 0]])
+    version, track = put_track([[635956, 5723604, 0], [635966, 5723644, 0]])
+    assert [position[2] for position in track['coordinates']] == [0, 0]
 
     new_version, track = put_track([[635956, 5723604, 1500], [635966, 5723644, 1520]])
     assert new_version == version + 1
@@ -1462,6 +1463,14 @@ def test_put_new_elevations_only(client, user_ids, docs):
     last_version, track = put_track([[635956, 5723604], [635966, 5723644]])
     assert last_version == new_version
     assert [position[2] for position in track['coordinates']] == [1500, 1520]
+
+    # new elevations sent without the times of the stored track
+    put_track([[635956, 5723604, 1500, 1000], [635966, 5723644, 1520, 1040]])
+    _, track = put_track([[635956, 5723604, 1600], [635966, 5723644, 1620]])
+    assert track['coordinates'] == [
+        [635956, 5723604, 1600, 1000],
+        [635966, 5723644, 1620, 1040],
+    ]
 
 
 def test_put_new_track_updates_default_geom(client, session, user_ids, docs):
