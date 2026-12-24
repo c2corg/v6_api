@@ -238,15 +238,18 @@
     "participant_count": "null",
     "protected": "bool",
     "public_transport": "null",
+    "public_view_count": "bool",
     "quality": "str",
     "type": "str",
-    "version": "int"
+    "version": "int",
+    "view_count": "null"
   },
   "headers": {
     "Access-Control-Allow-Origin": "http://localhost:6553",
     "Access-Control-Expose-Headers": "Content-Type",
     "Content-Type": "application/json",
-    "ETag": "<etag>"
+    "ETag": "<etag>",
+    "Vary": "Authorization"
   },
   "status": 200
 }

@@ -10,6 +10,7 @@ from c2corg_api.harvest.runner import enabled_harvesters, harvest_tick
 # would hide the submodule (`c2corg_api.jobs.harvest_partner_outings`)
 from c2corg_api.jobs import harvest_partner_outings as partner_outings
 from c2corg_api.jobs.harvest import compact_avalanche_bulletins, prune_harvest
+from c2corg_api.jobs.increment_documents_views import increment_documents_views
 from c2corg_api.jobs.link_checker import check_links, link_checker_enabled
 from c2corg_api.jobs.link_suggestions import link_suggestions_enabled, suggest_links
 from c2corg_api.jobs.participant_notifications import notify_added_participants
@@ -213,6 +214,19 @@ def configure_scheduler_from_config(settings):
     from c2corg_api.jobs.backfill_partner_outings import register_backfill_job
 
     register_backfill_job(scheduler, settings)
+
+    # add the views counted in Redis to the documents every 5 minutes (a Redis
+    # lock keeps a second scheduler from adding them again)
+    scheduler.add_job(
+        increment_documents_views,
+        id='increment_documents_views',
+        name='Increment documents views',
+        trigger='interval',
+        minutes=5,
+        max_instances=1,
+        coalesce=True,
+        kwargs={'settings': settings},
+    )
 
     scheduler.add_listener(exception_listener, EVENT_JOB_ERROR)
 

@@ -2,8 +2,10 @@ import functools
 from datetime import UTC, datetime, timedelta
 
 from c2corg_api.httpexceptions import HTTPForbidden
+from c2corg_api.models import DBSession
 from c2corg_api.models.common.attributes import activities
 from c2corg_api.models.common.fields_outing import fields_outing
+from c2corg_api.models.document import Document
 from c2corg_api.models.outing import (
     OUTING_TYPE,
     ArchiveOuting,
@@ -18,8 +20,10 @@ from c2corg_api.schemas.outing import (
     outing_schema,
 )
 from c2corg_api.views import (
+    add_vary,
     set_creator,
     set_default_geom_from_associations,
+    set_private_cache_header,
 )
 from c2corg_api.views.document import (
     collection_get,
@@ -148,7 +152,14 @@ def create_outing(request):
     set_default_geom = functools.partial(
         set_default_geometry, request.validated['associations']['routes']
     )
-    return create_document(request, outing_schema, before_add=set_default_geom)
+
+    def before_add(outing, user_id):
+        if outing.public_view_count is None:
+            # not given: the views are only shown to the users of the outing
+            outing.public_view_count = False
+        set_default_geom(outing, user_id)
+
+    return create_document(request, outing_schema, before_add=before_add)
 
 
 @write(
@@ -168,9 +179,22 @@ def update_outing(request):
         # moderators can change every outing, but a normal user can only
         # change an outing that they are associated to
         raise HTTPForbidden('No permission to change this outing')
-    return put_document(
-        request, Outing, outing_schema, before_update=update_default_geometry
-    )
+    return put_document(request, Outing, outing_schema, before_update=before_update)
+
+
+def before_update(outing, outing_in):
+    keep_public_view_count(outing, outing_in)
+    update_default_geometry(outing, outing_in)
+
+
+def keep_public_view_count(outing, outing_in):
+    """Keep the setting of the views counter when an update does not give it.
+
+    A client which does not know the setting sends no value (or null): it does
+    not change it.
+    """
+    if outing_in.public_view_count is None:
+        outing_in.public_view_count = outing.public_view_count
 
 
 def list_outings(request):
@@ -185,11 +209,56 @@ def get_outing(request):
         adapt_schema=outing_schema_adaptor,
         # who created it and when: only them may delete it, for 30 days
         set_custom_fields=_set_author,
+        adapt_response=add_view_count,
     )
 
 
 def _set_author(outing):
     set_creator([outing], 'author')
+
+
+def add_view_count(request, outing):
+    """Add the views of an outing to its cached document, for this reader.
+
+    `view_count` is not cached with the document: it changes without a new
+    version. It is private unless the outing says otherwise
+    (`public_view_count`): only the users of the outing see it, the others
+    get null, and no query is made for them.
+
+    Return the document and the suffix of its ETag: the views shown.
+    """
+    if 'redirects_to' in outing:
+        return outing, ''
+
+    # the answer depends on who reads it
+    add_vary(request, 'Authorization')
+
+    public = bool(outing.get('public_view_count'))
+    if not public and not _is_outing_user(request.authenticated_userid, outing):
+        return {**outing, 'view_count': None}, 'x'
+
+    if not public:
+        # the views of this outing, only for its users
+        set_private_cache_header(request)
+    view_count = read_view_count(outing['document_id'])
+    return {**outing, 'view_count': view_count}, f'v{view_count}'
+
+
+def read_view_count(document_id):
+    """Return the views of a document added by the job (no cache)."""
+    return (
+        DBSession.query(Document.view_count)
+        .filter(Document.document_id == document_id)
+        .scalar()
+    )
+
+
+def _is_outing_user(user_id, outing):
+    """Whether the user is one of the users of the outing (its associations)."""
+    if user_id is None:
+        return False
+    users = outing.get('associations', {}).get('users', [])
+    return any(user['document_id'] == user_id for user in users)
 
 
 def get_outing_info(request):

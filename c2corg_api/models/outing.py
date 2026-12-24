@@ -73,6 +73,12 @@ class _OutingMixin:
 
     disable_comments = Column(Boolean)
 
+    # the views of the outing (`view_count`) are shown to everyone, not only
+    # to its users
+    public_view_count = Column(
+        Boolean, nullable=False, default=False, server_default='false'
+    )
+
     hiking_rating = Column(enums.hiking_rating)
 
     ski_rating = Column(enums.ski_rating)
@@ -125,6 +131,7 @@ attributes = [
     'snow_quality',
     'snow_quantity',
     'disable_comments',
+    'public_view_count',
     'hiking_rating',
     'ski_rating',
     'labande_global_rating',

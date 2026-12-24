@@ -253,6 +253,8 @@ answers `400` (`invalid limit`): keep it within the maximum.
   danger and snow of the avalanche regions (5 min), their list and polygons (1 hour), partner outings (2 min), map
   layers, the image proxy (1 day), `/openapi.json` (5 min). The answers about the user are never kept (`no-store`).
 - No cache stands in front of the API: cache on your side, and prefer `If-None-Match` to reading again.
+- A read of a document counts as a view of it (`view_count` of the outings). A read that is not someone opening
+  the document (a sync, a cache refresh, a preload) sends `view=0`.
 
 ## CORS
 

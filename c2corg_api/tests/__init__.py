@@ -25,6 +25,7 @@ from c2corg_api.scripts import initializedb, initializees
 from c2corg_api.scripts.es.fill_index import fill_index
 from c2corg_api.search import configure_es_from_config, get_queue_config
 from c2corg_api.security.roles import add_token, create_claims
+from c2corg_api.view_count import ViewCounter
 
 load_dotenv()
 
@@ -60,7 +61,7 @@ def _isolate_queue(settings):
     # dev API, whose queue is the same in a common.ini) took or emptied its
     # notifications, and the tests checking them failed at random.
     run = uuid4().hex[:8]
-    for key in ('redis.exchange', 'redis.queue_es_sync'):
+    for key in ('redis.exchange', 'redis.queue_es_sync', 'redis.documents_views_key'):
         settings[key] = f'{settings[key]}_{run}'
 
 
@@ -473,13 +474,16 @@ def teardown_package():
 
 
 def delete_queue():
-    """Delete the ES sync queue of the run (see _isolate_queue)."""
+    """Delete the ES sync queue and the view counters of the run (_isolate_queue)."""
     queue_config = get_queue_config(settings)
     with queue_config.connection:
         queue = queue_config.queue(queue_config.connection)
         # declared: kombu deletes the queues of a channel by their bindings
         queue.declare()
         queue.delete()
+    counter = ViewCounter.from_settings(settings)
+    counter.redis.delete(counter.key, counter.processing_key, counter.lock_key)
+    counter.redis.close()
 
 
 def reset_queue(queue_config):

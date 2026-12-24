@@ -66,6 +66,7 @@
       "participant_count": "null",
       "protected": "bool",
       "public_transport": "null",
+      "public_view_count": "bool",
       "quality": "str",
       "type": "str",
       "version": "int"

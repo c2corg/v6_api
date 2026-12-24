@@ -304,3 +304,12 @@ def etag_cache(request, key):
 
 def set_private_cache_header(request):
     request.response.headers['Cache-Control'] = 'private'
+
+
+def add_vary(request, header):
+    """Add a header to the `Vary` of the answer, keeping the ones already in."""
+    current = request.response.headers.get('Vary')
+    values = [v.strip() for v in current.split(',') if v.strip()] if current else []
+    if header.lower() not in (v.lower() for v in values):
+        values.append(header)
+    request.response.headers['Vary'] = ', '.join(values)
