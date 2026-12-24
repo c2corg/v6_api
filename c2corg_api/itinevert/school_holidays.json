@@ -1,0 +1,61 @@
+{
+ "A": [
+  ["autumn_holidays", "2025-10-18", "2025-11-03"],
+  ["christmas_holidays", "2025-12-20", "2026-01-05"],
+  ["winter_holidays", "2026-02-07", "2026-02-23"],
+  ["spring_holidays", "2026-04-04", "2026-04-20"],
+  ["summer_holidays", "2026-07-04", "2026-09-01"],
+  ["autumn_holidays", "2026-10-17", "2026-11-02"],
+  ["christmas_holidays", "2026-12-19", "2027-01-04"],
+  ["winter_holidays", "2027-02-13", "2027-03-01"],
+  ["spring_holidays", "2027-04-10", "2027-04-26"],
+  ["summer_holidays", "2027-07-03", "2027-09-02"],
+  ["autumn_holidays", "2027-10-23", "2027-11-08"],
+  ["christmas_holidays", "2027-12-18", "2028-01-03"],
+  ["winter_holidays", "2028-02-19", "2028-03-06"],
+  ["spring_holidays", "2028-04-22", "2028-05-09"]
+ ],
+ "B": [
+  ["autumn_holidays", "2025-10-18", "2025-11-03"],
+  ["christmas_holidays", "2025-12-20", "2026-01-05"],
+  ["winter_holidays", "2026-02-14", "2026-03-02"],
+  ["spring_holidays", "2026-04-11", "2026-04-27"],
+  ["summer_holidays", "2026-07-04", "2026-09-01"],
+  ["autumn_holidays", "2026-10-17", "2026-11-02"],
+  ["christmas_holidays", "2026-12-19", "2027-01-04"],
+  ["winter_holidays", "2027-02-20", "2027-03-08"],
+  ["spring_holidays", "2027-04-17", "2027-05-03"],
+  ["summer_holidays", "2027-07-03", "2027-09-02"],
+  ["autumn_holidays", "2027-10-23", "2027-11-08"],
+  ["christmas_holidays", "2027-12-18", "2028-01-03"],
+  ["winter_holidays", "2028-02-05", "2028-02-21"],
+  ["spring_holidays", "2028-04-08", "2028-04-24"]
+ ],
+ "C": [
+  ["autumn_holidays", "2025-10-18", "2025-11-03"],
+  ["christmas_holidays", "2025-12-20", "2026-01-05"],
+  ["winter_holidays", "2026-02-21", "2026-03-09"],
+  ["spring_holidays", "2026-04-18", "2026-05-04"],
+  ["summer_holidays", "2026-07-04", "2026-09-01"],
+  ["autumn_holidays", "2026-10-17", "2026-11-02"],
+  ["christmas_holidays", "2026-12-19", "2027-01-04"],
+  ["winter_holidays", "2027-02-06", "2027-02-22"],
+  ["spring_holidays", "2027-04-03", "2027-04-19"],
+  ["summer_holidays", "2027-07-03", "2027-09-02"],
+  ["autumn_holidays", "2027-10-23", "2027-11-08"],
+  ["christmas_holidays", "2027-12-18", "2028-01-03"],
+  ["winter_holidays", "2028-02-12", "2028-02-28"],
+  ["spring_holidays", "2028-04-15", "2028-05-02"]
+ ],
+ "corsica": [
+  ["autumn_holidays", "2025-10-18", "2025-11-03"],
+  ["christmas_holidays", "2025-12-20", "2026-01-05"],
+  ["winter_holidays", "2026-02-14", "2026-03-02"],
+  ["spring_holidays", "2026-04-11", "2026-04-27"],
+  ["summer_holidays", "2026-07-04", "2026-09-03"],
+  ["autumn_holidays", "2026-10-17", "2026-11-02"],
+  ["christmas_holidays", "2026-12-19", "2027-01-04"],
+  ["winter_holidays", "2027-02-13", "2027-03-01"],
+  ["spring_holidays", "2027-04-10", "2027-04-26"]
+ ]
+}

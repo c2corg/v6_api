@@ -14,6 +14,7 @@ from .bare_urls import C2CBareUrlExtension
 from .emojis import C2CEmojiExtension
 from .header import C2CHeaderExtension
 from .img import C2CImageExtension
+from .layout import C2CLayoutExtension
 from .ltag import C2CLTagExtension
 from .nbsp import C2CNbspExtension
 from .pool import ParserPool, ParseTimeoutError
@@ -245,7 +246,15 @@ def _get_cleaner():
             'h5': ['id', 'c2c:role'],
             'h6': ['id', 'c2c:role'],
             'table': ['c2c:role'],
-            'div': ['class', 'style', 'c2c:role'],
+            # c2c:label, c2c:module, c2c:options: the layout blocks (layout.py)
+            'div': [
+                'class',
+                'style',
+                'c2c:role',
+                'c2c:label',
+                'c2c:module',
+                'c2c:options',
+            ],
             'td': ['colspan'],
             'span': ['class', 'translate', 'id', 'c2c:role'],
             'figure': ['c2c:position', 'c2c:role', 'c2c:size'],
@@ -308,6 +317,7 @@ def _get_markdown_parser():
             C2CHeaderExtension(),
             C2CPTagExtension(),
             AlertExtension(),
+            C2CLayoutExtension(),
             C2CEmojiExtension(
                 db_secret_attribute=_emoji_db_secret_attribute,
                 svg_secret_attribute=_emoji_svg_secret_attribute,
