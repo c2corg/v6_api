@@ -514,7 +514,7 @@ is interrupted for longer, `--reset` it. A run starts no new source after 25 min
 nothing from the sites). After the steps of skitour.fr and gulliver.it (the sources that give route facts), a routes
 step runs, resumable (`guidebook.backfill_partner_states`, row `routes-<source>`): first *fetch* the route details the
 site still owes (the pages of `/api/topos`, 10 a step, then the page of each gulliver.it route (`/?p=<id>`) an outing
-names and the lookup cache lacks, 60 a step, ascending id; a route with no answer is skipped, three in a row stop the
+names and the lookup cache lacks, 30 a step (60 requests with the redirects), ascending id; a route with no answer is skipped, three in a row stop the
 step), into the lookup cache (`topo:<id>`, `route:<id>`); then *store*: replay the stored outings of the source, 500 a
 step, through `store_routes` with those facts, so the rows of `partner_routes` get their facts, their waypoint links
 (the places of the route) and the links derived from the outings. Idempotent (the upsert merges). The bivouak.net and

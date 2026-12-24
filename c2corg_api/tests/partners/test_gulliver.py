@@ -1054,3 +1054,22 @@ def test_a_recording_redacts_a_text_holding_a_link():
     assert re.fullmatch(r'\[text \d+ chars\]', text)
     assert values['Traccia GPX'].a['href'] == f'{SITE}/wp-content/uploads/a.gpx'
     assert htmlparse.text_of(values['Quota neve (m)']) == '1800'
+
+
+def test_the_ski_routes_are_looked_up_before_the_re_readings(monkeypatch):
+    looked_up = []
+    reread = gulliver._Run._reread
+
+    def spy(self):
+        looked_up.append(self.route_fetches)
+        reread(self)
+
+    monkeypatch.setattr(gulliver._Run, '_reread', spy)
+    run()
+    assert looked_up[0] > 0
+
+
+def test_a_redacted_text_keeps_no_link_below_it():
+    page = '<p class="t">by <a href="/guser/jane/" title="jane">jane</a></p>'
+    trimmed = htmlparse.trim(page, ['p.t'], redact=['p.t'])
+    assert 'jane' not in trimmed

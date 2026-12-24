@@ -305,6 +305,23 @@ def test_gulliver_gives_up_on_failures_in_a_row_only(down, counted):
     assert result.cursor['done'] is True
 
 
+def test_gulliver_passes_over_failing_reports_when_the_site_answers():
+    def fail(response):
+        raise SourceDown('HTTP 500')
+
+    class Answering(Gulliver):
+        def get(self, url, *, params=None, headers=None):
+            if url == bf.gulliver.FRONT_PAGE_URL:
+                return HttpResponse(200, {}, b'{}', url)
+            return super().get(url, params=params, headers=headers)
+
+    result = walk(Answering(dict.fromkeys(['/13/', '/12/', '/11/'], fail)))
+    # punta-nuova is kept; saurel-cima, with no other report to ask, is over
+    assert [o.external_id for o in result.outings] == ['30']
+    assert result.skipped['report_unread'] == 3
+    assert result.cursor == {'after': 'saurel-cima', 'left': 2}
+
+
 # -- bivouak.net -------------------------------------------------------------
 
 

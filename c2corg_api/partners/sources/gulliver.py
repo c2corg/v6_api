@@ -702,7 +702,6 @@ class _Run:
     def harvest(self):
         self.rereads = dict((self.ctx.cursor or {}).get('rereads') or {})
         self._discover()
-        self._reread()
         # the routes of the ski reports are looked up first: the budget of
         # route requests goes where the conditions matter most
         for report, _ in self.pending:
@@ -712,6 +711,7 @@ class _Run:
                     self._route(report)
                 except ValueError:
                     pass  # counted when its outing is built
+        self._reread()
         self._build()
         self.result.cursor = {'rereads': self.rereads} if self.rereads else None
 

@@ -135,7 +135,7 @@ def backfill_sources(settings, requested=None, force=False):
     return [name for name in BACKFILLERS if name in requested and name in allowed]
 
 
-def backfill_transport(name, settings, requests):
+def backfill_transport(name, settings, requests, same_host_redirects=False):
     """Return the transport of a step: the site, or the backfill fixtures."""
     adapter_cls = REGISTRY[name]
     rate = RateLimit(
@@ -143,7 +143,7 @@ def backfill_transport(name, settings, requests):
     )
     kind = str(settings.get('partners.transport') or 'http').strip().lower()
     if kind == 'http':
-        return BackfillHttpTransport(rate)
+        return BackfillHttpTransport(rate, same_host_redirects=same_host_redirects)
     if kind == 'fixtures':
         directory = settings.get('partners.backfill.fixtures_dir') or (
             DEFAULT_FIXTURES_DIR

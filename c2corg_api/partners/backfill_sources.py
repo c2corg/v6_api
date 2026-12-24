@@ -138,7 +138,7 @@ class SkitourBackfill:
 GULLIVER_SITEMAPS = f'{gulliver.SITE}/sitemap_index.xml'
 # the cache key of the route slugs of the sitemaps
 GULLIVER_ROUTE_LIST = 'sitemap:routes'
-GULLIVER_MAX_FAILURES = 3  # route pages in a row: the site is down
+GULLIVER_MAX_FAILURES = 3  # failed requests in a row: is the site down?
 _ROUTE_SITEMAP = re.compile(r'/route-sitemap\d*\.xml$')
 _ROUTE_PAGE = re.compile(r'/itinerari/([^/]+)/$')
 
@@ -206,13 +206,24 @@ class _GulliverRun(gulliver._Run):
             # one broken page must not stop the walk for ever
             self.failures += 1
             if self.failures >= GULLIVER_MAX_FAILURES:
-                raise
+                # the site down: the step is dropped, the cursor stays. Only
+                # these addresses: the step ends here, past them
+                self._probe()
+                self.budget = 0
             log.warning('gulliver %s not read', url, exc_info=True)
             self.result.skipped[unread] += 1
             self.result.skipped['lookup_failed'] += 1
             return None
         self.failures = 0
         return response
+
+    def _probe(self):
+        """Ask for the latest reports: SourceDown when the site is down."""
+        response = self.ctx.transport.get(
+            gulliver.FRONT_PAGE_URL, params={'sorting': 'id'}
+        )
+        if response.status != 200:
+            raise SourceDown(f'HTTP {response.status} from {gulliver.FRONT_PAGE_URL}')
 
     def route(self, url, below=None):
         """Read the reports of a route, those under the id `below` when given.

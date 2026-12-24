@@ -69,7 +69,7 @@ ROUTE_SOURCES = ('skitour', 'gulliver')
 # detail requests a step: a page of topos is 100 of them (the skitour.fr API
 # allows 1000 requests a day, shared with the harvest and the outings backfill),
 # a gulliver.it route is one
-DEFAULT_FETCHES = {'skitour': 10, 'gulliver': 60}
+DEFAULT_FETCHES = {'skitour': 10, 'gulliver': 30}
 STORE_BATCH = 500
 # a step gives up on a source after this many routes in a row that failed
 MAX_FAILURES = 3
@@ -242,7 +242,15 @@ def backfill_routes_source(
     batch = batch or STORE_BATCH
     adapter_cls = REGISTRY[name]
     if transport is None:
-        transport = backfill_transport(name, settings, fetches)
+        # `/?p=<id>` of gulliver redirects to the page of the route: two
+        # requests, both spaced and counted
+        redirects = name == 'gulliver'
+        transport = backfill_transport(
+            name,
+            settings,
+            2 * fetches if redirects else fetches,
+            same_host_redirects=redirects,
+        )
     fixtures = isinstance(transport, FixtureTransport)
     secrets = _secrets(adapter_cls, fixtures)
     lookups = DbLookupCache(session, name)

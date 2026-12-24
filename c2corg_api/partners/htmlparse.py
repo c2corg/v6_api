@@ -142,8 +142,12 @@ REDACTED = re.compile(r'\[text \d+ chars\]')
 def redact_element(tag: Tag) -> None:
     """Replace the text of an element by `[text N chars]` (idempotent).
 
-    The child tags stay, emptied; the attributes that may repeat a text go.
+    The child tags stay, emptied; the attributes that may repeat a text go, and
+    the links below it (a profile, a contact).
     """
+    for node in tag.find_all(True):
+        for attr in (*_NAME_ATTRS, *_LINK_ATTRS):
+            node.attrs.pop(attr, None)
     text = text_of(tag)
     if not text or REDACTED.fullmatch(text):
         return
