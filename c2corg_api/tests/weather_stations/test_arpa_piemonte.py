@@ -147,6 +147,8 @@ def test_station_of_each_network(session):
     assert lig.attribution == 'Arpal - Regione Liguria, via Arpa Piemonte'
     vda = session.get(WeatherStation, 'arpa_piemonte:VDA_1040')
     assert "Valle d'Aosta, via Arpa Piemonte" in vda.attribution
+    # each network under its own licence, not the one of Piemonte
+    assert (lig.license, vda.license) == ('CC BY', 'CC BY 4.0')
 
 
 def test_a_network_can_be_left_out(monkeypatch):

@@ -145,6 +145,9 @@ source.
 | `VDA` | CC BY 4.0 | the [data download](https://presidi2.regione.vda.it/str_dataview_download) of the Centro funzionale. The [notes of the regional site](https://www.regione.vda.it/informazioni_utili/note_legali_i.asp), linked by the app, restrict its content to non commercial use |
 | `LIG` | CC BY (no version) | the [open data page of Regione Liguria](https://www.regione.liguria.it/homepage-ambiente/102249-ambiente-opendata/6543-meteo.html) on its meteo database. [Arpal](https://www.arpal.liguria.it/tematiche/meteo/servizi-agli-utenti.html): free access, cite Arpal. Its [site notes](https://www.arpal.liguria.it/note-legali.html) put other content under CC BY-NC-SA 2.5 |
 
+**Decision (December 2026)**: Liguria and the Aosta Valley are harvested with Piemonte. camptocamp.org is a non
+commercial community project, which the terms above allow, those limited to non commercial use included.
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept about 400 days. Computed from
