@@ -91,7 +91,9 @@ series is made when reading, not when storing. `time` is the end of the measure,
 - `kind`: `manual` for the stations read by an observer (the ski patrols of the Météo-France `_NIVO` and `-S-` ones),
   once or twice a day: a chart draws points, not a line. The codes do not tell (`06153400` is an automatic Nivôse): it
   is found from the number of observations a day.
-- `latest`: each variable with **its own time**: a snow sensor may stop hours before the thermometer.
+- `latest`: each variable with **its own time**: a snow sensor may stop hours before the thermometer. A value
+  withdrawn by a correction gives way to the one before. `last_observation` is the time of the newest of them: a
+  station that only sends doubtful values, or fields of `extra`, has nothing to show and is not active.
 - `extra`: what the provider says of the station (ARPA `NOTE_STAZ`: rain gauge out of order, snow data blanked in
   summer...).
 - The same site in two feeds stays two stations: a reader may group them by distance, the store does not.

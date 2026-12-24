@@ -60,9 +60,11 @@ def save_observations(session, observations):
             if o.time > limit:
                 raise ValueError(f'{o.station_id}: {o.time} is in the future')
             row = {name: getattr(o, name) for name in OBSERVATION_COLUMNS}
+            # in a local zone, the two 02:30 of the night of October are equal
+            row['time'] = o.time.astimezone(UTC)
             row['suspect'] = o.all_suspect() or None
             row['extra'] = o.extra or None
-            rows[o.station_id, o.time] = row
+            rows[o.station_id, row['time']] = row
         for row in rows.values():
             _keep_latest(latest.setdefault(row['station_id'], {}), row)
         written += _upsert(
@@ -80,6 +82,9 @@ def _keep_latest(latest, row):
             continue
         if name not in latest or row['time'] >= latest[name][0]:
             latest[name] = (row['time'], value)
+            # a new snow means nothing without the hours it is measured over
+            if name == 'new_snow':
+                latest['new_snow_hours'] = (row['time'], row['new_snow_hours'])
 
 
 def _save_latest(session, latest):
@@ -89,7 +94,9 @@ def _save_latest(session, latest):
         select(WeatherStation)
         .where(WeatherStation.id.in_(latest))
         .order_by(WeatherStation.id)
-        .with_for_update()
+        # not FOR UPDATE: the observations just inserted hold a key share lock on
+        # their station, two writers of a station would wait for each other
+        .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     ).all()
     for station in stations:
@@ -97,16 +104,69 @@ def _save_latest(session, latest):
         for name, (time, value) in latest[station.id].items():
             known = merged.get(name)
             if known is None or datetime.fromisoformat(known['time']) <= time:
-                merged[name] = {
-                    'value': value,
-                    'time': time.astimezone(UTC).isoformat(),
-                }
+                merged[name] = _latest_value(time, value)
+        for name in _withdrawn(session, station.id, merged):
+            _replace_latest(session, station.id, merged, name)
         station.latest = merged
-        if merged:
-            station.last_observation = max(
-                datetime.fromisoformat(v['time']) for v in merged.values()
-            )
+        station.last_observation = max(
+            (datetime.fromisoformat(v['time']) for v in merged.values()), default=None
+        )
     session.flush()
+
+
+def _latest_value(time, value):
+    return {'value': value, 'time': time.astimezone(UTC).isoformat()}
+
+
+def _withdrawn(session, station, latest):
+    """Return the variables whose latest value was corrected to none or a doubt."""
+    times = {
+        name: datetime.fromisoformat(latest[name]['time'])
+        for name in VARIABLES
+        if name in latest
+    }
+    rows = session.execute(
+        select(
+            WeatherObservation.time,
+            WeatherObservation.suspect,
+            *(getattr(WeatherObservation, name) for name in VARIABLES),
+        ).where(
+            WeatherObservation.station_id == station,
+            WeatherObservation.time.in_(set(times.values())),
+        )
+    )
+    stored = {row.time: row for row in rows}
+    # without its row, a value is only older than what is kept: it stays
+    return [
+        name
+        for name, time in times.items()
+        if (row := stored.get(time)) is not None
+        and (getattr(row, name) is None or name in (row.suspect or ()))
+    ]
+
+
+def _replace_latest(session, station, latest, name):
+    """Put the newest value left of a variable in `latest`, or none."""
+    column = getattr(WeatherObservation, name)
+    suspect = WeatherObservation.suspect
+    row = session.execute(
+        select(WeatherObservation.time, column, WeatherObservation.new_snow_hours)
+        .where(
+            WeatherObservation.station_id == station,
+            column.is_not(None),
+            or_(suspect.is_(None), ~suspect.contains([name])),
+        )
+        .order_by(WeatherObservation.time.desc())
+        .limit(1)
+    ).first()
+    values = {name: row[1] if row else None}
+    if name == 'new_snow':
+        values['new_snow_hours'] = row[2] if row else None
+    for key, value in values.items():
+        if row is None:
+            latest.pop(key, None)
+        else:
+            latest[key] = _latest_value(row[0], value)
 
 
 def _upsert(session, model, rows, key, touch=False):
