@@ -381,14 +381,16 @@ def test_enabled_harvesters():
     ]
     # avalanche.regions follows harvest.enabled (no switch of its own here):
     # its own-switch default of #2684 is set in common.ini.in/env.default,
-    # not in this code; restrictions.ffvl (#2806) and openaip.airspaces (off
-    # in env.default) too
+    # not in this code; restrictions.ffvl (#2806), openaip.airspaces and
+    # weather.arpa_piemonte (both off in env.default) too
     assert names == [
         'avalanche.caaml',
         'avalanche.pyavacore',
         'avalanche.regions',
         'restrictions.ffvl',
         'openaip.airspaces',
+        'weather.arpa_piemonte.stations',
+        'weather.arpa_piemonte.observations',
     ]
 
 

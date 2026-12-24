@@ -133,6 +133,9 @@ harvest.partners.onice.enabled = {harvest_partners_onice_enabled}
 # harvest.enabled. The secret (OPENAIP_API_KEY) is read from the environment,
 # never from here
 harvest.openaip.airspaces.enabled = {harvest_openaip_airspaces_enabled}
+# weather stations of ARPA Piemonte: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.arpa_piemonte.enabled = {harvest_weather_arpa_piemonte_enabled}
 # minutes between two runs of a source, and the base of its backoff
 partners.interval_minutes = {partners_interval}
 # days a partner outing is kept; empty or 0 (the default): forever
