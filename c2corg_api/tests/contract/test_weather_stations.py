@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from c2corg_api import caching
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.weather_stations import store
 from c2corg_api.weather_stations.model import Observation, Station
@@ -213,6 +214,23 @@ class TestWeatherStations:
     @contract(OBSERVATIONS)
     def test_unknown_station(self, browser):
         browser.get('/weather-stations/meteofrance:0/observations', status=404)
+
+    @contract(OBSERVATIONS)
+    @pytest.mark.parametrize('station', ['%00', f'{ISOLA.id}%00'])
+    def test_id_with_a_nul(self, browser, station):
+        browser.get(f'/weather-stations/{station}/observations', status=404)
+
+    @contract(LIST, OBSERVATIONS)
+    @pytest.mark.parametrize(
+        'url', ['/weather-stations', f'/weather-stations/{ISOLA.id}/observations']
+    )
+    def test_redis_drops_an_answer_after_an_hour(self, browser, url):
+        with patch.object(views, '_cached', wraps=views._cached) as cached:
+            browser.get(url)
+        region = caching.cache_weather_stations
+        key = f'{caching.CACHE_VERSION}:{cached.call_args.args[0]}'
+        ttl = region.backend.reader_client.ttl(region.key_mangler(key))
+        assert 0 < ttl <= 3600
 
     @contract(OBSERVATIONS)
     @pytest.mark.parametrize('days', ['0', '32', 'x'])

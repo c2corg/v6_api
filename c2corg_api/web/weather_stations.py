@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 # a browser or a proxy keeps an answer 10 minutes, revalidated with its ETag
 # after that; Redis keeps it an hour, under a key that changes with the data
 CACHE_CONTROL = 'public, max-age=600'
-EXPIRATION = 3600
+EXPIRATION = caching.REDIS_TTL[caching.cache_weather_stations]
 # without an observation for this long, a station is not listed
 ACTIVE = timedelta(days=7)
 EARTH_RADIUS = 6371008.8
@@ -177,13 +177,16 @@ def weather_stations(
 
 def weather_station_observations(request: Request, id: StationId, days: Days = 7):
     """Return the observations of a station over the last `days`."""
+    # PostgreSQL takes no NUL in a text: no station has one
+    if '\x00' in id:
+        return _unknown_station()
     try:
         with request_session() as session:
             row = session.execute(
                 _station_query().where(WeatherStation.id == id)
             ).one_or_none()
             if row is None:
-                return http_error(HTTPNotFound('no such weather station'))
+                return _unknown_station()
             station, lon, lat = row
             key = f'observations:{station.id}:{days}:{station.updated_at}'
             data = _cached(key, lambda: _observations(session, station, days))
@@ -285,6 +288,10 @@ def _answer(request, data):
     if etag.strip('"') in sent:
         return Response(status_code=304, headers=headers)
     return Response(content, media_type='application/json', headers=headers)
+
+
+def _unknown_station():
+    return http_error(HTTPNotFound('no such weather station'))
 
 
 def _unavailable():
