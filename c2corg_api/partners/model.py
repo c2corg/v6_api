@@ -2,7 +2,7 @@
 
 import datetime
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -139,6 +139,10 @@ class HarvestedOuting:
     places: tuple[HarvestedPlace, ...] | None = None
 
 
+def _none_stored(external_ids):
+    return set()
+
+
 @dataclass(frozen=True, slots=True)
 class FetchContext:
     """What the job hands to `Adapter.fetch`."""
@@ -150,6 +154,9 @@ class FetchContext:
     lookups: LookupCache
     # e.g. {'SKITOUR_API_KEY': '...'}; a missing key means SourceDisabled
     secrets: Mapping[str, str]
+    # which of these ids are outings of the source already stored: given to the
+    # backfill, which then asks the site nothing about them
+    stored: Callable[[Collection[str]], set[str]] = _none_stored
 
     def __post_init__(self):
         if self.now.tzinfo is None or self.now.utcoffset() is None:

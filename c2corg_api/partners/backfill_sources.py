@@ -16,8 +16,8 @@ How each site lists its older reports (checked 2026-11-28):
 
 - skitour.fr: the API takes a season (`a=2024`: Sept 2023 to Aug 2024) and up to
   1000 outings a page (`l`, `p`).
-- gulliver.it: `mobile/commentglobal?page=N` pages back without an end (30
-  reports a page, by outing date).
+- gulliver.it: no list goes back; the page of a route lists all its reports,
+  and the sitemaps list the routes (about 40 000).
 - bivouak.net: `liste_des_sorties.php?id_sport=<bit>&start=<page>`, 30 cards a
   page, back to 2003.
 - gipfelbuch.ch: the listing has a "more results" button: a POST of its form
@@ -32,14 +32,15 @@ A cursor made by an older version of a backfiller is not migrated: reset the
 source (`--reset`).
 """
 
+import bisect
 import datetime
 import logging
 import re
 from collections import Counter
 from typing import ClassVar, Protocol
 
-from c2corg_api.partners import htmlparse
-from c2corg_api.partners.adapter import ParseError, require_secrets
+from c2corg_api.partners import htmlparse, normalise
+from c2corg_api.partners.adapter import ParseError, SourceDown, require_secrets
 from c2corg_api.partners.model import FetchContext, FetchResult
 from c2corg_api.partners.sources import (
     bivouak,
@@ -134,53 +135,197 @@ class SkitourBackfill:
 
 # -- gulliver.it -------------------------------------------------------------
 
+GULLIVER_SITEMAPS = f'{gulliver.SITE}/sitemap_index.xml'
+# the cache key of the route slugs of the sitemaps
+GULLIVER_ROUTE_LIST = 'sitemap:routes'
+GULLIVER_MAX_FAILURES = 3  # route pages in a row: the site is down
+_ROUTE_SITEMAP = re.compile(r'/route-sitemap\d*\.xml$')
+_ROUTE_PAGE = re.compile(r'/itinerari/([^/]+)/$')
+
+
+def _sitemap(ctx, url, tag):
+    """Return the addresses of the `<tag>` entries of a sitemap."""
+    response = ctx.transport.get(url)
+    if response.status != 200:
+        raise ParseError(f'{url}: HTTP {response.status}')
+    entries = htmlparse.parse(response.text()).select(f'{tag} > loc')
+    if not entries:
+        raise ParseError(f'{url}: no entry')
+    return [htmlparse.text_of(entry) for entry in entries]
+
+
+def _route_slugs(ctx):
+    """Return the slug of every route, sorted: read from the sitemaps, then cached.
+
+    The sitemaps follow the last change of the routes: a route changed during
+    the walk moves to the end and shifts the others, so a position in them is no
+    cursor. The slugs do not move.
+    """
+    cached = ctx.lookups.get(GULLIVER_ROUTE_LIST)
+    if cached is not None:
+        return cached['slugs']
+    slugs = set()
+    for sitemap in _sitemap(ctx, GULLIVER_SITEMAPS, 'sitemap'):
+        if _ROUTE_SITEMAP.search(sitemap):
+            for url in _sitemap(ctx, sitemap, 'url'):
+                # the list of all routes ('/itinerari/') is in a sitemap too
+                if match := _ROUTE_PAGE.search(url):
+                    slugs.add(match[1])
+    if not slugs:
+        raise ParseError('no route in the sitemaps')
+    found = sorted(slugs)
+    ctx.lookups.put(GULLIVER_ROUTE_LIST, {'slugs': found})
+    return found
+
 
 class _GulliverRun(gulliver._Run):
-    def __init__(self, ctx, result, page, pages, routes):
+    """The reports of a route page, as far as the floor, then each one alone.
+
+    `budget` counts the requests of the step, route pages and reports alike:
+    the more reports a route has to give, the fewer routes a step reads. A
+    report already stored costs none.
+    """
+
+    def __init__(self, ctx, result, budget):
         super().__init__(ctx, result)
         # the floor is the floor: no look back before it
         self.floor = ctx.since
-        self.max_route_fetches = routes
-        self.page = page
-        self.pages = pages
-        self.done = False
+        self.budget = budget
+        self.failures = 0
 
-    def _discover(self):
-        # the pages only: the front page lists the latest reports
-        for _ in range(self.pages):
-            comments = self._page(self.page)
-            if not comments:
-                self.done = True
-                return
-            self.page += 1
-            dates = [self._listed(comment) for comment in comments]
-            dates = [d for d in dates if d is not None]
-            if dates and max(dates) < self.ctx.since:
-                self.done = True
-                return
+    def _get(self, url, unread, headers=None):
+        """Return the response, None (counted) when the site fails for it."""
+        self.budget -= 1
+        try:
+            response = self.ctx.transport.get(url, headers=headers)
+        except SourceDown:
+            # one broken page must not stop the walk for ever
+            self.failures += 1
+            if self.failures >= GULLIVER_MAX_FAILURES:
+                raise
+            log.warning('gulliver %s not read', url, exc_info=True)
+            self.result.skipped[unread] += 1
+            return None
+        self.failures = 0
+        return response
+
+    def route(self, url, below=None):
+        """Read the reports of a route, those under the id `below` when given.
+
+        Return `(True, None)` when the route is over, else `(False, below)`:
+        the budget is spent, the reports under `below` (all if None) are left.
+        """
+        response = self._get(url, 'route_unread')
+        if response is None:
+            return True, None
+        if response.status != 200:  # removed since the sitemaps were read
+            self.result.skipped['route_gone'] += 1
+            return True, None
+        soup = htmlparse.parse(response.text())
+        try:
+            reports = gulliver.listed_reports(soup)
+        except ValueError as e:
+            self._item_error(url, e)
+            return True, None
+        route = gulliver.extract_route(soup)
+        if route is None or not reports:
+            self.result.skipped['route_without_reports'] += 1
+            return True, None
+        wanted = self._wanted(reports, below)
+        if not wanted:
+            return True, None
+        route_id = wanted[0]['route_id']
+        self.routes[route_id] = route
+        stored = self.ctx.stored([r['id'] for r in wanted])
+        kept = len(self.pending)
+        finished = True
+        for report in wanted:
+            if report['id'] in stored:
+                self.result.skipped['already_stored'] += 1
+            elif self.budget <= 0:
+                finished = False
+                break
+            else:
+                self._read_alone(report)
+            below = int(report['id'])
+        if len(self.pending) > kept:
+            self.ctx.lookups.put(f'route:{route_id}', route)
+        return (True, None) if finished else (False, below)
+
+    def _wanted(self, reports, below):
+        """Return the reports to read, the highest id first (a stable order)."""
+        mapped = normalise.map_activity('gulliver', reports[0]['code'])
+        if mapped is None:  # the activity is the route's
+            self.result.skipped[f'unmapped_activity:{reports[0]["code"]}'] += len(
+                reports
+            )
+            return []
+        wanted = []
+        for report in reports:
+            if below is not None and int(report['id']) >= below:
+                continue
+            if datetime.date.fromisoformat(report['date'][:10]) < self.floor:
+                self.result.skipped['too_old'] += 1
+                continue
+            wanted.append(report)
+        return sorted(wanted, key=lambda r: int(r['id']), reverse=True)
+
+    def _read_alone(self, report):
+        """Ask for a report alone, and keep it for its outing."""
+        response = self._get(
+            report['permalink'], 'report_unread', gulliver.FRAGMENT_HEADERS
+        )
+        if response is None:
+            return
+        if response.status != 200:  # removed since the route page was built
+            self.result.skipped['report_lookup_empty'] += 1
+            return
+        try:
+            report.update(gulliver.extract_fragment(response.text(), report['id']))
+        except ValueError as e:
+            self._item_error(report['id'], e)
+            return
+        self._report(report)
 
 
 class GulliverBackfill:
-    """The pages of `commentglobal`, then the routes of their reports.
+    """The page of every route, by slug, and every report not stored yet.
 
-    The pages are sorted by outing date: a page read again after new reports
-    pushed it back is harmless (upserts), none is skipped.
+    The cursor is the last route read to its end (`after`), and when a step
+    stops in the middle of one, `route` and the lowest report id read (`below`).
     """
 
     name = 'gulliver'
-    pages_per_run = 10
-    details_per_run = 30  # routes
+    pages_per_run = 1
+    details_per_run = 40  # requests for route pages and reports together
 
     def requests(self, pages, details):
-        return pages + details
+        # the first step also reads the index and the sitemaps (41 today)
+        return 60 + details
 
     def step(self, ctx, pages, details):
-        cursor = dict(ctx.cursor or {})
+        cursor = ctx.cursor or {}
+        after = cursor.get('after') or ''
         result = FetchResult(outings=[], skipped=Counter())
-        run = _GulliverRun(ctx, result, cursor.get('page') or 1, pages, details)
-        run.harvest()
-        result.cursor = {'page': run.page}
-        if run.done:
+        # a route page and a report at least: a step always advances
+        run = _GulliverRun(ctx, result, max(details, 2))
+        slugs = _route_slugs(ctx)
+        todo = slugs[bisect.bisect_right(slugs, after) :]
+        over, unfinished = 0, {}
+        for slug in todo:
+            if run.budget <= 0:
+                break
+            below = cursor.get('below') if cursor.get('route') == slug else None
+            finished, below = run.route(f'{gulliver.SITE}/itinerari/{slug}/', below)
+            if not finished:
+                if below is not None:
+                    unfinished = {'route': slug, 'below': below}
+                break
+            after = slug
+            over += 1
+        run._build()
+        result.cursor = {'after': after, 'left': len(todo) - over, **unfinished}
+        if over == len(todo):
             result.cursor = _done(result.cursor)
         return result
 

@@ -60,11 +60,15 @@ def endpoint_of(url: str, source: str | None = None) -> str:
     A file extension is dropped, and so is an id with what follows it
     (`sortie-30061-belle-descente.html` is the endpoint `sortie`). An adapter
     whose endpoints share a last segment names them in `ENDPOINTS` (URL path
-    suffix -> endpoint, e.g. gulliver `/front_page/comments`).
+    suffix -> endpoint, e.g. gulliver `/front_page/comments`; a suffix ending in
+    `/*` matches any last segment below it).
     """
     path = urlsplit(url).path.rstrip('/')
     for suffix, name in getattr(_adapter(source), 'ENDPOINTS', {}).items():
-        if path.endswith(suffix.rstrip('/')):
+        if suffix.endswith('/*'):  # any page right below a path
+            if path.rpartition('/')[0].endswith(suffix[:-2]):
+                return name
+        elif path.endswith(suffix.rstrip('/')):
             return name
     segment = path.rsplit('/', 1)[-1].lower()
     segment = re.sub(r'\.(?:php|html?|json)$', '', segment)

@@ -5,7 +5,6 @@ Delete with the other `backfill_*` files (c2corg/v6_api#2958).
 
 import dataclasses
 import datetime
-import json
 from collections import Counter
 from pathlib import Path
 
@@ -26,9 +25,9 @@ from c2corg_api.tests.jobs.test_harvest_partner_outings import NOW, SETTINGS, ou
 GULLIVER_ROUTES = (
     Path(__file__).resolve().parent.parent
     / 'partners'
-    / 'backfill_fixtures'
+    / 'fixtures'
     / 'gulliver'
-    / 'routes_id10191.json'
+    / 'cialma_la_o_punta_cia_da_carello.html'
 )
 SKITOUR_SETTINGS = {**SETTINGS, 'partners.transport': 'http'}
 
@@ -44,6 +43,9 @@ class Answer:
         self.payload, self.status = payload, status
 
     def json(self):
+        return self.payload
+
+    def text(self):
         return self.payload
 
 
@@ -131,13 +133,13 @@ def test_the_stored_outings_give_their_routes_the_facts_of_the_cache(db):
 
 def test_gulliver_reads_the_routes_it_lacks_then_stores_them(db):
     store(db, 'gulliver', outing('1', routes=(HarvestedRoute('10191', 'Cialma'),)))
-    payload = json.loads(GULLIVER_ROUTES.read_text())
-    site = Site(lambda url, params: Answer(payload))
+    page = GULLIVER_ROUTES.read_text()
+    site = Site(lambda url, params: Answer(page))
 
     first = step(db, 'gulliver', site, fetches=10)
 
     assert first['requests'] == 1
-    assert site.calls[0][1] == {'id': 10191}
+    assert site.calls[0] == ('https://www.gulliver.it/', {'p': 10191})
     assert db.get(PartnerLookup, ('gulliver', 'route:10191')) is not None
     assert cursor(db, 'gulliver') == {'phase': 'store', 'after': 0}
     assert step(db, 'gulliver', site, fetches=10)['upserted'] == 1
@@ -204,11 +206,11 @@ def test_three_routes_in_a_row_without_answer_keep_what_was_read(db):
             for i in (10191, 10192, 10193, 10194)
         ],
     )
-    payload = json.loads(GULLIVER_ROUTES.read_text())
+    page = GULLIVER_ROUTES.read_text()
 
     def answer(url, params):
-        if params['id'] == 10191:
-            return Answer(payload)
+        if params['p'] == 10191:
+            return Answer(page)
         return Answer({}, status=500)
 
     summary = step(db, 'gulliver', Site(answer), fetches=10)
@@ -274,3 +276,12 @@ def test_the_report_lists_the_route_sources_even_without_outings_naming_routes(d
 
     assert report['skitour']['named'] == 0
     assert report['gulliver']['stored'] == 0
+
+
+def test_a_removed_gulliver_route_is_remembered_as_empty(db):
+    store(db, 'gulliver', outing('1', routes=(HarvestedRoute('1', 'A'),)))
+    site = Site(lambda url, params: Answer('', status=404))
+
+    step(db, 'gulliver', site, fetches=5)
+
+    assert db.get(PartnerLookup, ('gulliver', 'route:1')).data == {'empty': True}

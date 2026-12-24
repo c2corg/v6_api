@@ -399,3 +399,18 @@ def test_the_tracks_of_the_backfilled_outings_are_read_after_the_steps(db_connec
 def test_the_endpoint_reports_every_source(client):
     answer = client.get('/partner-outings/backfill', status=200).json
     assert set(answer['sources']) == set(backfill.BACKFILLERS)
+
+
+def test_gulliver_asks_nothing_about_the_reports_already_stored(db):
+    first = backfill.backfill_source(db, 'gulliver', SETTINGS, NOW, FLOOR)
+    assert first['status'] == 'ok' and first['cursor']['done']
+    rows = outings(db, 'gulliver')
+    assert len(rows) == first['upserted'] == 5
+    assert all(row.texts['narrative'] for row in rows)
+
+    backfill.reset_sources(db, ['gulliver'])
+    second = backfill.backfill_source(db, 'gulliver', SETTINGS, NOW, FLOOR)
+    assert second['status'] == 'ok' and second['upserted'] == 0
+    assert second['skipped']['already_stored'] == 5
+    # the list of the routes is cached: the route pages only
+    assert second['requests'] == 4

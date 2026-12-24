@@ -3,6 +3,7 @@
 Delete with the other `backfill_*` files (c2corg/v6_api#2763).
 """
 
+import dataclasses
 import datetime
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from c2corg_api.partners.transport import HttpResponse
 FIXTURES = Path(__file__).parent / 'backfill_fixtures'
 
 
-def run(name, floor, pages=None, details=None, cursor=None, lookups=None):
+def run(name, floor, pages=None, details=None, cursor=None, lookups=None, **ctx_kwargs):
     """Run a step on the fixtures, on the day of their recording."""
     backfiller = bf.BACKFILLERS[name]()
     pages = pages or backfiller.pages_per_run
@@ -38,6 +39,7 @@ def run(name, floor, pages=None, details=None, cursor=None, lookups=None):
         transport=transport,
         lookups=lookups if lookups is not None else MemoryLookupCache(),
         secrets={name: 'fixture' for name in REGISTRY[name].required_secrets},
+        **ctx_kwargs,
     )
     return backfiller.step(ctx, pages, details), transport
 
@@ -140,32 +142,167 @@ def test_skitour_needs_its_key():
 
 # -- gulliver.it -------------------------------------------------------------
 
+FLOOR = datetime.date(2022, 9, 1)
 
-def test_gulliver_pages_to_the_end_and_reads_routes():
-    lookups = MemoryLookupCache()
-    result, transport = run(
-        'gulliver', datetime.date(2020, 1, 1), pages=5, details=2, lookups=lookups
+
+class Gulliver:
+    """The gulliver fixtures, with the answer of some addresses changed."""
+
+    def __init__(self, change=None):
+        self.inner = BackfillFixtureTransport(FIXTURES, 'gulliver')
+        self.change = change or {}
+        self.calls = []
+
+    @property
+    def request_count(self):
+        return self.inner.request_count
+
+    def get(self, url, *, params=None, headers=None):
+        self.calls.append((url, dict(headers or {})))
+        response = self.inner.get(url, params=params)
+        for end, change in self.change.items():
+            if url.endswith(end):
+                return change(response)
+        return response
+
+
+def walk(transport=None, details=40, cursor=None, lookups=None, **kwargs):
+    ctx = FetchContext(
+        since=FLOOR,
+        now=datetime.datetime(2026, 11, 27, tzinfo=datetime.UTC),
+        cursor=cursor,
+        transport=transport or Gulliver(),
+        lookups=lookups if lookups is not None else MemoryLookupCache(),
+        secrets={},
+        **kwargs,
     )
-    # pages 1, 2, the empty page 3, two routes; no front page
-    assert transport.request_count == 5
-    assert result.cursor == {'page': 3, 'done': True}
+    return bf.GulliverBackfill().step(ctx, 1, details)
+
+
+def asked(transport):
+    """The ids of the reports asked alone."""
+    return [u.split('/')[-2] for u, headers in transport.calls if headers]
+
+
+def test_gulliver_reads_every_report_of_the_routes_alone():
+    lookups, transport = MemoryLookupCache(), Gulliver()
+    result = walk(transport, lookups=lookups)
+    assert result.cursor == {'after': 'vecchia-via', 'left': 0, 'done': True}
     assert result.item_errors == 0
-    assert len(result.outings) == 59
-    located = [o for o in result.outings if o.lat is not None]
-    assert len(located) == 2 and {o.geom_quality for o in located} == {'start'}
-    assert result.skipped['route_lookup_deferred'] == 57
-    # the reports and routes read are cached for the harvest
-    assert lookups.get('route:10191') is not None
-    assert lookups.get(f'report:{result.outings[0].external_id}') is not None
+    outings = {o.external_id: o for o in result.outings}
+    # '10' and '1' are before the floor: not asked
+    assert sorted(outings) == sorted(asked(transport)) == ['11', '12', '13', '20', '30']
+    assert result.skipped['too_old'] == 2
+    assert all(h == {'X-Request-Type': 'fetch'} for _, h in transport.calls if h)
+    assert outings['11'].texts == {'narrative': '[text 11]'}
+    assert outings['11'].snow == {'line_m': 1500}
+    assert outings['13'].gpx_url.endswith('/a.gpx')
+    assert outings['12'].gpx_url is None
+    assert outings['13'].author == 'user2'
+    assert all(o.geom_quality == 'start' for o in outings.values())
+    assert lookups.get('route:200') is not None
+    # only the routes of a kept outing are cached
+    assert lookups.get('route:100') is None
 
 
-def test_gulliver_stops_at_the_floor():
-    result, transport = run('gulliver', datetime.date(2026, 11, 27), details=0)
+def test_gulliver_shares_its_requests_between_routes_and_reports():
+    lookups, first = MemoryLookupCache(), Gulliver()
+    result = walk(first, details=4, lookups=lookups)
+    # punta-nuova and its report, saurel-cima and one report of its three
+    assert asked(first) == ['30', '13']
+    assert result.cursor == {
+        'after': 'punta-nuova',
+        'left': 3,
+        'route': 'saurel-cima',
+        'below': 13,
+    }
+
+    second = Gulliver()
+    result = walk(second, cursor=result.cursor, lookups=lookups)
+    # the list of the routes is cached; the report already read is not asked
+    assert asked(second) == ['12', '11', '20']
+    assert second.request_count == 6
+    assert result.cursor == {'after': 'vecchia-via', 'left': 0, 'done': True}
+
+
+def test_gulliver_always_advances():
+    lookups, cursor, read = MemoryLookupCache(), None, []
+    for _ in range(20):
+        transport = Gulliver()
+        result = walk(transport, details=0, cursor=cursor, lookups=lookups)
+        cursor = result.cursor
+        read += asked(transport)
+        if cursor.get('done'):
+            break
+    assert read == ['30', '13', '12', '11', '20']
+
+
+def test_gulliver_asks_nothing_about_a_stored_report():
+    transport = Gulliver()
+    result = walk(transport, stored=lambda ids: {'30', '12'} & set(ids))
+    assert asked(transport) == ['13', '11', '20']
+    assert sorted(o.external_id for o in result.outings) == ['11', '13', '20']
+    assert result.skipped['already_stored'] == 2
+
+
+def test_gulliver_ignores_the_place_in_a_route_that_is_not_next():
+    transport = Gulliver()
+    cursor = {'after': 'punta-nuova', 'left': 3, 'route': 'gone', 'below': 12}
+    walk(transport, cursor=cursor)
+    assert asked(transport) == ['13', '12', '11', '20']
+
+
+def test_gulliver_ignores_the_cursor_of_the_api_walk():
+    result = walk(details=2, cursor={'page': 1321})
+    assert result.cursor == {'after': 'punta-nuova', 'left': 3}
+
+
+def test_gulliver_asks_no_report_of_an_activity_c2c_has_not():
+    def cycling(response):
+        body = response.body.replace(b'data-code="skimo"', b'data-code="cycle"')
+        return dataclasses.replace(response, body=body)
+
+    transport = Gulliver({'/itinerari/saurel-cima/': cycling})
+    result = walk(transport)
+    assert asked(transport) == ['30', '20']
+    assert result.skipped['unmapped_activity:cycle'] == 4
+
+
+@pytest.mark.parametrize(
+    ('status', 'body', 'errors', 'skipped'),
+    [(404, b'', 0, 'report_lookup_empty'), (200, b'<html></html>', 1, None)],
+)
+def test_gulliver_report_that_is_not_there(status, body, errors, skipped):
+    def gone(response):
+        return dataclasses.replace(response, status=status, body=body)
+
+    result = walk(Gulliver({'/13/': gone}))
+    assert '13' not in {o.external_id for o in result.outings}
+    assert result.item_errors == errors
+    assert skipped is None or result.skipped[skipped] == 1
     assert result.cursor['done'] is True
-    # page 1 reaches the floor, page 2 is wholly older: the walk ends there
-    assert transport.request_count == 2
-    assert result.skipped['too_old'] > 0
-    assert all(o.date >= datetime.date(2026, 11, 27) for o in result.outings)
+
+
+@pytest.mark.parametrize(
+    ('down', 'counted'),
+    [
+        (['/itinerari/punta-nuova/'], 'route_unread'),
+        (['/13/'], 'report_unread'),
+        (['/13/', '/12/', '/11/'], None),
+    ],
+)
+def test_gulliver_gives_up_on_failures_in_a_row_only(down, counted):
+    def fail(response):
+        raise SourceDown('HTTP 500')
+
+    transport = Gulliver(dict.fromkeys(down, fail))
+    if counted is None:
+        with pytest.raises(SourceDown):
+            walk(transport)
+        return
+    result = walk(transport)
+    assert result.skipped[counted] == 1
+    assert result.cursor['done'] is True
 
 
 # -- bivouak.net -------------------------------------------------------------

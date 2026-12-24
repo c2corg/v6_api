@@ -17,7 +17,7 @@ fill-partner-routes`) has two phases, resumable through its cursor in
 
 1. `fetch`: read the route details the site still owes: the pages of
    `/api/topos` of skitour.fr (100 topos a request, from page 1 to the last), the
-   `mobile/routes?id=` answer of each gulliver.it route named by an outing and
+   route page of each gulliver.it route named by an outing and
    not cached yet, in ascending id order. They go to the lookup cache (`topo:<id>`,
    `route:<id>`), as the adapters keep them.
 2. `store`: replay the stored outings of the source that name routes, a batch at
@@ -140,14 +140,13 @@ def _fetch_gulliver(session, ctx, fetches, cursor):
     failures = skipped = read = 0
     for route_id in wanted:
         try:
-            response = ctx.transport.get(
-                f'{gulliver.BASE_URL}/routes', params={'id': route_id}
-            )
-            route = (
-                gulliver.extract_route(response.json(), route_id)
-                if response.status == 200
-                else None
-            )
+            # WordPress redirects the id of a post to its page
+            response = ctx.transport.get(f'{gulliver.SITE}/', params={'p': route_id})
+            route = None
+            if response.status == 200:
+                route = gulliver.extract_route(response.text(), route_id)
+            elif response.status == 404:  # the route was removed
+                route = {'empty': True}
         except (SourceDown, ParseError, ValueError) as e:
             log.info('gulliver route %s not read: %s', route_id, e)
             route = None
