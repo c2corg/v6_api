@@ -19,14 +19,18 @@ rest at the next run). Every report read is kept in the lookup cache as
 `report:<id>`, so that a later run does not ask for it again, except for the
 re-readings: a report is read again 1.5, 3, 8 and 25 days after its first
 reading (REREAD_AFTER_DAYS), for the edits of its author and the GPX tracks
-added later. Their schedule is the cursor of the source. The routes are
+added later. Their schedule is the cursor of the source; the cache entry keeps
+the time of the first reading, so that a run that failed after it (its cursor
+lost, its lookups kept) does not cancel them. The date and link of a report are
+those of its page: a corrected date still answers under the old link. The routes are
 cached (`route:<id>`, the extracted fields only), at most MAX_ROUTE_FETCHES new
 ones a run, those of the ski reports first. The job upserts: seeing a report
 twice is harmless.
 
 The free texts of a report (narrative, access, observations, snow, equipment)
 go to `HarvestedOuting.texts` (stored, never served); a recording redacts them
-(`REDACT_SELECTORS`). The first GPX track of a report gives `gpx_url` (a link).
+(`REDACT_SELECTORS`). The first GPX track of a report ("Traccia GPX") gives
+`gpx_url` (a link).
 """
 
 import datetime
@@ -74,6 +78,8 @@ REPORT_LINK = '.footer-comment a.js-copy'
 FIELD_NAME = '.comment-content dl dt'
 FIELD_VALUE = '.comment-content dl dd'
 NARRATIVE = '.comment-content > div.italic p'
+# the label of the field holding the track, the only field that is no text
+GPX_LABEL = 'Traccia GPX'
 # route page
 FACT_NAME = '.sidebar-content dl dt'
 FACT_VALUE = '.sidebar-content dl dd'
@@ -475,11 +481,10 @@ def _comment(soup):
     """Return the texts, track and snow line of the block of a report."""
     values, track = {}, None
     for label, value in _pairs(soup, FIELD_NAME):
-        gpx = value.select_one('a[href]')
-        if gpx is not None:
-            track = track or gpx_url(gpx.get('href'))
-        else:
+        if label != GPX_LABEL:  # a text may hold a link too
             values[label] = htmlparse.text_of(value)
+        elif (gpx := value.select_one('a[href]')) is not None:
+            track = track or gpx_url(gpx.get('href'))
     narrative = ' '.join(htmlparse.text_of(p) for p in soup.select(NARRATIVE))
     return {
         'gpx_url': track,
@@ -503,22 +508,27 @@ def extract_fragment(page, report_id):
 def extract_report(page, url):
     """Return the slim report of a report page (also its cache entry).
 
+    Its date and link are those the page gives (`REPORT_LINK`), not those of
+    `url`: after a corrected date, the old link still answers.
     Raises ValueError when the page is not the one of the report of `url`.
     """
-    report_id, date = _report_of_link(url)
+    report_id = _report_of_link(url)[0]
     soup = htmlparse.parse(page)
     link = soup.select_one(REPORT_LINK)
+    permalink = str(link.get('href', '')) if link else ''
     route_id = _route_id(soup)
     code = _activity(soup)
-    shown = _report_of_link(link.get('href', ''))[0] if link else None
-    if shown != report_id or route_id is None or code is None:
+    if not permalink.startswith(f'{SITE}/') or route_id is None or code is None:
+        raise ValueError('not the page of this report')
+    shown, date = _report_of_link(permalink)
+    if shown != report_id:
         raise ValueError('not the page of this report')
     region, district = _place(soup)
     return {
         'id': report_id,
         'date': f'{date.isoformat()} 00:00:00',
         'route_id': route_id,
-        'permalink': url,
+        'permalink': permalink,
         'code': code,
         'author': _author(soup.select_one(REPORT_AUTHOR)),
         **_comment(soup),
@@ -663,7 +673,9 @@ class GulliverAdapter:
     REDACT_SELECTORS: ClassVar[dict[str, list[str]]] = {
         'detail': [
             NARRATIVE,
-            '.comment-content dt:not(:-soup-contains("Quota neve")) + dd:not(:has(a))',
+            # by label: a text may hold a link, as the track does
+            '.comment-content dt:not(:-soup-contains("Quota neve"), '
+            f':-soup-contains("{GPX_LABEL}")) + dd',
         ],
     }
 
@@ -764,14 +776,25 @@ class _Run:
         key = f'report:{report_id}'
         cached = self.ctx.lookups.get(key)
         if cached is not None and cached.get('id'):
+            # first read by a run that failed: the lookup was committed, the
+            # cursor with its re-readings was not. A report whose re-readings
+            # are all done (no more in `rereads`) is older than the last one
+            first = cached.get('first_read')
+            if (
+                first is not None
+                and report_id not in self.rereads
+                and self.ctx.now.timestamp() - first < REREAD_AFTER_DAYS[-1] * 86400
+            ):
+                self.rereads[report_id] = [first, 0, cached['permalink']]
             return cached
         if cached is not None:
             return None
         if self.report_fetches >= MAX_REPORT_FETCHES or not self.requests.available:
             self.result.skipped['report_lookup_deferred'] += 1
             return None
+        now = int(self.ctx.now.timestamp())
         try:
-            report = self._read(report_id, url)
+            report = self._read(report_id, url, now)
         except ValueError as e:  # not cached: a changed page must be seen
             self._item_error(report_id, e)
             return None
@@ -780,10 +803,10 @@ class _Run:
         if report['id'] is None:  # removed since it was listed
             self.result.skipped['report_lookup_empty'] += 1
             return None
-        self.rereads[report_id] = [int(self.ctx.now.timestamp()), 0, url]
+        self.rereads[report_id] = [now, 0, report['permalink']]
         return report
 
-    def _read(self, report_id, url):
+    def _read(self, report_id, url, first_read):
         """Read and cache the page of a report.
 
         Return the slim report, `{'id': None}` for a removed one, None when
@@ -799,6 +822,7 @@ class _Run:
             raise ValueError(f'HTTP {response.status}')
         else:
             report = extract_report(response.text(), url)
+            report['first_read'] = first_read
         self.ctx.lookups.put(f'report:{report_id}', report)
         return report
 
@@ -818,13 +842,14 @@ class _Run:
                 self.result.skipped['report_reread_deferred'] += 1
                 continue
             try:
-                report = self._read(report_id, url)
+                report = self._read(report_id, url, first)
                 if report is None:
                     continue  # the site did not answer: asked at the next run
                 if report['id'] is None:  # removed: the stored outing stays
                     self.result.skipped['report_lookup_empty'] += 1
                     del self.rereads[report_id]
                     continue
+                url = report['permalink']  # moves with a corrected date
                 route = self._route(report)
                 if route is None and (
                     self.route_fetches >= MAX_ROUTE_FETCHES

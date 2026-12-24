@@ -204,26 +204,9 @@
       "id": "p_gulliver",
       "type": "external",
       "label": "gulliver.it",
-      "sublabel": "WordPress REST wp-json/gulliver",
-      "tag": "≤45 req · 2 s · Cloudflare",
-      "explanation": "mobile/commentglobal?page=1..5, then front_page/comments?sorting=id (HTML fragment of the 50 newest reports) for the reports the paging misses, read with mobile/comments?id= (≤15 a run); mobile/routes?id= (≤24 new a run, cached) gives the start point. Behind a Cloudflare challenge: blocked from datacenter addresses.",
-      "sources": [
-        {
-          "path": "c2corg_api/partners/sources/gulliver.py",
-          "line": 1,
-          "end_line": 30
-        },
-        {
-          "path": "c2corg_api/partners/sources/gulliver.py",
-          "line": 53,
-          "end_line": 64
-        },
-        {
-          "path": "c2corg_api/partners/sources/gulliver.py",
-          "line": 344,
-          "end_line": 355
-        }
-      ],
+      "sublabel": "public HTML pages",
+      "tag": "≤112 req · 2 s · Cloudflare",
+      "explanation": "front_page/comments?sorting=id and sorting=date (two HTML fragments of the home page), then report pages (≤80 a run: the new ones, and those read again 1.5, 3, 8 and 25 days later) and new route pages (≤30 a run, cached: start point, elevations, grades). Behind a Cloudflare challenge: blocked from datacenter addresses.",
       "pos": [
         240,
         1000
@@ -915,7 +898,7 @@
       "title": "Integration points",
       "items": [
         "skitour.fr: JSON API skitour.fr/api/sorties, header cle = SKITOUR_API_KEY (else disabled), ≤10 requests, 1.1 s apart; coordinates in the answer",
-        "gulliver.it: WordPress REST wp-json/gulliver: mobile/commentglobal pages 1-5, mobile/comments?id= (≤15), mobile/routes?id= (≤24 new, cached), plus the HTML fragment front_page/comments?sorting=id; ≤45 requests, 2 s; Cloudflare blocks cloud addresses",
+        "gulliver.it: public pages: the front_page/comments?sorting=id|date HTML fragments, then report pages (≤80) and new route pages (≤30, cached); ≤112 requests, 2 s; Cloudflare blocks cloud addresses",
         "bivouak.net: HTML topos/liste_des_sorties.php?id_sport=1|2|8|4|16, then sortie pages for data-lat/data-lng (≤10 new); ≤15 requests, 10 s (robots.txt)",
         "gipfelbuch.ch: HTML /verhaeltnisse/uebersicht, then a report page per new summit for its map (≤15); ≤18 requests, 2 s",
         "skitourenportal.eu: HTML portal pages of 5 Austrian states, 2 pages each: table + map markers; ≤12 requests, 3 s",

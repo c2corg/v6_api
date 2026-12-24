@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from c2corg_api.partners import normalise
+from c2corg_api.partners import contract, htmlparse, normalise
 from c2corg_api.partners.adapter import ParseError, SourceBlocked, SourceDown
 from c2corg_api.partners.lookups import MemoryLookupCache
 from c2corg_api.partners.model import FetchContext, HarvestedOuting, HarvestedRoute
@@ -92,8 +92,19 @@ class Canned:
         return self.response
 
 
+# 350645 is dated 2026-11-27 by the front page of the recording and 2026-11-26 by
+# the link of its own page (a corrected date): the site answers both links
+PAGE_DATE, LISTED_DATE = '/2026/11/26/350645/', '/2026/11/27/350645/'
+
+
+class Recording(FixtureTransport):
+    def get(self, url, *, params=None, headers=None):
+        url = url.replace(PAGE_DATE, LISTED_DATE)
+        return super().get(url, params=params, headers=headers)
+
+
 def transport(directory='gulliver', root=FIXTURES):
-    return FixtureTransport(root, directory, GulliverAdapter.rate)
+    return Recording(root, directory, GulliverAdapter.rate)
 
 
 def run(inner=None, lookups=None, since=SINCE, now=NOW, cursor=None):
@@ -193,9 +204,10 @@ def test_skimo_outing_with_coordinates_and_grade():
     assert outing == HarvestedOuting(
         source='gulliver',
         external_id='350645',
-        url='https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/2026/11/27/350645/',
+        # as its page says, not as the front page lists it (`LISTED_DATE`)
+        url='https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/2026/11/26/350645/',
         title='Cialma (la) o Punta Cia da Carello',
-        date=datetime.date(2026, 11, 27),
+        date=datetime.date(2026, 11, 26),
         activities=('skitouring',),
         author='user1',
         lang='it',
@@ -913,3 +925,132 @@ def test_a_re_reading_without_its_route_page_is_not_applied_nor_repeated():
 
     _, spy, _ = run(lookups=lookups, since=since, now=later(1.7), cursor=result.cursor)
     assert spy.reports() == []
+
+
+def test_a_re_reading_takes_the_corrected_date_of_the_page():
+    first, _, lookups = first_run()
+    report_id = max(first.cursor['rereads'], key=int)
+    before = by_id(first)[report_id]
+    date = before.date - datetime.timedelta(days=3)
+    old = f'/{before.date:%Y/%m/%d}/{report_id}/'
+    new = f'/{date:%Y/%m/%d}/{report_id}/'
+    url = before.url.replace(old, new)
+    assert url != before.url
+
+    def corrected(response):
+        body = response.body.replace(old.encode(), new.encode())
+        return dataclasses.replace(response, body=body)
+
+    # asked by its old link, which still answers
+    result, spy, _ = run(
+        inner=Altered(report_id, corrected),
+        lookups=lookups,
+        now=later(1.6),
+        cursor=first.cursor,
+    )
+    assert report_id in spy.reports()
+    outing = by_id(result)[report_id]
+    assert (outing.date, outing.url) == (date, url)
+    assert result.cursor['rereads'][report_id][2] == url
+
+    # the front page still lists the old link: the page read is what counts
+    result, spy, _ = run(lookups=lookups, now=later(1.7), cursor=result.cursor)
+    assert spy.reports() == []
+    outing = by_id(result)[report_id]
+    assert (outing.date, outing.url) == (date, url)
+
+
+def test_a_report_page_linking_to_another_site_is_refused():
+    page = (FIXTURES / 'gulliver' / '350592.html').read_text()
+    url = f'{SITE}/itinerari/montecrestese-giro-delle-frazioni-di/2026/11/21/350592/'
+    assert extract_report(page, url)['permalink'] == url
+    elsewhere = page.replace(
+        f'href="{url}"', 'href="https://x.example/2026/11/21/350592/"'
+    )
+    assert elsewhere != page
+    with pytest.raises(ValueError, match='not the page'):
+        extract_report(elsewhere, url)
+
+
+def test_reports_read_by_a_blocked_run_are_read_again():
+    third = run()[1].reports()[2]
+
+    def blocked(response):
+        raise SourceBlocked('HTTP 429')
+
+    lookups = MemoryLookupCache()
+    with pytest.raises(SourceBlocked):
+        run(inner=Altered(third, blocked), lookups=lookups)
+
+    result, spy, _ = run(lookups=lookups, now=later(0.1))
+    read = run()[1].reports()[:3]
+    assert not set(read[:2]) & set(spy.reports())  # kept in the lookups
+    for report_id, age in zip(read, (0, 0, 0.1), strict=True):
+        first_read, done, url = result.cursor['rereads'][report_id]
+        assert (first_read, done) == (int(later(age).timestamp()), 0)
+        assert url == by_id(result)[report_id].url
+
+
+def test_a_report_read_again_can_still_be_scheduled_anew():
+    first, _, lookups = first_run()
+    again, _, _ = run(lookups=lookups, now=later(1.6), cursor=first.cursor)
+    assert {entry[1] for entry in again.cursor['rereads'].values()} == {1}
+    # the cursor lost: the time of the first reading is still in the lookups
+    result, _, _ = run(lookups=lookups, now=later(1.7))
+    assert {entry[0] for entry in result.cursor['rereads'].values()} == {
+        int(NOW.timestamp())
+    }
+
+
+def test_a_report_whose_re_readings_are_done_is_not_scheduled_again():
+    first, _, lookups = first_run()
+    last, spy, _ = run(lookups=lookups, now=later(25.1), cursor=first.cursor)
+    assert spy.reports() and last.cursor is None
+    # still listed
+    result, spy, _ = run(lookups=lookups, now=later(25.2), cursor=last.cursor)
+    assert result.outings and spy.reports() == []
+    assert result.cursor is None
+
+
+def test_a_report_cached_without_its_first_reading_is_not_scheduled():
+    first, _, lookups = first_run()
+    for report_id in first.cursor['rereads']:
+        report = lookups.get(f'report:{report_id}')
+        del report['first_read']
+        lookups.put(f'report:{report_id}', report)
+    result, spy, _ = run(lookups=lookups, now=later(1.6))
+    assert result.outings and spy.reports() == []
+    assert result.cursor is None
+
+
+# -- a text holding a link -----------------------------------------------------
+
+LINKED_TEXT = (
+    '<div class="comment-content" data-id="7"><dl>'
+    '<dt>Osservazioni</dt><dd>Vedi il <a href="https://bollettino.example/1">'
+    'bollettino valanghe</a> di oggi</dd>'
+    '<dt>Traccia GPX</dt>'
+    '<dd><a href="https://www.gulliver.it/wp-content/uploads/a.gpx"></a></dd>'
+    '<dt>Quota neve (m)</dt><dd>1800</dd></dl></div>'
+)
+
+
+def test_a_text_holding_a_link_is_no_track():
+    found = extract_fragment(LINKED_TEXT, '7')
+    assert found['texts'] == {'conditions': 'Vedi il bollettino valanghe di oggi'}
+    assert found['gpx_url'] == f'{SITE}/wp-content/uploads/a.gpx'
+    assert found['snow_alt'] == '1800'
+
+
+def test_a_recording_redacts_a_text_holding_a_link():
+    url = f'{SITE}/itinerari/x/2026/11/26/7/'
+    body = contract.trim_body('gulliver', url, LINKED_TEXT.encode()).decode()
+    assert 'bollettino valanghe' not in body and 'Vedi' not in body
+    soup = htmlparse.parse(body)
+    values = {
+        htmlparse.text_of(dt): dt.find_next_sibling('dd') for dt in soup.select('dt')
+    }
+    text = htmlparse.text_of(values['Osservazioni'])
+    assert re.fullmatch(r'\[text \d+ chars\]', text)
+    assert values['Traccia GPX'].a['href'] == f'{SITE}/wp-content/uploads/a.gpx'
+    assert htmlparse.text_of(values['Quota neve (m)']) == '1800'

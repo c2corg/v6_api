@@ -21,6 +21,7 @@ from c2corg_api.models.partner_outing import (
     PartnerSource,
 )
 from c2corg_api.partners.adapter import SourceDown
+from c2corg_api.partners.backfill_transport import BackfillFixtureTransport
 from c2corg_api.partners.model import HarvestedOuting
 from c2corg_api.scripts.jobs import backfill_partners as cli
 
@@ -414,3 +415,26 @@ def test_gulliver_asks_nothing_about_the_reports_already_stored(db):
     assert second['skipped']['already_stored'] == 5
     # the list of the routes is cached: the route pages only
     assert second['requests'] == 4
+
+
+@pytest.mark.parametrize(
+    ('down', 'counted'),
+    [('/13/', 'report_unread'), ('/itinerari/punta-nuova/', 'route_unread')],
+)
+def test_a_gulliver_step_that_goes_past_a_failed_request_is_degraded(db, down, counted):
+    class Broken(BackfillFixtureTransport):
+        def get(self, url, *, params=None, headers=None):
+            if url.endswith(down):
+                raise SourceDown(f'HTTP 500 from {url}')
+            return super().get(url, params=params, headers=headers)
+
+    transport = Broken(backfill.DEFAULT_FIXTURES_DIR, 'gulliver')
+    summary = backfill.backfill_source(
+        db, 'gulliver', SETTINGS, NOW, FLOOR, transport=transport
+    )
+    assert summary['status'] == 'degraded'
+    assert summary['detail'] == '0 items failed to parse, 1 lookups failed'
+    assert summary['skipped'][counted] == 1
+    assert summary['upserted'] == 4  # one of the 5 is lost
+    assert summary['cursor']['done'] is True  # the walk went past it
+    assert state(db, 'gulliver').last_status == 'degraded'

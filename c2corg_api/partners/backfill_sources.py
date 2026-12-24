@@ -194,7 +194,11 @@ class _GulliverRun(gulliver._Run):
         self.failures = 0
 
     def _get(self, url, unread, headers=None):
-        """Return the response, None (counted) when the site fails for it."""
+        """Return the response, None when the site fails for it.
+
+        The walk goes past it: counted as `unread`, and as `lookup_failed` so
+        that the step is `degraded`.
+        """
         self.budget -= 1
         try:
             response = self.ctx.transport.get(url, headers=headers)
@@ -205,6 +209,7 @@ class _GulliverRun(gulliver._Run):
                 raise
             log.warning('gulliver %s not read', url, exc_info=True)
             self.result.skipped[unread] += 1
+            self.result.skipped['lookup_failed'] += 1
             return None
         self.failures = 0
         return response
@@ -293,6 +298,8 @@ class GulliverBackfill:
 
     The cursor is the last route read to its end (`after`), and when a step
     stops in the middle of one, `route` and the lowest report id read (`below`).
+    A page that fails is not asked again: the walk goes past it, the step is
+    `degraded`.
     """
 
     name = 'gulliver'

@@ -499,7 +499,7 @@ backfilled outing has what a harvested one has: its `routes`, its `partner_outin
 outings first, `PARTNERS_BACKFILL_TRACKS` at a time (50), 5 s apart: the harvest's tracks phase (3 files a run) could
 not catch up. bivouak reads a detail page per card (its topo is only there): 2 pages and 60 detail pages a step.
 The routes of a backfilled outing get their [facts](#facts-of-a-route) the same way as a harvested one: gulliver.it reads
-its route pages in the step (30 a step), and a skitour.fr step also reads one page of the topos into the lookup cache
+its route pages in the step (40 requests a step, shared between route pages and reports), and a skitour.fr step also reads one page of the topos into the lookup cache
 (an outing whose topo is not cached yet has no facts until the harvest or a later step reads it again).
 
 **Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
@@ -533,7 +533,7 @@ Fixture mode runs the real job and the real adapters on recorded answers of the 
 works offline. The fixtures are real recordings: 30 skitour.fr outings (2026-11-25) and 40 gulliver.it reports
 (2026-11-27, every activity, 32 with the start point of their route, mostly in Piedmont and the Aosta valley, 7 with a
 GPX link; texts redacted, authors pseudonymised). Both sources end `ok` on the first run. When the job runs, the dates
-are shifted so that the newest fixture outings are dated today. A second run of the same day asks gulliver for other
+are shifted as if the fixtures were recorded today: the newest outings are dated yesterday. A second run of the same day asks gulliver for other
 routes than the recording holds: it ends `degraded` (`3 lookups failed`), as expected offline.
 
 With the dev stack of the README (`scripts/sandbox-up.sh`, or the dev container, with the anonymized dev
@@ -866,14 +866,23 @@ in place.
 - **Re-readings.** A report is read again 1.5, 3, 8 and 25 days after its first reading (`REREAD_AFTER_DAYS`), for
   an edit of its author or a GPX track added later, in what the new reports leave of the 80. Their schedule is the
   cursor of the source (`partner_sources.cursor`, `rereads`), so it outlasts the front page. Several re-readings
-  missed during an outage are caught up by one. Reports first read before this are not re-read.
+  missed during an outage are caught up by one. A run that fails partway (`blocked`...) commits the reports it read
+  but not the cursor: the cache entry keeps the time of the first reading (`first_read`), and the next run that finds
+  the report on a fragment schedules it, unless the last re-reading is past. Reports first read before this are not
+  re-read.
+- **Date and link.** Both are those of the page of the report (its "Condividi" link), not of the link it was asked
+  by: a date its author corrected still answers under the old link, so it is picked up at the next re-reading (a
+  fragment listing another link does not read the report again by itself). The recording has one: a report listed on
+  2026-11-27, dated the day before by its page, read a month later.
 - **Older reports.** No list goes back in time: the page of a route lists all its reports. The backfill walks the
   route page of every route of the sitemaps (about 40 000, by slug; the list of slugs is read once and cached as
   `sitemap:routes`) and asks for each report from the floor that is not stored yet, alone: the report URL with the
   header `X-Request-Type: fetch`, as the route page does when a report is unfolded, answers its texts, snow line and
   GPX track only. A step makes 40 requests, route pages and reports together, so it reads fewer routes where there is
   more to read: about five weeks at a step every 30 minutes (some 25 000 to 30 000 reports besides the routes). A
-  route with more reports than a step can read is resumed (`route`, `below` in the cursor).
+  route with more reports than a step can read is resumed (`route`, `below` in the cursor). A route page or report
+  that does not answer is skipped, not asked again: the step ends `degraded` (`route_unread`, `report_unread`, both
+  also `lookup_failed`), and 3 in a row make it `down`, the cursor kept.
 - **Summit.** A title in the Gulliver order, `Giradili (Punta) – Wolfgang Gullich`, gives `summit_name` = `Punta Giradili`
   (the head put right, `places.reversed_summit`; none for `Falesia (...)` or `Cialma (la)...`), which the job resolves
   with the top altitude of the route when it has one ([Outings without coordinates](#outings-without-coordinates)).
@@ -907,8 +916,8 @@ in place.
   holds the 20 regions (as on-ice.it's table) and the 110 province codes (plus `SU`, Sud Sardegna, as the old
   provinces it covers), so a report without route coordinates gets the centroid of its province (`area_centroid`),
   or of its region when the code is unknown. Foreign regions are not in it (the country only).
-- **GPX.** The first track of a report ("Traccia GPX" on its page) is `gpx_url` when it is an `https` link to a `.gpx` file on
-  gulliver.it. The files are public, but hold personal data (times, heart rate) and fall under the terms of the site.
+- **GPX.** The first track of a report ("Traccia GPX" on its page, found by that label: a text may hold a link too)
+  is `gpx_url` when it is an `https` link to a `.gpx` file on gulliver.it. The files are public, but hold personal data (times, heart rate) and fall under the terms of the site.
 
 ## GPX tracks
 

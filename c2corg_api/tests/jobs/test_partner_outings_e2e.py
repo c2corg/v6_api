@@ -208,11 +208,12 @@ def test_dates_are_shifted_to_the_days_before_today(client, db_connection, world
 
     partner_days = days('skitour') | days('gulliver')
     # the newest skitour outings are of the day before the recording (the API
-    # dates them at 00:00 and lists them the day after), so yesterday here;
-    # gulliver has a report of the day of its recording, so today
+    # dates them at 00:00 and lists them the day after), so yesterday here; the
+    # newest gulliver reports too: the one the front page dates the day of the
+    # recording is of the day before by its own page, which counts
     yesterday = TODAY - datetime.timedelta(days=1)
     assert max(days('skitour')) == yesterday.isoformat()
-    assert max(days('gulliver')) == TODAY.isoformat()
+    assert max(days('gulliver')) == yesterday.isoformat()
     assert min(partner_days) >= (TODAY - datetime.timedelta(days=14)).isoformat()
     by_id = {item['id']: item for item in answer['items']}
     # skitour: recorded on 2026-11-25 (the epochs are Paris midnights), harvested
