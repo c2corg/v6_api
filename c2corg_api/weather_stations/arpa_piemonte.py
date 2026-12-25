@@ -5,8 +5,8 @@ three regional networks (Piemonte, Liguria, Aosta Valley) and one JSON file by
 station with its last 3.5 days, every 30 minutes. It is not a documented API:
 what does not look as expected fails the source, and the stored data stays.
 
-Harvesters switched together with the one of the archive (arpa_piemonte_archive), (`harvest.weather.arpa_piemonte.enabled`),
-each with its own schedule:
+Harvesters switched together with the one of the archive (arpa_piemonte_archive)
+by `harvest.weather.arpa_piemonte.enabled`, each with its own schedule:
 
 - `weather.arpa_piemonte.stations`: the list, weekly. The codes of the stations
   kept are the state of its source;

@@ -273,15 +273,11 @@ class ArpaPiemonteArchiveHarvester(Harvester):
                 continue
             params = {key: measuring_point, 'data_min': _since(state.data.get(name))}
             content[name] = list(pages(path, params))
-        return Payload(
-            json.dumps(content, sort_keys=True).encode(), 'application/json'
-        )
+        return Payload(json.dumps(content, sort_keys=True).encode(), 'application/json')
 
     def store(self, session, source, payload):
         datasets = json.loads(payload.content)
-        written = save_days(
-            session, days_of(station_id(PROVIDER, source), datasets)
-        )
+        written = save_days(session, days_of(station_id(PROVIDER, source), datasets))
         # the last day got, by dataset: the snow is months behind the weather
         row = session.get(HarvestSource, self.source_id(source))
         state = dict((row and row.state) or {})

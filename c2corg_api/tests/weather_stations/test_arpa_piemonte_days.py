@@ -92,7 +92,11 @@ def test_the_days_of_arpa_rows(db_session):
     assert summary(db_session, PIE, 18) == ('archive', None, 70)
     # 2 observations only, a partial day: the archive took it over, and keeps it
     taken = day(db_session, PIE, 21)
-    assert (taken.source, taken.snow_depth, taken.temperature_min) == ('archive', 90, -20)
+    assert (taken.source, taken.snow_depth, taken.temperature_min) == (
+        'archive',
+        90,
+        -20,
+    )
     assert taken.new_snow_24h == 12
 
 
