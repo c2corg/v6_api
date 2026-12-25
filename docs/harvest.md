@@ -206,16 +206,19 @@ real forecasts published before them. Once after deploying the fix, on each envi
 scheduler run the new image (the previous one could store them again), in the API container:
 
 ```sh
-make backfill-norway-bulletins
-# or: python c2corg_api/scripts/jobs/backfill_norway_bulletins.py <production.ini> [--from 2026-12-17]
+python c2corg_api/scripts/jobs/backfill_norway_bulletins.py production.ini [--from 2026-12-17]
+# development only (development.ini): make backfill-norway-bulletins
 ```
 
-(`jobs/backfill_norway_bulletins.py`) deletes the stored placeholders (published at the start of their own day, which
-no forecast is) and restores the forecasts they hid, then asks NVE the days since 2026-12-17 (24 requests, a second
+(`jobs/backfill_norway_bulletins.py`) deletes the stored placeholders (no danger rating, and published at the start of
+their own day) and restores the forecasts they hid, then asks NVE the days since 2026-12-17 (24 requests, a second
 apart, `AvalancheWarningByRegion/Detail/{region}/2/{from}/{to}`) for those already pruned. It never deletes a
 forecast. Idempotent; it exits 1 and names the regions NVE gave nothing for: run it again. Then check that
 `GET /avalanche/days?from=<day>&to=<today>&regions=NO` has 24 rows a day with a `danger.max`. Delete the job, its
 script and this section afterwards.
+
+Do not run it around 02:00 (scheduler time), when the daily `prune_harvest` could delete a forecast being restored;
+running it again afterwards is safe.
 
 ## Avalanche regions
 

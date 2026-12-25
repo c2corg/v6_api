@@ -273,6 +273,37 @@ def _download(url, headers, opened):
         )
 
 
+def download(url, headers):
+    """Return the Payload of a URL, downloaded in MAX_DOWNLOAD_SECONDS at most."""
+    # The deadline must hold while a read is pending (a server sending a
+    # byte per timeout never trips `timeout`): download in a thread, and
+    # close the response from here when time is up.
+    outcome = {}
+    opened = {}
+
+    def run():
+        try:
+            outcome['payload'] = _download(url, headers, opened)
+        except BaseException as e:
+            outcome['error'] = e
+
+    thread = threading.Thread(target=run, daemon=True, name='pyavacore')
+    thread.start()
+    thread.join(MAX_DOWNLOAD_SECONDS)
+    if thread.is_alive():
+        opened['expired'] = True
+        response = opened.get('response')
+        if response is not None:
+            response.close()
+        raise UpstreamError(f'{url} took too long to answer')
+    if 'error' in outcome:
+        e = outcome['error']
+        if isinstance(e, requests.exceptions.RequestException):
+            raise UpstreamError(str(e)) from e
+        raise e
+    return outcome['payload']
+
+
 class PyAvaCoreHarvester(Harvester):
     """The services read through pyAvaCore (sources: `NO:NO-3011`, `IS`)."""
 
@@ -297,33 +328,7 @@ class PyAvaCoreHarvester(Harvester):
         url = feed.url_for(key)
         # A validator for yesterday's ICGC URL cannot validate today's.
         headers = {} if '{date}' in feed.url_template else state.conditional_headers()
-        # The deadline must hold while a read is pending (a server sending a
-        # byte per timeout never trips `timeout`): download in a thread, and
-        # close the response from here when time is up.
-        outcome = {}
-        opened = {}
-
-        def download():
-            try:
-                outcome['payload'] = _download(url, headers, opened)
-            except BaseException as e:
-                outcome['error'] = e
-
-        thread = threading.Thread(target=download, daemon=True, name='pyavacore')
-        thread.start()
-        thread.join(MAX_DOWNLOAD_SECONDS)
-        if thread.is_alive():
-            opened['expired'] = True
-            response = opened.get('response')
-            if response is not None:
-                response.close()
-            raise UpstreamError(f'{url} took too long to answer')
-        if 'error' in outcome:
-            e = outcome['error']
-            if isinstance(e, requests.exceptions.RequestException):
-                raise UpstreamError(str(e)) from e
-            raise e
-        return outcome['payload']
+        return download(url, headers)
 
     def store(self, session, source, payload):
         # no bulletin (404)

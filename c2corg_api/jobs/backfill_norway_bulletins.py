@@ -11,7 +11,6 @@ import logging
 import time
 from datetime import date, datetime, timedelta
 
-import requests
 from sqlalchemy import delete
 from sqlalchemy.exc import OperationalError
 
@@ -55,11 +54,11 @@ def backfill(
             time.sleep(pause)
         try:
             url = f'{feed.url_for(region_id)}{since}/{until}'
-            payload = pyavacore._download(url, {}, {})
+            payload = pyavacore.download(url, {})
             found = []
             if payload.content:
                 found = pyavacore.bulletins(feed, region_id, payload.content)
-        except (requests.RequestException, UpstreamError) as e:
+        except UpstreamError as e:
             progress(f'{region_id}: {e}')
             failed.append(region_id)
             continue
@@ -86,13 +85,16 @@ def backfill(
 
 
 def _remove_placeholders(session):
-    # a stored placeholder is published at the start of its own day, which no
-    # forecast is. Bulletins first, then days: the order of store.save
+    # a stored placeholder has no rating and is published at the start of its
+    # own day; a rated forecast is never deleted, whatever its times.
+    # Bulletins first, then days: the order of store.save
     bulletin, region = AvalancheBulletin, AvalancheBulletinRegion
     session.execute(
         delete(bulletin).where(
             bulletin.provider == 'NO',
             bulletin.publication_time == bulletin.valid_start,
+            # level 0 of NVE, as pyAvaCore rates it
+            bulletin.caaml[('dangerRatings', '0', 'mainValue')].astext == 'no_snow',
         )
     )
     days = session.execute(
@@ -100,6 +102,7 @@ def _remove_placeholders(session):
         .where(
             region.region_id.like('NO-%'),
             region.publication_time == region.valid_start,
+            region.max_rating.is_(None),
         )
         .returning(region.region_id, region.main_date)
     ).all()

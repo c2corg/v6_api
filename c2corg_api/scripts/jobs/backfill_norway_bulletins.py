@@ -1,9 +1,13 @@
 """Rebuild the stored Norwegian avalanche bulletins (temporary).
 
-`make backfill-norway-bulletins`. Whoever deploys the fix of the unrated days
-of NVE runs it once on each environment, after both the API and the scheduler
-run the new image: the previous one could store them again. Safe to run again,
-and while the harvest runs; exit 1 if a region failed. See
+Whoever deploys the fix of the unrated days of NVE runs it once on each
+environment, after both the API and the scheduler run the new image (the
+previous one could store them again), in the API container:
+`python c2corg_api/scripts/jobs/backfill_norway_bulletins.py production.ini`.
+`make backfill-norway-bulletins` is for development only (development.ini).
+Safe to run again, and while the harvest runs, but not around 02:00 (scheduler
+time), when the daily prune could delete a forecast being restored; running it
+again afterwards is safe. Exit 1 if a region failed. See
 `c2corg_api/jobs/backfill_norway_bulletins.py`.
 """
 

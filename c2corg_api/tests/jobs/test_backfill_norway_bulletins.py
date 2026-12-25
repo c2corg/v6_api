@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 import pytest
+import requests
 from sqlalchemy import select
 
 from c2corg_api.avalanche_bulletins import store
@@ -109,7 +110,12 @@ def stamps(session):
 
 
 def backfill(session, content, status=200):
-    with patch(GET, side_effect=lambda *a, **k: answer(status, content)) as get:
+    def fake_get(*args, **kwargs):
+        if isinstance(content, Exception):
+            raise content
+        return answer(status, content)
+
+    with patch(GET, side_effect=fake_get) as get:
         counts = backfill_norway_bulletins.backfill(
             session,
             since=date(2026, 12, 17),
@@ -182,10 +188,11 @@ def test_backfill_refills_a_pruned_day(session):
     ('status', 'content'),
     [
         (500, b''),
+        (200, requests.exceptions.ConnectionError('down')),
         (200, b'[]'),
         (200, as_answer(*(unrated(day) for day in norway_days()))),
     ],
-    ids=['error', 'empty', 'placeholders'],
+    ids=['error', 'down', 'empty', 'placeholders'],
 )
 def test_backfill_failed_region(session, status, content):
     seed(session)
@@ -200,6 +207,19 @@ def test_backfill_failed_region(session, status, content):
     # the placeholders are gone, the forecast they hid is back
     assert bulletins(session) == real
     assert days(session) == {date(2026, 12, 16): 1, DAY_18: 1}
+
+
+def test_backfill_keeps_a_rated_bulletin_published_at_its_start(session):
+    _, d18, _ = norway_days()
+    bulletin = copy.deepcopy(norway([d18])[0])
+    bulletin['publicationTime'] = bulletin['validTime']['startTime']
+    store.save(session, 'NO', 'en', [bulletin])
+    session.commit()
+    stored = bulletins(session), days(session), stamps(session)
+    counts, _ = backfill(session, b'[]')
+    assert counts['removed'] == 0
+    assert (bulletins(session), days(session), stamps(session)) == stored
+    assert stored[1] == {DAY_18: 1}
 
 
 def test_backfill_before_the_first_harvest(session):
