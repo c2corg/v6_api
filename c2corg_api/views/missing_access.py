@@ -302,6 +302,8 @@ def _accesses_of_waypoints(route_ids):
         .outerjoin(origins, origins.c.document_id == of_route.child_document_id)
         .where(
             of_route.child_document_id.in_(route_ids),
+            # not the routes linked to it
+            of_route.parent_document_type == WAYPOINT_TYPE,
             DocumentGeometry.geom.isnot(None),
         )
         .order_by(km, links.c.access_id, links.c.waypoint_id)

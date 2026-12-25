@@ -248,6 +248,17 @@ def test_suggestions_of_the_hut_first(client, session, docs, access_is_parent):
     assert all(s['access_of'] for s in suggestions)
 
 
+def test_suggestions_not_of_a_linked_route(client, session, docs):
+    """The access of another route is not one of the waypoints."""
+    other = _route(session, 'Variante', docs.summit)
+    _link(session, docs.access, other)
+    _link(session, other, docs.used_route)
+
+    (suggestion,) = _list(client)['documents'][0]['suggestions']
+    assert suggestion['document_id'] == docs.access.document_id
+    assert suggestion['access_of'] is None
+
+
 def test_suggestions_without_geometry(client, session, docs):
     _link(session, docs.access, docs.hut)
     _link(session, docs.hut, docs.used_route)
