@@ -85,7 +85,14 @@ def _missing_routes(activity=None):
     """Return the conditions of the routes without access."""
     accesses = _accesses()
     # with an access of its own, or of the site it is a sector of
-    sites = _sites_below(accesses).cte('sites')
+    parents = (
+        select(_waypoints.c.document_id, _waypoints.c.waypoint_type)
+        .join(Association, Association.parent_document_id == _waypoints.c.document_id)
+        .join(accesses, accesses.c.document_id == Association.child_document_id)
+        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
+    )
+    # whichever is the parent of the other, as for the huts
+    sites = union(_sites_below(accesses), parents).cte('sites')
     served = union(select(sites), _sites_below(sites)).cte('served')
     conditions = [
         _documents.c.type == ROUTE_TYPE,

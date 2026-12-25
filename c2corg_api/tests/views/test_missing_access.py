@@ -197,6 +197,13 @@ def test_access_of_the_climbing_site(
     assert (route.document_id in _ids(client)) is listed
 
 
+def test_access_child_of_the_climbing_site(client, session, docs):
+    site = _waypoint(session, 'climbing_outdoor', 'Site')
+    route = _route(session, 'Voie', site, main_waypoint=site)
+    _link(session, site, docs.access)
+    assert route.document_id not in _ids(client)
+
+
 def test_access_of_the_parent_of_the_climbing_site(client, session, docs):
     sector = _waypoint(session, 'climbing_outdoor', 'Secteur')
     route = _route(
