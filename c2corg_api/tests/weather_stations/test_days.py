@@ -53,6 +53,37 @@ def summaries(observations):
     return {row['day']: row for row in days.summarize(observations)}
 
 
+def winds(*readings):
+    """Return the summary of a day of these (speed, direction), half-hourly."""
+    observations = [
+        observation(
+            utc(12, 18, 8) + timedelta(minutes=30 * i),
+            wind_speed=speed,
+            wind_direction=direction,
+        )
+        for i, (speed, direction) in enumerate(readings)
+    ]
+    day = summaries(observations)[date(2026, 12, 18)]
+    return (
+        day['wind_direction_main'],
+        day['wind_direction_main_share'],
+        day['wind_calm_share'],
+    )
+
+
+def test_the_main_direction_of_the_wind():
+    # both sides of the north are the same sector, not a mean in the south
+    assert winds((3, 350), (3, 10), (3, 180), (0, 0)) == (0, 50, 25)
+    # two opposite winds: the longest, not their mean
+    assert winds((2, 90), (2, 90), (9, 270)) == (90, 66.7, 0)
+    # on a tie, the windier one; 360 is the north
+    assert winds((2, 90), (5, 360)) == (0, 50, 0)
+    # a calm has no direction, a wind without one counts in the shares
+    assert winds((0.2, 90), (0.3, 270), (4, None), (4, None)) == (270, 25, 25)
+    assert winds((0, 90)) == (None, None, 100)
+    assert winds((None, 90)) == (None, None, None)
+
+
 def test_a_day_is_from_midnight_to_midnight_in_paris():
     # in winter, 23:00 UTC is midnight
     result = summaries(
@@ -242,14 +273,14 @@ def test_job_summarises_the_last_days(job_session):
     store.save_observations(
         job_session,
         [
-            observation(NOW - timedelta(days=50), snow_depth=10),
+            observation(NOW - timedelta(days=10), snow_depth=10),
             observation(NOW - timedelta(days=2), snow_depth=20),
         ],
     )
     job_session.commit()
     job.summarize_weather_days()
     # never summarised: from the start of the retention
-    assert stored_days(job_session) == [date(2026, 11, 4), date(2026, 12, 22)]
+    assert stored_days(job_session) == [date(2026, 12, 14), date(2026, 12, 22)]
 
 
 def test_job_goes_back_to_the_last_summary(job_session):

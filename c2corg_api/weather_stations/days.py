@@ -4,6 +4,7 @@ Computed the same way for every provider, from observations read from a file
 (a harvester) or from the database (c2corg_api.jobs.weather_stations).
 """
 
+from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import batched
 from zoneinfo import ZoneInfo
@@ -21,9 +22,13 @@ from c2corg_api.weather_stations.store import insert_rows
 # the time zone of the days
 TZ = ZoneInfo('Europe/Paris')
 # how long the observations are kept; the days are kept forever
-RETENTION = timedelta(days=400)
+RETENTION = timedelta(days=15)
 # the depth of a day is its reading of the morning
 MORNING = time(8)
+# m/s: under it, the wind is calm (Beaufort 0)
+CALM = 0.3
+# degrees of each of the 16 compass sectors
+SECTOR = 22.5
 BATCH = 500
 # a row with none of these has no reading: the checked depth of the morning
 # alone, or fields of `extra`
@@ -121,6 +126,8 @@ class _Day:
         self.lows = []
         self.highs = []
         self.winds = []
+        # the speeds of the wind by the sector it came from, calms aside
+        self.sectors = defaultdict(list)
         self.gusts = []
         self.humidities = []
         self.precipitations = []
@@ -139,7 +146,10 @@ class _Day:
         if (checked := value('snow_depth_checked')) is not None:
             self.checked = checked
         _append(self.temperatures, value('temperature'))
-        _append(self.winds, value('wind_speed'))
+        speed, direction = value('wind_speed'), value('wind_direction')
+        _append(self.winds, speed)
+        if speed is not None and speed >= CALM and direction is not None:
+            self.sectors[int((direction + SECTOR / 2) // SECTOR) % 16].append(speed)
         _append(self.humidities, value('humidity'))
         # without the extremes of the hour (ARPA), the readings give them
         if value('temperature_min') is None:
@@ -160,6 +170,8 @@ class _Day:
             self.new_snow.append((o.time, o.new_snow_hours, new_snow))
 
     def columns(self):
+        direction, share = _main_direction(self.sectors, len(self.winds))
+        calms = sum(speed < CALM for speed in self.winds)
         return {
             'source': 'observations' if self.observations else 'archive',
             'observations': self.observations or None,
@@ -173,6 +185,9 @@ class _Day:
             'wind_speed_mean': _mean(self.winds),
             'wind_speed_max': max(self.winds, default=None),
             'wind_gust_max': max(self.gusts, default=None),
+            'wind_direction_main': direction,
+            'wind_direction_main_share': share,
+            'wind_calm_share': _percent(calms, len(self.winds)),
             'humidity_mean': _mean(self.humidities),
             'precipitation': (
                 round(sum(self.precipitations), 2) if self.precipitations else None
@@ -191,6 +206,22 @@ def _append(values, value):
 
 def _mean(values):
     return round(sum(values) / len(values), 2) if values else None
+
+
+def _percent(count, total):
+    return round(100 * count / total, 1) if total else None
+
+
+def _main_direction(sectors, readings):
+    """Return the sector with the most readings, and its share of them.
+
+    On a tie, the windier one. (None, None) without a direction: a mean of the
+    degrees would mean nothing for two opposite winds (a valley, day and night).
+    """
+    if not sectors:
+        return None, None
+    sector = max(sectors, key=lambda s: (len(sectors[s]), sum(sectors[s]), -s))
+    return sector * SECTOR, _percent(len(sectors[sector]), readings)
 
 
 def _new_snow_24h(measures):

@@ -74,7 +74,7 @@ Active = Annotated[
 StationId = Annotated[
     str, Path(description='The id of a station, `meteofrance:06073005`.')
 ]
-Days = Annotated[int, Query(ge=1, le=31, description='How many days, back from now.')]
+Days = Annotated[int, Query(ge=1, le=15, description='How many days, back from now.')]
 
 
 def include(app):
