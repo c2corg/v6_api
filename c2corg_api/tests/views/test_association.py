@@ -5,7 +5,7 @@ import pytest
 
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association, AssociationLog
-from c2corg_api.models.document import DocumentLocale
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.feed import update_feed_document_create
 from c2corg_api.models.image import Image
 from c2corg_api.models.outing import OUTING_TYPE, Outing
@@ -1205,3 +1205,90 @@ def test_update_image_last_document(client, docs):
     )
 
     assert_error(response.json['errors'], 'Bad Request', LAST_DOCUMENT_OF_IMAGE)
+
+
+@pytest.fixture
+def accesses(session):
+    """Two access waypoints, with different public transportation ratings."""
+    good, poor = (
+        Waypoint(
+            waypoint_type='access', elevation=500, public_transportation_rating=rating
+        )
+        for rating in ('good service', 'poor service')
+    )
+    session.add_all([good, poor])
+    session.flush()
+    return good, poor
+
+
+def _pt_rating_of(session, route):
+    session.refresh(route)
+    return route.public_transportation_rating
+
+
+def test_link_access_updates_route_pt_rating(client, session, docs, accesses):
+    good, poor = accesses
+    route_id = docs.route1.document_id
+    docs.route1.route_types = ['return_same_way']
+    session.flush()
+
+    # another type of waypoint changes nothing
+    _link(client, docs.waypoint1.document_id, route_id)
+    assert _pt_rating_of(session, docs.route1) is None
+
+    _link(client, poor.document_id, route_id)
+    assert _pt_rating_of(session, docs.route1) == 'poor service'
+
+    # the best of the accesses of a return trip
+    _link(client, good.document_id, route_id)
+    assert _pt_rating_of(session, docs.route1) == 'good service'
+
+    # the other routes keep theirs
+    assert _pt_rating_of(session, docs.route2) is None
+
+
+def test_unlink_access_updates_route_pt_rating(client, session, docs, accesses):
+    good, poor = accesses
+    route_id = docs.route1.document_id
+    docs.route1.route_types = ['return_same_way']
+    session.flush()
+    for waypoint in (docs.waypoint1, good, poor):
+        _link(client, waypoint.document_id, route_id)
+    assert _pt_rating_of(session, docs.route1) == 'good service'
+
+    _unlink(client, good.document_id, route_id)
+    assert _pt_rating_of(session, docs.route1) == 'poor service'
+
+    # the ends given the other way round
+    _unlink(client, route_id, poor.document_id)
+    assert _pt_rating_of(session, docs.route1) == 'unknown service'
+
+
+def test_link_access_to_waypoint_updates_no_route(client, session, docs, accesses):
+    good, _ = accesses
+    docs.route1.public_transportation_rating = 'no service'
+    session.flush()
+
+    _link(client, good.document_id, docs.waypoint1.document_id)
+
+    assert _pt_rating_of(session, docs.route1) == 'no service'
+
+
+def test_link_accesses_at_the_same_place_to_a_traverse(client, session, docs):
+    docs.route1.route_types = ['traverse']
+    accesses = [
+        Waypoint(
+            waypoint_type='access',
+            elevation=500,
+            public_transportation_rating='good service',
+            geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
+        )
+        for _ in range(3)
+    ]
+    session.add_all(accesses)
+    session.flush()
+
+    for access in accesses:
+        _link(client, access.document_id, docs.route1.document_id)
+
+    assert _pt_rating_of(session, docs.route1) == 'good service'
