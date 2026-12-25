@@ -42,6 +42,7 @@ from c2corg_api.web import (
     user_actions,
     users,
     videos,
+    weather_stations,
 )
 from c2corg_api.web.auth import TokenValidationMiddleware
 from c2corg_api.web.checks import Refused, refused_response
@@ -144,6 +145,7 @@ def create_fastapi_app(settings, registry=None):
     avalanche_days.include(app)
     avalanche_regions.include(app)
     airspaces.include(app)
+    weather_stations.include(app)
     videos.include(app)
     pwned_passwords.include(app)
     partner_outings.include(app)

@@ -60,6 +60,7 @@ def harvesters(settings=None):
     from c2corg_api.avalanche_bulletins.region_polygons import RegionsHarvester
     from c2corg_api.jobs.harvest_partner_outings import partner_harvesters
     from c2corg_api.waypoint_restrictions.ffvl import FfvlRestrictionsHarvester
+    from c2corg_api.weather_stations.meteofrance import MeteoFranceStationsHarvester
 
     return [
         MeteoFranceHarvester(),
@@ -68,6 +69,7 @@ def harvesters(settings=None):
         RegionsHarvester(),
         FfvlRestrictionsHarvester(),
         OpenAipAirspacesHarvester(),
+        MeteoFranceStationsHarvester(),
         *partner_harvesters(settings or {}),
     ]
 

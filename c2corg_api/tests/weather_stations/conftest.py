@@ -1,6 +1,10 @@
 import pytest
 from sqlalchemy.orm import Session
 
+from c2corg_api.tests.harvest.conftest import clock, harvest_session
+
+__all__ = ['clock', 'harvest_session']
+
 
 @pytest.fixture
 def db_session(db_connection):
