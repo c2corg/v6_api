@@ -126,7 +126,7 @@ class WeatherObservation(Base):
             '(new_snow IS NULL) = (new_snow_hours IS NULL)',
             name='weather_observations_new_snow_check',
         ),
-        # with the default 20 %, the rows pruned in some three days would wait for
+        # with the default 20 %, the rows pruned in some six days would wait for
         # a vacuum before their space is used again
         {'schema': schema, 'postgresql_with': AUTOVACUUM},
     )
