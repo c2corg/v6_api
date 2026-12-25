@@ -1,7 +1,7 @@
 """Add the routes and huts a moderator told need no access.
 
 Revision ID: a4d9c2e7f5b1
-Revises: d5b8e2f4a9c1
+Revises: 9c4e7a2b6d18
 Create Date: 2026-12-25 16:00:00.000000
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = 'a4d9c2e7f5b1'
-down_revision = 'd5b8e2f4a9c1'
+down_revision = '9c4e7a2b6d18'
 branch_labels = None
 depends_on = None
 
