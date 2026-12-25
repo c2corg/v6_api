@@ -255,6 +255,34 @@ def test_suggestions_of_the_hut_first(client, session, docs, access_is_parent):
     assert all(s['access_of'] for s in suggestions)
 
 
+def test_suggestions_at_most_three_nearest(client, session, docs):
+    near = [_waypoint(session, 'access', f'P{dx}', dx) for dx in (4000, 2000, 3000)]
+
+    suggestions = _list(client)['documents'][0]['suggestions']
+    assert [s['document_id'] for s in suggestions] == [
+        docs.access.document_id,
+        near[1].document_id,
+        near[2].document_id,
+    ]
+
+
+def test_suggestions_at_most_three_of_the_waypoints(client, session, docs):
+    # all farther than the limit of the nearest ones
+    far = [_waypoint(session, 'access', f'P{dx}', dx) for dx in (90000, 80000, 70000)]
+    for access in (*far, docs.far_access):
+        _link(session, access, docs.hut)
+    _link(session, docs.hut, docs.used_route)
+
+    suggestions = _list(client)['documents'][0]['suggestions']
+    assert [s['document_id'] for s in suggestions] == [
+        far[2].document_id,
+        far[1].document_id,
+        far[0].document_id,
+        docs.access.document_id,
+    ]
+    assert [bool(s['access_of']) for s in suggestions] == [True, True, True, False]
+
+
 def test_suggestions_not_of_a_linked_route(client, session, docs):
     """The access of another route is not one of the waypoints."""
     other = _route(session, 'Variante', docs.summit)

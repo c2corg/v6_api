@@ -26,6 +26,8 @@ from c2corg_api.models.document import (
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.document_topic import DocumentTopic
 from c2corg_api.models.es_sync import ESDeletedDocument, ESDeletedLocale
+from c2corg_api.models.image_duplicate import DismissedImageDuplicate
+from c2corg_api.models.missing_access import DismissedMissingAccess
 from c2corg_api.models.route import ArchiveRoute
 from c2corg_api.models.waypoint import WaypointLocale
 from c2corg_api.tests import auth_headers
@@ -733,6 +735,39 @@ def test_forget_user_others_untouched(client, session, user_ids, docs):  # noqa:
     assert forget_user(user_ids['moderator'], user_ids['contributor']) == (0, 0)
 
     assert _entry(session, docs.outing1.document_id) is not None
+
+
+def test_forget_user_who_dismissed(client, session, user_ids, docs):  # noqa: F811
+    """The decisions of a moderator are kept without their author."""
+    moderator = user_ids['moderator']
+    image_id = docs.image1.document_id
+    other_id = docs.article1.document_id
+    session.add_all(
+        [
+            DismissedImageDuplicate(
+                image1_id=min(image_id, other_id),
+                image2_id=max(image_id, other_id),
+                dismissed_by=moderator,
+            ),
+            DismissedMissingAccess(
+                document_id=image_id, reason='By boat', dismissed_by=moderator
+            ),
+        ]
+    )
+    session.flush()
+    _image_service.calls = []
+    with HTTMock(_image_service):
+        _delete(client, image_id)
+
+    assert forget_user(moderator, user_ids['contributor2']) == (0, 1)
+
+    session.expire_all()
+    tables = _entry(session, image_id).snapshot['tables']
+    (pair,) = tables['guidebook.dismissed_image_duplicates']
+    (dismissed,) = tables['guidebook.dismissed_missing_accesses']
+    assert pair['dismissed_by'] is None
+    assert dismissed['dismissed_by'] is None
+    assert dismissed['reason'] == 'By boat'
 
 
 def test_merge_user_accounts(client, session, user_ids, queue_config, docs):  # noqa: F811

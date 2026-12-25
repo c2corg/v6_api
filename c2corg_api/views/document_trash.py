@@ -1046,6 +1046,13 @@ _USER_COLUMNS = {
     DocumentChange.__table__.fullname: ('user_id',),
 }
 
+# the kept decisions of the moderators: they lose their author with the account,
+# as in their tables (ON DELETE SET NULL)
+_DISMISSED_TABLES = (
+    DismissedImageDuplicate.__table__.fullname,
+    DismissedMissingAccess.__table__.fullname,
+)
+
 
 def _kept_user_ids(entry):
     tables = entry.snapshot['tables']
@@ -1055,6 +1062,8 @@ def _kept_user_ids(entry):
         for row in tables.get(name, [])
         for column in columns
     }
+    for name in _DISMISSED_TABLES:
+        ids.update(row['dismissed_by'] for row in tables.get(name, []))
     for row in tables.get(DocumentChange.__table__.fullname, []):
         ids.update(int(i) for i in _kept_value(row['user_ids']) or [])
     for name in (Association.__table__.fullname, AssociationLog.__table__.fullname):
@@ -1071,6 +1080,10 @@ def _replace_user(tables, user_id, target_user_id):
             for column in columns:
                 if row[column] == user_id:
                     row[column] = target_user_id
+    for name in _DISMISSED_TABLES:
+        for row in tables.get(name, []):
+            if row['dismissed_by'] == user_id:
+                row['dismissed_by'] = None
     for row in tables.get(DocumentChange.__table__.fullname, []):
         ids = [int(i) for i in _kept_value(row['user_ids']) or []]
         if user_id in ids:
