@@ -242,7 +242,7 @@ Three settings, empty in production, keep the database and the requests to the p
 | --- | --- |
 | `weather_stations.meteofrance.departments` (`weather_meteofrance_departments`) | only these départements are read, e.g. `73` |
 | `weather_stations.arpa_piemonte.stations` (`weather_arpa_piemonte_stations`) | only these stations are harvested, archive included (the list of the stations is still read) |
-| `weather_stations.retention_days` (`weather_retention_days`) | observations kept, 30 if empty; the daily summaries stay forever |
+| `weather_stations.retention_days` (`weather_retention_days`) | observations kept, 30 if empty, at least 4; the daily summaries stay forever |
 
 A station stored before it was left out stays, without new observations.
 

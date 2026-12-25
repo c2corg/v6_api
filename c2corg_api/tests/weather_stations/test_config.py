@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from c2corg_api.harvest import runner
 from c2corg_api.weather_stations import config, days
 from c2corg_api.weather_stations.meteofrance import DEPARTMENTS
@@ -29,3 +31,9 @@ def test_retention_setting():
     assert days.retention_start(NOW, week) == days.retention_start(NOW) + timedelta(
         days=23
     )
+
+
+@pytest.mark.parametrize('value', ['-1', '0', '3'])
+def test_retention_too_short(value):
+    with pytest.raises(ValueError, match='under 4'):
+        config.retention({'weather_stations.retention_days': value})

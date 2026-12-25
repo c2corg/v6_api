@@ -5,6 +5,10 @@ Each is empty in production: every station, and the observations of 30 days.
 
 from datetime import timedelta
 
+# the ARPA feed sends the last 3.5 days again: a shorter retention would delete a
+# day before its last corrections
+MIN_RETENTION_DAYS = 4
+
 
 def chosen(settings, key, sources):
     """Return the sources listed by the setting (comma separated), else all."""
@@ -16,4 +20,10 @@ def chosen(settings, key, sources):
 def retention(settings):
     """Return `weather_stations.retention_days`, None if not set (the default)."""
     value = str((settings or {}).get('weather_stations.retention_days', '')).strip()
-    return timedelta(days=int(value)) if value else None
+    if not value:
+        return None
+    if int(value) < MIN_RETENTION_DAYS:
+        raise ValueError(
+            f'weather_stations.retention_days: {value}, under {MIN_RETENTION_DAYS}'
+        )
+    return timedelta(days=int(value))
