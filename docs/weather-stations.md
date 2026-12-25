@@ -137,6 +137,13 @@ the day before.
 - `temperature_min`, `temperature_max`: of the extremes of the hours, of the readings without them (ARPA);
   `temperature_mean`, `wind_speed_mean`, `humidity_mean`: of the readings.
 - `precipitation`: the sum of the rows on the hour.
+- `wind_direction_main`: the compass sector (16 of 22.5°, as ARPA's `settore_prevalente`) with the most readings,
+  calms aside; on a tie, the windier one. Not a mean of the degrees, which would give south for winds from 350° and
+  10°, and nothing meaningful for the two opposite winds of a valley (day and night).
+- `wind_direction_main_share`, `wind_calm_share` (%): how much of the day the wind came from that sector (a steady or
+  a shifting wind), and was calm, under 0.3 m/s (Beaufort 0). The archive of ARPA gives both as minutes of the day.
+- The daily figures are those every provider can give, its archive included: no direction of the strongest wind,
+  which the archive of ARPA does not have.
 
 The job `maintain_weather_observations` (`jobs/weather_stations.py`, daily at 02:30, with the harvest on) computes again
 the days of every station which are still kept (further back when its last summary is older), then deletes the
@@ -146,7 +153,8 @@ too, as it reads them.
 ## Volume
 
 449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
-3.6 million rows for 400 days, 1.6 GB with the index, of which 0.9 GB are `extra` (measured, 2026-12-24). No partitions:
+about 9,100 observations a day, so 140,000 rows and 60 MB with the index for 15 days (extrapolated from 436 bytes a
+row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
 The scheduler runs on a VM of 1 GB without swap: a file of Météo-France is about 200 MB once unzipped, so it is read as
