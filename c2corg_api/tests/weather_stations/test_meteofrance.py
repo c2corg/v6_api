@@ -264,9 +264,11 @@ def test_a_later_harvest_reads_the_last_30_days(db_session, now):
     auron = sample.row('06120401', '2026122110', AAAAMMJJHH='2026110100')
     now['now'] += timedelta(days=1)
     harvest(db_session, sample.file([*changed, auron]), previous=stored.state)
-    assert observation(db_session, sample.ISOLA, utc(11, 1)).snow_depth == 23
     assert observation(db_session, sample.ISOLA, utc(12, 18)).snow_depth == 24
-    assert times(db_session, sample.AURON) == [utc(11, 1)]
+    # beyond the retention: a day, no observation
+    assert observation(db_session, sample.ISOLA, utc(11, 1)) is None
+    assert times(db_session, sample.AURON) == []
+    assert day(db_session, sample.AURON, date(2026, 11, 1)) is not None
     assert day(db_session, sample.ISOLA, date(2026, 11, 1)).snow_depth == 23
     assert day(db_session, sample.ISOLA, date(2026, 12, 18)).snow_depth == 24
 
@@ -281,7 +283,7 @@ def test_a_window_after_a_stop(db_session, now):
         sample.file([missed, latest]),
         previous={'until': '2026-11-10T00:00:00+00:00'},
     )
-    assert utc(11, 1) in times(db_session, sample.ISOLA)
+    assert day(db_session, sample.ISOLA, date(2026, 11, 1)).snow_depth == 23
 
 
 def test_older_than_the_retention_summarised_only(db_session, monkeypatch):
