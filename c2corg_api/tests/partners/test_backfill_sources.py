@@ -322,6 +322,26 @@ def test_gulliver_passes_over_failing_reports_when_the_site_answers():
     assert result.cursor == {'after': 'saurel-cima', 'left': 2}
 
 
+@pytest.mark.parametrize(
+    'end', ['/sitemap_index.xml', '/itinerari/saurel-cima/'], ids=['sitemap', 'link']
+)
+def test_gulliver_asks_nothing_of_another_site(end):
+    def elsewhere(response):
+        # the addresses of one sitemap, or of the reports of one route
+        old, new = (
+            (b'www.gulliver.it/route-sitemap2', b'other.example/route-sitemap2')
+            if end.endswith('.xml')
+            else (b'www.gulliver.it/itinerari/', b'other.example/itinerari/')
+        )
+        assert old in response.body
+        return dataclasses.replace(response, body=response.body.replace(old, new))
+
+    transport = Gulliver({end: elsewhere})
+    result = walk(transport)
+    assert all(url.startswith(f'{bf.gulliver.SITE}/') for url, _ in transport.calls)
+    assert result.cursor['done'] is True
+
+
 # -- bivouak.net -------------------------------------------------------------
 
 

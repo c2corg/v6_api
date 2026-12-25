@@ -438,3 +438,19 @@ def test_a_gulliver_step_that_goes_past_a_failed_request_is_degraded(db, down, c
     assert summary['upserted'] == 4  # one of the 5 is lost
     assert summary['cursor']['done'] is True  # the walk went past it
     assert state(db, 'gulliver').last_status == 'degraded'
+
+
+@pytest.mark.parametrize(
+    ('name', 'same_host'), [('gulliver', True), ('skitourenportal', False)]
+)
+def test_gulliver_is_not_followed_to_another_site(db, monkeypatch, name, same_host):
+    transport = backfill.backfill_transport
+    asked = []
+
+    def spy(*args, same_host_redirects=False):
+        asked.append(same_host_redirects)
+        return transport(*args)
+
+    monkeypatch.setattr(backfill, 'backfill_transport', spy)
+    backfill.backfill_source(db, name, SETTINGS, NOW, FLOOR, pages=1)
+    assert asked == [same_host]

@@ -192,8 +192,13 @@ def backfill_source(
         return {**summary, 'status': 'done', 'cursor': state.cursor}
 
     if transport is None:
+        # the addresses of gulliver are read from its pages: a redirect must
+        # not lead to another site
         transport = backfill_transport(
-            name, settings, backfiller.requests(pages, details)
+            name,
+            settings,
+            backfiller.requests(pages, details),
+            same_host_redirects=name == 'gulliver',
         )
     fixtures = isinstance(transport, FixtureTransport)
     secrets = _secrets(adapter_cls, fixtures)
