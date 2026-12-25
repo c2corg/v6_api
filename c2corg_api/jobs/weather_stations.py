@@ -6,7 +6,7 @@ summary, which is kept forever.
 """
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from sqlalchemy import Date, cast, delete, exists, func, select
 from sqlalchemy.orm import Session
@@ -21,9 +21,6 @@ from c2corg_api.weather_stations import days
 
 log = logging.getLogger(__name__)
 
-# the days computed again each time: more than what a provider corrects
-# afterwards (30 days, Météo-France)
-RECOMPUTED = timedelta(days=35)
 
 
 def maintain_weather_observations():
@@ -33,10 +30,11 @@ def maintain_weather_observations():
 
 
 def summarize_weather_days():
-    """Compute the summaries of the last days of each station.
+    """Compute the summaries of the days of each station which are still kept.
 
     From further back for a station whose last summary is older (the job was
-    not run for a while).
+    not run for a while). A correction of an older day comes from the harvester
+    (Météo-France computes the days of its file, 30 days back).
     """
     now = _now()
     today = days.day_of(now)
@@ -54,8 +52,8 @@ def summarize_weather_days():
         )
 
         def summarize(station):
-            first = min(today - RECOMPUTED, last.get(station, oldest))
-            return days.refresh(session, station, max(first, oldest), today)
+            first = min(oldest, last.get(station, oldest))
+            return days.refresh(session, station, first, today)
 
         count = _each_station(session, summarize)
     log.info('Weather stations: %d days summarised', count)

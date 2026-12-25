@@ -41,7 +41,7 @@ unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `sno
 `sensors` lists what the station measures, among `snow_depth`, `temperature`, `wind`, `humidity` and `precipitation`
 (`model.SENSORS`): no other value.
 
-`GET /weather-stations/{id}/observations?days=7` (1 to 31, back from now): the properties of the station, and the series
+`GET /weather-stations/{id}/observations?days=7` (1 to 15, back from now): the properties of the station, and the series
 as arrays of one length, at the cadence of the provider. A suspect value is null. Only the variables the station has:
 
 ```json
@@ -162,7 +162,7 @@ commercial community project, which the terms above allow, those limited to non 
 
 ## Days: `weather_observation_days`
 
-One row by station and day (Europe/Paris), **kept forever**; the observations are kept about 400 days. Computed from
+One row by station and day (Europe/Paris), **kept forever**; the observations are kept 15 days. Computed from
 the observations before they are pruned (`source = 'observations'`), or read from the archive of a provider
 (`archive`: ARPA `dati_giornalieri_nivo`), which does not replace the first.
 
@@ -187,10 +187,18 @@ the day before.
 - `temperature_min`, `temperature_max`: of the extremes of the hours, of the readings without them (ARPA);
   `temperature_mean`, `wind_speed_mean`, `humidity_mean`: of the readings.
 - `precipitation`: the sum of the rows on the hour.
+- `wind_direction_main`: the compass sector (16 of 22.5°, as ARPA's `settore_prevalente`) with the most readings,
+  calms aside; on a tie, the windier one. Not a mean of the degrees, which would give south for winds from 350° and
+  10°, and nothing meaningful for the two opposite winds of a valley (day and night).
+- `wind_direction_main_share`, `wind_calm_share` (%): how much of the day the wind came from that sector (a steady or
+  a shifting wind), and was calm, under 0.3 m/s (Beaufort 0). The archive of ARPA gives both as minutes of the day.
+- The daily figures are those every provider can give, its archive included: no direction of the strongest wind,
+  which the archive of ARPA does not have.
 
 The job `maintain_weather_observations` (`jobs/weather_stations.py`, daily at 02:30, with the harvest on) computes again
-the last 35 days of every station (further back when its last summary is older), then deletes the observations older
-than 400 days, station by station, never one whose day has no summary. A harvester may write days too, as it reads them.
+the days of every station which are still kept (further back when its last summary is older), then deletes the
+observations older than 15 days, station by station, never one whose day has no summary. A harvester may write days
+too, as it reads them.
 
 ### ARPA archive
 
@@ -210,7 +218,8 @@ station (13,000 days) took about 100 s, so two hours for all of them.
 ## Volume
 
 449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
-3.6 million rows for 400 days, 1.6 GB with the index, of which 0.9 GB are `extra` (measured, 2026-12-24). No partitions:
+about 9,100 observations a day, so 140,000 rows and 60 MB with the index for 15 days (extrapolated from 436 bytes a
+row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
 The scheduler has little memory: a file of Météo-France is about 200 MB once unzipped, so it is read as a stream
@@ -230,7 +239,7 @@ insert, not only of the update, which would lock its row, and a lock goes to the
 - **Schedule**: once a day from 07:15 UTC, again every hour until 13:00 while the file has not changed; one département
   a tick. A file is held as downloaded and read as a stream, twice (the stations, then their observations, a station at
   a time).
-- **Window**: at the first harvest of a station, its observations of the last 400 days are stored and the summaries of
+- **Window**: at the first harvest of a station, its observations of the last 15 days are stored and the summaries of
   all its days in the file computed (from 2025-01-01 in the files of 2025-2026); afterwards the last 30 days only,
   counted back from the last time of the previous harvest (values and quality codes are corrected later). Older
   observations are never stored.
@@ -238,4 +247,5 @@ insert, not only of the update, which would lock its row, and a lock goes to the
   `kind`: `manual` under 12 rows a day on average. `sensors`: the variables with a value in the file.
 - **Cost** (measured on a laptop, 2026-12-24, the files of 06, 20 and 73): 40 to 80 s for the first harvest of a
   département, 10 to 15 s afterwards, and at most 75 MB more than the 135 MB of the process. In all, 340 stations (160
-  automatic) and 1.5 million observations within the 400 days: about 1 GB of table and index, at 620 bytes a row.
+  automatic) and some 60,000 observations within the 15 days: about 40 MB of table and index, at 620 bytes a row
+  (extrapolated).
