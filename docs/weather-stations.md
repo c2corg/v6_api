@@ -41,7 +41,7 @@ unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `sno
 `sensors` lists what the station measures, among `snow_depth`, `temperature`, `wind`, `humidity` and `precipitation`
 (`model.SENSORS`): no other value.
 
-`GET /weather-stations/{id}/observations?days=7` (1 to 15, back from now): the properties of the station, and the series
+`GET /weather-stations/{id}/observations?days=7` (1 to 30, back from now): the properties of the station, and the series
 as arrays of one length, at the cadence of the provider. A suspect value is null. Only the variables the station has:
 
 ```json
@@ -162,7 +162,7 @@ commercial community project, which the terms above allow, those limited to non 
 
 ## Days: `weather_observation_days`
 
-One row by station and day (Europe/Paris), **kept forever**; the observations are kept 15 days. Computed from
+One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from
 the observations before they are pruned (`source = 'observations'`), or read from the archive of a provider
 (`archive`: ARPA `dati_giornalieri_nivo`), which does not replace the first.
 
@@ -197,7 +197,7 @@ the day before.
 
 The job `maintain_weather_observations` (`jobs/weather_stations.py`, daily at 02:30, with the harvest on) computes again
 the days of every station which are still kept (further back when its last summary is older), then deletes the
-observations older than 15 days, station by station, never one whose day has no summary. A harvester may write days
+observations older than 30 days, station by station, never one whose day has no summary. A harvester may write days
 too, as it reads them.
 
 ### ARPA archive
@@ -226,7 +226,7 @@ ARPA) fills the days of the Piemonte stations from the documented API
 ## Volume
 
 449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
-about 9,100 observations a day, so 140,000 rows and 60 MB with the index for 15 days (extrapolated from 436 bytes a
+about 9,100 observations a day, so 270,000 rows and 120 MB with the index for 30 days (extrapolated from 436 bytes a
 row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
@@ -247,7 +247,7 @@ insert, not only of the update, which would lock its row, and a lock goes to the
 - **Schedule**: once a day from 07:15 UTC, again every hour until 13:00 while the file has not changed; one département
   a tick. A file is held as downloaded and read as a stream, twice (the stations, then their observations, a station at
   a time).
-- **Window**: at the first harvest of a station, its observations of the last 15 days are stored and the summaries of
+- **Window**: at the first harvest of a station, its observations of the last 30 days are stored and the summaries of
   all its days in the file computed (from 2025-01-01 in the files of 2025-2026); afterwards the last 30 days only,
   counted back from the last time of the previous harvest (values and quality codes are corrected later). Older
   observations are never stored.
@@ -255,5 +255,5 @@ insert, not only of the update, which would lock its row, and a lock goes to the
   `kind`: `manual` under 12 rows a day on average. `sensors`: the variables with a value in the file.
 - **Cost** (measured on a laptop, 2026-12-24, the files of 06, 20 and 73): 40 to 80 s for the first harvest of a
   département, 10 to 15 s afterwards, and at most 75 MB more than the 135 MB of the process. In all, 340 stations (160
-  automatic) and some 60,000 observations within the 15 days: about 40 MB of table and index, at 620 bytes a row
+  automatic) and some 120,000 observations within the 30 days: about 75 MB of table and index, at 620 bytes a row
   (extrapolated).

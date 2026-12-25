@@ -298,7 +298,7 @@ def test_job_goes_back_to_the_last_summary(job_session):
 
 def test_job_prunes_after_the_retention(job_session):
     kept = days.retention_start(NOW)
-    assert kept == datetime(2026, 12, 8, 23, tzinfo=UTC)
+    assert kept == datetime(2026, 11, 23, 23, tzinfo=UTC)
     store.save_observations(
         job_session,
         [
@@ -315,8 +315,8 @@ def test_job_prunes_after_the_retention(job_session):
         select(WeatherObservation.snow_depth).order_by(WeatherObservation.time)
     ).all() == [12, 13]
     # summarised before they are deleted
-    assert stored_days(job_session) == [date(2026, 11, 9), date(2026, 12, 8)]
-    last = job_session.get(WeatherObservationDay, (STATION.id, date(2026, 12, 8)))
+    assert stored_days(job_session) == [date(2026, 10, 25), date(2026, 11, 23)]
+    last = job_session.get(WeatherObservationDay, (STATION.id, date(2026, 11, 23)))
     assert (last.precipitation, last.snow_depth_max) == (3, 11)
     # once more: nothing left to do, the summaries stay
     job.prune_weather_observations()

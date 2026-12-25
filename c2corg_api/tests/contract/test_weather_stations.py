@@ -197,7 +197,7 @@ class TestWeatherStations:
             'temperature': [-1.2, -1.4],
         }
         longer = browser.get(
-            f'/weather-stations/{ISOLA.id}/observations', params={'days': '15'}
+            f'/weather-stations/{ISOLA.id}/observations', params={'days': '30'}
         )
         assert longer.json['series']['snow_depth'] == [10, 52, None]
 
