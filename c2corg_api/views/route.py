@@ -471,26 +471,28 @@ def update_pt_rating(route, waypoint_extrapolation=True):
     based on provided ending and starting waypoints
     If none are provided, an extrapolation can be done.
     """
-    if waypoint_extrapolation:
-        linked_access_waypoints = _get_linked_waypoints_pt_ratings(route)
-        starting_waypoints, ending_waypoints = _find_starting_and_ending_points(
-            linked_access_waypoints, route.route_types
-        )
-    else:
-        starting_waypoints, ending_waypoints = [], []
-
-    public_transportation_rating = _pt_rating(
-        starting_waypoints, ending_waypoints, route.route_types
-    )
-    # a route that does not show it (slacklining) keeps none, as a save
-    # leaves it (see models.hidden_fields)
-    if 'public_transportation_rating' in hidden_fields(route)[0]:
-        public_transportation_rating = None
+    accesses = _get_linked_waypoints_pt_ratings(route) if waypoint_extrapolation else []
+    public_transportation_rating = compute_pt_rating(route, accesses)
 
     DBSession.query(Route).filter(Route.document_id == route.document_id).update(
         {Route.public_transportation_rating: public_transportation_rating},
         synchronize_session=False,
     )
+
+
+def compute_pt_rating(route, accesses):
+    """Return the public transportation rating of a route, from its accesses.
+
+    The command compute_route_ratings computes it for the routes saved before.
+    """
+    # a route that does not show it (slacklining) keeps none, as a save
+    # leaves it (see models.hidden_fields)
+    if 'public_transportation_rating' in hidden_fields(route)[0]:
+        return None
+    starting_waypoints, ending_waypoints = _find_starting_and_ending_points(
+        accesses, route.route_types
+    )
+    return _pt_rating(starting_waypoints, ending_waypoints, route.route_types)
 
 
 def _get_linked_waypoints_pt_ratings(route):
