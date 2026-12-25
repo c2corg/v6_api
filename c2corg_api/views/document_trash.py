@@ -73,6 +73,7 @@ from c2corg_api.models.favourite import Favourite, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, update_langs_of_changes
 from c2corg_api.models.image import Image
 from c2corg_api.models.image_duplicate import DismissedImageDuplicate
+from c2corg_api.models.missing_access import DismissedMissingAccess
 from c2corg_api.models.route import ArchiveRoute
 from c2corg_api.models.topo_map_association import TopoMapAssociation
 from c2corg_api.models.user import User
@@ -105,6 +106,7 @@ OPTIONAL_TABLES = {
         DocumentChange.__table__,
         DocumentTopic.__table__,
         DismissedImageDuplicate.__table__,
+        DismissedMissingAccess.__table__,
     )
 }
 
@@ -329,6 +331,7 @@ def _capture_document(snapshot, document_id, document_type, redirecting):
     snapshot.capture(AreaAssociation, of_document)
     snapshot.capture(Favourite, of_document)
     snapshot.capture(FavouriteLog, of_document)
+    snapshot.capture(DismissedMissingAccess, of_document)
     if document_type == IMAGE_TYPE:
         snapshot.capture(
             DismissedImageDuplicate,

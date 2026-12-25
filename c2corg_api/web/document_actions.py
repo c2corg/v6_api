@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, Query, Request
 
+from c2corg_api.models.common.attributes import activities
 from c2corg_api.views.document_delete import (
     delete_document,
     delete_document_locale,
@@ -51,6 +52,11 @@ from c2corg_api.views.link_suggestions import (
     set_link_suggestion_name,
     undo_link_suggestion,
 )
+from c2corg_api.views.missing_access import (
+    dismiss_missing_access,
+    read_missing_accesses,
+    restore_missing_access,
+)
 from c2corg_api.views.site_addresses import (
     read_document_link,
     read_site_addresses,
@@ -81,7 +87,9 @@ from c2corg_api.web.responses.link_suggestions import (
     LinkSuggestions,
     LinkSuggestionStats,
 )
+from c2corg_api.web.responses.missing_access import MissingAccesses
 
+Activity = Literal[tuple(activities)]
 User = Annotated[CurrentUser | None, Depends(current_user)]
 Moderator = Annotated[None, Depends(permission_check('moderator'))]
 
@@ -243,6 +251,20 @@ WRITES = [
         'Set how a name is suggested as an internal link',
     ),
     (
+        '/documents/missing-access/dismiss',
+        'POST',
+        dismiss_missing_access,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Tell that a route or a hut needs no access',
+    ),
+    (
+        '/documents/missing-access/restore',
+        'POST',
+        restore_missing_access,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'List again a route or a hut told to need no access',
+    ),
+    (
         '/documents/site-addresses/rewrite',
         'POST',
         rewrite_site_addresses,
@@ -326,6 +348,12 @@ def include(app):
             document_link_suggestions,
             tags.LINK_AND_IMAGE_CHECKS,
             'List the suggested internal links of a document',
+        ),
+        (
+            '/documents/missing-access',
+            missing_accesses,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the routes or the huts without access',
         ),
         (
             '/images/duplicates',
@@ -682,6 +710,45 @@ def duplicate_images(
     return serve_read(request, user, [typed_values(validated)], read_duplicate_images)
 
 
+def missing_accesses(
+    request: Request,
+    user: User,
+    _: Moderator,
+    kind: Annotated[
+        Literal['routes', 'huts'] | None,
+        Query(description='The routes (by default) or the huts.'),
+    ] = None,
+    activity: Annotated[
+        Activity | None,
+        Query(description='Only the routes with this activity; not for the huts.'),
+    ] = None,
+    area: Annotated[
+        natural('area') | None,
+        Query(description='Only the documents in this area (its id).'),
+    ] = None,
+    dismissed: Annotated[
+        bool | None,
+        Query(description='The ones told to need no access, instead of the others.'),
+    ] = None,
+    offset: Annotated[
+        Offset | None, Query(description='The first document, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the routes or the huts without access, the most used first."""
+    validated = {
+        'kind': kind,
+        'activity': activity,
+        'area': area,
+        'dismissed': dismissed,
+        'offset': offset,
+        'limit': limit,
+    }
+    return serve_read(request, user, [typed_values(validated)], read_missing_accesses)
+
+
 def images_of_deletion(request: Request, user: User, id: Id):
     """Return how many images a deletion takes along, and leaves orphan."""
     # the checks of the deletion: who may delete this document, and whether
@@ -717,6 +784,7 @@ for _endpoint in (
     document_link_suggestions,
     link_suggestion_stats,
     site_addresses,
+    missing_accesses,
     duplicate_images,
 ):
     _endpoint.permission = 'moderator'
@@ -737,6 +805,7 @@ for _endpoint, _schema in (
     (link_suggestion_stats, LinkSuggestionStats),
     (site_addresses, moderation.SiteAddresses),
     (document_link, moderation.DocumentLink),
+    (missing_accesses, MissingAccesses),
     (duplicate_images, moderation.DuplicateImages),
     (images_of_deletion, moderation.DeletionImages),
 ):

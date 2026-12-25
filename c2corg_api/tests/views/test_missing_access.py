@@ -1,0 +1,284 @@
+from dataclasses import dataclass
+
+import pytest
+
+from c2corg_api.models.area import Area
+from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.association import Association
+from c2corg_api.models.document import DocumentGeometry, DocumentLocale
+from c2corg_api.models.missing_access import DismissedMissingAccess
+from c2corg_api.models.outing import Outing
+from c2corg_api.models.route import Route, RouteLocale
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
+from c2corg_api.tests import auth_headers
+from c2corg_api.views.document import create_new_version
+
+PREFIX = '/documents/missing-access'
+X, Y = 635956, 5723604
+
+
+@dataclass
+class Docs:
+    """The documents of the tests, built by `docs`."""
+
+    access: Waypoint
+    far_access: Waypoint
+    summit: Waypoint
+    hut: Waypoint
+    route: Route
+    used_route: Route
+
+
+def _point(dx=0):
+    return f'SRID=3857;POINT({X + dx} {Y})'
+
+
+def _add(session, document):
+    session.add(document)
+    session.flush()
+    return document
+
+
+def _waypoint(session, waypoint_type, title, dx=0, **kwargs):
+    return _add(
+        session,
+        Waypoint(
+            waypoint_type=waypoint_type,
+            elevation=1000,
+            geometry=DocumentGeometry(geom=_point(dx)),
+            locales=[WaypointLocale(lang='fr', title=title)],
+            **kwargs,
+        ),
+    )
+
+
+def _route(session, title, *parents, activities=('hiking',), track=None):
+    route = _add(
+        session,
+        Route(
+            activities=list(activities),
+            geometry=DocumentGeometry(geom=_point(), geom_detail=track),
+            locales=[RouteLocale(lang='fr', title=title, title_prefix='Sommet')],
+        ),
+    )
+    for parent in parents:
+        _link(session, parent, route)
+    return route
+
+
+def _link(session, parent, child):
+    return _add(session, Association.create(parent, child))
+
+
+@pytest.fixture
+def docs(session) -> Docs:
+    access = _waypoint(
+        session, 'access', 'Parking', 1000, public_transportation_rating='good service'
+    )
+    # 100 km away
+    far_access = _waypoint(session, 'access', 'Loin', 150000)
+    summit = _waypoint(session, 'summit', 'Sommet')
+    hut = _waypoint(session, 'hut', 'Refuge')
+    route = _route(session, 'Voie normale', summit)
+    used_route = _route(session, 'Arête', summit)
+    outing = _add(
+        session,
+        Outing(activities=['hiking'], date_start='2026-01-01', date_end='2026-01-01'),
+    )
+    _link(session, used_route, outing)
+    return Docs(access, far_access, summit, hut, route, used_route)
+
+
+def _list(client, query='', status=200, username='moderator'):
+    return client.get(
+        PREFIX + query, headers=auth_headers(username=username), status=status
+    ).json
+
+
+def _ids(client, query=''):
+    return [d['document_id'] for d in _list(client, query)['documents']]
+
+
+def _post(client, action, body, status=200, username='moderator'):
+    return client.post_json(
+        f'{PREFIX}/{action}',
+        body,
+        headers=auth_headers(username=username),
+        status=status,
+    )
+
+
+def test_routes(client, docs):
+    body = _list(client)
+
+    # the most used first
+    assert body['total'] == 2
+    assert [d['document_id'] for d in body['documents']] == [
+        docs.used_route.document_id,
+        docs.route.document_id,
+    ]
+    document = body['documents'][0]
+    assert document['document_type'] == 'r'
+    assert document['title'] == 'Arête'
+    assert document['title_prefix'] == 'Sommet'
+    assert document['activities'] == ['hiking']
+    assert document['uses'] == 1
+    assert body['documents'][1]['uses'] == 0
+    assert document['dismissed'] is None
+    assert '"Point"' in document['geometry']['geom']
+
+
+def test_suggestions(client, docs):
+    (suggestion,) = _list(client)['documents'][0]['suggestions']
+
+    # not the far one
+    assert suggestion['document_id'] == docs.access.document_id
+    assert suggestion['title'] == 'Parking'
+    assert suggestion['elevation'] == 1000
+    assert suggestion['public_transportation_rating'] == 'good service'
+    # 1000 m in Web Mercator, at 45.6 degrees of latitude
+    assert suggestion['distance_km'] == pytest.approx(0.7, abs=0.01)
+
+
+def test_suggestions_from_the_start_of_the_track(client, session, docs):
+    near_start = _waypoint(session, 'access', 'Départ', 5000)
+    route = _route(
+        session,
+        'Avec trace',
+        docs.summit,
+        track=f'SRID=3857;LINESTRING({X + 5000} {Y}, {X} {Y})',
+    )
+
+    document = next(
+        d for d in _list(client)['documents'] if d['document_id'] == route.document_id
+    )
+    assert [s['document_id'] for s in document['suggestions']] == [
+        near_start.document_id,
+        docs.access.document_id,
+    ]
+    assert document['suggestions'][0]['distance_km'] == 0
+
+
+def test_route_with_access(client, session, docs):
+    """An access of the route, of its waypoint or of the parent of this one."""
+    _link(session, docs.access, docs.route)
+    assert _ids(client) == [docs.used_route.document_id]
+
+    parent = _waypoint(session, 'hut', 'Parent')
+    _link(session, parent, docs.summit)
+    assert _ids(client) == [docs.used_route.document_id]
+    _link(session, docs.access, parent)
+    assert _ids(client) == []
+
+
+def test_access_child_of_the_waypoint_of_a_route(client, session, docs):
+    # as for the search: the parents only
+    _link(session, docs.summit, docs.access)
+    assert len(_ids(client)) == 2
+
+
+def test_routes_left_out(client, session, docs):
+    _route(session, 'Slackline', docs.summit, activities=['slacklining'])
+    both = _route(session, 'Deux', docs.summit, activities=['slacklining', 'hiking'])
+    docs.route.redirects_to = docs.used_route.document_id
+    session.flush()
+
+    assert _ids(client) == [docs.used_route.document_id, both.document_id]
+
+
+def test_huts(client, session, docs):
+    _link(session, docs.hut, docs.route)
+    (document,) = _list(client, '?kind=huts')['documents']
+    assert document['document_id'] == docs.hut.document_id
+    assert document['waypoint_type'] == 'hut'
+    assert document['uses'] == 1
+    assert document['activities'] is None
+    assert document['suggestions'][0]['document_id'] == docs.access.document_id
+
+
+@pytest.mark.parametrize('access_is_parent', [True, False])
+def test_huts_with_access(client, session, docs, access_is_parent):
+    ends = [docs.access, docs.hut]
+    _link(session, *(ends if access_is_parent else reversed(ends)))
+    assert _ids(client, '?kind=huts') == []
+
+
+def test_filters_and_pages(client, session, docs):
+    climbing = _route(session, 'Escalade', docs.summit, activities=['rock_climbing'])
+    area = _add(
+        session,
+        Area(area_type='range', locales=[DocumentLocale(lang='fr', title='Massif')]),
+    )
+    session.add(
+        AreaAssociation(document_id=docs.route.document_id, area_id=area.document_id)
+    )
+    session.flush()
+
+    assert _ids(client, '?activity=rock_climbing') == [climbing.document_id]
+    (document,) = _list(client, f'?area={area.document_id}')['documents']
+    assert document['document_id'] == docs.route.document_id
+    assert [a['title'] for a in document['areas']] == ['Massif']
+    page = _list(client, '?offset=1&limit=1')
+    assert page['total'] == 3
+    assert [d['document_id'] for d in page['documents']] == [climbing.document_id]
+    _list(client, '?activity=nope', status=422)
+    _list(client, '?kind=nope', status=422)
+
+
+def test_dismiss_then_restore(client, session, docs):
+    route_id = docs.route.document_id
+    _post(client, 'dismiss', {'document_id': route_id, 'reason': 'By boat'})
+
+    assert _ids(client) == [docs.used_route.document_id]
+    (document,) = _list(client, '?dismissed=true')['documents']
+    assert document['document_id'] == route_id
+    assert document['dismissed']['reason'] == 'By boat'
+    assert document['dismissed']['by']['forum_username'] == 'moderator'
+    assert document['dismissed']['at']
+
+    # told again: the last reason
+    _post(client, 'dismiss', {'document_id': route_id})
+    (document,) = _list(client, '?dismissed=true')['documents']
+    assert document['dismissed']['reason'] is None
+
+    _post(client, 'restore', {'document_id': route_id})
+    assert _ids(client, '?dismissed=true') == []
+    assert route_id in _ids(client)
+
+
+def test_dismiss_checks(client, docs):
+    _post(client, 'dismiss', {'document_id': docs.hut.document_id})
+    for document_id in (docs.summit.document_id, 9999999):
+        _post(client, 'dismiss', {'document_id': document_id}, status=400)
+    _post(client, 'dismiss', {}, status=422)
+    _post(
+        client,
+        'dismiss',
+        {'document_id': docs.route.document_id, 'reason': 'x' * 251},
+        status=422,
+    )
+
+
+def test_reserved_to_the_moderators(client, docs):
+    _list(client, username='contributor', status=403)
+    client.get(PREFIX, status=403)
+    body = {'document_id': docs.route.document_id}
+    for action in ('dismiss', 'restore'):
+        _post(client, action, body, username='contributor', status=403)
+
+
+def test_dismissal_restored_with_the_document(client, session, user_ids, docs):
+    route_id = docs.route.document_id
+    create_new_version(docs.route, user_ids['contributor'])
+    _post(client, 'dismiss', {'document_id': route_id, 'reason': 'By boat'})
+    headers = auth_headers(username='moderator')
+
+    client.delete(f'/documents/delete/{route_id}', headers=headers, status=200)
+    session.expire_all()
+    assert session.get(DismissedMissingAccess, route_id) is None
+
+    (entry,) = client.get('/documents/deleted', headers=headers).json['documents']
+    client.post_json(
+        f'/documents/deleted/{entry["id"]}/restore', {}, headers=headers, status=200
+    )
+    assert session.get(DismissedMissingAccess, route_id).reason == 'By boat'

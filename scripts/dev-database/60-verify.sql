@@ -22,6 +22,7 @@ begin
   foreach t in array array[
     'users.token', 'users.account_removal_request',
     'guidebook.deleted_documents', 'guidebook.merged_documents', 'guidebook.dismissed_image_duplicates',
+    'guidebook.dismissed_missing_accesses',
     'guidebook.link_suggestions', 'guidebook.link_suggestion_decisions', 'guidebook.link_suggestion_locales',
     'guidebook.link_suggestion_targets', 'guidebook.link_suggestion_cap_rates', 'guidebook.link_suggestion_key_overrides',
     'guidebook.link_suggestion_key_levels', 'guidebook.link_suggestion_runs',

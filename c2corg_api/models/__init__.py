@@ -64,6 +64,7 @@ from c2corg_api.models import video_check  # noqa
 from c2corg_api.models import merged_document  # noqa
 from c2corg_api.models import image_embed  # noqa
 from c2corg_api.models import image_duplicate  # noqa
+from c2corg_api.models import missing_access  # noqa
 from c2corg_api.models import harvest  # noqa
 from c2corg_api.models import avalanche_bulletin  # noqa
 from c2corg_api.models import avalanche_region  # noqa
