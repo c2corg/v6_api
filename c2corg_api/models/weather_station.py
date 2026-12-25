@@ -126,8 +126,8 @@ class WeatherObservation(Base):
             '(new_snow IS NULL) = (new_snow_hours IS NULL)',
             name='weather_observations_new_snow_check',
         ),
-        # with the default 20 %, the rows pruned in some 80 days would wait for a
-        # vacuum before their space is used again
+        # with the default 20 %, the rows pruned in some three days would wait for
+        # a vacuum before their space is used again
         {'schema': schema, 'postgresql_with': AUTOVACUUM},
     )
 
@@ -162,6 +162,12 @@ class WeatherObservationDay(Base):
     temperature_mean = Column(REAL)
     wind_speed_mean = Column(REAL)
     wind_speed_max = Column(REAL)
+    # degrees: the one of the 16 compass sectors the wind came from the longest,
+    # calms aside
+    wind_direction_main = Column(REAL)
+    # %: of the day, the wind from that sector (steady or shifting), and calm
+    wind_direction_main_share = Column(REAL)
+    wind_calm_share = Column(REAL)
     wind_gust_max = Column(REAL)
     humidity_mean = Column(REAL)
     precipitation = Column(REAL)

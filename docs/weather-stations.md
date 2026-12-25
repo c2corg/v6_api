@@ -100,7 +100,7 @@ series is made when reading, not when storing. `time` is the end of the measure,
 
 ## Days: `weather_observation_days`
 
-One row by station and day (Europe/Paris), **kept forever**; the observations are kept about 400 days. Computed from
+One row by station and day (Europe/Paris), **kept forever**; the observations are kept 15 days. Computed from
 the observations before they are pruned (`source = 'observations'`), or read from the archive of a provider
 (`archive`: ARPA `dati_giornalieri_nivo`), which does not replace the first.
 
@@ -108,11 +108,19 @@ the observations before they are pruned (`source = 'observations'`), or read fro
 - `new_snow_24h` is **measured** by the provider. A rise of the snow depth is not the same (it settles, it drifts):
   a figure computed from the depth has another name wherever it is shown.
 - `precipitation`: the sum of the rows on the hour.
+- `wind_direction_main`: the compass sector (16 of 22.5°, as ARPA's `settore_prevalente`) with the most readings,
+  calms aside; on a tie, the windier one. Not a mean of the degrees, which would give south for winds from 350° and
+  10°, and nothing meaningful for the two opposite winds of a valley (day and night).
+- `wind_direction_main_share`, `wind_calm_share` (%): how much of the day the wind came from that sector (a steady or
+  a shifting wind), and was calm, under 0.3 m/s (Beaufort 0). The archive of ARPA gives both as minutes of the day.
+- The daily figures are those every provider can give, its archive included: no direction of the strongest wind,
+  which the archive of ARPA does not have.
 
 ## Volume
 
 449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
-3.6 million rows for 400 days, 1.6 GB with the index, of which 0.9 GB are `extra` (measured, 2026-12-24). No partitions:
+about 9,100 observations a day, so 140,000 rows and 60 MB with the index for 15 days (extrapolated from 436 bytes a
+row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
 The scheduler runs on a VM of 1 GB without swap: a file of Météo-France is about 200 MB once unzipped, so it is read as
