@@ -199,6 +199,24 @@ In a deployment, run the script in the API container, with `production.ini`. The
 before (a file unchanged since is not stored again): until the backfill, `/avalanche/days` has no snow for it and a
 null `trend`.
 
+### Rebuild of the Norwegian bulletins (temporary)
+
+The unrated days of NVE (see `NO` in "Services read through pyAvaCore") were first stored as bulletins, hiding the
+real forecasts published before them. Once after deploying the fix, on each environment, when both the API and the
+scheduler run the new image (the previous one could store them again), in the API container:
+
+```sh
+make backfill-norway-bulletins
+# or: python c2corg_api/scripts/jobs/backfill_norway_bulletins.py <production.ini> [--from 2026-12-17]
+```
+
+(`jobs/backfill_norway_bulletins.py`) deletes the stored placeholders (published at the start of their own day, which
+no forecast is) and restores the forecasts they hid, then asks NVE the days since 2026-12-17 (24 requests, a second
+apart, `AvalancheWarningByRegion/Detail/{region}/2/{from}/{to}`) for those already pruned. It never deletes a
+forecast. Idempotent; it exits 1 and names the regions NVE gave nothing for: run it again. Then check that
+`GET /avalanche/days?from=<day>&to=<today>&regions=NO` has 24 rows a day with a `danger.max`. Delete the job, its
+script and this section afterwards.
+
 ## Avalanche regions
 
 The EAWS micro-region **polygons** (gitlab.com/eaws/eaws-regions, `public/micro-regions`), not the bulletins: a
