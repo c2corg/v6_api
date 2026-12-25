@@ -234,6 +234,18 @@ The scheduler has little memory: a file of Météo-France is about 200 MB once u
 (`save_observations` takes a generator). An observation which changes nothing is not written: it is left out of the
 insert, not only of the update, which would lock its row, and a lock goes to the WAL.
 
+## A smaller harvest (test environments)
+
+Three settings, empty in production, keep the database and the requests to the providers small:
+
+| Setting (variable) | Effect |
+| --- | --- |
+| `weather_stations.meteofrance.departments` (`weather_meteofrance_departments`) | only these départements are read, e.g. `73` |
+| `weather_stations.arpa_piemonte.stations` (`weather_arpa_piemonte_stations`) | only these stations are harvested, archive included (the list of the stations is still read) |
+| `weather_stations.retention_days` (`weather_retention_days`) | observations kept, 30 if empty; the daily summaries stay forever |
+
+A station stored before it was left out stays, without new observations.
+
 ## Météo-France (`weather.meteofrance`)
 
 `weather_stations/meteofrance.py`, switched on by `harvest.weather.meteofrance.enabled` ([harvest.md](harvest.md)).

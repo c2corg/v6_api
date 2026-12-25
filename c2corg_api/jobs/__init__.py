@@ -147,6 +147,7 @@ def configure_scheduler_from_config(settings):
             trigger='cron',
             hour=2,
             minute=30,
+            kwargs={'settings': settings},
         )
 
     # check the links to other sites every 10 minutes, a few at a time, once

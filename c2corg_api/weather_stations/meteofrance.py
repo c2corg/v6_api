@@ -35,7 +35,7 @@ from sqlalchemy import select
 from c2corg_api.harvest.harvester import Harvester, NotModified, Payload, Stored
 from c2corg_api.harvest.policy import Policy, Window
 from c2corg_api.models.weather_station import WeatherStation
-from c2corg_api.weather_stations import days, store
+from c2corg_api.weather_stations import config, days, store
 from c2corg_api.weather_stations.model import (
     AUTOMATIC,
     MANUAL,
@@ -148,8 +148,12 @@ class MeteoFranceStationsHarvester(Harvester):
     # a file a tick: some tens of seconds, and the other harvests wait for it
     requests_per_minute = 1
 
+    def __init__(self, settings=None):
+        self.settings = settings
+
     def sources(self):
-        return list(DEPARTMENTS)
+        key = 'weather_stations.meteofrance.departments'
+        return config.chosen(self.settings, key, DEPARTMENTS)
 
     def url(self, source):
         return file_urls(source, _now().year)[0]
@@ -193,7 +197,7 @@ class MeteoFranceStationsHarvester(Harvester):
         store.save_stations(session, stations.values())
         # the oldest observation kept, and the first day read again of the known
         # stations: further back, their days are computed again from the file
-        kept = days.retention_start(_now())
+        kept = days.retention_start(_now(), config.retention(self.settings))
         window = None
         if previous := payload.previous.get('until'):
             last = min(until, datetime.fromisoformat(previous))

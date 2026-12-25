@@ -249,9 +249,12 @@ class ArpaPiemonteArchiveHarvester(Harvester):
     # a station is a few requests to a slow API
     requests_per_minute = 2
 
+    def __init__(self, settings=None):
+        self.settings = settings
+
     def sources(self):
         # the archive has Piemonte only, not the networks it relays
-        codes = ArpaPiemonteObservationsHarvester().sources()
+        codes = ArpaPiemonteObservationsHarvester(self.settings).sources()
         return [code for code in codes if code.startswith('PIE_')]
 
     def url(self, source):

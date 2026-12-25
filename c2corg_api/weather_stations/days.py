@@ -53,9 +53,9 @@ def start_of(day):
     return datetime.combine(day, time(), TZ).astimezone(UTC)
 
 
-def retention_start(now):
+def retention_start(now, retention=None):
     """Return the time before which observations are not kept (a midnight)."""
-    return start_of(day_of(now) - RETENTION)
+    return start_of(day_of(now) - (retention or RETENTION))
 
 
 def summarize(observations):
