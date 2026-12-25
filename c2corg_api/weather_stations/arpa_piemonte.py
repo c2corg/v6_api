@@ -28,7 +28,7 @@ from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.models import DBSession
 from c2corg_api.models.harvest import HarvestSource
-from c2corg_api.weather_stations import store
+from c2corg_api.weather_stations import config, store
 from c2corg_api.weather_stations.model import Observation, Station, station_id
 
 PROVIDER = 'arpa_piemonte'
@@ -150,13 +150,18 @@ class ArpaPiemonteObservationsHarvester(Harvester):
     # harvesters their share of each tick
     requests_per_minute = 10
 
+    def __init__(self, settings=None):
+        self.settings = settings
+
     def sources(self):
         # the stations of the last good list; none before its first fetch
         list_id = ArpaPiemonteStationsHarvester().source_id(LIST_SOURCE)
         with Session(DBSession.get_bind()) as session:
             row = session.get(HarvestSource, list_id)
             codes = ((row and row.state) or {}).get('codes', [])
-        return [code for code in codes if _network(code) in NETWORKS]
+        codes = [code for code in codes if _network(code) in NETWORKS]
+        key = 'weather_stations.arpa_piemonte.stations'
+        return config.chosen(self.settings, key, codes)
 
     def url(self, source):
         return STATION_URL.format(code=source)

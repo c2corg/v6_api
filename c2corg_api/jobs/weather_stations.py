@@ -17,18 +17,19 @@ from c2corg_api.models.weather_station import (
     WeatherObservationDay,
     WeatherStation,
 )
-from c2corg_api.weather_stations import days
+from c2corg_api.weather_stations import config, days
 
 log = logging.getLogger(__name__)
 
 
-def maintain_weather_observations():
+def maintain_weather_observations(settings=None):
     """Summarise the days, then prune the observations."""
-    summarize_weather_days()
-    prune_weather_observations()
+    retention = config.retention(settings)
+    summarize_weather_days(retention)
+    prune_weather_observations(retention)
 
 
-def summarize_weather_days():
+def summarize_weather_days(retention=None):
     """Compute the summaries of the days of each station which are still kept.
 
     From further back for a station whose last summary is older (the job was
@@ -37,7 +38,7 @@ def summarize_weather_days():
     """
     now = _now()
     today = days.day_of(now)
-    oldest = days.day_of(days.retention_start(now))
+    oldest = days.day_of(days.retention_start(now, retention))
     with Session(DBSession.get_bind()) as session:
         last = dict(
             session.execute(
@@ -58,9 +59,9 @@ def summarize_weather_days():
     log.info('Weather stations: %d days summarised', count)
 
 
-def prune_weather_observations():
+def prune_weather_observations(retention=None):
     """Delete the observations older than the retention, their days summarised."""
-    cutoff = days.retention_start(_now())
+    cutoff = days.retention_start(_now(), retention)
     with Session(DBSession.get_bind()) as session:
         count = _each_station(session, lambda station: _prune(session, station, cutoff))
     log.info('Weather stations: %d observations pruned', count)
