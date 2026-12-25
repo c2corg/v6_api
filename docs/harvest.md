@@ -347,6 +347,8 @@ Not a documented API: what does not look as expected fails the source, and the s
 - **`weather.arpa_piemonte.observations`**: one source by code (`PIE_001`), its file of the last 3.5 days (about
   19 kB) every 2 hours, 10 a minute. No source before the list is read: the first ones come at the sync after it.
   Missed runs are caught up by the next one. Payloads are kept 7 days.
+- **`weather.arpa_piemonte.archive`**: one source by Piemonte station, weekly, 2 a minute: the daily snow and weather
+  of ARPA's documented API, from 1 January of the year before at first, into the days ([weather-stations.md](weather-stations.md)).
 
 ## Read path and caching
 

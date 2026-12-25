@@ -202,18 +202,26 @@ too, as it reads them.
 
 ### ARPA archive
 
-`scripts/jobs/backfill_weather_arpa_days.py <ini> [--since 2015-10-01] [--station PIE_004]` fills the days of the
-Piemonte stations harvested from `dati_giornalieri_nivo` of the documented API
-[meteoidro](https://utility.arpa.piemonte.it/docs/): validated, back to the 1980s, but months behind (2026-06-30 on
-2026-12-24). Run once after the station list is read; safe to run again. The API is slow: the whole history of a
-station (13,000 days) took about 100 s, so two hours for all of them.
+The harvester `weather.arpa_piemonte.archive` (`weather_stations/arpa_piemonte_archive.py`, switched with the others of
+ARPA) fills the days of the Piemonte stations from the documented API
+[meteoidro](https://utility.arpa.piemonte.it/docs/): the snow (`dati_giornalieri_nivo`, months behind: 2026-06-30 on
+2026-12-24) and the weather (`dati_giornalieri_meteo`, two days behind). Liguria and the Aosta Valley are not in it.
 
-- `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`/`tmax` → the temperatures (rarely there); `data`
-  is the day. A value outside `model.PLAUSIBLE` goes to `extra`.
-- The station of the archive is found by `codice_stazione` (`004` for `PIE_004`), within 200 m and 30 m of altitude:
-  the 66 Piemonte stations harvested on 2026-12-24 all matched one. Liguria and the Aosta Valley are not in it.
-- A day computed from observations is not replaced: only its `new_snow_24h` is filled, when it has none (the feed gives
-  no new snow, the daily job keeps the one filled).
+- **Same history as Météo-France**: from 1 January of the year before at the first run of a station, then weekly from
+  the last day got of each dataset, less 30 days (corrections). Older days exist, back to the 1980s: not read.
+- **Pace and failures**: two stations a minute, 2 s between requests (about half an hour for the 66). A refused or
+  failed request (429, timeout) fails that station only, retried after 15 minutes, doubled up to 12 hours. What a
+  station stored is committed with its state: an interrupted run goes on with the stations left.
+- `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`, `tmedia`, `tmax` → the temperatures, `ptot` → `precipitation`,
+  `vmedia` → `wind_speed_mean` and `vraffica` → `wind_gust_max` (**m/s**, unlike the feed; checked against it for
+  `PIE_001` on 2026-12-22), `settore_prevalente` → `wind_direction_main`, `tempo_permanenza` and `durata_calma`
+  (minutes) → `wind_direction_main_share` and `wind_calm_share`, `umedia` → `humidity_mean`. The other fields, and
+  values out of range, go to `extra`. ARPA's calm threshold is not documented: ours (0.3 m/s) does not give exactly
+  its minutes (up to about an hour or two apart on the days compared), probably as it reads finer data.
+- A station of the archive is found by `codice_stazione` (`004` for `PIE_004`), within 200 m and 30 m of altitude: the
+  66 Piemonte snow stations all matched one of the snow list, the 33 with wind one of the weather list (2026-12-25).
+- A day computed from observations is not replaced: only its `new_snow_24h` is filled, when it has none. A **partial**
+  one (under 24 observations: the first day of the harvest) is taken over by the archive, and then stays.
 
 ## Volume
 

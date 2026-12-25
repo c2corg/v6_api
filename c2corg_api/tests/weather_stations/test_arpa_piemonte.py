@@ -520,6 +520,7 @@ def test_switched_off_by_default():
     for name in (
         'weather.arpa_piemonte.stations',
         'weather.arpa_piemonte.observations',
+        'weather.arpa_piemonte.archive',
     ):
         assert name in names
         assert not runner.harvest_enabled(settings, name)

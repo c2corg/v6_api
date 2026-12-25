@@ -64,6 +64,9 @@ def harvesters(settings=None):
         ArpaPiemonteObservationsHarvester,
         ArpaPiemonteStationsHarvester,
     )
+    from c2corg_api.weather_stations.arpa_piemonte_archive import (
+        ArpaPiemonteArchiveHarvester,
+    )
     from c2corg_api.weather_stations.meteofrance import MeteoFranceStationsHarvester
 
     return [
@@ -77,6 +80,7 @@ def harvesters(settings=None):
         *partner_harvesters(settings or {}),
         ArpaPiemonteStationsHarvester(),
         ArpaPiemonteObservationsHarvester(),
+        ArpaPiemonteArchiveHarvester(),
     ]
 
 

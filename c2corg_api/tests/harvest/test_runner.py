@@ -392,6 +392,7 @@ def test_enabled_harvesters():
         'weather.meteofrance',
         'weather.arpa_piemonte.stations',
         'weather.arpa_piemonte.observations',
+        'weather.arpa_piemonte.archive',
     ]
 
 

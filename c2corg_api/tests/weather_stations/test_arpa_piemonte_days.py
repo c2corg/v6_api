@@ -55,11 +55,11 @@ def summary(session, station, number):
 
 
 def archived(session, **records):
-    rows = [
-        archive.day_of(PIE, {'data': date_.replace('_', '-')[1:], **values})
+    nivo = [
+        {'data': date_.replace('_', '-')[1:], **values}
         for date_, values in records.items()
     ]
-    return archive.save_days(session, rows)
+    return archive.save_days(session, archive.days_of(PIE, {'nivo': nivo}))
 
 
 def test_the_days_of_arpa_rows(db_session):
@@ -77,7 +77,7 @@ def test_the_days_of_arpa_rows(db_session):
     assert first.new_snow_24h is None
     assert summary(db_session, VDA, 21)[:2] == ('observations', 2)
 
-    # the archive: a day with the checked depth alone, one computed, an old one
+    # the archive: a day with the checked depth alone, a partial one, an old one
     assert (
         archived(
             db_session,
@@ -90,9 +90,10 @@ def test_the_days_of_arpa_rows(db_session):
     db_session.commit()
     job.summarize_weather_days()
     assert summary(db_session, PIE, 18) == ('archive', None, 70)
-    computed = day(db_session, PIE, 21)
-    assert (computed.snow_depth, computed.temperature_min) == (89, -9.4)
-    assert computed.new_snow_24h == 12
+    # 2 observations only, a partial day: the archive took it over, and keeps it
+    taken = day(db_session, PIE, 21)
+    assert (taken.source, taken.snow_depth, taken.temperature_min) == ('archive', 90, -20)
+    assert taken.new_snow_24h == 12
 
 
 def test_the_days_stay_when_the_rows_are_pruned(db_session, monkeypatch):
