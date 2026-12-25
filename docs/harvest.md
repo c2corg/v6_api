@@ -92,6 +92,7 @@ requests a minute, shared with the PDFs the API fetches on demand. The CAAML ser
   (`harvest_regions_enabled`, #2684) is on the same footing: `true` by default (`env.default`), since serving the
   micro-region polygons does not need a bulletin harvester switched on. Set them in an env file
   (`config/env.local`, or the one given with `make CONFIG=... load-env`), then `make load-env`.
+  `harvest.weather.arpa_piemonte.enabled` is `false` by default (see "Weather stations (ARPA Piemonte)").
 - With no harvester switched on, the scheduler registers none of the harvest jobs (tick, pruning, compaction).
 - Without `METEOFRANCE_API_KEY`, the Météo-France harvester lists no source: its sources get disabled.
   `OPENAIP_API_KEY` does the same for `openaip.airspaces`, whose switch is off by default (see "Airspaces").
@@ -331,6 +332,23 @@ the key of an openAIP account in the header `x-openaip-api-key`.
   the tile and the version of the rows (their count and last `updated_at`), with an `ETag` of the bytes answered: kept a
   day, a browser revalidates with `If-None-Match` after that. Credit openAIP (CC BY-NC 4.0) wherever the layer is shown.
   The layer of c2c_ui comes next.
+
+## Weather stations (ARPA Piemonte)
+
+The snow stations of Piemonte, Liguria and the Aosta Valley, from the files behind ARPA Piemonte's app meteo3r.it
+(`weather_stations/arpa_piemonte.py`; mapping, times, units and licences: [weather-stations.md](weather-stations.md)).
+Not a documented API: what does not look as expected fails the source, and the stored data stays.
+
+- **Switch**: `harvest.weather.arpa_piemonte.enabled` (`harvest_weather_arpa_piemonte_enabled`), `false` in
+  `env.default`, whatever `harvest.enabled`. No key.
+- **`weather.arpa_piemonte.stations`**: the list (`misureAnagrafica.json`), weekly. It keeps the stations with a snow
+  sensor from 800 m up (about 110) and their codes in the state of its source. A list with few snow stations, without
+  one of the networks, or with half of a network gone, fails: nothing is disabled.
+- **`weather.arpa_piemonte.observations`**: one source by code (`PIE_001`), its file of the last 3.5 days (about
+  19 kB) every 2 hours, 10 a minute. No source before the list is read: the first ones come at the sync after it.
+  Missed runs are caught up by the next one. Payloads are kept 7 days.
+- **`weather.arpa_piemonte.archive`**: one source by Piemonte station, weekly, 2 a minute: the daily snow and weather
+  of ARPA's documented API, from 1 January of the year before at first, into the days ([weather-stations.md](weather-stations.md)).
 
 ## Read path and caching
 

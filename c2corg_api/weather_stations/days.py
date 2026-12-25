@@ -29,12 +29,19 @@ MORNING = time(8)
 CALM = 0.3
 # degrees of each of the 16 compass sectors
 SECTOR = 22.5
+# a day of fewer observations does not replace one the archive of the provider
+# took over (half a day, every 30 minutes)
+PARTIAL = 24
 BATCH = 500
 # a row with none of these has no reading: the checked depth of the morning
 # alone, or fields of `extra`
 READINGS = tuple(name for name in VARIABLES if name != 'snow_depth_checked')
 
 ONE_DAY = timedelta(days=1)
+
+
+def now():
+    return datetime.now(UTC)
 
 
 def day_of(moment):
@@ -242,7 +249,7 @@ def save_days(session, rows):
 
     They replace the days of an archive, keeping its new snow when they have
     none. One without any reading is only added, never written over what there
-    is.
+    is; a partial one (PARTIAL) never over a day the archive took over.
     """
     day = WeatherObservationDay
     written = 0
@@ -264,7 +271,16 @@ def save_days(session, rows):
             statement.on_conflict_do_update(
                 index_elements=['station_id', 'day'],
                 set_=changes,
-                where=and_(new.source == 'observations', changed),
+                where=and_(
+                    new.source == 'observations',
+                    # archive with a count: a partial day the archive took over
+                    or_(
+                        day.source != 'archive',
+                        day.observations.is_(None),
+                        new.observations >= PARTIAL,
+                    ),
+                    changed,
+                ),
             )
         ).rowcount
     return written

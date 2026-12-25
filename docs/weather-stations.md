@@ -67,7 +67,7 @@ series is made when reading, not when storing. `time` is the end of the measure,
 
 | Column | Unit | Météo-France (hourly CSV) | ARPA Piemonte (`misure_<id>.json`) |
 | --- | --- | --- | --- |
-| `time` | | `AAAAMMJJHH`, UTC | `DATA_ORA`, local time, see below |
+| `time` | | `AAAAMMJJHH`, UTC | `DATA_ORA`, Europe/Rome, see below |
 | `snow_depth` | cm | `NEIGETOT` | `HS` |
 | `snow_depth_checked` | cm | | `HS_V`, at the time of `DATA_ORA_HS_V` |
 | `new_snow`, `new_snow_hours` | cm, h | `HNEIGEF` (6), else `HNEIGEFI3` (3), else `HNEIGEFI1` (1) | |
@@ -78,28 +78,63 @@ series is made when reading, not when storing. `time` is the end of the measure,
 | `humidity` | % | `U` | `RH` |
 | `precipitation_1h` | mm | `RR1` | `P_1H` |
 | `suspect` | | the variables of quality code 2 | |
-| `extra` | | the other fields; `Q`: the quality codes | the other series |
+| `extra` | | the other fields; `Q`: the quality codes | `P_3H`, `P_24H`, any series without a column |
 
 - **Doubtful values** are kept in their column and named in `suspect`: by the provider, or by the ranges of
   `model.PLAUSIBLE`. The charts, `latest` and the summaries leave them out.
 - **Quality codes** of Météo-France (one by field): `extra.Q` is `{"*": <the most frequent of the row>, "<field>":
   <code>}`, the fields being only those that differ, those that have a code but no value, and those with a value but no
   code (`null`). A field with a value and not listed has the code `*`.
-- **ARPA times** are local: the last value of a file is ahead of UTC. In winter that is UTC+1. Whether they follow
-  the summer time is **to be confirmed before the end of March**; the store refuses a time in the future, so a wrong
-  zone fails the source instead of shifting the series.
-- **`DATA_ORA_HS_V`/`HS_V`** are a series of their own, of 7 days: not aligned with `DATA_ORA`.
 - **ARPA rows overlap**: `P_1H` is given every 30 minutes for the hour before. A sum takes the rows on the hour.
-- **Not stored**, computed again from the rest: ARPA `P_3H` and `P_24H` once their hours are stored, `DATI_STAT`
-  (the extremes of the day). `I`, `I_STATO` (rivers) are out of scope.
+- **`DATA_ORA_HS_V`/`HS_V`** are a series of their own, of 7 days, going back further than `DATA_ORA` (3.5 days).
+  A checked depth whose time has no row in the file is written alone (`save_observations(only=...)`): the rest of a
+  row stored earlier stays.
+- **ARPA `P_3H` and `P_24H`** are kept in `extra`: they are the sums of `P_1H` where the file has all its hours, but
+  it does not at the start of the window, nor over the holes of `P_1H` (Aosta Valley rows have them without `P_1H`).
+- **Not stored**: ARPA `DATI_STAT` (the last values and extremes of the day, all found in the series) and `I`,
+  `I_STATO` (rivers), out of scope.
+
+### ARPA times
+
+`DATA_ORA` and `DATA_ORA_HS_V` have no zone. They are read as **Europe/Rome** (UTC+1 in winter, UTC+2 in summer):
+
+- the app says its measures are « riferiti all'ora locale »
+  ([its texts](https://www.meteo3r.it/assets/data/testi.json), `ORIGINE_DATI.MISURE`); its code shows them as they are;
+- ARPA's documented [realtime API](https://utility.arpa.piemonte.it/api_realtime/docs) (Piemonte only) says
+  « date: local time (Europe/Rome) ». On 2026-12-24, for `PIE_001`, it had the same values as the feed at the same
+  labels (temperature, humidity, rain, wind, gust, snow), and gave them as `+01:00`;
+- the three networks are ahead of UTC: the files written at 20:32 UTC already had values labelled 21:00.
+
+**Not proven: that the feed moves to UTC+2 in summer.** It could not be observed in December, and ARPA's own
+downloads are not all on this clock (its [hourly pages](https://www.arpa.piemonte.it/rischi_naturali/document/Guida_alla_lettura_dei_dati_dati_in_tempo_reale.pdf)
+are in UTC). If it stayed at UTC+1, summer times would be an hour early, which the store does not see. Two checks
+make it fail instead:
+
+- on the night of the change of March, a value at 02:00 or 02:30, which do not exist in Europe/Rome, fails the file;
+- in summer, a Piemonte file written 50 minutes or more after its last time fails (it runs up to the half hour it is
+  written in). Liguria and Aosta Valley files end up to an hour before: they cannot be checked this way.
+
+**If Piemonte sources fail with « may not follow Europe/Rome » after the end of March**: compare a `DATA_ORA` with the
+realtime API, set `arpa_piemonte.TZ` to a fixed UTC+1 if the feed is on it, and delete the observations stored since
+the change (the three networks). The files of the last 3.5 days are stored again.
+
+### ARPA units
+
+- `VV`, `VVR`: km/h, stored as m/s (rounded to 0.01). The app labels them km/h; the realtime API documents
+  `wind: km/h, gust_of_wind: km/h`, with the same values (checked for Piemonte only: for Liguria and the Aosta Valley
+  it rests on the app).
+- `DD`, `DDR`: degrees the wind comes from (the map file `misure.geojson`, not used, has the opposite direction).
+- **Averaging is not documented for the feed.** ARPA's hourly pages give the speed sampled at the end of the hour and
+  the gust as the maximum of the hour before; in the feed, Piemonte gusts are on the hour only, those of the Aosta
+  Valley every 30 minutes (over a period unknown).
 
 ## Stations: `weather_stations`
 
 - `id` is `<provider>:<code>`: `meteofrance:06073005`, `arpa_piemonte:PIE_001`.
 - **Which ones**: from 800 m up, with a snow depth or a wind sensor (snow depth only for ARPA, a request by station).
-  A snow station without a known elevation is kept.
+  A snow station without a known elevation is kept (ARPA: `QUOTA` absent or 0).
 - `network`: ARPA Piemonte relays Liguria (`LIG`) and the Aosta Valley (`VDA`): `attribution` credits the network,
-  not only the relay.
+  not only the relay (see "ARPA licences").
 - `kind`: `manual` for the stations read by an observer (the ski patrols of the Météo-France `_NIVO` and `-S-` ones),
   once or twice a day: a chart draws points, not a line. The codes do not tell (`06153400` is an automatic Nivôse): it
   is found from the number of observations a day.
@@ -109,6 +144,21 @@ series is made when reading, not when storing. `time` is the end of the measure,
 - `extra`: what the provider says of the station (ARPA `NOTE_STAZ`: rain gauge out of order, snow data blanked in
   summer...).
 - The same site in two feeds stays two stations: a reader may group them by distance, the store does not.
+
+### ARPA licences
+
+`attribution` and `license` are by network (`arpa_piemonte.NETWORKS`; removing a network there stops harvesting it).
+The terms are those each owner publishes for its data; **none speaks of the meteo3r.it feed itself**, an unofficial
+source.
+
+| Network | `license` | Where it is said |
+| --- | --- | --- |
+| `PIE` | CC BY 4.0 | [Arpa Piemonte legal notes](https://www.arpa.piemonte.it/note-legali): cite « Fonte: Arpa Piemonte - www.arpa.piemonte.it », say what was changed. Content of third parties is excluded |
+| `VDA` | CC BY 4.0 | the [data download](https://presidi2.regione.vda.it/str_dataview_download) of the Centro funzionale. The [notes of the regional site](https://www.regione.vda.it/informazioni_utili/note_legali_i.asp), linked by the app, restrict its content to non commercial use |
+| `LIG` | CC BY (no version) | the [open data page of Regione Liguria](https://www.regione.liguria.it/homepage-ambiente/102249-ambiente-opendata/6543-meteo.html) on its meteo database. [Arpal](https://www.arpal.liguria.it/tematiche/meteo/servizi-agli-utenti.html): free access, cite Arpal. Its [site notes](https://www.arpal.liguria.it/note-legali.html) put other content under CC BY-NC-SA 2.5 |
+
+**Decision (December 2026)**: Liguria and the Aosta Valley are harvested with Piemonte. camptocamp.org is a non
+commercial community project, which the terms above allow, those limited to non commercial use included.
 
 ## Days: `weather_observation_days`
 
@@ -150,6 +200,29 @@ the days of every station which are still kept (further back when its last summa
 observations older than 30 days, station by station, never one whose day has no summary. A harvester may write days
 too, as it reads them.
 
+### ARPA archive
+
+The harvester `weather.arpa_piemonte.archive` (`weather_stations/arpa_piemonte_archive.py`, switched with the others of
+ARPA) fills the days of the Piemonte stations from the documented API
+[meteoidro](https://utility.arpa.piemonte.it/docs/): the snow (`dati_giornalieri_nivo`, months behind: 2026-06-30 on
+2026-12-24) and the weather (`dati_giornalieri_meteo`, two days behind). Liguria and the Aosta Valley are not in it.
+
+- **Same history as Météo-France**: from 1 January of the year before at the first run of a station, then weekly from
+  the last day got of each dataset, less 30 days (corrections). Older days exist, back to the 1980s: not read.
+- **Pace and failures**: two stations a minute, 4 s between requests (about half an hour for the 66). A refused or
+  failed request (429, timeout) fails that station only, retried after 15 minutes, doubled up to 12 hours. What a
+  station stored is committed with its state: an interrupted run goes on with the stations left.
+- `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`, `tmedia`, `tmax` → the temperatures, `ptot` → `precipitation`,
+  `vmedia` → `wind_speed_mean` and `vraffica` → `wind_gust_max` (**m/s**, unlike the feed; checked against it for
+  `PIE_001` on 2026-12-22), `settore_prevalente` → `wind_direction_main`, `tempo_permanenza` and `durata_calma`
+  (minutes) → `wind_direction_main_share` and `wind_calm_share`, `umedia` → `humidity_mean`. The other fields, and
+  values out of range, go to `extra`. ARPA's calm threshold is not documented: ours (0.3 m/s) does not give exactly
+  its minutes (up to about an hour or two apart on the days compared), probably as it reads finer data.
+- A station of the archive is found by `codice_stazione` (`004` for `PIE_004`), within 200 m and 30 m of altitude: the
+  66 Piemonte snow stations all matched one of the snow list, the 33 with wind one of the weather list (2026-12-25).
+- A day computed from observations is not replaced: only its `new_snow_24h` is filled, when it has none. A **partial**
+  one (under 24 observations: the first day of the harvest) is taken over by the archive, and then stays.
+
 ## Volume
 
 449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
@@ -157,8 +230,9 @@ about 9,100 observations a day, so 270,000 rows and 120 MB with the index for 30
 row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
-The scheduler runs on a VM of 1 GB without swap: a file of Météo-France is about 200 MB once unzipped, so it is read as
-a stream (`save_observations` takes a generator).
+The scheduler has little memory: a file of Météo-France is about 200 MB once unzipped, so it is read as a stream
+(`save_observations` takes a generator). An observation which changes nothing is not written: it is left out of the
+insert, not only of the update, which would lock its row, and a lock goes to the WAL.
 
 ## Météo-France (`weather.meteofrance`)
 

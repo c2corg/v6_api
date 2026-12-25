@@ -8,6 +8,7 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     cast,
+    exists,
     func,
     literal,
     literal_column,
@@ -59,14 +60,20 @@ def save_stations(session, stations):
         _upsert(session, WeatherStation, list(batch), ['id'], touch=True)
 
 
-def save_observations(session, observations):
+def save_observations(session, observations, only=None):
     """Add or correct observations of known stations, return how many changed.
 
     `observations` may be a generator: it is read by batches, never held whole
-    (the scheduler has a few hundred MB). The provider is right about its past:
+    (the scheduler has little memory). The provider is right about its past:
     a time seen again is replaced, not merged. Empty ones are skipped. A time
     in the future raises: it is a wrong time zone, that would shift them all.
+
+    `only`: names of variables, when the observations say nothing about the
+    others (a series with its own times): at a time already stored, only those
+    are replaced and the rest of the row stays. They carry nothing else.
     """
+    if only is not None and not set(only) <= {*VARIABLES, 'new_snow_hours'}:
+        raise ValueError(f'not variables: {only}')
     limit = _now() + FUTURE
     latest = {}
     changed = set()
@@ -80,20 +87,21 @@ def save_observations(session, observations):
             row = {name: getattr(o, name) for name in OBSERVATION_COLUMNS}
             # in a local zone, the two 02:30 of the night of October are equal
             row['time'] = o.time.astimezone(UTC)
+            if only is not None:
+                _check_only(o, only)
             row['suspect'] = o.all_suspect() or None
             row['extra'] = o.extra or None
             for name in INTEGERS:
                 if row[name] is not None:
                     row[name] = round(row[name])
             rows[o.station_id, row['time']] = row
-        for row in rows.values():
-            _keep_latest(latest.setdefault(row['station_id'], {}), row)
-        count = _upsert(
-            session, WeatherObservation, list(rows.values()), ['station_id', 'time']
-        )
-        if count:
-            changed.update(station for station, _ in rows)
-        written += count
+        keys = _write_observations(session, list(rows.values()), only)
+        # only what was written: an unchanged station is not even locked
+        for station_id, time in keys:
+            row = rows[station_id, time.astimezone(UTC)]
+            _keep_latest(latest.setdefault(station_id, {}), row)
+        changed.update(station_id for station_id, _ in keys)
+        written += len(keys)
     _save_latest(session, latest)
     if changed:
         # what the read side looks at to tell that a station has something new
@@ -103,6 +111,17 @@ def save_observations(session, observations):
             .values(updated_at=func.clock_timestamp())
         )
     return written
+
+
+def _check_only(observation, only):
+    # what is not in `only` would be lost without a word
+    others = [
+        name
+        for name in (*VARIABLES, 'new_snow_hours', 'extra')
+        if name not in only and getattr(observation, name) is not None
+    ]
+    if others:
+        raise ValueError(f'{observation.station_id}: {others} not in {only}')
 
 
 def _keep_latest(latest, row):
@@ -201,21 +220,66 @@ def _replace_latest(session, station, latest, name):
 
 
 def _upsert(session, model, rows, key, touch=False):
-    # an unchanged row is not written: most of a file was read the day before
-    if model is WeatherStation:
-        statement = insert(model).values(rows)
-    else:
-        statement = insert_rows(model, rows)
+    # an unchanged row is not written: the same list is read again and again
+    statement = insert(model).values(rows)
     names = [name for name in rows[0] if name not in key]
-    changes = {name: statement.excluded[name] for name in names}
-    changed = or_(
-        *(getattr(model, name).is_distinct_from(changes[name]) for name in names)
-    )
+    changes, changed = _changes(model, statement.excluded, names)
     if touch:
         changes['updated_at'] = func.clock_timestamp()
-    return session.execute(
+    session.execute(
         statement.on_conflict_do_update(index_elements=key, set_=changes, where=changed)
-    ).rowcount
+    )
+
+
+def _write_observations(session, rows, only):
+    """Write the rows which change something, return their keys.
+
+    Most of a file was read the day before. The unchanged rows are left out of
+    the insert, not only of the update: a conflict locks the row it skips, and a
+    lock is written, to the page and to the WAL.
+    """
+    names, records = _records(WeatherObservation, rows)
+    new = select(*(records.c[n] for n in names)).cte('new')
+    key = ['station_id', 'time']
+    replaced = only or [name for name in names if name not in key]
+    _, differs = _changes(WeatherObservation, new.c, replaced, only)
+    unchanged = exists().where(
+        WeatherObservation.station_id == new.c.station_id,
+        WeatherObservation.time == new.c.time,
+        ~differs,
+    )
+    statement = insert(WeatherObservation).from_select(
+        names, select(*(new.c[n] for n in names)).where(~unchanged)
+    )
+    # the conflict stays handled: a row written meanwhile is updated if it differs
+    changes, changed = _changes(WeatherObservation, statement.excluded, replaced, only)
+    return session.execute(
+        statement.on_conflict_do_update(
+            index_elements=key, set_=changes, where=changed
+        ).returning(WeatherObservation.station_id, WeatherObservation.time)
+    ).all()
+
+
+def _changes(model, incoming, names, only=None):
+    """Return what `incoming` sets on a stored row, and whether it differs."""
+    changes = {name: incoming[name] for name in names}
+    if only:
+        changes['suspect'] = _merged_suspect(incoming['suspect'], only)
+    return changes, or_(
+        *(
+            getattr(model, name).is_distinct_from(value)
+            for name, value in changes.items()
+        )
+    )
+
+
+def _merged_suspect(incoming, only):
+    # the doubts about the other variables stay, those about `only` are new
+    kept = WeatherObservation.suspect
+    for name in only:
+        kept = func.array_remove(kept, name, type_=WeatherObservation.suspect.type)
+    merged = func.array_cat(kept, incoming, type_=WeatherObservation.suspect.type)
+    return func.nullif(merged, literal_column("'{}'::text[]"))
 
 
 def insert_rows(model, rows):
@@ -224,15 +288,19 @@ def insert_rows(model, rows):
     For the many observations and days: SQLAlchemy takes longer to build a
     VALUES of thousands of parameters than the database to write them.
     """
-    table = model.__table__
+    names, records = _records(model, rows)
+    return insert(model).from_select(names, select(*(records.c[n] for n in names)))
+
+
+def _records(model, rows):
+    """Return the names of the columns of rows, and the rows as a table."""
     names = list(rows[0])
     values = json.dumps(rows, default=_json_value, allow_nan=False)
-    records = func.jsonb_populate_recordset(
+    return names, func.jsonb_populate_recordset(
         # the row type of the table, from the model
-        literal_column(f'NULL::{table.fullname}'),
+        literal_column(f'NULL::{model.__table__.fullname}'),
         cast(literal(values, Text), JSONB),
     ).table_valued(*names)
-    return insert(model).from_select(names, select(*(records.c[n] for n in names)))
 
 
 def _json_value(value):
