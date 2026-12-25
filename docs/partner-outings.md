@@ -878,7 +878,8 @@ in place.
   route page of every route of the sitemaps (about 40 000, by slug; the list of slugs is read once and cached as
   `sitemap:routes`) and asks for each report from the floor that is not stored yet, alone: the report URL with the
   header `X-Request-Type: fetch`, as the route page does when a report is unfolded, answers its texts, snow line and
-  GPX track only. A step makes 40 requests, route pages and reports together, so it reads fewer routes where there is
+  GPX track only. Both kinds of address are read from the site's answers: one outside `https://www.gulliver.it` is not
+  asked, and a redirect is followed only on the same host over https (counted in the budget). A step makes 40 requests, route pages and reports together, so it reads fewer routes where there is
   more to read: about five weeks at a step every 30 minutes (some 25 000 to 30 000 reports besides the routes). A
   route with more reports than a step can read is resumed (`route`, `below` in the cursor). A route page or report
   that does not answer is skipped, not asked again: the step ends `degraded` (`route_unread`, `report_unread`, both

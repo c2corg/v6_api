@@ -166,7 +166,8 @@ def _route_slugs(ctx):
         return cached['slugs']
     slugs = set()
     for sitemap in _sitemap(ctx, GULLIVER_SITEMAPS, 'sitemap'):
-        if _ROUTE_SITEMAP.search(sitemap):
+        ours = sitemap.startswith(f'{gulliver.SITE}/')
+        if ours and _ROUTE_SITEMAP.search(sitemap):
             for url in _sitemap(ctx, sitemap, 'url'):
                 # the list of all routes ('/itinerari/') is in a sitemap too
                 if match := _ROUTE_PAGE.search(url):
