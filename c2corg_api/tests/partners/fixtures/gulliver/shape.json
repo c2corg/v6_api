@@ -1,582 +1,485 @@
 {
- "commentglobal_page1.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "obs": {
-     "value": "str"
-    },
-    "skimo_equip": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    },
-    "snow_low": {
-     "value": "str"
-    },
-    "snow_top": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350451.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "commentglobal_page2.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "obs": {
-     "value": "str"
-    },
-    "skimo_equip": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    },
-    "snow_low": {
-     "value": "str"
-    },
-    "snow_top": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "term": {
-    "code": "str"
-   },
-   "tracks": {
-    "any_of": [
-     "\"null\"",
-     "[{\"guid\": \"str\"}]"
-    ]
-   },
-   "user_nicename": "str"
-  }
+ "350507.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "commentglobal_page3.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "obs": {
-     "value": "str"
-    },
-    "skimo_equip": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    },
-    "snow_low": {
-     "value": "str"
-    },
-    "snow_top": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "term": {
-    "code": "str"
-   },
-   "tracks": {
-    "any_of": [
-     "\"null\"",
-     "[{\"guid\": \"str\"}]"
-    ]
-   },
-   "user_nicename": "str"
-  }
+ "350525.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "commentglobal_page4.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "obs": {
-     "value": "str"
-    },
-    "skimo_equip": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    },
-    "snow_low": {
-     "value": "str"
-    },
-    "snow_top": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "term": {
-    "code": "str"
-   },
-   "tracks": {
-    "any_of": [
-     "\"null\"",
-     "[{\"guid\": \"str\"}]"
-    ]
-   },
-   "user_nicename": "str"
-  }
+ "350553.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "commentglobal_page5.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "obs": {
-     "value": "str"
-    },
-    "skimo_equip": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    },
-    "snow_low": {
-     "value": "str"
-    },
-    "snow_top": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "term": {
-    "code": "str"
-   },
-   "tracks": {
-    "any_of": [
-     "\"null\"",
-     "[{\"guid\": \"str\"}]"
-    ]
-   },
-   "user_nicename": "str"
-  }
+ "350565.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350579.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": [
-    {
-     "guid": "str"
-    }
-   ],
-   "user_nicename": "str"
-  }
+ "350579.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350584.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350585.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350586.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "obs": {
-     "value": "str"
-    },
-    "skimo_equip": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    },
-    "snow_low": {
-     "value": "str"
-    },
-    "snow_top": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350586.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350592.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": [
-    {
-     "guid": "str"
-    }
-   ],
-   "user_nicename": "str"
-  }
+ "350591.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350593.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350592.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350606.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350594.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350612.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350596.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350614.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350598.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350616.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350599.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350620.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350600.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350621.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350602.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350622.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350609.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350623.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    },
-    "snow_alt": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
-  }
+ "350610.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
  },
- "comments_id350624.json": {
-  "*": {
-   "ID": "str",
-   "comment_date": "str",
-   "comment_post_ID": "str",
-   "content": "str",
-   "meta": {
-    "access": {
-     "value": "str"
-    }
-   },
-   "permalink": "str",
-   "route": {
-    "district": "str",
-    "region": {
-     "name": "str"
-    },
-    "title": "str"
-   },
-   "term": {
-    "code": "str"
-   },
-   "tracks": "null",
-   "user_nicename": "str"
+ "350613.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350614.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350615.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350616.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350620.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350623.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350625.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350628.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350630.html": {
+  "#route-icon": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350631.html": {
+  "#route-icon": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350633.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350634.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350635.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350636.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350638.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350639.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350640.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350641.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350642.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350643.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350644.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "350645.html": {
+  "#route-icon": "str",
+  ".comment-content > div.italic p": "str",
+  ".comment-content dl dd": "str",
+  ".comment-content dl dt": "str",
+  ".comment-header .heading-comment a[href*=\"/guser/\"]": "str",
+  ".footer-comment a.js-copy": "str",
+  ".header-bg .breadcrumb a": "str",
+  "h1": "str"
+ },
+ "alta_val_martello_sx_cascata_dell.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "anges_sommet_des_fort_du_gondran_da_montgenevre.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "anglone_coste_dell_piccola_piramide.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "arno_bivacco_da_pila.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "baldo_monte_cime_valdritta_longino_delle_pozzette_da_novezza_anello.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "bosco_cima_del_da_thures.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "capezzone_monte_da_campello_monti.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "cialma_la_o_punta_cia_da_carello.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
+ },
+ "comments_sortingdate.json": {
+  "content": {
+   "a.btn-ghost[href*=\"/itinerari/\"]": "str"
   }
  },
  "comments_sortingid.json": {
@@ -584,1186 +487,224 @@
    "a.btn-ghost[href*=\"/itinerari/\"]": "str"
   }
  },
- "routes_id10191.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "crevacol_testa_da_sud.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id103218.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "fenetre_tete_de_da_saint_rhemy.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id11753.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "flassin_da_parcheggio_flassin.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id12105.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "gimont_mont_o_grand_charvia_da_monginevro.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id12335.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "leisse_o_leysser_punta_da_vetan.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id126719.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "mongioie_monte_cima_pian_comune_cima_delle_colme_da_viozene_anello_per_passo_del_cavallo_e_bocchino_dellaseo.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id128640.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "nasta_uja_di_parete_ovest_goulotte_alpinasta.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id168693.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt_start": {
-      "value": "str"
-     },
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_hike": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "perti_rocca_di_spigolo_nord.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id193229.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "pierre_pointe_de_la_da_pila.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id207814.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt": {
-      "value": "str"
-     },
-     "alt_top": {
-      "value": "str"
-     },
-     "drop_approach": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_ferrata": {
-      "value": "str"
-     },
-     "len_m": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "pierre_punta_de_la_da_daillet.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id222984.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "quinzeina_o_quinseina_punte_sud_e_nord_da_chiapinetto.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id248823.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "saurel_cima_da_claviere.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id2520.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "serena_testa_dida_mottes_per_il_canale_delle_sirene.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id281711.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "sises_monte_da_sestriere.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id334838.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "sises_monte_da_sestriere_per_il_versante_ne.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id39455.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "soma_clot_della_da_pragelato.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id397870.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "talucco_torrione_del_i_fiori_di_yangon.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id453566.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "talucco_torrione_del_un_sorriso_per_susi.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id467578.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_climb_max": {
-      "value": "str"
-     },
-     "grade_climb_min": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "tamone_monteda_bernezzo_anello.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id468311.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt": {
-      "value": "str"
-     },
-     "drop_approach": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_climb_max": {
-      "value": "str"
-     },
-     "grade_climb_req": {
-      "value": "str"
-     },
-     "len_m": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "uja_costiera_dell_da_chiapili_di_sopra.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id489579.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skisteep": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "vaccare_trucco_delle_e_pilone_madonna_della_neve_da_frais.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  },
- "routes_id508114.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt_start": {
-      "value": "str"
-     },
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "drop_carry": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_mtb_down": {
-      "value": "str"
-     },
-     "grade_mtb_single": {
-      "value": "str"
-     },
-     "grade_mtb_up": {
-      "value": "str"
-     },
-     "len_km": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id526469.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id53652.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id57949.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id58707.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id711926.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id71256.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt_start": {
-      "value": "str"
-     },
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_snowshoe": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id776118.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id795484.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt_start": {
-      "value": "str"
-     },
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "len_km": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id829944.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt_start": {
-      "value": "str"
-     },
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_mountain": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id88735.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "data": {
-     "alt_top": {
-      "value": "str"
-     },
-     "drop": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_skimo": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
- },
- "routes_id938659.json": {
-  "*": {
-   "district": "str",
-   "meta": {
-    "common": {
-     "place_start": {
-      "value": "str"
-     }
-    },
-    "data": {
-     "alt": {
-      "value": "str"
-     },
-     "drop_approach": {
-      "value": "str"
-     },
-     "exposure": {
-      "value": "str"
-     },
-     "grade_engage": {
-      "value": "str"
-     },
-     "grade_iceclimb": {
-      "value": "str"
-     },
-     "grade_iceclimb_mixte": {
-      "value": "str"
-     },
-     "len_m": {
-      "value": "str"
-     }
-    },
-    "geo": {
-     "coords": {
-      "value": {
-       "lat": "float",
-       "lng": "float"
-      }
-     }
-    }
-   },
-   "region": {
-    "name": "str"
-   },
-   "title": "str"
-  }
+ "verde_colletto_da_montgenevre_3.html": {
+  "#route-icon": "str",
+  ".header-bg .breadcrumb a": "str",
+  ".sidebar-content a[href*=\"maps.google\"]": "str",
+  ".sidebar-content dl dd": "str",
+  ".sidebar-content dl dt": "str",
+  "div.review .heading-comment a[href*=\"/guser/\"]": "str",
+  "div.review a.review-expand": "str",
+  "h1": "str"
  }
 }

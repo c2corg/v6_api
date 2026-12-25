@@ -4,51 +4,6 @@
   "synthetic": false,
   "entries": [
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "commentglobal_page1.json",
-      "params": {
-        "page": "1"
-      }
-    },
-    {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "commentglobal_page2.json",
-      "params": {
-        "page": "2"
-      }
-    },
-    {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "commentglobal_page3.json",
-      "params": {
-        "page": "3"
-      }
-    },
-    {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "commentglobal_page4.json",
-      "params": {
-        "page": "4"
-      }
-    },
-    {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "commentglobal_page5.json",
-      "params": {
-        "page": "5"
-      }
-    },
-    {
       "url": "https://www.gulliver.it/wp-json/gulliver/front_page/comments",
       "status": 200,
       "content_type": "application/json; charset=UTF-8",
@@ -58,427 +13,434 @@
       }
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/wp-json/gulliver/front_page/comments",
       "status": 200,
       "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350624.json",
+      "file": "comments_sortingdate.json",
       "params": {
-        "id": "350624"
+        "sorting": "date"
       }
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/2026/11/27/350645/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350623.json",
-      "params": {
-        "id": "350623"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350645.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/tamone-monteda-bernezzo-anello/2026/11/26/350644/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350622.json",
-      "params": {
-        "id": "350622"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350644.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/pierre-pointe-de-la-da-pila/2026/11/26/350643/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350621.json",
-      "params": {
-        "id": "350621"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350643.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/soma-clot-della-da-pragelato/2026/11/26/350642/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350620.json",
-      "params": {
-        "id": "350620"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350642.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/vaccare-trucco-delle-e-pilone-madonna-della-neve-da-frais/2026/11/26/350641/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350616.json",
-      "params": {
-        "id": "350616"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350641.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/perti-rocca-di-spigolo-nord/2026/11/26/350640/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350614.json",
-      "params": {
-        "id": "350614"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350640.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/bosco-cima-del-da-thures/2026/11/26/350639/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350612.json",
-      "params": {
-        "id": "350612"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350639.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/verde-colletto-da-montgenevre-3/2026/11/26/350638/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350606.json",
-      "params": {
-        "id": "350606"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350638.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/anges-sommet-des-fort-du-gondran-da-montgenevre/2026/11/26/350636/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350593.json",
-      "params": {
-        "id": "350593"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350636.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/arno-bivacco-da-pila/2026/11/26/350635/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350592.json",
-      "params": {
-        "id": "350592"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350635.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/sises-monte-da-sestriere-per-il-versante-ne/2026/11/26/350634/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350586.json",
-      "params": {
-        "id": "350586"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350634.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/mongioie-monte-cima-pian-comune-cima-delle-colme-da-viozene-anello-per-passo-del-cavallo-e-bocchino-dellaseo/2026/11/23/350633/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350584.json",
-      "params": {
-        "id": "350584"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350633.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/comments",
+      "url": "https://www.gulliver.it/itinerari/talucco-torrione-del-i-fiori-di-yangon/2026/11/24/350631/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "comments_id350579.json",
-      "params": {
-        "id": "350579"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350631.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/talucco-torrione-del-un-sorriso-per-susi/2026/11/24/350630/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id10191.json",
-      "params": {
-        "id": "10191"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350630.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/uja-costiera-dell-da-chiapili-di-sopra/2026/11/26/350628/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id2520.json",
-      "params": {
-        "id": "2520"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350628.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/leisse-o-leysser-punta-da-vetan/2026/11/26/350625/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id453566.json",
-      "params": {
-        "id": "453566"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350625.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/alta-val-martello-sx-cascata-dell/2026/11/20/350623/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id193229.json",
-      "params": {
-        "id": "193229"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350623.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/baldo-monte-cime-valdritta-longino-delle-pozzette-da-novezza-anello/2026/11/21/350620/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id39455.json",
-      "params": {
-        "id": "39455"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350620.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/anglone-coste-dell-piccola-piramide/2026/11/14/350616/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id776118.json",
-      "params": {
-        "id": "776118"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350616.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/nasta-uja-di-parete-ovest-goulotte-alpinasta/2026/11/24/350615/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id248823.json",
-      "params": {
-        "id": "248823"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350615.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/capezzone-monte-da-campello-monti/2026/11/21/350614/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id88735.json",
-      "params": {
-        "id": "88735"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350614.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/quinzeina-o-quinseina-punte-sud-e-nord-da-chiapinetto/2026/11/24/350613/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id11753.json",
-      "params": {
-        "id": "11753"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350613.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/fenetre-tete-de-da-saint-rhemy/2026/11/24/350610/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id103218.json",
-      "params": {
-        "id": "103218"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350610.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/serena-testa-dida-mottes-per-il-canale-delle-sirene/2026/11/24/350609/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id281711.json",
-      "params": {
-        "id": "281711"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350609.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/bianca-rocca-da-indiritti/2026/11/24/350602/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id12105.json",
-      "params": {
-        "id": "12105"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350602.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/crevacol-testa-da-sud/2026/11/24/350600/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id397870.json",
-      "params": {
-        "id": "397870"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350600.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/crevacol-testa-da-sud/2026/11/24/350599/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id526469.json",
-      "params": {
-        "id": "526469"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350599.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/sises-monte-da-sestriere/2026/11/24/350598/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id126719.json",
-      "params": {
-        "id": "126719"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350598.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/crevacol-testa-da-sud/2026/11/23/350596/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id334838.json",
-      "params": {
-        "id": "334838"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350596.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/flassin-da-parcheggio-flassin/2026/11/23/350594/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id53652.json",
-      "params": {
-        "id": "53652"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350594.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/montecrestese-giro-delle-frazioni-di/2026/11/21/350592/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id128640.json",
-      "params": {
-        "id": "128640"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350592.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/saurel-cima-da-claviere/2026/11/23/350591/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id58707.json",
-      "params": {
-        "id": "58707"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350591.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/pierre-punta-de-la-da-daillet/2026/11/23/350586/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id12335.json",
-      "params": {
-        "id": "12335"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350586.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/gimont-mont-o-grand-charvia-da-monginevro/2026/11/23/350585/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id489579.json",
-      "params": {
-        "id": "489579"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350585.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/carchio-monte-natale-a-gaza/2026/11/21/350579/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id57949.json",
-      "params": {
-        "id": "57949"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350579.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/cuculo-truc-del-da-seleiraut-anello-per-il-rifugio-selleries/2026/11/21/350565/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id711926.json",
-      "params": {
-        "id": "711926"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350565.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/servaz-lago-di-da-veulla/2026/11/22/350553/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id222984.json",
-      "params": {
-        "id": "222984"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350553.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/coudrey-monte-eravamo-5-amici-albard/2026/11/21/350525/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id508114.json",
-      "params": {
-        "id": "508114"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350525.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/corso-del-cavallo-est-e-ovest-monte-da-aisone-per-la-testa-di-peitagu-anello/2026/11/21/350507/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id168693.json",
-      "params": {
-        "id": "168693"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350507.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/sas-piz-e-motto-della-croce-da-tabbiadello/2026/11/21/350451/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id207814.json",
-      "params": {
-        "id": "207814"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "350451.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/cialma-la-o-punta-cia-da-carello/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id467578.json",
-      "params": {
-        "id": "467578"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "cialma_la_o_punta_cia_da_carello.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/pierre-pointe-de-la-da-pila/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id468311.json",
-      "params": {
-        "id": "468311"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "pierre_pointe_de_la_da_pila.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/soma-clot-della-da-pragelato/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id71256.json",
-      "params": {
-        "id": "71256"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "soma_clot_della_da_pragelato.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/vaccare-trucco-delle-e-pilone-madonna-della-neve-da-frais/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id795484.json",
-      "params": {
-        "id": "795484"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "vaccare_trucco_delle_e_pilone_madonna_della_neve_da_frais.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/bosco-cima-del-da-thures/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id829944.json",
-      "params": {
-        "id": "829944"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "bosco_cima_del_da_thures.html"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
+      "url": "https://www.gulliver.it/itinerari/verde-colletto-da-montgenevre-3/",
       "status": 200,
-      "content_type": "application/json; charset=UTF-8",
-      "file": "routes_id938659.json",
-      "params": {
-        "id": "938659"
-      }
+      "content_type": "text/html; charset=UTF-8",
+      "file": "verde_colletto_da_montgenevre_3.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/anges-sommet-des-fort-du-gondran-da-montgenevre/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "anges_sommet_des_fort_du_gondran_da_montgenevre.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/arno-bivacco-da-pila/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "arno_bivacco_da_pila.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/sises-monte-da-sestriere-per-il-versante-ne/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "sises_monte_da_sestriere_per_il_versante_ne.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/uja-costiera-dell-da-chiapili-di-sopra/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "uja_costiera_dell_da_chiapili_di_sopra.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/leisse-o-leysser-punta-da-vetan/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "leisse_o_leysser_punta_da_vetan.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/fenetre-tete-de-da-saint-rhemy/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "fenetre_tete_de_da_saint_rhemy.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/serena-testa-dida-mottes-per-il-canale-delle-sirene/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "serena_testa_dida_mottes_per_il_canale_delle_sirene.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/crevacol-testa-da-sud/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "crevacol_testa_da_sud.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/sises-monte-da-sestriere/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "sises_monte_da_sestriere.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/flassin-da-parcheggio-flassin/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "flassin_da_parcheggio_flassin.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/saurel-cima-da-claviere/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "saurel_cima_da_claviere.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/pierre-punta-de-la-da-daillet/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "pierre_punta_de_la_da_daillet.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/gimont-mont-o-grand-charvia-da-monginevro/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "gimont_mont_o_grand_charvia_da_monginevro.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/tamone-monteda-bernezzo-anello/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "tamone_monteda_bernezzo_anello.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/perti-rocca-di-spigolo-nord/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "perti_rocca_di_spigolo_nord.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/mongioie-monte-cima-pian-comune-cima-delle-colme-da-viozene-anello-per-passo-del-cavallo-e-bocchino-dellaseo/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "mongioie_monte_cima_pian_comune_cima_delle_colme_da_viozene_anello_per_passo_del_cavallo_e_bocchino_dellaseo.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/talucco-torrione-del-i-fiori-di-yangon/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "talucco_torrione_del_i_fiori_di_yangon.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/talucco-torrione-del-un-sorriso-per-susi/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "talucco_torrione_del_un_sorriso_per_susi.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/alta-val-martello-sx-cascata-dell/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "alta_val_martello_sx_cascata_dell.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/baldo-monte-cime-valdritta-longino-delle-pozzette-da-novezza-anello/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "baldo_monte_cime_valdritta_longino_delle_pozzette_da_novezza_anello.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/anglone-coste-dell-piccola-piramide/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "anglone_coste_dell_piccola_piramide.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/nasta-uja-di-parete-ovest-goulotte-alpinasta/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "nasta_uja_di_parete_ovest_goulotte_alpinasta.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/capezzone-monte-da-campello-monti/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "capezzone_monte_da_campello_monti.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/quinzeina-o-quinseina-punte-sud-e-nord-da-chiapinetto/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "quinzeina_o_quinseina_punte_sud_e_nord_da_chiapinetto.html"
     }
-  ]
+  ],
+  "note": "Report and route pages of the live site (2026-12-24), of the reports of the API recording of 2026-11-27. The two front page fragments are rebuilt from the links of that recording."
 }

@@ -17,7 +17,7 @@ fill-partner-routes`) has two phases, resumable through its cursor in
 
 1. `fetch`: read the route details the site still owes: the pages of
    `/api/topos` of skitour.fr (100 topos a request, from page 1 to the last), the
-   `mobile/routes?id=` answer of each gulliver.it route named by an outing and
+   route page of each gulliver.it route named by an outing and
    not cached yet, in ascending id order. They go to the lookup cache (`topo:<id>`,
    `route:<id>`), as the adapters keep them.
 2. `store`: replay the stored outings of the source that name routes, a batch at
@@ -69,7 +69,7 @@ ROUTE_SOURCES = ('skitour', 'gulliver')
 # detail requests a step: a page of topos is 100 of them (the skitour.fr API
 # allows 1000 requests a day, shared with the harvest and the outings backfill),
 # a gulliver.it route is one
-DEFAULT_FETCHES = {'skitour': 10, 'gulliver': 60}
+DEFAULT_FETCHES = {'skitour': 10, 'gulliver': 30}
 STORE_BATCH = 500
 # a step gives up on a source after this many routes in a row that failed
 MAX_FAILURES = 3
@@ -140,14 +140,13 @@ def _fetch_gulliver(session, ctx, fetches, cursor):
     failures = skipped = read = 0
     for route_id in wanted:
         try:
-            response = ctx.transport.get(
-                f'{gulliver.BASE_URL}/routes', params={'id': route_id}
-            )
-            route = (
-                gulliver.extract_route(response.json(), route_id)
-                if response.status == 200
-                else None
-            )
+            # WordPress redirects the id of a post to its page
+            response = ctx.transport.get(f'{gulliver.SITE}/', params={'p': route_id})
+            route = None
+            if response.status == 200:
+                route = gulliver.extract_route(response.text(), route_id)
+            elif response.status == 404:  # the route was removed
+                route = {'empty': True}
         except (SourceDown, ParseError, ValueError) as e:
             log.info('gulliver route %s not read: %s', route_id, e)
             route = None
@@ -243,7 +242,15 @@ def backfill_routes_source(
     batch = batch or STORE_BATCH
     adapter_cls = REGISTRY[name]
     if transport is None:
-        transport = backfill_transport(name, settings, fetches)
+        # `/?p=<id>` of gulliver redirects to the page of the route: two
+        # requests, both spaced and counted
+        redirects = name == 'gulliver'
+        transport = backfill_transport(
+            name,
+            settings,
+            2 * fetches if redirects else fetches,
+            same_host_redirects=redirects,
+        )
     fixtures = isinstance(transport, FixtureTransport)
     secrets = _secrets(adapter_cls, fixtures)
     lookups = DbLookupCache(session, name)

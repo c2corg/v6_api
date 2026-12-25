@@ -53,6 +53,7 @@ from c2corg_api.jobs.partner_tracks import (
 )
 from c2corg_api.models import DBSession
 from c2corg_api.models.backfill_partner_state import BackfillPartnerState
+from c2corg_api.models.partner_outing import PartnerOuting
 from c2corg_api.partners import gpx
 from c2corg_api.partners.adapter import (
     ParseError,
@@ -81,9 +82,9 @@ DEFAULT_EVERY_MINUTES = 30
 RUN_BUDGET_S = 25 * 60
 # the GPX files read after the steps of a source (skitour.fr, gulliver.it):
 # per run, and the seconds between two of them. They are public static files
-# (no API key, no quota): 2 s apart as the other requests of the backfill.
-DEFAULT_TRACKS = 100
-DEFAULT_TRACKS_INTERVAL_S = 2.0
+# (no API key, no quota): 5 s apart.
+DEFAULT_TRACKS = 50
+DEFAULT_TRACKS_INTERVAL_S = 5.0
 DEFAULT_FIXTURES_DIR = (
     Path(__file__).resolve().parent.parent / 'tests' / 'partners' / 'backfill_fixtures'
 )
@@ -134,7 +135,7 @@ def backfill_sources(settings, requested=None, force=False):
     return [name for name in BACKFILLERS if name in requested and name in allowed]
 
 
-def backfill_transport(name, settings, requests):
+def backfill_transport(name, settings, requests, same_host_redirects=False):
     """Return the transport of a step: the site, or the backfill fixtures."""
     adapter_cls = REGISTRY[name]
     rate = RateLimit(
@@ -142,7 +143,7 @@ def backfill_transport(name, settings, requests):
     )
     kind = str(settings.get('partners.transport') or 'http').strip().lower()
     if kind == 'http':
-        return BackfillHttpTransport(rate)
+        return BackfillHttpTransport(rate, same_host_redirects=same_host_redirects)
     if kind == 'fixtures':
         directory = settings.get('partners.backfill.fixtures_dir') or (
             DEFAULT_FIXTURES_DIR
@@ -204,6 +205,14 @@ def backfill_source(
             raise SourceDisabled(
                 'synthetic fixtures and partners.allow_synthetic is not true'
             )
+
+        def stored(external_ids):
+            query = select(PartnerOuting.external_id).where(
+                PartnerOuting.source == name,
+                PartnerOuting.external_id.in_(external_ids),
+            )
+            return set(session.scalars(query))
+
         ctx = FetchContext(
             since=floor - shift,
             now=now - shift,
@@ -211,6 +220,7 @@ def backfill_source(
             transport=transport,
             lookups=lookups,
             secrets=secrets,
+            stored=stored,
         )
         result = backfiller.step(ctx, pages, details)
     except SourceDisabled as e:

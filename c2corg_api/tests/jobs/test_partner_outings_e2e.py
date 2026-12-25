@@ -61,18 +61,17 @@ SKITOUR_PARIS_DAY = {
     ).date()
     for item in SKITOUR_ITEMS
 }
-# gulliver: the first run asks from 16 days before (`since` 2026-11-11 on the
-# day of the recording): 124 reports, 34 with the start point of their route
-# (the ski routes are looked up first, 24 a run), 18 of them in the Aosta box
-GULLIVER_COUNT = 124
-# the default window of the listing (14 days) leaves out the oldest (2026-11-14)
-GULLIVER_LISTED = GULLIVER_COUNT - 1
+# gulliver: the 40 reports the front page of the recording links to, 32 with the
+# start point of their route (the ski routes are looked up first, 30 a run), 10
+# of them in the Aosta box
+GULLIVER_COUNT = 40
+# all within the default window of the listing (14 days), the oldest included
+GULLIVER_LISTED = GULLIVER_COUNT
 GULLIVER_IN_AOSTA = {
-    *('350455', '350456', '350457', '350475', '350484', '350485', '350510'),
-    *('350536', '350577', '350594', '350596', '350599', '350600', '350609'),
-    *('350610', '350625', '350635', '350643'),
+    *('350586', '350594', '350596', '350599', '350600', '350609', '350610'),
+    *('350625', '350635', '350643'),
 }
-GULLIVER_STEEP = {'350448', '350609', '350634'}
+GULLIVER_STEEP = {'350609', '350634'}
 
 
 def mercator(lon, lat):
@@ -209,11 +208,12 @@ def test_dates_are_shifted_to_the_days_before_today(client, db_connection, world
 
     partner_days = days('skitour') | days('gulliver')
     # the newest skitour outings are of the day before the recording (the API
-    # dates them at 00:00 and lists them the day after), so yesterday here;
-    # gulliver has a report of the day of its recording, so today
+    # dates them at 00:00 and lists them the day after), so yesterday here; the
+    # newest gulliver reports too: the one the front page dates the day of the
+    # recording is of the day before by its own page, which counts
     yesterday = TODAY - datetime.timedelta(days=1)
     assert max(days('skitour')) == yesterday.isoformat()
-    assert max(days('gulliver')) == TODAY.isoformat()
+    assert max(days('gulliver')) == yesterday.isoformat()
     assert min(partner_days) >= (TODAY - datetime.timedelta(days=14)).isoformat()
     by_id = {item['id']: item for item in answer['items']}
     # skitour: recorded on 2026-11-25 (the epochs are Paris midnights), harvested
@@ -281,7 +281,7 @@ def test_texts_are_stored_never_served(client, session, world):
         .filter_by(source='gulliver', external_id='350645')
         .one()
     )
-    assert row.texts['narrative'] == '[text 491 chars]'
+    assert row.texts['narrative'] == '[text 195 chars] [text 58 chars] [text 189 chars]'
     answer = client.get('/partner-outings', status=200)
     assert '[text ' not in answer.text
     assert all('texts' not in item for item in answer.json['items'])
@@ -305,8 +305,9 @@ def test_areas_are_assigned_by_the_point(db_connection, session, world):
         rows[('skitour', ext)] == []
         for ext in SKITOUR_IN_WINDOW - SKITOUR_IN_VANOISE - {'188899'}
     )
-    # no point at all
-    assert rows[('gulliver', '350553')] == []
+    # no point (its route is not read yet): the region of the report page still
+    # gives the country
+    assert rows[('gulliver', '350553')] == [14270]
 
 
 def test_area_filter(client, world):
@@ -343,8 +344,8 @@ def test_other_filters(client, world):
     gulliver_steep = {f'gulliver:{ext}' for ext in GULLIVER_STEEP}
     assert set(ids(steep)) == {'skitour:188878', *gulliver_steep}
 
-    # ski rating 4.1 and more: the 4.3 of skitour, the skisteep 4.1 and the two
-    # OS (4.1-5.6) of gulliver
+    # ski rating 4.1 and more: the 4.3 of skitour and the two OS (4.1-5.6) of
+    # gulliver
     rated = listing(client, trat='4.1,', sources='skitour,gulliver')
     assert set(ids(rated)) == {'skitour:188878', *gulliver_steep}
 
@@ -382,12 +383,7 @@ def test_sources_are_degraded_on_purpose(client, world):
     assert sources['gulliver']['status'] == 'ok'
     assert sources['gulliver']['status_detail'] is None
     assert sources['gulliver']['last_fetched'] == GULLIVER_COUNT
-    assert sources['gulliver']['last_skipped'] == {
-        'duplicate': 37,
-        'too_old': 2,
-        'route_lookup_deferred': 90,
-        'unmapped_activity:cycle': 1,
-    }
+    assert sources['gulliver']['last_skipped'] == {'route_lookup_deferred': 8}
     for name in ('skitour', 'gulliver'):
         assert sources[name]['last_success_at'] == NOW.isoformat()
     for source in sources.values():

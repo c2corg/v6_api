@@ -21,6 +21,7 @@ from c2corg_api.models.partner_outing import (
     PartnerSource,
 )
 from c2corg_api.partners.adapter import SourceDown
+from c2corg_api.partners.backfill_transport import BackfillFixtureTransport
 from c2corg_api.partners.model import HarvestedOuting
 from c2corg_api.scripts.jobs import backfill_partners as cli
 
@@ -399,3 +400,41 @@ def test_the_tracks_of_the_backfilled_outings_are_read_after_the_steps(db_connec
 def test_the_endpoint_reports_every_source(client):
     answer = client.get('/partner-outings/backfill', status=200).json
     assert set(answer['sources']) == set(backfill.BACKFILLERS)
+
+
+def test_gulliver_asks_nothing_about_the_reports_already_stored(db):
+    first = backfill.backfill_source(db, 'gulliver', SETTINGS, NOW, FLOOR)
+    assert first['status'] == 'ok' and first['cursor']['done']
+    rows = outings(db, 'gulliver')
+    assert len(rows) == first['upserted'] == 5
+    assert all(row.texts['narrative'] for row in rows)
+
+    backfill.reset_sources(db, ['gulliver'])
+    second = backfill.backfill_source(db, 'gulliver', SETTINGS, NOW, FLOOR)
+    assert second['status'] == 'ok' and second['upserted'] == 0
+    assert second['skipped']['already_stored'] == 5
+    # the list of the routes is cached: the route pages only
+    assert second['requests'] == 4
+
+
+@pytest.mark.parametrize(
+    ('down', 'counted'),
+    [('/13/', 'report_unread'), ('/itinerari/punta-nuova/', 'route_unread')],
+)
+def test_a_gulliver_step_that_goes_past_a_failed_request_is_degraded(db, down, counted):
+    class Broken(BackfillFixtureTransport):
+        def get(self, url, *, params=None, headers=None):
+            if url.endswith(down):
+                raise SourceDown(f'HTTP 500 from {url}')
+            return super().get(url, params=params, headers=headers)
+
+    transport = Broken(backfill.DEFAULT_FIXTURES_DIR, 'gulliver')
+    summary = backfill.backfill_source(
+        db, 'gulliver', SETTINGS, NOW, FLOOR, transport=transport
+    )
+    assert summary['status'] == 'degraded'
+    assert summary['detail'] == '0 items failed to parse, 1 lookups failed'
+    assert summary['skipped'][counted] == 1
+    assert summary['upserted'] == 4  # one of the 5 is lost
+    assert summary['cursor']['done'] is True  # the walk went past it
+    assert state(db, 'gulliver').last_status == 'degraded'

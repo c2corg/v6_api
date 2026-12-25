@@ -2,52 +2,97 @@
   "source": "gulliver",
   "recorded_at": "2026-11-27",
   "synthetic": true,
-  "note": "Pages 1 and 2: the recording of fixtures/gulliver (2026-11-27); page 3: the empty page past the end, made by hand (the site is behind a Cloudflare challenge from the sandbox). The routes of the first two ski reports: the recording of fixtures/gulliver.",
+  "note": "Hand-written sitemaps and route pages and reports asked alone in the format of the live site: the walk of the backfill.",
   "entries": [
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "params": {
-        "page": "1"
-      },
+      "url": "https://www.gulliver.it/sitemap_index.xml",
       "status": 200,
-      "content_type": "application/json",
-      "file": "commentglobal_page1.json"
+      "content_type": "text/xml; charset=UTF-8",
+      "file": "sitemap_index.xml"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "params": {
-        "page": "2"
-      },
+      "url": "https://www.gulliver.it/route-sitemap.xml",
       "status": 200,
-      "content_type": "application/json",
-      "file": "commentglobal_page2.json"
+      "content_type": "text/xml; charset=UTF-8",
+      "file": "route_sitemap.xml"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-      "params": {
-        "page": "3"
-      },
+      "url": "https://www.gulliver.it/route-sitemap2.xml",
       "status": 200,
-      "content_type": "application/json",
-      "file": "commentglobal_page3.json"
+      "content_type": "text/xml; charset=UTF-8",
+      "file": "route_sitemap2.xml"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
-      "params": {
-        "id": "10191"
-      },
+      "url": "https://www.gulliver.it/route-sitemap3.xml",
       "status": 200,
-      "content_type": "application/json",
-      "file": "routes_id10191.json"
+      "content_type": "text/xml; charset=UTF-8",
+      "file": "route_sitemap3.xml"
     },
     {
-      "url": "https://www.gulliver.it/wp-json/gulliver/mobile/routes",
-      "params": {
-        "id": "2520"
-      },
+      "url": "https://www.gulliver.it/itinerari/vecchia-via/",
       "status": 200,
-      "content_type": "application/json",
-      "file": "routes_id2520.json"
+      "content_type": "text/html; charset=UTF-8",
+      "file": "vecchia_via.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/saurel-cima/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "saurel_cima.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/serena-col/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "serena_col.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/punta-nuova/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "punta_nuova.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/vecchia-via/2001/05/01/1/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_1.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/saurel-cima/2019/01/05/10/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_10.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/saurel-cima/2026/11/20/11/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_11.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/saurel-cima/2026/11/20/12/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_12.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/saurel-cima/2026/11/23/13/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_13.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/serena-col/2026/11/25/20/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_20.html"
+    },
+    {
+      "url": "https://www.gulliver.it/itinerari/punta-nuova/2026/11/25/30/",
+      "status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "file": "report_30.html"
     }
   ]
 }

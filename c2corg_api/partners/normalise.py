@@ -209,7 +209,6 @@ _FACT_INTS = {
     'elevation_max': (1, 9000),
     'height_diff_up': (0, 10000),
     'height_diff_access': (0, 10000),
-    'mtb_height_diff_portages': (0, 10000),
     'route_length': (1, 2_000_000),  # metres
 }
 # c2c rating field -> its values

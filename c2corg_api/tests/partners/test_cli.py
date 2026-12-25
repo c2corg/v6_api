@@ -9,7 +9,8 @@ import pytest
 from c2corg_api.partners import __main__ as cli
 from c2corg_api.partners import contract
 from c2corg_api.partners.adapter import SourceBlocked
-from c2corg_api.partners.sources import REGISTRY
+from c2corg_api.partners.sources import REGISTRY, gulliver
+from c2corg_api.partners.sources.gulliver import GulliverAdapter
 from c2corg_api.partners.transport import FixtureTransport, HttpResponse
 
 FIXTURES = cli.DEFAULT_FIXTURES
@@ -125,15 +126,24 @@ def test_shapes_retyped_key_is_breaking(site, capsys):
     assert 'sorties: [].id changed type: str -> int' in capsys.readouterr().out
 
 
-def test_shapes_gulliver_nested_path_removed(site, capsys):
-    def remove(data):
-        for route in data.values():
-            route['meta']['geo'].pop('coords', None)
+def _report_pages(site):
+    return sorted((site / 'gulliver').glob('3*.html'))
 
-    for path in site.glob('gulliver/routes_id*.json'):
-        _edit(path, remove)
+
+def _replace(path, old, new):
+    text = path.read_text(encoding='utf-8')
+    assert old in text
+    path.write_text(text.replace(old, new), encoding='utf-8')
+
+
+def test_shapes_gulliver_selector_gone(site, capsys):
+    """A field of the report pages that the site renames is seen."""
+    for path in _report_pages(site):
+        _replace(path, 'breadcrumb', 'crumbs')
     assert cli.main(['shapes', 'gulliver']) == 1
-    assert 'routes: *.meta.geo.coords.value.lat is missing' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert '.header-bg .breadcrumb a' in out
+    assert 'no longer matches' in out
 
 
 def test_shapes_gulliver_front_page_selector_gone(site, capsys):
@@ -144,9 +154,7 @@ def test_shapes_gulliver_front_page_selector_gone(site, capsys):
 
     _edit(site / 'gulliver/comments_sortingid.json', rename)
     assert cli.main(['shapes', 'gulliver']) == 1
-    out = capsys.readouterr().out
-    assert 'front_page_comments: content a.btn-ghost' in out
-    assert 'no longer matches' in out
+    assert 'front page by id: no report link' in capsys.readouterr().err
 
 
 def test_shapes_unparsable_answer_exits_1(site, capsys):
@@ -268,98 +276,48 @@ def test_record_writes_fixtures(site, tmp_path, capsys):
 
 
 def test_record_trims_payloads(site, tmp_path):
-    def many(data):
-        first = next(iter(data.values()))
-        data.clear()
-        data.update({str(i): dict(first, ID=str(i)) for i in range(1000, 1050)})
-
-    _edit(site / 'gulliver/commentglobal_page1.json', many)
+    """A route page lists hundreds of reports: a few are recorded."""
+    pages = [p for p in (site / 'gulliver').glob('*.html') if p.name[0] not in '3rc']
+    assert pages
+    review = '<div class="review"><a class="review-expand" href="/x"></a></div>'
+    for path in pages:
+        _replace(path, '</body>', review * 50 + '</body>')
     out = tmp_path / 'recorded'
     assert cli.main(['record', 'gulliver', '--out', str(out)]) == 0
-    comments = json.loads((out / 'gulliver/commentglobal_page1.json').read_text())
-    assert len(comments) == contract.MAX_ITEMS
+    recorded = (out / 'gulliver' / pages[0].name).read_text()
+    limit = GulliverAdapter.RECORD_LIMITS['route'][gulliver.LISTED]
+    assert recorded.count('class="review-expand"') == limit
 
 
 def test_record_drops_and_redacts_gulliver_free_text(site, tmp_path):
     """Licence: what the adapter does not read is dropped, its texts redacted."""
-
-    def add_text(data):
-        for comment in data.values():
-            comment['content'] = '<p>COMMENT-TEXT</p>'
-            comment['tracks'] = [
-                {
-                    'guid': 'https://www.gulliver.it/wp-content/uploads/a.gpx',
-                    'gpx': 'TRACK-DATA',
-                    'user_nicename': 'TRACK-AUTHOR',
-                }
-            ]
-            comment['new_field'] = 'NEW-FREE-TEXT'
-            comment['meta'] = {
-                'access': {'label': 'Accesso', 'value': 'ACCESS-TEXT'},
-                'obs': {'label': 'Osservazioni', 'value': 'OBS-TEXT'},
-                'skimo_equip': {'label': 'Equip', 'value': 'EQUIP-TEXT'},
-                'snow_top': {'label': 'Neve', 'value': 'SNOW-TEXT'},
-                'snow_alt': {'label': 'Quota', 'value': '1500'},
-            }
-
-    def add_route_text(data):
-        for route in data.values():
-            route['media'] = [{'url': 'MEDIA'}]
-            route['content'] = 'ROUTE-DESCRIPTION'
-            route['meta']['data']['note'] = {'value': 'ROUTE-NOTE'}
-            route['meta']['geo']['coords']['value']['address'] = 'ROUTE-ADDRESS'
-
-    _edit(site / 'gulliver/commentglobal_page1.json', add_text)
-    for path in site.glob('gulliver/routes_id*.json'):
-        _edit(path, add_route_text)
+    path = site / 'gulliver/350645.html'
+    _replace(path, 'user1\n', 'REAL-NAME\n')
+    _replace(
+        path,
+        '<dl class="',
+        '<figcaption>MEDIA-AUTHOR</figcaption><p>NEW-FREE-TEXT</p>'
+        '<dl data-x="1" class="',
+    )
+    _replace(path, '[text 41 chars]', 'ACCESS-TEXT')
+    _replace(path, '[text 195 chars]', 'NARRATIVE-TEXT')
     out = tmp_path / 'recorded'
     assert cli.main(['record', 'gulliver', '--out', str(out)]) == 0
     recorded = ''.join(p.read_text() for p in (out / 'gulliver').iterdir())
     for text in (
-        'COMMENT-TEXT',
-        'TRACK-DATA',
-        'TRACK-AUTHOR',
+        'REAL-NAME',
+        'MEDIA-AUTHOR',
         'NEW-FREE-TEXT',
         'ACCESS-TEXT',
-        'OBS-TEXT',
-        'EQUIP-TEXT',
-        'SNOW-TEXT',
-        'Accesso',
-        'MEDIA',
-        'ROUTE-DESCRIPTION',
-        'ROUTE-NOTE',
-        'ROUTE-ADDRESS',
+        'NARRATIVE-TEXT',
     ):
         assert text not in recorded
-    # what the adapter reads is kept, its texts as placeholders
-    page = json.loads((out / 'gulliver/commentglobal_page1.json').read_text())
-    comment = next(iter(page.values()))
-    assert set(comment) == {
-        'ID',
-        'comment_date',
-        'comment_post_ID',
-        'permalink',
-        'term',
-        'user_nicename',
-        'content',
-        'tracks',
-        'meta',
-    }
-    assert comment['content'] == '[text 19 chars]'
-    assert comment['meta']['access'] == {'value': '[text 11 chars]'}
-    assert comment['meta']['snow_alt'] == {'value': '1500'}
-    assert comment['tracks'] == [
-        {'guid': 'https://www.gulliver.it/wp-content/uploads/a.gpx'}
-    ]
-    assert comment['user_nicename'].startswith('user')
-    route = json.loads((out / 'gulliver/routes_id88735.json').read_text())['88735']
-    assert route['meta']['data']['grade_skimo'] == {'value': 'MS'}
-    assert set(route['meta']['geo']['coords']['value']) == {'lat', 'lng'}
-    assert route['district'] == 'Hautes-Alpes'
+    page = (out / 'gulliver/350645.html').read_text()
+    assert '[text 11 chars]' in page and '[text 14 chars]' in page
+    assert 'Accesso stradale' in page  # a label, not a text of the author
     # the HTML fragment of the front page keeps the report links only
     front = json.loads((out / 'gulliver/comments_sortingid.json').read_text())
     assert set(front) == {'content'}
-    assert 'combo-review' in front['content']
 
 
 def test_record_drops_skitour_free_text(site, tmp_path):

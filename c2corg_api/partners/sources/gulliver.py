@@ -1,33 +1,36 @@
-"""gulliver.it: the trip reports of the WordPress API of the site (design 5-6).
+"""gulliver.it: the trip reports, read from the public pages of the site.
 
-Real format (recorded 2026-11-27, see the fixtures README):
+The mobile API of the site (`/wp-json/gulliver/mobile/*`) answers 403 since
+December 2026, and its successor (`gulliver-internal/v1`) needs a secret. What
+the pages of the site use is public:
 
-- `mobile/commentglobal?page=N`: an object keyed by report id (`{"350636":
-  {...}}`, key order = sort order), `[]` past the end; 30 reports a page, every
-  activity, sorted by OUTING date (`comment_date`, a day, no time zone) with many
-  ties: the pages overlap and skip reports, about a quarter of the reports of the
-  last days never show up in them.
-- `front_page/comments?sorting=id`: the HTML fragment of the home page with the
-  50 most recently POSTED reports (the site's own script asks for it); the link of
-  each report ends with `/<yyyy>/<mm>/<dd>/<id>/`. It catches the reports the
-  paging skips and the ones posted late about an older outing.
-- `mobile/comments?id=<report id>`: one report, with a summary of its route.
-- `mobile/routes?id=<route id>`: the route (title, region, start point, grade,
-  exposure), an object keyed by route id; an unknown id answers 200 with an empty
-  skeleton (title "").
+- `front_page/comments?sorting=id|date`: the HTML fragment of the home page with
+  the latest reports, by posting date (50) and by outing date (about 115); the
+  link of each report ends with `/<yyyy>/<mm>/<dd>/<id>/`.
+- the page of a report (that link): author, activity (`data-code`, the codes
+  of the old API), region, texts, GPX track, and the route id (`postid-<id>`).
+- the page of a route (the link without its date and id): title, region, start
+  point, elevations, grades, and the list of EVERY report of the route with the
+  GPX tracks (used by the backfill).
 
-Discovery: commentglobal pages 1..MAX_PAGES (until a page ends before `since`),
-then the front page fragment: its reports not seen in the pages, dated from
-`since - LOOKBACK_DAYS`, are read with `comments?id=` (at most
-MAX_REPORT_FETCHES a run). Every report read (pages and details) is kept in the
-lookup cache as `report:<id>`, so that a later run never asks for it again.
-The routes are cached (`route:<id>`, the extracted fields only), at most
-MAX_ROUTE_FETCHES new ones a run, those of the ski reports first. The job
-upserts: seeing a report twice is harmless.
+Discovery: both fragments, then the page of each report not seen yet, dated from
+`since - LOOKBACK_DAYS`, newest first (at most MAX_REPORT_FETCHES a run, the
+rest at the next run). Every report read is kept in the lookup cache as
+`report:<id>`, so that a later run does not ask for it again, except for the
+re-readings: a report is read again 1.5, 3, 8 and 25 days after its first
+reading (REREAD_AFTER_DAYS), for the edits of its author and the GPX tracks
+added later. Their schedule is the cursor of the source; the cache entry keeps
+the time of the first reading, so that a run that failed after it (its cursor
+lost, its lookups kept) does not cancel them. The date and link of a report are
+those of its page: a corrected date still answers under the old link. The routes are
+cached (`route:<id>`, the extracted fields only), at most MAX_ROUTE_FETCHES new
+ones a run, those of the ski reports first. The job upserts: seeing a report
+twice is harmless.
 
 The free texts of a report (narrative, access, observations, snow, equipment)
 go to `HarvestedOuting.texts` (stored, never served); a recording redacts them
-(`REDACT_PATHS`). The first GPX track of a report gives `gpx_url` (a link).
+(`REDACT_SELECTORS`). The first GPX track of a report ("Traccia GPX") gives
+`gpx_url` (a link).
 """
 
 import datetime
@@ -51,18 +54,75 @@ from c2corg_api.partners.model import (
 log = logging.getLogger(__name__)
 
 SITE = 'https://www.gulliver.it'
-API = f'{SITE}/wp-json/gulliver'
-BASE_URL = f'{API}/mobile'
-FRONT_PAGE_URL = f'{API}/front_page/comments'
+FRONT_PAGE_URL = f'{SITE}/wp-json/gulliver/front_page/comments'
+# by posting date (also the late reports of older outings), by outing date
+FRONT_PAGE_SORTINGS = ('id', 'date')
 TIMEZONE = 'Europe/Rome'
-MAX_PAGES = 5
-MAX_REPORT_FETCHES = 15  # `comments?id=` requests per run
-MAX_ROUTE_FETCHES = 24  # new route requests per run
+MAX_REPORT_FETCHES = 80  # report pages per run
+# days after the first reading of a report when it is read again
+REREAD_AFTER_DAYS = (1.5, 3, 8, 25)
+MAX_ROUTE_FETCHES = 30  # new route pages per run
 # reports are taken this many days before `since`: a report posted late about
 # an older outing is not lost (the job upserts)
 LOOKBACK_DAYS = 7
 GPX_HOSTS = frozenset({'www.gulliver.it', 'gulliver.it'})
 FRONT_PAGE_LINK = 'a.btn-ghost[href*="/itinerari/"]'
+
+# -- the selectors of the report and route pages
+ACTIVITY = '#route-icon'
+TITLE = 'h1'
+BREADCRUMB = '.header-bg .breadcrumb a'
+# report page
+REPORT_AUTHOR = '.comment-header .heading-comment a[href*="/guser/"]'
+REPORT_LINK = '.footer-comment a.js-copy'
+FIELD_NAME = '.comment-content dl dt'
+FIELD_VALUE = '.comment-content dl dd'
+NARRATIVE = '.comment-content > div.italic p'
+# the label of the field holding the track, the only field that is no text
+GPX_LABEL = 'Traccia GPX'
+# route page
+FACT_NAME = '.sidebar-content dl dt'
+FACT_VALUE = '.sidebar-content dl dd'
+START_PLACE = '.sidebar-content a[href*="maps.google"]'
+LISTED = 'div.review'
+LISTED_LINK = 'div.review a.review-expand'
+LISTED_AUTHOR = 'div.review .heading-comment a[href*="/guser/"]'
+# a report alone (`FRAGMENT_HEADERS`): the block of its page with its texts
+COMMENT = '.comment-content'
+FRAGMENT_HEADERS = {'X-Request-Type': 'fetch'}
+
+# the label of a route field -> its key (the one of the old API)
+_LABELS = {
+    'Dislivello (m)': 'drop',
+    'Quota partenza (m)': 'alt_start',
+    'Quota max/vetta (m)': 'alt_top',
+    'Quota base via (m)': 'alt',
+    'Dislivello avvicinamento (m)': 'drop_approach',
+    'Sviluppo arrampicata (m)': 'len_m',
+    'Lunghezza (km)': 'len_km',
+    # a steep ski route has a second one, the ski exposure ('E2'): the first wins
+    'Esposizione': 'exposure',
+    'Difficoltà sciistica': 'grade_skimo',
+    'Difficoltà tecnica': 'grade_skisteep',
+    'Difficoltà salita': 'grade_mtb_up',
+    'Difficoltà discesa': 'grade_mtb_down',
+    'Difficoltà single trail': 'grade_mtb_single',
+    'Grado massimo': 'grade_climb_max',
+    'Grado minimo': 'grade_climb_min',
+    'Difficoltà obbligatoria': 'grade_climb_req',
+    'Impegno': 'grade_engage',
+    'Difficoltà ghiaccio': 'grade_iceclimb',
+    'Difficoltà misto': 'grade_iceclimb_mixte',
+}
+# 'Difficoltà' alone: the grade of the activity of the page
+_GRADE_OF_ACTIVITY = {
+    'hike': 'grade_hike',
+    'snowshoe': 'grade_snowshoe',
+    'mountain': 'grade_mountain',
+    'ferrata': 'grade_ferrata',
+}
+_POSTID = re.compile(r'^postid-(\d+)$')
+_COORDS = re.compile(r'[?&]q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)')
 
 _INT = re.compile(r'^-?\d+$')
 _REPORT_LINK = re.compile(r'/(\d{4})/(\d{2})/(\d{2})/(\d+)/?$')
@@ -85,33 +145,6 @@ _EXPOSURES = {
 _EXPOSURE_SEP = re.compile(r'\s*(?:[,;/]|\be\b)\s*')
 
 _UNRESOLVED = object()  # in-run marker: this route could not be looked up
-
-# the paths read from a report, in commentglobal and comments?id=
-_REPORT_PATHS = [
-    'ID',
-    'comment_date',
-    'comment_post_ID',
-    'permalink',
-    'term.code',
-    'user_nicename',
-    'tracks[].guid',
-    'content',
-    'meta.access.value',
-    'meta.obs.value',
-    'meta.snow_top.value',
-    'meta.snow_low.value',
-    'meta.snow_alt.value',
-    'meta.skimo_equip.value',
-]
-# the free texts among them
-_REPORT_TEXTS = [
-    'content',
-    'meta.access.value',
-    'meta.obs.value',
-    'meta.snow_top.value',
-    'meta.snow_low.value',
-    'meta.skimo_equip.value',
-]
 
 
 def _int(value):
@@ -145,26 +178,6 @@ def _text(value):
 
 def _dict(value):
     return value if isinstance(value, dict) else {}
-
-
-def _meta_value(meta, key):
-    """Return `meta[key].value` (the `{label, value}` objects of the site)."""
-    field = _dict(meta).get(key)
-    return field.get('value') if isinstance(field, dict) else field
-
-
-def _first(data, key=None):
-    """Return the item of an object keyed by id (`key`, else the first one)."""
-    if isinstance(data, list):
-        return data[0] if data and isinstance(data[0], dict) else None
-    if not isinstance(data, dict):
-        return None
-    if key is not None and isinstance(data.get(str(key)), dict):
-        return data[str(key)]
-    for value in data.values():
-        if isinstance(value, dict):
-            return value
-    return None
 
 
 def title_from_slug(permalink):
@@ -203,15 +216,12 @@ def route_page(permalink):
     return f'{SITE}{path.rstrip("/")}/'
 
 
-def gpx_url(tracks):
-    """Return the URL of the first GPX track of a report, if it is a sound one.
+def gpx_url(url):
+    """Return the URL of a GPX track, if it is a sound one.
 
     https only, on gulliver.it, a `.gpx` path, at most 500 characters.
     """
-    if not isinstance(tracks, list) or not tracks:
-        return None
-    track = tracks[0]
-    url = _text(track.get('guid')) if isinstance(track, dict) else None
+    url = _text(url)
     if url is None:
         return None
     url = url.strip()
@@ -258,7 +268,6 @@ _DATA_KEYS = (
     'alt_top',
     'drop',
     'drop_approach',
-    'drop_carry',
     'len_km',
     'len_m',
     'exposure',
@@ -299,45 +308,78 @@ _RAW_GRADES = (
 )
 
 
-def extract_route(data, route_id=None):
-    """Return the dict to cache for a `routes?id=` answer, None if unusable.
+def _route_id(soup):
+    """Return the WordPress id of the route of a page (`postid-<id>`), or None."""
+    body = soup.find('body')
+    for name in body.get('class', []) if body else []:
+        match = _POSTID.match(name)
+        if match:
+            return int(match[1])
+    return None
 
-    An empty skeleton (unknown id: no title, no position) is `{'empty': True}`,
-    cached too, so that it is not asked again on every run.
-    """
-    route = _first(data, route_id)
-    if route is None:
+
+def _activity(soup):
+    icon = soup.select_one(ACTIVITY)
+    return _text(icon.get('data-code')) if icon else None
+
+
+def _title(soup):
+    return normalise.clean_text(htmlparse.text_of(soup.select_one(TITLE)), 300) or None
+
+
+def _place(soup):
+    """Return `(region, district)` of the breadcrumb of a page."""
+    crumbs = [htmlparse.text_of(a) or None for a in soup.select(BREADCRUMB)]
+    crumbs += [None, None]
+    return crumbs[0], crumbs[1]
+
+
+def _pairs(soup, selector):
+    """Yield `(label, dd element)` for each `<dt>` matching `selector`."""
+    for name in soup.select(selector):
+        value = name.find_next_sibling('dd')
+        if value is not None:
+            yield htmlparse.text_of(name), value
+
+
+def extract_route(page, route_id=None):
+    """Return the dict to cache for a route page, None if it is not that route."""
+    soup = htmlparse.parse(page) if isinstance(page, str) else page
+    found = _route_id(soup)
+    title = _title(soup)
+    code = _activity(soup)
+    if title is None or found is None or (route_id and found != int(route_id)):
         return None
-    meta = _dict(route.get('meta'))
-    info = _dict(meta.get('data'))
-    coords = _dict(_meta_value(_dict(meta.get('geo')), 'coords'))
-    lat, lng = _float(coords.get('lat')), _float(coords.get('lng'))
+    fields: dict[str, str] = {}
+    for label, value in _pairs(soup, FACT_NAME):
+        key = _LABELS.get(label)
+        if label == 'Difficoltà':
+            key = _GRADE_OF_ACTIVITY.get(str(code))
+        text = _text(htmlparse.text_of(value))
+        if key and text:
+            fields.setdefault(key, text)
+    place = soup.select_one(START_PLACE)
+    coords = _COORDS.search(str(place.get('href', ''))) if place else None
+    lat, lng = (_float(coords[1]), _float(coords[2])) if coords else (None, None)
     if not normalise.valid_lonlat(lng, lat):
         lat = lng = None
-    title = route.get('title')
-    if isinstance(title, dict):  # WordPress {'rendered': ...}
-        title = title.get('rendered')
-    title = normalise.clean_text(_text(title), 300) or None
-    if title is None and lat is None:
-        return {'empty': True}
-    region = route.get('region')
-    fields = {key: _text(_meta_value(info, key)) for key in _DATA_KEYS}
-    top = _int(fields['alt_top'])
+    region, district = _place(soup)
+    top = _int(fields.get('alt_top'))
     return {
         'v': ROUTE_VERSION,
         'title': title,
-        'region': _text(region.get('name') if isinstance(region, dict) else None),
-        'district': _text(route.get('district')),
+        'region': region,
+        'district': district,
         'lat': lat,
         'lng': lng,
         # 0 is "unknown" (a via ferrata or an ice fall has no top: `alt`)
         'alt_top': top if top and top > 0 else None,
-        'drop': _int(fields['drop']),
-        'exposure': fields['exposure'],
-        'grade_skimo': fields['grade_skimo'],
-        'grade_skisteep': fields['grade_skisteep'],
-        'place_start': _text(_meta_value(_dict(meta.get('common')), 'place_start')),
-        'data': {k: v.strip() for k, v in fields.items() if v},
+        'drop': _int(fields.get('drop')),
+        'exposure': fields.get('exposure'),
+        'grade_skimo': fields.get('grade_skimo'),
+        'grade_skisteep': fields.get('grade_skisteep'),
+        'place_start': _text(htmlparse.text_of(place)),
+        'data': {k: v for k, v in fields.items() if k in _DATA_KEYS},
     }
 
 
@@ -374,7 +416,6 @@ def route_facts(route):
         'elevation_min': min(top, start_elevation) if both else None,
         'height_diff_up': _positive(route.get('drop')),
         'height_diff_access': _positive(data.get('drop_approach')),
-        'mtb_height_diff_portages': _positive(data.get('drop_carry')),
         'route_length': length,
         'orientations': exposures(route.get('exposure')),
         **ratings,
@@ -398,7 +439,7 @@ def raw_grade(route):
     return None
 
 
-def _texts(content, meta):
+def _texts(narrative, values):
     texts = {}
 
     def put(kind, value):
@@ -406,65 +447,151 @@ def _texts(content, meta):
         if text:
             texts[kind] = text
 
-    put('narrative', content)
-    put('access', _meta_value(meta, 'access'))
-    put('conditions', _meta_value(meta, 'obs'))
-    top = normalise.clean_text(_text(_meta_value(meta, 'snow_top')), 200)
-    low = normalise.clean_text(_text(_meta_value(meta, 'snow_low')), 200)
+    put('narrative', narrative)
+    put('access', values.get('Accesso stradale'))
+    put('conditions', values.get('Osservazioni'))
+    top = normalise.clean_text(values.get('Neve (parte superiore gita)'), 200)
+    low = normalise.clean_text(values.get('Neve (parte inferiore gita)'), 200)
     put(
         'snow',
         '; '.join(p for p in (top and f'top: {top}', low and f'bottom: {low}') if p),
     )
-    put('equipment', _meta_value(meta, 'skimo_equip'))
+    put('equipment', values.get('Equipaggiamento'))
     return texts or None
 
 
-def slim_report(comment):
-    """Return the fields of a report the adapter uses (also its cache entry).
+def _author(link):
+    """Return the user name of a profile link ('.../guser/<name>/'), or None."""
+    if link is None:
+        return None
+    segments = [s for s in urlsplit(str(link.get('href', ''))).path.split('/') if s]
+    return segments[-1] if len(segments) > 1 else None
 
-    Raises KeyError, TypeError or ValueError when a mandatory field is wrong.
-    """
-    if not isinstance(comment, dict):
-        raise TypeError('not an object')
-    external_id = str(comment['ID']).strip()
-    if not external_id:
-        raise ValueError('no id')
-    meta = _dict(comment.get('meta'))
-    term = comment.get('term')
-    route = _dict(comment.get('route'))
-    region = route.get('region')
+
+def _report_of_link(url):
+    """Return `(report id, date)` of a report link; ValueError if it is not one."""
+    match = _REPORT_LINK.search(urlsplit(str(url)).path)
+    if not match:
+        raise ValueError(f'not a report link: {url}')
+    year, month, day, report_id = match.groups()
+    return report_id, datetime.date(int(year), int(month), int(day))
+
+
+def _comment(soup):
+    """Return the texts, track and snow line of the block of a report."""
+    values, track = {}, None
+    for label, value in _pairs(soup, FIELD_NAME):
+        if label != GPX_LABEL:  # a text may hold a link too
+            values[label] = htmlparse.text_of(value)
+        elif (gpx := value.select_one('a[href]')) is not None:
+            track = track or gpx_url(gpx.get('href'))
+    narrative = ' '.join(htmlparse.text_of(p) for p in soup.select(NARRATIVE))
     return {
-        'id': external_id,
-        'date': comment['comment_date'],
-        'route_id': comment.get('comment_post_ID'),
-        'permalink': comment['permalink'],
-        'code': term.get('code') if isinstance(term, dict) else term,
-        'author': _text(comment.get('user_nicename')),
-        'gpx_url': gpx_url(comment.get('tracks')),
-        'snow_alt': _meta_value(meta, 'snow_alt'),
-        'texts': _texts(comment.get('content'), meta),
-        'route_title': _text(route.get('title')),
-        'route_region': _text(region.get('name') if isinstance(region, dict) else None),
-        'route_district': _text(route.get('district')),
+        'gpx_url': track,
+        'snow_alt': values.get('Quota neve (m)'),
+        'texts': _texts(narrative, values),
     }
 
 
+def extract_fragment(page, report_id):
+    """Return the texts, track and snow line of a report asked alone.
+
+    Raises ValueError when the answer is not the block of this report.
+    """
+    soup = htmlparse.parse(page)
+    block = soup.select_one(COMMENT)
+    if block is None or block.get('data-id') != report_id:
+        raise ValueError('not the text of this report')
+    return _comment(soup)
+
+
+def extract_report(page, url):
+    """Return the slim report of a report page (also its cache entry).
+
+    Its date and link are those the page gives (`REPORT_LINK`), not those of
+    `url`: after a corrected date, the old link still answers.
+    Raises ValueError when the page is not the one of the report of `url`.
+    """
+    report_id = _report_of_link(url)[0]
+    soup = htmlparse.parse(page)
+    link = soup.select_one(REPORT_LINK)
+    permalink = str(link.get('href', '')) if link else ''
+    route_id = _route_id(soup)
+    code = _activity(soup)
+    if not permalink.startswith(f'{SITE}/') or route_id is None or code is None:
+        raise ValueError('not the page of this report')
+    shown, date = _report_of_link(permalink)
+    if shown != report_id:
+        raise ValueError('not the page of this report')
+    region, district = _place(soup)
+    return {
+        'id': report_id,
+        'date': f'{date.isoformat()} 00:00:00',
+        'route_id': route_id,
+        'permalink': permalink,
+        'code': code,
+        'author': _author(soup.select_one(REPORT_AUTHOR)),
+        **_comment(soup),
+        'route_title': _title(soup),
+        'route_region': region,
+        'route_district': district,
+    }
+
+
+def listed_reports(soup):
+    """Return the slim reports listed on a route page: no texts, track, snow line.
+
+    `extract_fragment` gives those, one report at a time.
+    """
+    route_id = _route_id(soup)
+    code = _activity(soup)
+    title = _title(soup)
+    region, district = _place(soup)
+    if route_id is None or code is None:
+        raise ValueError('not a route page')
+    reports = []
+    for item in soup.select(LISTED):
+        link = item.select_one('a.review-expand')
+        try:
+            url = str(link.get('href', '')) if link else ''
+            report_id, date = _report_of_link(url)
+        except ValueError:
+            continue
+        author = _author(item.select_one('.heading-comment a[href*="/guser/"]'))
+        reports.append(
+            {
+                'id': report_id,
+                'date': f'{date.isoformat()} 00:00:00',
+                'route_id': route_id,
+                'permalink': url,
+                'code': code,
+                'author': author,
+                'gpx_url': None,
+                'snow_alt': None,
+                'texts': None,
+                'route_title': title,
+                'route_region': region,
+                'route_district': district,
+            }
+        )
+    return reports
+
+
 def front_page_reports(data):
-    """Return `[(id, date), ...]` of the report links of the front page fragment."""
+    """Return `[(id, date, link), ...]` of the report links of a front page fragment."""
     content = data.get('content') if isinstance(data, dict) else None
     if not isinstance(content, str):
         raise ValueError('no content')
-    found: dict[str, datetime.date] = {}
+    found: dict[str, tuple[datetime.date, str]] = {}
     for link in htmlparse.parse(content).select(FRONT_PAGE_LINK):
-        match = _REPORT_LINK.search(urlsplit(str(link.get('href', ''))).path)
-        if not match:
-            continue
-        year, month, day, report_id = match.groups()
+        url = str(link.get('href', ''))
         try:
-            found.setdefault(report_id, datetime.date(int(year), int(month), int(day)))
+            report_id, date = _report_of_link(url)
         except ValueError:
             continue
-    return list(found.items())
+        if url.startswith(f'{SITE}/'):
+            found.setdefault(report_id, (date, url))
+    return [(report_id, date, url) for report_id, (date, url) in found.items()]
 
 
 def _country(region_name):
@@ -484,85 +611,82 @@ class GulliverAdapter:
     # the site as credit): the job reads them (partner_tracks), the API serves
     # them with it
     TRACK_LICENCE = 'CC BY-NC-ND'
-    # 5 pages + 1 front page + 15 reports + 24 routes = 45 at most
-    rate = RateLimit(2.0, 45, 20)
+    # 2 front page fragments + 80 reports + 30 routes = 112 at most
+    rate = RateLimit(2.0, 112, 20)
 
     @staticmethod
     def route_url(route_id) -> str | None:
-        """None: the id is a WordPress post id, with no verified page to build.
+        """None: the id is a WordPress post id, with no page URL to build.
 
         The route page derived from the link of a report is stored with each
         outing instead (`route_page`).
         """
         return None
 
-    # two endpoints end with `/comments`
+    # the pages of a route end with their slug, the front page like a report list
     ENDPOINTS: ClassVar[dict[str, str]] = {
-        '/front_page/comments': 'front_page_comments'
+        '/front_page/comments': 'front_page_comments',
+        '/itinerari/*': 'route',
     }
-    # file stem (endpoint) -> EVERY JSON path read from it (`[]` = list items,
-    # `*` = any key of an object keyed by ids). Checked by `python -m
-    # c2corg_api.partners shapes` and the live tests, and the allow-list of
-    # what a recording keeps: anything else (media, the other fields of the
-    # tracks...) is never written to a fixture.
+    # file stem (endpoint) -> every JSON path read from it, checked by `python -m
+    # c2corg_api.partners shapes` and the live tests, and the allow-list of what
+    # a recording keeps
     REQUIRED_PATHS: ClassVar[dict[str, list[str]]] = {
-        'commentglobal': [f'*.{p}' for p in _REPORT_PATHS],
-        'comments': [f'*.{p}' for p in _REPORT_PATHS]
-        + ['*.route.title', '*.route.region.name', '*.route.district'],
-        'routes': [
-            '*.title',
-            '*.region.name',
-            '*.district',
-            '*.meta.data.alt_top.value',
-            '*.meta.data.drop.value',
-            '*.meta.data.exposure.value',
-            '*.meta.data.grade_skimo.value',
-            '*.meta.data.grade_skisteep.value',
-            '*.meta.geo.coords.value.lat',
-            '*.meta.geo.coords.value.lng',
-        ],
         # an HTML fragment in a JSON string: trimmed to EMBEDDED_HTML
-        'front_page_comments': ['content'],
-    }
-    # the rest of what a route says depends on its activity (a crag has no top,
-    # a hike no climbing grade...): read when there
-    OPTIONAL_PATHS: ClassVar[dict[str, list[str]]] = {
-        'routes': [
-            *[
-                f'*.meta.data.{key}.value'
-                for key in _DATA_KEYS
-                if key
-                not in ('alt_top', 'drop', 'exposure', 'grade_skimo', 'grade_skisteep')
-            ],
-            '*.meta.common.place_start.value',
-        ]
+        'front_page_comments': ['content']
     }
     EMBEDDED_HTML: ClassVar[dict[str, dict[str, list[str]]]] = {
         'front_page_comments': {'content': [FRONT_PAGE_LINK]}
     }
-    # see SkitourAdapter.PSEUDONYMISE_PATHS
-    PSEUDONYMISE_PATHS: ClassVar[dict[str, list[str]]] = {
-        'commentglobal': ['*.user_nicename'],
-        'comments': ['*.user_nicename'],
+    # a route page lists hundreds of reports: a recording keeps a few
+    RECORD_LIMITS: ClassVar[dict[str, dict[str, int]]] = {'route': {LISTED: 2}}
+    # the same for the HTML pages ('detail' is a report page)
+    REQUIRED_SELECTORS: ClassVar[dict[str, list[str]]] = {
+        'detail': [
+            ACTIVITY,
+            TITLE,
+            BREADCRUMB,
+            REPORT_AUTHOR,
+            REPORT_LINK,
+            FIELD_NAME,
+            FIELD_VALUE,
+            NARRATIVE,
+        ],
+        'route': [
+            ACTIVITY,
+            TITLE,
+            BREADCRUMB,
+            FACT_NAME,
+            FACT_VALUE,
+            START_PLACE,
+            LISTED_LINK,
+            LISTED_AUTHOR,
+        ],
+    }
+    # see SkitourenportalAdapter.PSEUDONYMISE_SELECTORS
+    PSEUDONYMISE_SELECTORS: ClassVar[dict[str, list[str]]] = {
+        'detail': [REPORT_AUTHOR],
+        'route': [LISTED_AUTHOR],
     }
     # the free texts: read and stored (never served), `[text N chars]` in a
     # recording
-    REDACT_PATHS: ClassVar[dict[str, list[str]]] = {
-        'commentglobal': [f'*.{p}' for p in _REPORT_TEXTS],
-        'comments': [f'*.{p}' for p in _REPORT_TEXTS],
+    REDACT_SELECTORS: ClassVar[dict[str, list[str]]] = {
+        'detail': [
+            NARRATIVE,
+            # by label: a text may hold a link, as the track does
+            '.comment-content dt:not(:-soup-contains("Quota neve"), '
+            f':-soup-contains("{GPX_LABEL}")) + dd',
+        ],
     }
 
     def fetch(self, ctx: FetchContext) -> FetchResult:
         result = FetchResult(outings=[], skipped=Counter())
         _Run(ctx, result).harvest()
-        # no cursor: the lookup cache remembers the reports already read
         return result
 
 
 class _Run:
     def __init__(self, ctx, result):
-        # the cap of a run (the temporary backfill sets its own)
-        self.max_route_fetches = MAX_ROUTE_FETCHES
         self.ctx = ctx
         self.result = result
         self.floor = ctx.since - datetime.timedelta(days=LOOKBACK_DAYS)
@@ -572,8 +696,11 @@ class _Run:
         self.report_fetches = 0
         self.requests = LookupRequests(ctx, result)
         self.pending = []  # (slim report, date) of the reports to turn into outings
+        # report id -> [first reading (epoch s), re-readings done, link]
+        self.rereads = {}
 
     def harvest(self):
+        self.rereads = dict((self.ctx.cursor or {}).get('rereads') or {})
         self._discover()
         # the routes of the ski reports are looked up first: the budget of
         # route requests goes where the conditions matter most
@@ -581,141 +708,166 @@ class _Run:
             mapped = normalise.map_activity('gulliver', report.get('code'))
             if mapped and 'skitouring' in mapped[0]:
                 try:
-                    self._route(report.get('route_id'))
+                    self._route(report)
                 except ValueError:
                     pass  # counted when its outing is built
+        self._reread()
+        self._build()
+        self.result.cursor = {'rereads': self.rereads} if self.rereads else None
+
+    def _build(self):
         for report, date in self.pending:
             try:
                 outing = self._outing(report, date)
             except (KeyError, TypeError, ValueError, AttributeError) as e:
-                self.result.item_errors += 1
-                log.warning(
-                    'gulliver report %s: %s: %s', report.get('id'), type(e).__name__, e
-                )
+                self._item_error(report.get('id'), e)
                 continue
             if outing is not None:
                 self.result.outings.append(outing)
 
-    def _discover(self):
-        for page in range(1, MAX_PAGES + 1):
-            comments = self._page(page)
-            if not comments:
-                break
-            oldest = None
-            for comment in comments:
-                date = self._listed(comment)
-                if date is not None and (oldest is None or date < oldest):
-                    oldest = date
-            if oldest is not None and oldest < self.ctx.since:
-                break
-        self._front_page()
-
-    def _page(self, page):
-        response = self.ctx.transport.get(
-            f'{BASE_URL}/commentglobal', params={'page': page}
+    def _item_error(self, report_id, error):
+        self.result.item_errors += 1
+        log.warning(
+            'gulliver report %s: %s: %s', report_id, type(error).__name__, error
         )
-        if response.status != 200:
-            raise ParseError(f'commentglobal page {page}: HTTP {response.status}')
-        try:
-            data = response.json()
-        except ValueError as e:
-            raise ParseError(f'commentglobal page {page}: not JSON') from e
-        if isinstance(data, list):  # `[]` past the end
-            return data
-        if not isinstance(data, dict):
-            raise ParseError(f'commentglobal page {page}: not an object')
-        return list(data.values())
-
-    def _listed(self, comment):
-        """Handle a report of a list; return its date (None if it has none)."""
-        try:
-            report = slim_report(comment)
-        except (KeyError, TypeError, ValueError, AttributeError) as e:
-            external_id = comment.get('ID') if isinstance(comment, dict) else None
-            self.result.item_errors += 1
-            log.warning('gulliver report %s: %s: %s', external_id, type(e).__name__, e)
-            return None
-        date = self._report(report)
-        if date is not None and date >= self.floor:
-            # a later run that pages less deep finds it on the front page:
-            # no `comments?id=` request for it
-            self.ctx.lookups.put(f'report:{report["id"]}', report)
-        return date
 
     def _report(self, report):
-        """Keep a slim report for its outing; return its date (None if bad)."""
+        """Keep a slim report for its outing."""
         try:
             date = normalise.local_date(report['date'], TIMEZONE)
-            if report['id'] in self.seen:
-                self.result.skipped['duplicate'] += 1
-                return date
-            self.seen.add(report['id'])
             if date < self.floor:
                 self.result.skipped['too_old'] += 1
-                return date
+                return
             self.pending.append((report, date))
-            return date
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            self.result.item_errors += 1
-            log.warning(
-                'gulliver report %s: %s: %s', report.get('id'), type(e).__name__, e
-            )
-            return None
+            self._item_error(report.get('id'), e)
 
-    # -- the reports of the front page --------------------------------------
+    # -- discovery ----------------------------------------------------------
 
-    def _front_page(self):
-        if not self.requests.available:
-            return
-        response = self.requests.get(FRONT_PAGE_URL, params={'sorting': 'id'})
-        if response is None:
-            return  # lookup_failed is counted: the next run asks again
+    def _discover(self):
+        listed = {}  # report id -> (date, link)
+        for sorting in FRONT_PAGE_SORTINGS:
+            listed.update(self._front_page(sorting))
+        # newest first: what the budget leaves out is read at the next run
+        for report_id in sorted(listed, key=int, reverse=True):
+            date, url = listed[report_id]
+            if date < self.floor:
+                self.result.skipped['too_old'] += 1
+                continue
+            report = self._detail(report_id, url)
+            if report is not None:
+                self._report(report)
+
+    def _front_page(self, sorting):
+        """Return `{id: (date, link)}` of a fragment; ParseError if unusable."""
+        response = self.ctx.transport.get(FRONT_PAGE_URL, params={'sorting': sorting})
         try:
             if response.status != 200:
                 raise ValueError(f'HTTP {response.status}')
             reports = front_page_reports(response.json())
+            if not reports:
+                raise ValueError('no report link')
         except ValueError as e:
-            log.warning('gulliver front page unusable: %s', e)
-            self.result.skipped['front_page_unusable'] += 1
-            return
-        for report_id, date in reports:
-            if report_id in self.seen:
-                continue
-            if date < self.floor:
-                self.seen.add(report_id)
-                self.result.skipped['too_old'] += 1
-                continue
-            report = self._detail(report_id)
-            if report is not None:
-                self._report(report)
+            raise ParseError(f'front page by {sorting}: {e}') from e
+        return {report_id: (date, url) for report_id, date, url in reports}
 
-    def _detail(self, report_id):
-        """Return the slim report of `comments?id=`, from the cache if there."""
+    def _detail(self, report_id, url):
+        """Return the slim report of a report page, from the cache if there."""
         key = f'report:{report_id}'
         cached = self.ctx.lookups.get(key)
+        if cached is not None and cached.get('id'):
+            # first read by a run that failed: the lookup was committed, the
+            # cursor with its re-readings was not. A report whose re-readings
+            # are all done (no more in `rereads`) is older than the last one
+            first = cached.get('first_read')
+            if (
+                first is not None
+                and report_id not in self.rereads
+                and self.ctx.now.timestamp() - first < REREAD_AFTER_DAYS[-1] * 86400
+            ):
+                self.rereads[report_id] = [first, 0, cached['permalink']]
+            return cached
         if cached is not None:
-            return cached if cached.get('id') else None
+            return None
         if self.report_fetches >= MAX_REPORT_FETCHES or not self.requests.available:
             self.result.skipped['report_lookup_deferred'] += 1
             return None
+        now = int(self.ctx.now.timestamp())
+        try:
+            report = self._read(report_id, url, now)
+        except ValueError as e:  # not cached: a changed page must be seen
+            self._item_error(report_id, e)
+            return None
+        if report is None:
+            return None
+        if report['id'] is None:  # removed since it was listed
+            self.result.skipped['report_lookup_empty'] += 1
+            return None
+        self.rereads[report_id] = [now, 0, report['permalink']]
+        return report
+
+    def _read(self, report_id, url, first_read):
+        """Read and cache the page of a report.
+
+        Return the slim report, `{'id': None}` for a removed one, None when
+        the site did not answer. ValueError: not the page expected.
+        """
         self.report_fetches += 1
-        response = self.requests.get(f'{BASE_URL}/comments', params={'id': report_id})
+        response = self.requests.get(url)
         if response is None:
             return None
-        try:
-            if response.status != 200:
-                raise ValueError(f'HTTP {response.status}')
-            comment = _first(response.json(), report_id)
-            if comment is None or str(comment.get('ID')) != report_id:
-                raise ValueError('no such report')
-            report = slim_report(comment)
-        except (KeyError, TypeError, ValueError, AttributeError) as e:
-            log.info('gulliver report %s: no usable answer: %s', report_id, e)
-            self.result.skipped['report_lookup_empty'] += 1
-            self.ctx.lookups.put(key, {'id': None})
-            return None
-        self.ctx.lookups.put(key, report)
+        if response.status == 404:
+            report = {'id': None}
+        elif response.status != 200:
+            raise ValueError(f'HTTP {response.status}')
+        else:
+            report = extract_report(response.text(), url)
+            report['first_read'] = first_read
+        self.ctx.lookups.put(f'report:{report_id}', report)
         return report
+
+    def _reread(self):
+        """Read again the reports due for it, newest first, whatever their date.
+
+        After the new reports, in what is left of MAX_REPORT_FETCHES.
+        """
+        now = self.ctx.now.timestamp()
+        for report_id in sorted(self.rereads, key=int, reverse=True):
+            first, done, url = self.rereads[report_id]
+            # several may have passed during an outage: one reading for all
+            passed = sum(now - first >= days * 86400 for days in REREAD_AFTER_DAYS)
+            if passed <= done:
+                continue
+            if self.report_fetches >= MAX_REPORT_FETCHES or not self.requests.available:
+                self.result.skipped['report_reread_deferred'] += 1
+                continue
+            try:
+                report = self._read(report_id, url, first)
+                if report is None:
+                    continue  # the site did not answer: asked at the next run
+                if report['id'] is None:  # removed: the stored outing stays
+                    self.result.skipped['report_lookup_empty'] += 1
+                    del self.rereads[report_id]
+                    continue
+                url = report['permalink']  # moves with a corrected date
+                route = self._route(report)
+                if route is None and (
+                    self.route_fetches >= MAX_ROUTE_FETCHES
+                    or not self.requests.available
+                ):
+                    continue  # its route was not asked for: all again next run
+                # without its route the outing would replace a fuller one: a
+                # route page that fails costs this re-reading
+                if route is not None:
+                    date = normalise.local_date(report['date'], TIMEZONE)
+                    self.pending = [p for p in self.pending if p[0]['id'] != report_id]
+                    self.pending.append((report, date))
+            except ValueError as e:  # not asked again before the next one
+                self._item_error(report_id, e)
+            if passed == len(REREAD_AFTER_DAYS):
+                del self.rereads[report_id]
+            else:
+                self.rereads[report_id] = [first, passed, url]
 
     # -- the outing ----------------------------------------------------------
 
@@ -729,7 +881,7 @@ class _Run:
         permalink = _text(report['permalink'])
         if permalink is None or not permalink.startswith(f'{SITE}/'):
             raise ValueError('no permalink')
-        route = self._route(report['route_id'])
+        route = self._route(report)
         if route is None:
             self.result.skipped['route_lookup_deferred'] += 1
             route = {}
@@ -825,15 +977,15 @@ class _Run:
         line = _int(snow_alt)
         return {'line_m': line} if line is not None and 0 < line < 9000 else None
 
-    def _route(self, route_id):
-        """Return the route dict, or None when it cannot be had this run.
+    def _route(self, report):
+        """Return the route dict of a report, or None when it cannot be had now.
 
         An entry cached by an older version (no facts) is read again when the
         budget allows, and used as it is until then.
         """
-        route_id = _int(route_id)
+        route_id = _int(report['route_id'])
         if route_id is None:
-            raise ValueError('bad comment_post_ID')
+            raise ValueError('bad route id')
         if route_id in self.routes:
             found = self.routes[route_id]
             return None if found is _UNRESOLVED else found
@@ -844,22 +996,24 @@ class _Run:
         ):
             self.routes[route_id] = cached
             return cached
-        if self.route_fetches >= self.max_route_fetches or not self.requests.available:
+        url = route_page(report.get('permalink'))
+        if (
+            url is None
+            or self.route_fetches >= MAX_ROUTE_FETCHES
+            or not self.requests.available
+        ):
             return cached  # not remembered: nothing was tried
         self.route_fetches += 1
-        response = self.requests.get(f'{BASE_URL}/routes', params={'id': route_id})
+        response = self.requests.get(url)
         if response is None:  # the site failed for it: asked again next run
             self.routes[route_id] = cached if cached is not None else _UNRESOLVED
             return cached
         route = None
         if response.status == 200:
-            try:
-                route = extract_route(response.json(), route_id)
-            except ValueError:
-                route = None
+            route = extract_route(response.text(), route_id)
         if route is None:
             log.info(
-                'gulliver route %s: no usable answer (%s)', route_id, response.status
+                'gulliver route %s: no usable page (%s)', route_id, response.status
             )
             self.routes[route_id] = cached if cached is not None else _UNRESOLVED
             return cached
