@@ -44,6 +44,8 @@ cache_avalanche_bulletin = create_region('avalanche_bulletin')
 cache_avalanche_regions = create_region('avalanche_regions')
 # the vector tiles of the airspaces (see airspaces.tiles)
 cache_airspace_tiles = create_region('airspace_tiles')
+# the weather stations and their last observations (see web.weather_stations)
+cache_weather_stations = create_region('weather_stations')
 # the sets of duplicate images (see views.image_duplicates)
 cache_image_duplicates = create_region('image_duplicates')
 # the listing of the partner outings (see views.partner_outings)
@@ -52,6 +54,10 @@ cache_partner_outings = create_region('partner_outings')
 # how long the total of a listing is kept (seconds): counting all the
 # documents of a type reads the whole table (about 1 s for the images)
 LISTING_TOTAL_EXPIRATION = 300
+
+# the regions whose keys change all day: Redis drops their values after these
+# seconds, not after redis.expiration_time (days: the old keys would pile up)
+REDIS_TTL = {cache_weather_stations: 3600}
 
 caches = [
     cache_document_cooked,
@@ -67,6 +73,7 @@ caches = [
     cache_avalanche_bulletin,
     cache_avalanche_regions,
     cache_airspace_tiles,
+    cache_weather_stations,
     cache_image_duplicates,
     cache_partner_outings,
 ]
@@ -106,7 +113,9 @@ def configure_caches(settings):
                 'thread_local_lock': False,
                 'distributed_lock': True,
                 'lock_timeout': 15,  # 15 seconds (dogpile lock)
-                'redis_expiration_time': int(settings['redis.expiration_time']),
+                'redis_expiration_time': REDIS_TTL.get(
+                    cache, int(settings['redis.expiration_time'])
+                ),
             },
             replace_existing_backend=True,
         )
