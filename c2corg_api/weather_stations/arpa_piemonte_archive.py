@@ -38,7 +38,7 @@ from c2corg_api.weather_stations.model import PLAUSIBLE, station_id
 API_URL = 'https://utility.arpa.piemonte.it/meteoidro/'
 BATCH = 1000
 # seconds between two requests: be gentle
-PAUSE = 2
+PAUSE = 4
 # the validated days read again, in case they were corrected
 AGAIN = timedelta(days=30)
 # seconds the lists of stations of the archive are kept

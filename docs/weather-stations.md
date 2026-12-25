@@ -209,7 +209,7 @@ ARPA) fills the days of the Piemonte stations from the documented API
 
 - **Same history as Météo-France**: from 1 January of the year before at the first run of a station, then weekly from
   the last day got of each dataset, less 30 days (corrections). Older days exist, back to the 1980s: not read.
-- **Pace and failures**: two stations a minute, 2 s between requests (about half an hour for the 66). A refused or
+- **Pace and failures**: two stations a minute, 4 s between requests (about half an hour for the 66). A refused or
   failed request (429, timeout) fails that station only, retried after 15 minutes, doubled up to 12 hours. What a
   station stored is committed with its state: an interrupted run goes on with the stations left.
 - `hs` → `snow_depth`, `hn` → `new_snow_24h`, `tmin`, `tmedia`, `tmax` → the temperatures, `ptot` → `precipitation`,
