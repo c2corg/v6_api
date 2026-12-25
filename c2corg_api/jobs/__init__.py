@@ -19,6 +19,7 @@ from c2corg_api.jobs.purge_expired_tokens import purge_token
 from c2corg_api.jobs.purge_non_activated_accounts import purge_account
 from c2corg_api.jobs.route_crowding import refresh_route_crowding
 from c2corg_api.jobs.video_checker import check_videos, video_checker_enabled
+from c2corg_api.jobs.weather_stations import maintain_weather_observations
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +137,16 @@ def configure_scheduler_from_config(settings):
             day=1,
             hour=3,
             minute=0,
+        )
+        # run `maintain_weather_observations` at 2:30: the summaries of the
+        # days of the weather stations, then the pruning of their observations
+        scheduler.add_job(
+            maintain_weather_observations,
+            id='maintain_weather_observations',
+            name='Summarise the weather days and prune the old observations',
+            trigger='cron',
+            hour=2,
+            minute=30,
         )
 
     # check the links to other sites every 10 minutes, a few at a time, once

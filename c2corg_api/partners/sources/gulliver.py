@@ -557,6 +557,8 @@ def listed_reports(soup):
             report_id, date = _report_of_link(url)
         except ValueError:
             continue
+        if not url.startswith(f'{SITE}/'):  # it is asked: never elsewhere
+            continue
         author = _author(item.select_one('.heading-comment a[href*="/guser/"]'))
         reports.append(
             {
