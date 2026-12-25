@@ -133,6 +133,13 @@ def _icgc(key, content):
     return found
 
 
+def _unrated(day):
+    # A day NVE has not forecast yet is a placeholder: level 0, "No Rating",
+    # published at 00:00 of that day, so newer than the forecast to come,
+    # which it would hide (store). Level 0 is "not assessed", not "no snow".
+    return str(day.get('DangerLevel')) == '0'
+
+
 def _norway(region_id, content):
     data = json.loads(content)
     if not isinstance(data, list):
@@ -143,9 +150,12 @@ def _norway(region_id, content):
     processor.fetch_time_dependant = False
     bulletins = Bulletins()
     for i, day in enumerate(data):
-        if day.get('IsTendency'):
+        if day.get('IsTendency') or _unrated(day):
             continue
-        next_text = data[i + 1].get('MainText') if i + 1 < len(data) else None
+        following = data[i + 1] if i + 1 < len(data) else None
+        next_text = None
+        if following and not _unrated(following):
+            next_text = following.get('MainText')
         for bulletin in processor.parse_json(region_id, [day, {'MainText': next_text}]):
             if not next_text:
                 bulletin.tendency = []

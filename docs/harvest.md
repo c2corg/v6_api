@@ -464,7 +464,10 @@ Downloads are size-limited (4 MiB) and time-limited (30 s in all, so a slow stre
   (NVE sends no `ETag`: an unchanged body is skipped by its SHA-256) per region. `avalanche.pyavacore` claims at
   most 12 sources per tick, with at most two concurrent requests per host. The adapter stores every actual forecast
   in the response (typically today and tomorrow), including a final forecast without a following tendency.
-  `IsTendency` entries are never rated. Dates get separate bulletin IDs even when publication times are shared.
+  `IsTendency` entries are never rated. A day NVE has not forecast yet is answered with a placeholder (level 0,
+  "No Rating", published at 00:00 of that day): left out, and not used as a tendency, else it would be newer than the
+  real forecast and hide it. Out of season every day is one: nothing is stored. Dates get separate bulletin IDs even
+  when publication times are shared.
   Timestamps without an offset are interpreted in `Europe/Oslo`.
   The bulletin is stored as English, but NVE's detailed comments (`avalancheActivity.comment`,
   `snowpackStructure.comment`) are Norwegian only: they are kept as given, a better fallback than nothing (a client
