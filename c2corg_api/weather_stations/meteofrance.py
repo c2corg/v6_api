@@ -191,12 +191,13 @@ class MeteoFranceStationsHarvester(Harvester):
             )
         )
         store.save_stations(session, stations.values())
-        # the oldest kept, and the first day read again of the known stations
+        # the oldest observation kept, and the first day read again of the known
+        # stations: further back, their days are computed again from the file
         kept = days.retention_start(_now())
-        window = kept
+        window = None
         if previous := payload.previous.get('until'):
             last = min(until, datetime.fromisoformat(previous))
-            window = max(kept, days.start_of(days.day_of(last) - WINDOW))
+            window = days.start_of(days.day_of(last) - WINDOW)
         # a station not stored yet is read as at a first harvest: the whole file
         since = {
             code: window if previous and station.id in known else None

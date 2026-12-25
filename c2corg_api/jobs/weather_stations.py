@@ -22,7 +22,6 @@ from c2corg_api.weather_stations import days
 log = logging.getLogger(__name__)
 
 
-
 def maintain_weather_observations():
     """Summarise the days, then prune the observations."""
     summarize_weather_days()
