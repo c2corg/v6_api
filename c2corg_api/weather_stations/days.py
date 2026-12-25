@@ -22,7 +22,7 @@ from c2corg_api.weather_stations.store import insert_rows
 # the time zone of the days
 TZ = ZoneInfo('Europe/Paris')
 # how long the observations are kept; the days are kept forever
-RETENTION = timedelta(days=15)
+RETENTION = timedelta(days=30)
 # the depth of a day is its reading of the morning
 MORNING = time(8)
 # m/s: under it, the wind is calm (Beaufort 0)
