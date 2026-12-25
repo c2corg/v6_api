@@ -471,6 +471,13 @@ def update_pt_rating(route, waypoint_extrapolation=True):
     based on provided ending and starting waypoints
     If none are provided, an extrapolation can be done.
     """
+    # one at a time for a route, the accesses read after the lock: else, of two
+    # accesses linked at the same time, the rating would miss one
+    DBSession.execute(
+        select(Route.document_id)
+        .where(Route.document_id == route.document_id)
+        .with_for_update(key_share=True)
+    )
     accesses = _get_linked_waypoints_pt_ratings(route) if waypoint_extrapolation else []
     public_transportation_rating = compute_pt_rating(route, accesses)
 

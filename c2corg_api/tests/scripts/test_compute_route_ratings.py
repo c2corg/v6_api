@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry
@@ -145,3 +145,26 @@ def test_route_being_saved_is_skipped(session, monkeypatch, access, route):
     assert skipped == 1
     assert _rating(session, saved) is None
     assert _rating(session, other) == 'poor service'
+
+
+def test_route_locked_before_its_accesses_are_read(
+    session, db_connection, access, route
+):
+    """Of two accesses linked at the same time, the second rating sees both."""
+    saved = route(access('good service'))
+    statements = []
+
+    def record(_conn, _cursor, statement, *_):
+        statements.append(statement)
+
+    event.listen(db_connection, 'before_cursor_execute', record)
+    try:
+        update_pt_rating(saved)
+    finally:
+        event.remove(db_connection, 'before_cursor_execute', record)
+
+    lock, read = (
+        next(i for i, statement in enumerate(statements) if part in statement)
+        for part in ('FOR NO KEY UPDATE', 'guidebook.associations')
+    )
+    assert lock < read
