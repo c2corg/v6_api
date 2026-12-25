@@ -52,11 +52,14 @@ def _waypoint(session, waypoint_type, title, dx=0, **kwargs):
     )
 
 
-def _route(session, title, *parents, activities=('hiking',), track=None):
+def _route(
+    session, title, *parents, activities=('hiking',), track=None, main_waypoint=None
+):
     route = _add(
         session,
         Route(
             activities=list(activities),
+            main_waypoint_id=main_waypoint and main_waypoint.document_id,
             geometry=DocumentGeometry(geom=_point(), geom_detail=track),
             locales=[RouteLocale(lang='fr', title=title, title_prefix='Sommet')],
         ),
@@ -132,6 +135,7 @@ def test_suggestions(client, docs):
     (suggestion,) = _list(client)['documents'][0]['suggestions']
 
     # not the far one
+    assert suggestion['access_of'] is None
     assert suggestion['document_id'] == docs.access.document_id
     assert suggestion['title'] == 'Parking'
     assert suggestion['elevation'] == 1000
@@ -160,21 +164,99 @@ def test_suggestions_from_the_start_of_the_track(client, session, docs):
 
 
 def test_route_with_access(client, session, docs):
-    """An access of the route, of its waypoint or of the parent of this one."""
     _link(session, docs.access, docs.route)
     assert _ids(client) == [docs.used_route.document_id]
 
-    parent = _waypoint(session, 'hut', 'Parent')
-    _link(session, parent, docs.summit)
-    assert _ids(client) == [docs.used_route.document_id]
-    _link(session, docs.access, parent)
-    assert _ids(client) == []
+
+@pytest.mark.parametrize('waypoint_type', ['hut', 'base_camp', 'summit'])
+def test_access_of_another_waypoint(client, session, docs, waypoint_type):
+    """The access of the hut is not enough, even as the main waypoint."""
+    waypoint = _waypoint(session, waypoint_type, 'Étape')
+    _link(session, docs.access, waypoint)
+    route = _route(session, 'Par étape', waypoint, main_waypoint=waypoint)
+    assert route.document_id in _ids(client)
 
 
-def test_access_child_of_the_waypoint_of_a_route(client, session, docs):
-    # as for the search: the parents only
-    _link(session, docs.summit, docs.access)
-    assert len(_ids(client)) == 2
+@pytest.mark.parametrize(
+    ('waypoint_type', 'activity', 'listed'),
+    [
+        ('climbing_outdoor', 'rock_climbing', False),
+        ('climbing_indoor', 'rock_climbing', False),
+        ('waterfall', 'ice_climbing', False),
+        # a hike to a waterfall
+        ('waterfall', 'hiking', True),
+    ],
+)
+def test_access_of_the_climbing_site(
+    client, session, docs, waypoint_type, activity, listed
+):
+    site = _waypoint(session, waypoint_type, 'Site')
+    route = _route(session, 'Voie', site, activities=[activity], main_waypoint=site)
+    assert route.document_id in _ids(client)
+    _link(session, docs.access, site)
+    assert (route.document_id in _ids(client)) is listed
+
+
+def test_access_of_the_parent_of_the_climbing_site(client, session, docs):
+    sector = _waypoint(session, 'climbing_outdoor', 'Secteur')
+    route = _route(
+        session, 'Voie', sector, activities=['rock_climbing'], main_waypoint=sector
+    )
+    # not that of the hut above the site
+    _link(session, docs.access, docs.hut)
+    _link(session, docs.hut, sector)
+    assert route.document_id in _ids(client)
+
+    site = _waypoint(session, 'climbing_outdoor', 'Site')
+    _link(session, site, sector)
+    _link(session, docs.access, site)
+    assert route.document_id not in _ids(client)
+
+
+def test_access_of_a_climbing_site_not_main(client, session, docs):
+    site = _waypoint(session, 'climbing_outdoor', 'Site')
+    _link(session, docs.access, site)
+    route = _route(session, 'Voie', site, docs.summit, main_waypoint=docs.summit)
+    assert route.document_id in _ids(client)
+
+
+@pytest.mark.parametrize('access_is_parent', [True, False])
+def test_suggestions_of_the_hut_first(client, session, docs, access_is_parent):
+    # farther than the nearest one, and than the limit
+    ends = [docs.far_access, docs.hut]
+    _link(session, *(ends if access_is_parent else reversed(ends)))
+    _link(session, docs.hut, docs.used_route)
+
+    first, second = _list(client)['documents'][0]['suggestions']
+    assert first['document_id'] == docs.far_access.document_id
+    assert first['distance_km'] > 100
+    assert first['access_of'] == {
+        'document_id': docs.hut.document_id,
+        'title': 'Refuge',
+        'waypoint_type': 'hut',
+    }
+    assert second['document_id'] == docs.access.document_id
+    assert second['access_of'] is None
+
+    # the nearest one too: once
+    _link(session, docs.access, docs.hut)
+    suggestions = _list(client)['documents'][0]['suggestions']
+    assert [s['document_id'] for s in suggestions] == [
+        docs.access.document_id,
+        docs.far_access.document_id,
+    ]
+    assert all(s['access_of'] for s in suggestions)
+
+
+def test_suggestions_without_geometry(client, session, docs):
+    _link(session, docs.access, docs.hut)
+    _link(session, docs.hut, docs.used_route)
+    session.delete(docs.used_route.geometry)
+    session.flush()
+
+    (suggestion,) = _list(client)['documents'][0]['suggestions']
+    assert suggestion['document_id'] == docs.access.document_id
+    assert suggestion['distance_km'] is None
 
 
 def test_routes_left_out(client, session, docs):

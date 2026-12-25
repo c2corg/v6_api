@@ -4,9 +4,11 @@
 # when a document changes, but the documents a moderator told need no access
 # (DismissedMissingAccess).
 #
-# A route has an access when one of its waypoints is an access, or has one as
-# parent or grandparent: the waypoints a route is found by in the search
-# (models.association_views). An access of the hut or of the crag is enough.
+# A route has an access when one of its waypoints is an access, or when its main
+# waypoint is a climbing site that has one: the route is reached through the
+# site. The access of its hut is not enough, nor that of another waypoint: the
+# route does not always start there, and its public transport rating is
+# computed from its own accesses only. These accesses are suggested first.
 # A hut has an access when one is linked to it, whichever is the parent.
 
 from geoalchemy2.functions import (
@@ -18,8 +20,9 @@ from geoalchemy2.functions import (
     ST_StartPoint,
     ST_Transform,
 )
-from sqlalchemy import and_, exists, func, select, union
+from sqlalchemy import and_, exists, func, or_, select, union
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from c2corg_api.models import DBSession
 from c2corg_api.models.area_association import AreaAssociation
@@ -32,7 +35,6 @@ from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int, Str
 from c2corg_api.views.document_trash import _user, _users
-from c2corg_api.views.image_embeds import document_locales, title_fields
 from c2corg_api.views.link_suggestions import _titled, _titles
 from c2corg_api.views.resource import write
 from c2corg_api.web.responses import Empty
@@ -42,6 +44,11 @@ LIMIT_MAX = 100
 # the accesses suggested for a document: the nearest ones, within this distance
 SUGGESTIONS = 3
 SUGGESTIONS_MAX_KM = 20
+
+# the sites whose access is the one of their routes; a waterfall is a climbing
+# site for the ice climbing routes only
+WATERFALL = 'waterfall'
+CLIMBING_SITES = ('climbing_outdoor', 'climbing_indoor', WATERFALL)
 
 ROUTES = 'routes'
 HUTS = 'huts'
@@ -64,27 +71,36 @@ def _accesses():
     )
 
 
-def _with_children(waypoints, name):
-    """Return the waypoints and their children."""
-    children = (
-        select(Association.child_document_id)
-        .join(waypoints, waypoints.c.document_id == Association.parent_document_id)
-        .where(Association.child_document_type == WAYPOINT_TYPE)
+def _sites_below(parents):
+    """Return the climbing sites that are children of the waypoints."""
+    return (
+        select(_waypoints.c.document_id, _waypoints.c.waypoint_type)
+        .join(Association, Association.child_document_id == _waypoints.c.document_id)
+        .join(parents, parents.c.document_id == Association.parent_document_id)
+        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
     )
-    return union(select(waypoints.c.document_id), children).cte(name)
 
 
 def _missing_routes(activity=None):
     """Return the conditions of the routes without access."""
     accesses = _accesses()
-    served = _with_children(_with_children(accesses, 'children'), 'grandchildren')
+    # with an access of its own, or of the site it is a sector of
+    sites = _sites_below(accesses).cte('sites')
+    served = union(select(sites), _sites_below(sites)).cte('served')
     conditions = [
         _documents.c.type == ROUTE_TYPE,
         # the slacklines have none, most often
         _routes.c.activities != ['slacklining'],
         ~exists().where(
             Association.child_document_id == _documents.c.document_id,
-            Association.parent_document_id == served.c.document_id,
+            Association.parent_document_id == accesses.c.document_id,
+        ),
+        ~exists().where(
+            served.c.document_id == _routes.c.main_waypoint_id,
+            or_(
+                served.c.waypoint_type != WATERFALL,
+                _routes.c.activities.contains(['ice_climbing']),
+            ),
         ),
     ]
     if activity is not None:
@@ -155,7 +171,7 @@ def list_missing_accesses(
     titles = _titles(ids)
     activities = _activities(ids) if kind == ROUTES else {}
     geometries = _geometries(ids)
-    suggestions = _nearest_accesses(ids)
+    suggestions = _suggested_accesses(ids, kind)
     dismissals = _dismissals(ids) if dismissed else {}
     return {
         'total': total,
@@ -197,24 +213,12 @@ def _geometries(ids):
     return {document_id: {'geom': geom} for document_id, geom in rows}
 
 
-def _nearest_accesses(ids):
-    """Return the nearest accesses of each document, the nearest first."""
-    # From the start of the track, or the point of the document without one:
-    # on the routes that have an access, one of the three nearest is theirs for
-    # 94 % of those with a track and 87 % of all (93 % of the huts).
-    if not ids:
-        return {}
-    accesses = _accesses()
-    places = (
-        select(accesses.c.document_id, DocumentGeometry.geom)
-        .join(DocumentGeometry, DocumentGeometry.document_id == accesses.c.document_id)
-        .where(DocumentGeometry.geom.isnot(None))
-        .cte('places')
-        .prefix_with('MATERIALIZED')
-    )
+def _origins(ids):
+    """Return where each document starts, and the length of a unit there."""
+    # The start of the track, or the point of the document without one.
     start = ST_StartPoint(ST_GeometryN(ST_Force2D(DocumentGeometry.geom_detail), 1))
     origin = func.coalesce(start, DocumentGeometry.geom)
-    origins = (
+    return (
         select(
             DocumentGeometry.document_id,
             origin.label('geom'),
@@ -228,6 +232,21 @@ def _nearest_accesses(ids):
         # computed once, not for each access
         .prefix_with('MATERIALIZED')
     )
+
+
+def _nearest_accesses(ids):
+    """Return the nearest accesses of each document, the nearest first."""
+    # On the routes that have an access, one of the three nearest is theirs for
+    # 94 % of those with a track and 87 % of all (93 % of the huts).
+    accesses = _accesses()
+    places = (
+        select(accesses.c.document_id, DocumentGeometry.geom)
+        .join(DocumentGeometry, DocumentGeometry.document_id == accesses.c.document_id)
+        .where(DocumentGeometry.geom.isnot(None))
+        .cte('places')
+        .prefix_with('MATERIALIZED')
+    )
+    origins = _origins(ids)
     distance = ST_Distance(places.c.geom, origins.c.geom)
     nearest = (
         select(places.c.document_id, (distance * origins.c.km).label('km'))
@@ -236,7 +255,7 @@ def _nearest_accesses(ids):
         .correlate(origins)
         .lateral('nearest')
     )
-    rows = DBSession.execute(
+    return DBSession.execute(
         select(
             origins.c.document_id,
             nearest.c.document_id.label('access_id'),
@@ -246,24 +265,93 @@ def _nearest_accesses(ids):
         .join(nearest, nearest.c.km <= SUGGESTIONS_MAX_KM)
         .order_by(origins.c.document_id, nearest.c.km, nearest.c.document_id)
     ).all()
-    access_ids = list({row.access_id for row in rows})
-    titles = document_locales(access_ids)
+
+
+def _accesses_of_waypoints(route_ids):
+    """Return the accesses of the waypoints of each route, the nearest first."""
+    accesses = _accesses()
+    of_route = aliased(Association)
+    parents = select(
+        Association.child_document_id.label('waypoint_id'),
+        Association.parent_document_id.label('access_id'),
+    )
+    children = select(
+        Association.parent_document_id.label('waypoint_id'),
+        Association.child_document_id.label('access_id'),
+    )
+    # whichever is the parent, as for the huts without access
+    links = union(
+        parents.join(
+            accesses, accesses.c.document_id == Association.parent_document_id
+        ),
+        children.join(
+            accesses, accesses.c.document_id == Association.child_document_id
+        ),
+    ).subquery('links')
+    origins = _origins(route_ids)
+    km = ST_Distance(DocumentGeometry.geom, origins.c.geom) * origins.c.km
+    return DBSession.execute(
+        select(
+            of_route.child_document_id.label('document_id'),
+            links.c.access_id,
+            links.c.waypoint_id,
+            km.label('km'),
+        )
+        .join(links, links.c.waypoint_id == of_route.parent_document_id)
+        .join(DocumentGeometry, DocumentGeometry.document_id == links.c.access_id)
+        .outerjoin(origins, origins.c.document_id == of_route.child_document_id)
+        .where(
+            of_route.child_document_id.in_(route_ids),
+            DocumentGeometry.geom.isnot(None),
+        )
+        .order_by(km, links.c.access_id, links.c.waypoint_id)
+    ).all()
+
+
+def _suggested_accesses(ids, kind):
+    """Return the accesses suggested for each document.
+
+    Those of the waypoints of a route first, then the nearest ones.
+    """
+    if not ids:
+        return {}
+    # {document: {access: (distance, waypoint it is linked to)}}
+    found = {document_id: {} for document_id in ids}
+    if kind == ROUTES:
+        for row in _accesses_of_waypoints(ids):
+            accesses = found[row.document_id]
+            if len(accesses) < SUGGESTIONS:
+                accesses.setdefault(row.access_id, (row.km, row.waypoint_id))
+    for row in _nearest_accesses(ids):
+        found[row.document_id].setdefault(row.access_id, (row.km, None))
+
+    access_ids = list({i for accesses in found.values() for i in accesses})
+    waypoint_ids = {w for accesses in found.values() for _, w in accesses.values() if w}
+    titles = _titles([*access_ids, *waypoint_ids])
     geometries = _geometries(access_ids)
     details = _access_details(access_ids)
-    result = {}
-    for document_id, access_id, distance in rows:
+
+    def suggestion(access_id, km, waypoint_id):
         elevation, rating = details[access_id]
-        result.setdefault(document_id, []).append(
-            {
-                'document_id': access_id,
-                'title': title_fields(titles, access_id)['title'],
-                'elevation': elevation,
-                'public_transportation_rating': rating,
-                'geometry': geometries[access_id],
-                'distance_km': round(distance, 2),
-            }
-        )
-    return result
+        waypoint = waypoint_id and _titled(waypoint_id, titles)
+        return {
+            'document_id': access_id,
+            'title': _titled(access_id, titles)['title'],
+            'elevation': elevation,
+            'public_transportation_rating': rating,
+            'geometry': geometries[access_id],
+            'distance_km': None if km is None else round(km, 2),
+            'access_of': waypoint
+            and {k: waypoint[k] for k in ('document_id', 'title', 'waypoint_type')},
+        }
+
+    return {
+        document_id: [
+            suggestion(access_id, km, waypoint_id)
+            for access_id, (km, waypoint_id) in accesses.items()
+        ]
+        for document_id, accesses in found.items()
+    }
 
 
 def _access_details(ids):
