@@ -1,0 +1,488 @@
+"""The routes and huts without access, listed for the moderators."""
+
+# Read from the database at each request: nothing is stored nor kept up to date
+# when a document changes, but the documents a moderator told need no access
+# (DismissedMissingAccess).
+#
+# A route has an access when one of its waypoints is an access, or when its main
+# waypoint is a climbing site that has one: the route is reached through the
+# site. The access of its hut is not enough, nor that of another waypoint: the
+# route does not always start there, and its public transport rating is
+# computed from its own accesses only. These accesses are suggested first.
+# A hut has an access when one is linked to it, whichever is the parent.
+
+from geoalchemy2.functions import (
+    ST_Y,
+    ST_AsGeoJSON,
+    ST_Distance,
+    ST_Force2D,
+    ST_GeometryN,
+    ST_StartPoint,
+    ST_Transform,
+)
+from sqlalchemy import and_, exists, func, or_, select, union
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
+
+from c2corg_api.models import DBSession
+from c2corg_api.models.area_association import AreaAssociation
+from c2corg_api.models.association import Association
+from c2corg_api.models.document import Document, DocumentGeometry
+from c2corg_api.models.missing_access import REASON_MAX_LENGTH, DismissedMissingAccess
+from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.route import ROUTE_TYPE, Route
+from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
+from c2corg_api.schemas.base import Schema, body_validator
+from c2corg_api.schemas.types import Int, Str
+from c2corg_api.views.document_trash import _user, _users
+from c2corg_api.views.link_suggestions import _titled, _titles
+from c2corg_api.views.resource import write
+from c2corg_api.web.responses import Empty
+
+LIMIT_DEFAULT = 30
+LIMIT_MAX = 100
+# the accesses suggested for a document: the nearest ones, within this distance
+SUGGESTIONS = 3
+SUGGESTIONS_MAX_KM = 20
+
+# the sites whose access is the one of their routes; a waterfall is a climbing
+# site for the ice climbing routes only
+WATERFALL = 'waterfall'
+CLIMBING_SITES = ('climbing_outdoor', 'climbing_indoor', WATERFALL)
+
+ROUTES = 'routes'
+HUTS = 'huts'
+
+# the tables alone: the mapped classes add the table of the documents
+_documents = Document.__table__
+_routes = Route.__table__
+_waypoints = Waypoint.__table__
+
+
+def _accesses():
+    documents = _documents.alias()
+    return (
+        select(_waypoints.c.document_id)
+        .join(documents, documents.c.document_id == _waypoints.c.document_id)
+        .where(
+            _waypoints.c.waypoint_type == 'access', documents.c.redirects_to.is_(None)
+        )
+        .cte('accesses')
+    )
+
+
+def _sites_below(parents):
+    """Return the climbing sites that are children of the waypoints."""
+    return (
+        select(_waypoints.c.document_id, _waypoints.c.waypoint_type)
+        .join(Association, Association.child_document_id == _waypoints.c.document_id)
+        .join(parents, parents.c.document_id == Association.parent_document_id)
+        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
+    )
+
+
+def _missing_routes(activity=None):
+    """Return the conditions of the routes without access."""
+    accesses = _accesses()
+    # with an access of its own, or of the site it is a sector of
+    parents = (
+        select(_waypoints.c.document_id, _waypoints.c.waypoint_type)
+        .join(Association, Association.parent_document_id == _waypoints.c.document_id)
+        .join(accesses, accesses.c.document_id == Association.child_document_id)
+        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
+    )
+    # whichever is the parent of the other, as for the huts
+    sites = union(_sites_below(accesses), parents).cte('sites')
+    served = union(select(sites), _sites_below(sites)).cte('served')
+    conditions = [
+        _documents.c.type == ROUTE_TYPE,
+        # the slacklines have none, most often
+        _routes.c.activities != ['slacklining'],
+        ~exists().where(
+            Association.child_document_id == _documents.c.document_id,
+            Association.parent_document_id == accesses.c.document_id,
+        ),
+        ~exists().where(
+            served.c.document_id == _routes.c.main_waypoint_id,
+            or_(
+                served.c.waypoint_type != WATERFALL,
+                _routes.c.activities.contains(['ice_climbing']),
+            ),
+        ),
+    ]
+    if activity is not None:
+        conditions.append(_routes.c.activities.contains([activity]))
+    return conditions
+
+
+def _missing_huts():
+    """Return the conditions of the huts without access."""
+    accesses = _accesses()
+    return [
+        _waypoints.c.waypoint_type == 'hut',
+        # two NOT EXISTS, not one with an OR (see image_orphans)
+        ~exists().where(
+            Association.child_document_id == _documents.c.document_id,
+            Association.parent_document_id == accesses.c.document_id,
+        ),
+        ~exists().where(
+            Association.parent_document_id == _documents.c.document_id,
+            Association.child_document_id == accesses.c.document_id,
+        ),
+    ]
+
+
+def list_missing_accesses(
+    offset, limit, kind=ROUTES, activity=None, area=None, dismissed=False
+):
+    """Return the routes or huts without access, the most used first."""
+    if kind == HUTS:
+        table, conditions, used_by = _waypoints, _missing_huts(), ROUTE_TYPE
+    else:
+        table, conditions, used_by = _routes, _missing_routes(activity), OUTING_TYPE
+    conditions.append(_documents.c.redirects_to.is_(None))
+    is_dismissed = exists().where(
+        DismissedMissingAccess.document_id == _documents.c.document_id
+    )
+    conditions.append(is_dismissed if dismissed else ~is_dismissed)
+    if area is not None:
+        conditions.append(
+            _documents.c.document_id.in_(
+                select(AreaAssociation.document_id).where(
+                    AreaAssociation.area_id == area
+                )
+            )
+        )
+    uses = (
+        select(func.count())
+        .where(
+            Association.parent_document_id == _documents.c.document_id,
+            Association.child_document_type == used_by,
+        )
+        .correlate(_documents)
+        .scalar_subquery()
+    )
+    source = _documents.join(table, table.c.document_id == _documents.c.document_id)
+    total = DBSession.execute(
+        select(func.count()).select_from(source).where(*conditions)
+    ).scalar()
+    rows = DBSession.execute(
+        select(_documents.c.document_id, uses.label('uses'))
+        .select_from(source)
+        .where(*conditions)
+        .order_by(uses.desc(), _documents.c.document_id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    ids = [row.document_id for row in rows]
+    titles = _titles(ids)
+    activities = _activities(ids) if kind == ROUTES else {}
+    geometries = _geometries(ids)
+    suggestions = _suggested_accesses(ids, kind)
+    dismissals = _dismissals(ids) if dismissed else {}
+    return {
+        'total': total,
+        'documents': [
+            {
+                **_titled(row.document_id, titles),
+                'activities': activities.get(row.document_id),
+                'uses': row.uses,
+                'geometry': geometries.get(row.document_id),
+                'suggestions': suggestions.get(row.document_id, []),
+                'dismissed': dismissals.get(row.document_id),
+            }
+            for row in rows
+        ],
+    }
+
+
+def _activities(ids):
+    if not ids:
+        return {}
+    return dict(
+        DBSession.execute(
+            select(_routes.c.document_id, _routes.c.activities).where(
+                _routes.c.document_id.in_(ids)
+            )
+        ).all()
+    )
+
+
+def _geometries(ids):
+    """Return the point of each document, as the documents give it."""
+    if not ids:
+        return {}
+    rows = DBSession.execute(
+        select(DocumentGeometry.document_id, ST_AsGeoJSON(DocumentGeometry.geom)).where(
+            DocumentGeometry.document_id.in_(ids), DocumentGeometry.geom.isnot(None)
+        )
+    )
+    return {document_id: {'geom': geom} for document_id, geom in rows}
+
+
+def _origins(ids):
+    """Return where each document starts, and the length of a unit there."""
+    # The start of the track, or the point of the document without one.
+    start = ST_StartPoint(ST_GeometryN(ST_Force2D(DocumentGeometry.geom_detail), 1))
+    origin = func.coalesce(start, DocumentGeometry.geom)
+    return (
+        select(
+            DocumentGeometry.document_id,
+            origin.label('geom'),
+            # the distances in Web Mercator grow with the latitude
+            (func.cos(func.radians(ST_Y(ST_Transform(origin, 4326)))) / 1000).label(
+                'km'
+            ),
+        )
+        .where(DocumentGeometry.document_id.in_(ids))
+        .cte('origins')
+        # computed once, not for each access
+        .prefix_with('MATERIALIZED')
+    )
+
+
+def _nearest_accesses(ids):
+    """Return the nearest accesses of each document, the nearest first."""
+    # On the routes that have an access, one of the three nearest is theirs for
+    # 94 % of those with a track and 87 % of all (93 % of the huts).
+    accesses = _accesses()
+    places = (
+        select(accesses.c.document_id, DocumentGeometry.geom)
+        .join(DocumentGeometry, DocumentGeometry.document_id == accesses.c.document_id)
+        .where(DocumentGeometry.geom.isnot(None))
+        .cte('places')
+        .prefix_with('MATERIALIZED')
+    )
+    origins = _origins(ids)
+    distance = ST_Distance(places.c.geom, origins.c.geom)
+    nearest = (
+        select(places.c.document_id, (distance * origins.c.km).label('km'))
+        .order_by(distance, places.c.document_id)
+        .limit(SUGGESTIONS)
+        .correlate(origins)
+        .lateral('nearest')
+    )
+    return DBSession.execute(
+        select(
+            origins.c.document_id,
+            nearest.c.document_id.label('access_id'),
+            nearest.c.km,
+        )
+        .select_from(origins)
+        .join(nearest, nearest.c.km <= SUGGESTIONS_MAX_KM)
+        .order_by(origins.c.document_id, nearest.c.km, nearest.c.document_id)
+    ).all()
+
+
+def _accesses_of_waypoints(route_ids):
+    """Return the accesses of the waypoints of each route, the nearest first."""
+    accesses = _accesses()
+    of_route = aliased(Association)
+    parents = select(
+        Association.child_document_id.label('waypoint_id'),
+        Association.parent_document_id.label('access_id'),
+    )
+    children = select(
+        Association.parent_document_id.label('waypoint_id'),
+        Association.child_document_id.label('access_id'),
+    )
+    # whichever is the parent, as for the huts without access
+    links = union(
+        parents.join(
+            accesses, accesses.c.document_id == Association.parent_document_id
+        ),
+        children.join(
+            accesses, accesses.c.document_id == Association.child_document_id
+        ),
+    ).subquery('links')
+    origins = _origins(route_ids)
+    km = ST_Distance(DocumentGeometry.geom, origins.c.geom) * origins.c.km
+    return DBSession.execute(
+        select(
+            of_route.child_document_id.label('document_id'),
+            links.c.access_id,
+            links.c.waypoint_id,
+            km.label('km'),
+        )
+        .join(links, links.c.waypoint_id == of_route.parent_document_id)
+        .join(DocumentGeometry, DocumentGeometry.document_id == links.c.access_id)
+        .outerjoin(origins, origins.c.document_id == of_route.child_document_id)
+        .where(
+            of_route.child_document_id.in_(route_ids),
+            # not the routes linked to it
+            of_route.parent_document_type == WAYPOINT_TYPE,
+            DocumentGeometry.geom.isnot(None),
+        )
+        .order_by(km, links.c.access_id, links.c.waypoint_id)
+    ).all()
+
+
+def _suggested_accesses(ids, kind):
+    """Return the accesses suggested for each document.
+
+    Those of the waypoints of a route first, then the nearest ones.
+    """
+    if not ids:
+        return {}
+    # {document: {access: (distance, waypoint it is linked to)}}
+    found = {document_id: {} for document_id in ids}
+    if kind == ROUTES:
+        for row in _accesses_of_waypoints(ids):
+            accesses = found[row.document_id]
+            if len(accesses) < SUGGESTIONS:
+                accesses.setdefault(row.access_id, (row.km, row.waypoint_id))
+    for row in _nearest_accesses(ids):
+        found[row.document_id].setdefault(row.access_id, (row.km, None))
+
+    access_ids = list({i for accesses in found.values() for i in accesses})
+    waypoint_ids = {w for accesses in found.values() for _, w in accesses.values() if w}
+    titles = _titles([*access_ids, *waypoint_ids])
+    geometries = _geometries(access_ids)
+    details = _access_details(access_ids)
+
+    def suggestion(access_id, km, waypoint_id):
+        elevation, rating = details[access_id]
+        waypoint = waypoint_id and _titled(waypoint_id, titles)
+        return {
+            'document_id': access_id,
+            'title': _titled(access_id, titles)['title'],
+            'elevation': elevation,
+            'public_transportation_rating': rating,
+            'geometry': geometries[access_id],
+            'distance_km': None if km is None else round(km, 2),
+            'access_of': waypoint
+            and {k: waypoint[k] for k in ('document_id', 'title', 'waypoint_type')},
+        }
+
+    return {
+        document_id: [
+            suggestion(access_id, km, waypoint_id)
+            for access_id, (km, waypoint_id) in accesses.items()
+        ]
+        for document_id, accesses in found.items()
+    }
+
+
+def _access_details(ids):
+    if not ids:
+        return {}
+    return {
+        document_id: (elevation, rating)
+        for document_id, elevation, rating in DBSession.execute(
+            select(
+                _waypoints.c.document_id,
+                _waypoints.c.elevation,
+                _waypoints.c.public_transportation_rating,
+            ).where(_waypoints.c.document_id.in_(ids))
+        )
+    }
+
+
+def _dismissals(ids):
+    if not ids:
+        return {}
+    rows = (
+        DBSession.execute(
+            select(DismissedMissingAccess).where(
+                DismissedMissingAccess.document_id.in_(ids)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    users = _users([row.dismissed_by for row in rows])
+    return {
+        row.document_id: {
+            'reason': row.reason,
+            'by': _user(users, row.dismissed_by),
+            'at': row.dismissed_at.isoformat(),
+        }
+        for row in rows
+    }
+
+
+def read_missing_accesses(request):
+    """List the routes or the huts without access."""
+    # `GET` `/documents/missing-access?kind=routes&activity=&area=&dismissed=
+    # &offset=0&limit=30`
+    validated = request.validated
+    return list_missing_accesses(
+        validated.get('offset') or 0,
+        min(validated.get('limit') or LIMIT_DEFAULT, LIMIT_MAX),
+        kind=validated.get('kind') or ROUTES,
+        activity=validated.get('activity'),
+        area=validated.get('area'),
+        dismissed=bool(validated.get('dismissed')),
+    )
+
+
+class DismissSchema(Schema):
+    document_id: Int
+    reason: Str(max_length=REASON_MAX_LENGTH) = None
+
+
+class RestoreSchema(Schema):
+    document_id: Int
+
+
+def validate_route_or_hut(request, **kwargs):
+    """Check that the document is a route or a hut."""
+    document_id = request.validated.get('document_id')
+    if document_id is None:
+        return
+    found = DBSession.execute(
+        select(_documents.c.document_id)
+        .outerjoin(_waypoints, _waypoints.c.document_id == _documents.c.document_id)
+        .where(
+            _documents.c.document_id == document_id,
+            _documents.c.redirects_to.is_(None),
+            (_documents.c.type == ROUTE_TYPE)
+            | and_(
+                _documents.c.type == WAYPOINT_TYPE,
+                _waypoints.c.waypoint_type == 'hut',
+            ),
+        )
+    ).scalar()
+    if found is None:
+        request.errors.add('body', 'document_id', 'not a route nor a hut')
+
+
+@write(
+    validators=[body_validator(DismissSchema), validate_route_or_hut],
+    permission='moderator',
+    json=True,
+)
+def dismiss_missing_access(request):
+    """Tell that a route or a hut needs no access: it is listed no more."""
+    # `POST` `/documents/missing-access/dismiss`
+    # {'document_id': @document_id@, 'reason': '...'}
+    values = {
+        'reason': request.validated.get('reason') or None,
+        'dismissed_by': request.authenticated_userid,
+        'dismissed_at': func.now(),
+    }
+    DBSession.execute(
+        insert(DismissedMissingAccess)
+        .values(document_id=request.validated['document_id'], **values)
+        .on_conflict_do_update(index_elements=['document_id'], set_=values)
+    )
+    return {}
+
+
+@write(
+    validators=[body_validator(RestoreSchema)],
+    permission='moderator',
+    json=True,
+)
+def restore_missing_access(request):
+    """List again a route or a hut told to need no access."""
+    # `POST` `/documents/missing-access/restore` {'document_id': @document_id@}
+    DBSession.query(DismissedMissingAccess).filter_by(
+        document_id=request.validated['document_id']
+    ).delete()
+    return {}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+dismiss_missing_access.response_schema = Empty
+restore_missing_access.response_schema = Empty

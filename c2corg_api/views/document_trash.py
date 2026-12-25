@@ -73,6 +73,7 @@ from c2corg_api.models.favourite import Favourite, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, update_langs_of_changes
 from c2corg_api.models.image import Image
 from c2corg_api.models.image_duplicate import DismissedImageDuplicate
+from c2corg_api.models.missing_access import DismissedMissingAccess
 from c2corg_api.models.route import ArchiveRoute
 from c2corg_api.models.topo_map_association import TopoMapAssociation
 from c2corg_api.models.user import User
@@ -105,6 +106,7 @@ OPTIONAL_TABLES = {
         DocumentChange.__table__,
         DocumentTopic.__table__,
         DismissedImageDuplicate.__table__,
+        DismissedMissingAccess.__table__,
     )
 }
 
@@ -329,6 +331,7 @@ def _capture_document(snapshot, document_id, document_type, redirecting):
     snapshot.capture(AreaAssociation, of_document)
     snapshot.capture(Favourite, of_document)
     snapshot.capture(FavouriteLog, of_document)
+    snapshot.capture(DismissedMissingAccess, of_document)
     if document_type == IMAGE_TYPE:
         snapshot.capture(
             DismissedImageDuplicate,
@@ -1043,6 +1046,13 @@ _USER_COLUMNS = {
     DocumentChange.__table__.fullname: ('user_id',),
 }
 
+# the kept decisions of the moderators: they lose their author with the account,
+# as in their tables (ON DELETE SET NULL)
+_DISMISSED_TABLES = (
+    DismissedImageDuplicate.__table__.fullname,
+    DismissedMissingAccess.__table__.fullname,
+)
+
 
 def _kept_user_ids(entry):
     tables = entry.snapshot['tables']
@@ -1052,6 +1062,8 @@ def _kept_user_ids(entry):
         for row in tables.get(name, [])
         for column in columns
     }
+    for name in _DISMISSED_TABLES:
+        ids.update(row['dismissed_by'] for row in tables.get(name, []))
     for row in tables.get(DocumentChange.__table__.fullname, []):
         ids.update(int(i) for i in _kept_value(row['user_ids']) or [])
     for name in (Association.__table__.fullname, AssociationLog.__table__.fullname):
@@ -1068,6 +1080,10 @@ def _replace_user(tables, user_id, target_user_id):
             for column in columns:
                 if row[column] == user_id:
                     row[column] = target_user_id
+    for name in _DISMISSED_TABLES:
+        for row in tables.get(name, []):
+            if row['dismissed_by'] == user_id:
+                row['dismissed_by'] = None
     for row in tables.get(DocumentChange.__table__.fullname, []):
         ids = [int(i) for i in _kept_value(row['user_ids']) or []]
         if user_id in ids:
