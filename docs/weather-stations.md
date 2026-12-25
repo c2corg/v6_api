@@ -112,7 +112,7 @@ series is made when reading, not when storing. `time` is the end of the measure,
 
 ## Days: `weather_observation_days`
 
-One row by station and day (Europe/Paris), **kept forever**; the observations are kept 15 days. Computed from
+One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from
 the observations before they are pruned (`source = 'observations'`), or read from the archive of a provider
 (`archive`: ARPA `dati_giornalieri_nivo`), which does not replace the first.
 
@@ -153,7 +153,7 @@ too, as it reads them.
 ## Volume
 
 449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
-about 9,100 observations a day, so 140,000 rows and 60 MB with the index for 15 days (extrapolated from 436 bytes a
+about 9,100 observations a day, so 270,000 rows and 120 MB with the index for 30 days (extrapolated from 436 bytes a
 row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
