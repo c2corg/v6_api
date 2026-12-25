@@ -16,12 +16,13 @@ from c2corg_api.models.participant_notification import (
 )
 from c2corg_api.models.route import ROUTE_TYPE, Route
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
-from c2corg_api.models.waypoint import WAYPOINT_TYPE
+from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.schemas.association import AssociationSchema, association_schema
 from c2corg_api.schemas.base import body_validator
 from c2corg_api.scripts.es import sync
 from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.resource import write
+from c2corg_api.views.route import update_pt_rating
 from c2corg_api.views.validation import (
     check_image_keeps_a_document,
     check_permission_for_association_removal,
@@ -103,6 +104,7 @@ def add_association(request):
     DBSession.add(association)
     DBSession.add(association.get_log(request.authenticated_userid))
     schedule_participant_notification(association, request.authenticated_userid)
+    _update_route_pt_rating(association)
 
     update_cache_version_associations(
         [
@@ -155,6 +157,7 @@ def remove_association(request):
 
     DBSession.delete(association)
     DBSession.add(log)
+    _update_route_pt_rating(association)
 
     update_cache_version_associations(
         [],
@@ -243,6 +246,20 @@ def _is_last_parent(association, parent_type, child_type):
     )
 
     return not DBSession.query(child_has_other_parents).scalar()
+
+
+def _update_route_pt_rating(association):
+    """Update the public transportation rating of a route (un)linked to an access."""
+    # it is computed from the access waypoints of the route, as when the route
+    # is saved (views.route.update_linked_attributes)
+    if (association.parent_document_type, association.child_document_type) != (
+        WAYPOINT_TYPE,
+        ROUTE_TYPE,
+    ):
+        return
+    waypoint = DBSession.get(Waypoint, association.parent_document_id)
+    if waypoint.waypoint_type == 'access':
+        update_pt_rating(DBSession.get(Route, association.child_document_id))
 
 
 def notify_es_syncer_if_needed(association, request):

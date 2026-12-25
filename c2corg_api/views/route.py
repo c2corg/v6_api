@@ -551,8 +551,9 @@ def _find_starting_and_ending_points(waypoints, route_types):
             return [waypoints[0]], [waypoints[1]]
         # Initialize variables to store
         # the most distant points and their distance
+        # (the first two if they are all at the same place)
         max_dist = 0
-        most_distant_points = None
+        most_distant_points = waypoints[0], waypoints[1]
 
         # Generate combinations of points
         point_combinations = combinations(waypoints, 2)
