@@ -142,6 +142,14 @@ def test_one_row_an_hour(db_session):
     assert row.extra['Radiazione Globale'] == at['14019', '1']
 
 
+def test_no_summer_time():
+    """`data` is UTC+1 in summer too, not the clock of Milan."""
+    row = records()[0] | {'data': '2026-07-14T14:00:00.000'}
+    state = {row['idsensore']: ('1077', 'Temperatura')}
+    _, first, last = arpa.readings(csv_of([row]), state)
+    assert first == last == utc(2026, 7, 14, 13)
+
+
 def test_missing_is_null(db_session):
     state = store_list(db_session).state
     store_data(db_session, state)
