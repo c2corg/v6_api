@@ -10,6 +10,10 @@ the lookups in the same cache), and saves where it stopped in
 `guidebook.backfill_partner_states`, committed with the outings. A step that
 fails stores nothing and keeps the cursor: the next step tries again.
 
+The floor is the oldest date imported (`PARTNERS_BACKFILL_FLOOR`, else
+`default_floor` of the source). When it is lower than the one of the last step,
+a walk of skitour.fr or gulliver.it, done or not, goes on to it.
+
 It never touches the state of the harvest: no `partner_sources` (the health of
 `/partner-outings/sources`), no `harvest_sources` (schedule, back-off, `/health`).
 
@@ -73,8 +77,11 @@ from c2corg_api.partners.transport import FixtureTransport, HttpTransport
 log = logging.getLogger(__name__)
 
 # the default floor: the start of the season 5 seasons ago (2022-09-01 in
-# November 2026)
+# November 2026), 8 for the sources of `SOURCE_SEASONS` (2019-09-01)
 DEFAULT_SEASONS = 5
+# skitour.fr and gulliver.it: 3 seasons more. A walk made with a higher floor
+# goes on to it (`rewind` of their backfiller)
+SOURCE_SEASONS = {'skitour': 8, 'gulliver': 8}
 DEFAULT_EVERY_MINUTES = 30
 # no new source is started in a run lasting more than this: a run over the
 # interval makes the scheduler skip the next one, and the sources behind the slow
@@ -107,14 +114,18 @@ def _option(settings, option):
     return str(value).strip()
 
 
-def default_floor(today):
-    """Return the start of the season `DEFAULT_SEASONS` seasons ago."""
-    return datetime.date(season_of(today) - DEFAULT_SEASONS, 9, 1)
+def default_floor(today, source=None):
+    """Return the start of the season some seasons ago, as many as `source` has."""
+    seasons = SOURCE_SEASONS.get(source, DEFAULT_SEASONS)
+    return datetime.date(season_of(today) - seasons, 9, 1)
 
 
-def configured_floor(settings, today):
+def configured_floor(settings, today, source=None):
+    """Return the floor of `source`: the one set for all, else its default."""
     value = _option(settings, FLOOR_OPTION)
-    return datetime.date.fromisoformat(value) if value else default_floor(today)
+    if value:
+        return datetime.date.fromisoformat(value)
+    return default_floor(today, source)
 
 
 def backfill_sources(settings, requested=None, force=False):
@@ -187,9 +198,21 @@ def backfill_source(
     if state is None:
         session.rollback()
         return {**summary, 'status': 'busy', 'detail': 'another step runs'}
-    if state.cursor and state.cursor.get('done'):
+    cursor, rewound = state.cursor, False
+    rewind = getattr(backfiller, 'rewind', None)
+    # the floor went down since the last step: what it dropped is to be read
+    if rewind and cursor and state.floor and floor < state.floor:
+        cursor, rewound = rewind(cursor, state.floor), True
+        log.info(
+            'Backfill of %s: floor %s, was %s, cursor %s',
+            name,
+            floor,
+            state.floor,
+            cursor,
+        )
+    if cursor and cursor.get('done'):
         session.commit()
-        return {**summary, 'status': 'done', 'cursor': state.cursor}
+        return {**summary, 'status': 'done', 'cursor': cursor}
 
     if transport is None:
         # the addresses of gulliver are read from its pages: a redirect must
@@ -221,7 +244,7 @@ def backfill_source(
         ctx = FetchContext(
             since=floor - shift,
             now=now - shift,
-            cursor=state.cursor,
+            cursor=cursor,
             transport=transport,
             lookups=lookups,
             secrets=secrets,
@@ -267,6 +290,8 @@ def backfill_source(
         state.cursor = result.cursor
         if result.cursor and result.cursor.get('done'):
             state.finished_at = now
+        elif rewound:
+            state.finished_at = None
     else:
         # nothing of the step is kept, but its outcome; the cursor stays
         session.rollback()
@@ -275,6 +300,9 @@ def backfill_source(
             .where(BackfillPartnerState.source == name)
             .with_for_update()
         ).one()
+        if rewound:
+            # the floor is recorded below: the rewound cursor goes with it
+            state.cursor, state.finished_at = cursor, None
     summary['requests'] = transport.request_count
     state.floor = floor
     state.steps = (state.steps or 0) + 1
@@ -508,7 +536,7 @@ def backfill_partner_outings(
                     name,
                     settings,
                     moment,
-                    floor or configured_floor(settings, moment.date()),
+                    floor or configured_floor(settings, moment.date(), name),
                     pages=pages,
                     details=details,
                 )

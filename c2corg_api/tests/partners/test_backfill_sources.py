@@ -140,6 +140,38 @@ def test_skitour_needs_its_key():
         bf.SkitourBackfill().step(ctx, 1, 0)
 
 
+@pytest.mark.parametrize(
+    ('cursor', 'floor', 'rewound'),
+    [
+        # done: the season of the floor was not read
+        (
+            {'season': 2022, 'page': 1, 'done': True},
+            datetime.date(2022, 9, 1),
+            {'season': 2022, 'page': 1},
+        ),
+        # part way, above the floor: nothing dropped, the walk goes on
+        (
+            {'season': 2025, 'page': 3},
+            datetime.date(2022, 9, 1),
+            {'season': 2025, 'page': 3},
+        ),
+        # a floor in a season: that one was read in part
+        (
+            {'season': 2022, 'page': 1, 'done': True},
+            datetime.date(2023, 1, 1),
+            {'season': 2023, 'page': 1},
+        ),
+        (
+            {'season': 2023, 'page': 2},
+            datetime.date(2023, 1, 1),
+            {'season': 2023, 'page': 1},
+        ),
+    ],
+)
+def test_skitour_rewinds_to_the_newest_season_not_read_whole(cursor, floor, rewound):
+    assert bf.SkitourBackfill().rewind(cursor, floor) == rewound
+
+
 # -- gulliver.it -------------------------------------------------------------
 
 FLOOR = datetime.date(2022, 9, 1)

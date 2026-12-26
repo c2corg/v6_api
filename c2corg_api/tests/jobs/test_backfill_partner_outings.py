@@ -23,6 +23,7 @@ from c2corg_api.models.partner_outing import (
 from c2corg_api.partners.adapter import SourceDown
 from c2corg_api.partners.backfill_transport import BackfillFixtureTransport
 from c2corg_api.partners.model import HarvestedOuting
+from c2corg_api.partners.transport import HttpResponse
 from c2corg_api.scripts.jobs import backfill_partners as cli
 
 UTC = datetime.UTC
@@ -294,9 +295,125 @@ def test_the_sources_to_backfill(monkeypatch):
 def test_the_default_floor(monkeypatch):
     monkeypatch.delenv('PARTNERS_BACKFILL_FLOOR', raising=False)
     today = datetime.date(2026, 11, 28)
-    assert backfill.configured_floor({}, today) == datetime.date(2022, 9, 1)
+    floors = {
+        name: backfill.configured_floor({}, today, name)
+        for name in backfill.BACKFILLERS
+    }
+    assert floors == {
+        'skitour': datetime.date(2019, 9, 1),
+        'gulliver': datetime.date(2019, 9, 1),
+        'bivouak': datetime.date(2022, 9, 1),
+        'gipfelbuch': datetime.date(2022, 9, 1),
+        'skitourenportal': datetime.date(2022, 9, 1),
+        'onice': datetime.date(2022, 9, 1),
+    }
+    # a floor set is the floor of every source
     monkeypatch.setenv('PARTNERS_BACKFILL_FLOOR', '2020-01-01')
-    assert backfill.configured_floor({}, today) == datetime.date(2020, 1, 1)
+    for name in ('skitour', 'onice'):
+        assert backfill.configured_floor({}, today, name) == datetime.date(2020, 1, 1)
+
+
+class Seasons:
+    """A skitour.fr with no outing, or down; `asked`: the seasons it was asked."""
+
+    request_count = 0
+
+    def __init__(self, down=False):
+        self.down, self.asked = down, []
+
+    def get(self, url, *, params=None, headers=None):
+        if url.endswith('/api/topos'):
+            return HttpResponse(404, {}, b'', url)
+        if self.down:
+            raise SourceDown(f'HTTP 503 from {url}')
+        self.asked.append(params['a'])
+        return HttpResponse(200, {}, b'[]', url)
+
+
+def done_walk(db, source, floor, cursor):
+    db.add(
+        BackfillPartnerState(
+            source=source, cursor=cursor, floor=floor, finished_at=NOW - HOUR
+        )
+    )
+    db.commit()
+
+
+OLD_FLOOR = datetime.date(2022, 9, 1)
+NEW_FLOOR = datetime.date(2019, 9, 1)
+SKITOUR_DONE = {'season': 2022, 'page': 1, 'done': True}
+
+
+def test_a_done_skitour_walk_goes_on_to_a_lower_floor(db, monkeypatch):
+    monkeypatch.setenv('SKITOUR_API_KEY', 'key')
+    done_walk(db, 'skitour', OLD_FLOOR, SKITOUR_DONE)
+    transport = Seasons()
+    summary = backfill.backfill_source(
+        db, 'skitour', SETTINGS, NOW, NEW_FLOOR, pages=2, transport=transport
+    )
+    assert summary['status'] == 'ok'
+    assert transport.asked == [2022, 2021]
+    row = state(db, 'skitour')
+    assert row.cursor == {'season': 2020, 'page': 1}
+    assert row.floor == NEW_FLOOR and row.finished_at is None
+
+    transport = Seasons()
+    backfill.backfill_source(
+        db, 'skitour', SETTINGS, NOW, NEW_FLOOR, transport=transport
+    )
+    assert transport.asked == [2020]
+    row = state(db, 'skitour')
+    assert row.cursor == {'season': 2019, 'page': 1, 'done': True}
+    assert row.finished_at == NOW
+
+
+def test_a_rewound_walk_stays_so_after_a_failed_step(db, monkeypatch):
+    monkeypatch.setenv('SKITOUR_API_KEY', 'key')
+    done_walk(db, 'skitour', OLD_FLOOR, SKITOUR_DONE)
+    summary = backfill.backfill_source(
+        db, 'skitour', SETTINGS, NOW, NEW_FLOOR, transport=Seasons(down=True)
+    )
+    assert summary['status'] == 'down'
+    row = state(db, 'skitour')
+    assert row.cursor == {'season': 2022, 'page': 1}
+    assert row.floor == NEW_FLOOR and row.finished_at is None
+    transport = Seasons()
+    backfill.backfill_source(
+        db, 'skitour', SETTINGS, NOW, NEW_FLOOR, transport=transport
+    )
+    assert transport.asked == [2022, 2021, 2020]
+
+
+@pytest.mark.parametrize('floor', [OLD_FLOOR, datetime.date(2023, 9, 1)])
+def test_a_done_walk_stays_done_unless_the_floor_goes_down(db, floor):
+    done_walk(db, 'skitour', OLD_FLOOR, SKITOUR_DONE)
+    summary = backfill.backfill_source(db, 'skitour', SETTINGS, NOW, floor)
+    assert summary['status'] == 'done' and summary['requests'] == 0
+    assert state(db, 'skitour').cursor == SKITOUR_DONE
+
+
+def test_the_other_walks_stay_done_with_a_lower_floor(db):
+    done_walk(db, 'onice', OLD_FLOOR, {'type': 9, 'start': 0, 'done': True})
+    summary = backfill.backfill_source(db, 'onice', SETTINGS, NOW, NEW_FLOOR)
+    assert summary['status'] == 'done' and summary['requests'] == 0
+
+
+@pytest.mark.parametrize('details', [4, 40], ids=['part way', 'done'])
+def test_gulliver_reads_the_older_reports_of_the_routes_passed(db, details):
+    backfill.backfill_source(db, 'gulliver', SETTINGS, NOW, OLD_FLOOR, details=details)
+    first = {o.external_id for o in outings(db, 'gulliver')}
+    assert '10' not in first and '30' in first
+    # saurel-cima, passed or started, has a report of January 2019 (number 10)
+    summary = backfill.backfill_source(
+        db, 'gulliver', SETTINGS, NOW, datetime.date(2019, 1, 1)
+    )
+    assert summary['status'] == 'ok'
+    assert summary['cursor']['done'] is True
+    # nothing stored is asked again
+    assert summary['skipped']['already_stored'] == len(first)
+    stored = sorted(o.external_id for o in outings(db, 'gulliver'))
+    assert stored == ['10', '11', '12', '13', '20', '30']
+    assert summary['upserted'] == 6 - len(first)
 
 
 def test_the_scheduler_job_only_when_configured(monkeypatch):
