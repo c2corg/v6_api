@@ -378,39 +378,25 @@ class PasswordChangeRequest(BaseModel):
 )
 def validate_new_password(request):
     user = request.validated['user']
+    if user.blocked:
+        # blocked since the email was sent: as the login answers
+        raise HTTPForbidden('account blocked')
+
     user.password = request.validated['password']
+    user.clear_validation_nonce()
     # the reset is for whoever lost the password, maybe to someone else: no
-    # session is kept, the new one starts below
+    # session is kept, and none is opened. The user signs in with the new
+    # password: the login asks for the terms of service, if not accepted yet
     end_other_sessions(request, user)
 
-    # The user was validated by the nonce so we can log in
-    token = log_validated_user_i_know_what_i_do(user, request)
+    try:
+        DBSession.flush()
+    except Exception as e:
+        log.warning('Error persisting user', exc_info=True)
+        raise HTTPInternalServerError('Error persisting user') from e
 
-    if token:
-        settings = request.registry.settings
-        response = token_to_response(user, token, request)
-        try:
-            client = get_discourse_client(settings)
-            r = client.redirect_without_nonce(user)
-            response['redirect_internal'] = r
-        except Exception:
-            # Since only the password is changed, any error with discourse
-            # must not prevent login and validation.
-            log.error('Error logging into discourse for %d', user.id, exc_info=True)
-
-        user.clear_validation_nonce()
-        try:
-            DBSession.flush()
-        except Exception as e:
-            log.warning('Error persisting user', exc_info=True)
-            raise HTTPInternalServerError('Error persisting user') from e
-
-        send_account_notice(request, user, 'send_password_changed')
-        return response
-    else:
-        request.errors.status = 403
-        request.errors.add('body', 'user', 'Login failed')
-        return None
+    send_account_notice(request, user, 'send_password_changed')
+    return {}
 
 
 # This web-service is used when a user has forgotten their password.
@@ -771,7 +757,7 @@ def read_token(request):
 # their answers, for the OpenAPI document (web.openapi.document_responses)
 register_user.response_schema = NewAccount
 validate_register_email.response_schema = Login
-validate_new_password.response_schema = Login
+validate_new_password.response_schema = Empty
 login_user.response_schema = Login
 renew_login.response_schema = Login
 request_password_change.response_schema = Empty
