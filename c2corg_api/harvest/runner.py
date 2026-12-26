@@ -85,6 +85,7 @@ def harvesters(settings=None):
         MeteotrentinoStationsHarvester,
     )
     from c2corg_api.weather_stations.slf import SlfImisHarvester, SlfStudyPlotHarvester
+    from c2corg_api.weather_stations.tirol import TirolHarvester
 
     return [
         MeteoFranceHarvester(),
@@ -109,6 +110,7 @@ def harvesters(settings=None):
         MeteotrentinoStationsHarvester(),
         MeteotrentinoObservationsHarvester(settings),
         MeteotrentinoSnowPlotsHarvester(settings),
+        TirolHarvester(settings),
     ]
 
 

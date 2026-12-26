@@ -213,10 +213,13 @@ def _reading(element, fields):
             continue
         column = COLUMNS.get((element, child))
         number = feeds.number(text)
+        key = element if child == 'value' else f'{element}.{child}'
         if column and number is not None:
             values[column] = number
+            # the column is a whole number of degrees
+            if column == 'wind_direction' and not number.is_integer():
+                extra[key] = number
         else:
-            key = element if child == 'value' else f'{element}.{child}'
             extra[key] = feeds.value(text)
     return feeds.Reading(moment.astimezone(UTC), values, extra)
 

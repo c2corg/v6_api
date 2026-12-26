@@ -361,6 +361,30 @@ The units are those written in the file; other ones fail the station.
 - `/`, `//`, `///`: not noted (null).
 - Station `extra`: `shortname`, `startdate`; `nomebreve` for the plots.
 
+### Tirol (`weather.tirol`)
+
+« Wetterstationsdaten Tirol » ([data.gv.at](https://www.data.gv.at/katalog/dataset/bb43170b-30fb-48aa-893f-51c60d27056f)),
+the stations of LWD Tirol and HD Tirol, CC BY 4.0, « Datenquelle: Land Tirol - data.tirol.gv.at », no key:
+`lawine.tirol.gv.at/data/produkte/ogd.geojson` (redirected to `wiski.tirol.gv.at`), one file, every hour. Kept: from
+800 m up with `HS` or `WG`, `WG_BOE`, `WR` (about 195). The code of a station is the `id` of its feature (a UUID:
+`LWD-Nummer` is not on all of them).
+
+The file has **the latest values only**: one row by station and harvest, at its `date` (with offset), no history. Hours
+without a harvest stay empty, and the gusts of a day are **understated**. A station without `date` is left out; a value
+older than the last one of its station changes nothing.
+
+| Column | Property (units of the dataset's description) |
+| --- | --- |
+| `snow_depth` | `HS` (cm) |
+| `temperature` | `LT` (°C) |
+| `humidity` | `RH` (%) |
+| `wind_speed` | `WG` (km/h; its period is not said) |
+| `wind_gust` | `WG_BOE` (**km/h**; its period is not said; no direction) |
+| `wind_direction` | `WR` (degrees; whole in the column, a fraction also in `extra`) |
+| `extra` | `LT_MIN`, `LT_MAX` (**of the last 24 hours**, so not the extremes of an hour), `TD`, `OFT` (surface, °C), `HSD24`, `HSD48`, `HSD72` (change of the depth, cm: not a measured new snow), `N6`, `N24`, `N48`, `N72` (not described; precipitation of the last hours), `GS_O`, `GS_U` (W/m²), `LD` (hPa) |
+
+Station `extra`: `operator`, `operatorLink`, `plot`, `LWD-Nummer`, `LWD-Region`, `Beobachtungsbeginn`.
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from

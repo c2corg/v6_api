@@ -404,6 +404,7 @@ def test_enabled_harvesters():
         'weather.meteotrentino.stations',
         'weather.meteotrentino.observations',
         'weather.meteotrentino.snow_plots',
+        'weather.tirol',
     ]
 
 

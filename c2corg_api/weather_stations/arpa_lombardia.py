@@ -335,6 +335,9 @@ def _add(values, extra, suspect, kind, row):
         extra[name] = int(value) if value.is_integer() else value
     else:
         values[column] = value
+        # the column is a whole number of degrees
+        if column.endswith('_direction') and not value.is_integer():
+            extra[name] = value
         if state not in VALID:
             suspect.add(column)
     if state and state != DEFAULT_STATE:
