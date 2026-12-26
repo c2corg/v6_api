@@ -136,6 +136,58 @@ def test_everyday_words():
     assert adds(suggest(index, text, cap_rates={'grand plan': 0.9}))
 
 
+ESCALIER = 'l escalier croulant'
+
+
+def escalier():
+    return Target('r', {'fr': "L'escalier croulant"}, {'fr': 'Gorges du Destel'})
+
+
+@pytest.mark.parametrize(
+    ('text', 'matched'),
+    [
+        ("Après la fissure de l'Escalier croulant.", "l'Escalier croulant"),
+        ("La fin de la voie l'escalier Croulant.", "l'escalier Croulant"),
+        # in lower case, as most texts write it: maybe not the name
+        ("Après la fissure de l'escalier croulant.", None),
+        # the capital of a sentence, a line or a heading tells nothing
+        ("Escalade. L'Escalier croulant est à droite.", None),
+        ("## L'Escalier croulant", None),
+    ],
+)
+def test_name_mostly_in_lower_case_elsewhere(text, matched):
+    expected = [(20, matched, 'near_route_title', HIGH)] if matched else []
+    index = route_index(near=[escalier()])
+    assert adds(suggest(index, text, cap_rates={ESCALIER: 0.36})) == expected
+
+
+def test_name_mostly_in_lower_case_elsewhere_associated():
+    index = route_index(escalier())
+    text = "Après la fissure de l'Escalier croulant."
+    assert adds(suggest(index, text, cap_rates={ESCALIER: 0.36})) == [
+        (10, "l'Escalier croulant", 'assoc_route_title', HIGH)
+    ]
+
+
+def test_name_mostly_in_lower_case_elsewhere_not_far():
+    index = route_index(far=[(summit('Dent Blanche Neige'), 20)])
+    text = 'Vue sur la Dent Blanche Neige.'
+    rates = {'dent blanche neige': 0.36}
+    assert adds(suggest(index, text)) == [(30, 'Dent Blanche Neige', 'far_full', CHECK)]
+    assert adds(suggest(index, text, cap_rates=rates)) == []
+
+
+def test_name_mostly_in_lower_case_elsewhere_with_one_significant_word():
+    index = route_index(summit('Grand Plan'))
+    text = 'Monter par le Grand Plan.'
+    assert adds(suggest(index, text, cap_rates={'grand plan': 0.1})) == []
+    # the face of any mountain
+    index = route_index(Target('r', {'es': 'Cara Este'}, {'es': 'Aiguillette'}))
+    text = 'Las vías de la Cara Este.'
+    assert adds(suggest(index, text, lang='es'))
+    assert adds(suggest(index, text, lang='es', cap_rates={'cara este': 0.28})) == []
+
+
 def test_short_name_of_an_associated_waypoint_only():
     index = route_index(summit('Pointe de la Galise'))
     assert adds(suggest(index, 'Monter à la Galise.')) == [
