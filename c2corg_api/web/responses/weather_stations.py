@@ -39,6 +39,14 @@ class WeatherStationProperties(Inline):
         description='By variable (`snow_depth`, cm; `temperature`, °C; '
         '`wind_speed`, m/s...), each with its own time.'
     )
+    snow_depth_change_7d: float | None = Field(
+        description='cm: the latest trusted snow depth less the one of 7 days '
+        'before it (within a day), `null` without.'
+    )
+    region: str | None = Field(
+        description='The avalanche micro-region valid today the station is in '
+        '(`FR-14`, see `/avalanche/regions`), `null` outside them.'
+    )
     distance: int | None = Field(None, description='Metres from `near`, only with it.')
 
 
