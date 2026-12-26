@@ -55,7 +55,7 @@ class DocumentWithoutAccess(SuggestedDocument):
     geometry: PointGeometry | None
     suggestions: list[SuggestedAccess] = Field(
         description='The accesses of the waypoints of the route (three at most), '
-        'then the others of the three nearest ones, within 20 km.'
+        'then the others of the six nearest ones, within 20 km.'
     )
     dismissed: MissingAccessDismissal | None = Field(
         description='null: not told to need no access.'

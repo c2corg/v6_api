@@ -41,8 +41,11 @@ from c2corg_api.web.responses import Empty
 
 LIMIT_DEFAULT = 30
 LIMIT_MAX = 100
-# the accesses suggested for a document: the nearest ones, within this distance
-SUGGESTIONS = 3
+# the accesses suggested for a document: those of its waypoints, then the nearest
+# ones, within this distance. The UI shows three of the nearest, the others when
+# asked.
+SUGGESTIONS_OF_WAYPOINTS = 3
+SUGGESTIONS_NEAREST = 6
 SUGGESTIONS_MAX_KM = 20
 
 # the sites whose access is the one of their routes; a waterfall is a climbing
@@ -258,7 +261,7 @@ def _nearest_accesses(ids):
     nearest = (
         select(places.c.document_id, (distance * origins.c.km).label('km'))
         .order_by(distance, places.c.document_id)
-        .limit(SUGGESTIONS)
+        .limit(SUGGESTIONS_NEAREST)
         .correlate(origins)
         .lateral('nearest')
     )
@@ -329,7 +332,7 @@ def _suggested_accesses(ids, kind):
     if kind == ROUTES:
         for row in _accesses_of_waypoints(ids):
             accesses = found[row.document_id]
-            if len(accesses) < SUGGESTIONS:
+            if len(accesses) < SUGGESTIONS_OF_WAYPOINTS:
                 accesses.setdefault(row.access_id, (row.km, row.waypoint_id))
     for row in _nearest_accesses(ids):
         found[row.document_id].setdefault(row.access_id, (row.km, None))
