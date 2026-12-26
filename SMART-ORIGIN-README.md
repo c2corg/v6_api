@@ -91,6 +91,14 @@ compute_route_durations production.ini --dry-run   # count the durations that ch
 compute_route_durations production.ini
 ```
 
+The public transport rating of the routes is computed by the API too, each time a route or one of its accesses
+is saved, linked or unlinked. For the routes saved before, run `compute_route_ratings` the same way:
+
+```sh
+compute_route_ratings production.ini --dry-run   # count the ratings that change, save nothing
+compute_route_ratings production.ini
+```
+
 Files created / used :
 
 FRONT-END :
