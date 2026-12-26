@@ -35,11 +35,23 @@ unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `sno
    "sensors": ["snow_depth", "temperature"],
    "metadata_url": "https://...", "attribution": "Météo-France", "license": "Licence Ouverte 2.0",
    "last_observation": "2026-12-24T03:00:00Z",
-   "latest": {"snow_depth": {"value": 52, "time": "2026-12-24T03:00:00Z"}}}}
+   "latest": {"snow_depth": {"value": 52, "time": "2026-12-24T03:00:00Z"}},
+   "snow_depth_change_7d": 18, "region": "FR-23"}}
 ```
 
 `sensors` lists what the station measures, among `snow_depth`, `temperature`, `wind`, `humidity` and `precipitation`
 (`model.SENSORS`): no other value.
+
+Two properties are computed when reading, on both routes (`web.weather_stations`, one query for all the stations):
+
+- `snow_depth_change_7d` (cm, `null` without): the latest trusted snow depth (`latest.snow_depth`, so counted from its
+  time, not from now) less the trusted one nearest to 7 days before it, within a day. Without such a reading, the
+  `snow_depth_checked` of 7 days before is compared with the checked one of the day of the latest depth (ARPA Piemonte:
+  its sensor has 3.5 days of history at the first harvest, the checked series 7). Both ends from the same series: the
+  checked readings are a centimetre or so from those of the sensor, sometimes more.
+- `region` (`null` outside them): the EAWS micro-region the station is in, among the polygons valid today
+  (Europe/Paris), as the `region` filter of the partner outings; the smallest one where two files overlap. Its name is
+  in `/avalanche/regions`.
 
 `GET /weather-stations/{id}/observations?days=7` (1 to 30, back from now): the properties of the station, and the series
 as arrays of one length, at the cadence of the provider. A suspect value is null. Only the variables the station has:

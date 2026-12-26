@@ -1,13 +1,15 @@
 """The weather stations (GET /weather-stations and their observations, #3065)."""
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import func
 from sqlalchemy.exc import OperationalError
 
 from c2corg_api import caching
+from c2corg_api.models.avalanche_region import AvalancheRegion
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.weather_stations import store
 from c2corg_api.weather_stations.model import Observation, Station
@@ -240,6 +242,127 @@ class TestWeatherStations:
             params={'days': days},
             status=422,
         )
+
+
+def change(browser, station=ISOLA):
+    """Return the 7-day change of a station, the same in both answers."""
+    listed = browser.get('/weather-stations', params={'active': 'false'})
+    of_list = next(f for f in listed.json['features'] if f['id'] == station.id)
+    read = browser.get(f'/weather-stations/{station.id}/observations').json['station']
+    value = of_list['properties']['snow_depth_change_7d']
+    assert read['snow_depth_change_7d'] == value
+    return value
+
+
+WEEK = 24 * 7
+
+
+@pytest.mark.usefixtures('client')
+@contract(LIST, OBSERVATIONS)
+@pytest.mark.parametrize(
+    ('observations', 'expected'),
+    [
+        # nothing, or nothing a week before
+        ([], None),
+        ([(3, {'snow_depth': 50})], None),
+        # counted from the latest depth, not from now: the nearest to a week before
+        (
+            [
+                (30 + WEEK + 20, {'snow_depth': 1}),
+                (30 + WEEK - 2, {'snow_depth': 40}),
+                (30 + WEEK + 5, {'snow_depth': 2}),
+                (30, {'snow_depth': 35}),
+            ],
+            -5,
+        ),
+        # a day away at most
+        ([(WEEK + 25, {'snow_depth': 40}), (0, {'snow_depth': 50})], None),
+        ([(WEEK - 24, {'snow_depth': 40}), (0, {'snow_depth': 50})], 10),
+        ([(WEEK, {'snow_depth': 50}), (0, {'snow_depth': 50})], 0),
+        # doubtful readings are left out, at both ends
+        (
+            [
+                (WEEK, {'snow_depth': 4000}),
+                (WEEK + 1, {'snow_depth': 40}),
+                (1, {'snow_depth': 52}),
+                (0, {'snow_depth': 4000}),
+            ],
+            12,
+        ),
+        # no reading of the sensor then: the checked depths on both ends
+        (
+            [
+                (WEEK + 2, {'snow_depth_checked': 40}),
+                (6, {'snow_depth_checked': 47}),
+                (0, {'snow_depth': 50}),
+            ],
+            7,
+        ),
+        # but not a checked depth against one of the sensor
+        ([(WEEK, {'snow_depth_checked': 40}), (0, {'snow_depth': 50})], None),
+        # the sensor first
+        (
+            [
+                (WEEK, {'snow_depth': 30, 'snow_depth_checked': 40}),
+                (0, {'snow_depth': 50, 'snow_depth_checked': 47}),
+            ],
+            20,
+        ),
+    ],
+)
+def test_snow_depth_change(browser, session, observations, expected):
+    store.save_stations(session, [ISOLA])
+    store.save_observations(
+        session,
+        [Observation(ISOLA.id, ago(hours), **v) for hours, v in observations],
+    )
+    session.flush()
+    assert change(browser) == expected
+
+
+def square(region_id, west, south, size, start='2020-01-01', end=None):
+    wkt = (
+        f'MULTIPOLYGON((({west} {south},{west + size} {south},'
+        f'{west + size} {south + size},{west} {south + size},{west} {south})))'
+    )
+    point = func.ST_Transform(func.ST_GeomFromText(wkt, 4326), 3857)
+    return AvalancheRegion(
+        region_id=region_id,
+        start_date=date.fromisoformat(start),
+        end_date=end and date.fromisoformat(end),
+        country=region_id.split('-')[0],
+        source=region_id.split('-')[0],
+        geom=point,
+        geom_simplified=point,
+    )
+
+
+@pytest.mark.usefixtures('client', 'stations')
+@contract(LIST, OBSERVATIONS)
+def test_region(browser, session):
+    def regions():
+        listed = browser.get('/weather-stations')
+        read = browser.get(f'/weather-stations/{ISOLA.id}/observations')
+        found = {f['id']: f['properties']['region'] for f in listed.json['features']}
+        assert read.json['station']['region'] == found[ISOLA.id]
+        return found[ISOLA.id], found[MONT_CENIS.id]
+
+    assert regions() == (None, None)
+    session.add_all(
+        [
+            square('FR-99', 7, 44, 1),
+            # retired, then not valid yet: smaller, but not of today
+            square('FR-98', 7.1, 44.1, 0.1, end='2021-01-01'),
+            square('FR-97', 7.1, 44.1, 0.1, start='2999-01-01'),
+        ]
+    )
+    session.flush()
+    # the cached answers are not served once the regions changed
+    assert regions() == ('FR-99', None)
+    # where two overlap, the smallest one
+    session.add(square('IT-99', 7.1, 44.1, 0.1))
+    session.flush()
+    assert regions() == ('IT-99', None)
 
 
 @pytest.mark.usefixtures('client')
