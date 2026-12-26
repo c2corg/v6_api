@@ -502,11 +502,11 @@ The routes of a backfilled outing get their [facts](#facts-of-a-route) the same 
 its route pages in the step (40 requests a step, shared between route pages and reports), and a skitour.fr step also reads one page of the topos into the lookup cache
 (an outing whose topo is not cached yet has no facts until the harvest or a later step reads it again).
 
-**Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
-environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
+**Production only.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
+environment of the scheduler. The production compose file (c2corg/v6-docker-compose) sets it to `all`;
 unset it when every source is `done` and, for skitour and gulliver, its `routes.done` is true too (the routes walk is
 separate). The route details wait in `partner_lookups`, which the harvest purges after its retention: if a routes walk
-is interrupted for longer, `--reset` it. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (5 seasons back),
+is interrupted for longer, `--reset` it. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (10 seasons back),
 `PARTNERS_BACKFILL_TRACKS` and `PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS` tune it.
 
 **Routes of the outings stored before the table** (`jobs/backfill_partner_routes.py`, tracking issue
@@ -520,6 +520,9 @@ step, through `store_routes` with those facts, so the rows of `partner_routes` g
 (the places of the route) and the links derived from the outings. Idempotent (the upsert merges). The bivouak.net and
 gipfelbuch.ch routes have no facts to read: `make fill-partner-routes` writes them. `PARTNERS_BACKFILL_ROUTES` (or
 `--routes N`) sets the requests a step, 0 only replays what is cached.
+
+**An earlier floor** than the last step's starts the walk of the source over, and its routes step with it, also when
+they were `done`.
 
 **State.** `GET /partner-outings/backfill` (public, read only): per source the walk (`status`, `cursor`, `done`,
 `steps`, `last_run_at`, `detail`) and what it stored: `outings`, `with_routes` / `routes_unread`, `with_waypoints`,
