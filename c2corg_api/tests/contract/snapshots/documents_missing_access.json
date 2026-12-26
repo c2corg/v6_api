@@ -18,6 +18,12 @@
         "geometry": {
           "geom": "str"
         },
+        "outings_without_access": [
+          {
+            "document_id": "int",
+            "title": "str"
+          }
+        ],
         "suggestions": [],
         "title": "str",
         "title_prefix": "str",

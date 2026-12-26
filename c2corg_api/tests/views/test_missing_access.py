@@ -7,11 +7,12 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.missing_access import DismissedMissingAccess
-from c2corg_api.models.outing import Outing
+from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests import auth_headers
 from c2corg_api.views.document import create_new_version
+from c2corg_api.views.missing_access import TRACKS_PER_ROUTE
 
 PREFIX = '/documents/missing-access'
 SITES = '?kind=climbing_sites'
@@ -164,6 +165,125 @@ def test_suggestions_from_the_start_of_the_track(client, session, docs):
     assert document['suggestions'][0]['distance_km'] == 0
 
 
+def _outing(session, *routes, track=None):
+    outing = _add(
+        session,
+        Outing(
+            activities=['hiking'],
+            date_start='2026-01-01',
+            date_end='2026-01-01',
+            geometry=DocumentGeometry(geom=_point(), geom_detail=track),
+            locales=[OutingLocale(lang='fr', title='Sortie')],
+        ),
+    )
+    for route in routes:
+        _link(session, route, outing)
+    return outing
+
+
+def _line(*dx):
+    return 'LINESTRING(' + ', '.join(f'{X + x} {Y}' for x in dx) + ')'
+
+
+def _document(client, route):
+    return next(
+        d for d in _list(client)['documents'] if d['document_id'] == route.document_id
+    )
+
+
+@pytest.mark.parametrize(
+    'track',
+    [
+        _line(9900, 0),
+        # started late
+        _line(5000, 10100),
+        # in two parts
+        f'MULTILINESTRING(({X + 9900} {Y}, {X + 9000} {Y}), ({X} {Y}, {X} {Y + 9}))',
+    ],
+)
+def test_suggestions_of_the_tracks_first(client, session, docs, track):
+    start = _waypoint(session, 'access', 'Départ', 10000)
+    for _ in range(2):
+        _outing(session, docs.route, track=f'SRID=3857;{track}')
+
+    document = _document(client, docs.route)
+    assert [(s['document_id'], s['outings']) for s in document['suggestions']] == [
+        (start.document_id, 2),
+        (docs.access.document_id, 0),
+    ]
+    assert document['outings_without_access'] == []
+
+
+def test_suggestion_of_the_tracks_not_among_the_nearest(client, session, docs):
+    _outing(session, docs.route, track=f'SRID=3857;{_line(150000, 0)}')
+
+    first, second = _document(client, docs.route)['suggestions']
+    assert (first['document_id'], first['outings']) == (docs.far_access.document_id, 1)
+    assert first['distance_km'] == pytest.approx(105, abs=1)
+    assert second['document_id'] == docs.access.document_id
+
+
+def test_tracks_without_access(client, session, docs):
+    outings = [
+        _outing(session, docs.route, track=f'SRID=3857;{_line(5000, 6000)}')
+        for _ in range(4)
+    ]
+    # without a track: tells nothing
+    _outing(session, docs.used_route)
+
+    # the last ones
+    assert _document(client, docs.route)['outings_without_access'] == [
+        {'document_id': o.document_id, 'title': 'Sortie'} for o in outings[:0:-1]
+    ]
+    assert _document(client, docs.used_route)['outings_without_access'] == []
+
+    # one is near an access
+    _outing(session, docs.route, track=f'SRID=3857;{_line(1000, 6000)}')
+    document = _document(client, docs.route)
+    assert document['outings_without_access'] == []
+    assert document['suggestions'][0]['outings'] == 1
+
+
+def test_empty_tracks_are_not_counted(client, session, docs):
+    _outing(session, docs.route, track=f'SRID=3857;{_line(1000, 6000)}')
+    for _ in range(TRACKS_PER_ROUTE):
+        _outing(session, docs.route, track='SRID=3857;LINESTRING EMPTY')
+
+    document = _document(client, docs.route)
+    assert document['suggestions'][0]['outings'] == 1
+    assert document['outings_without_access'] == []
+
+
+def test_tracks_of_several_routes(client, session, docs):
+    for dx in (1000, 5000):
+        _outing(
+            session,
+            docs.route,
+            docs.used_route,
+            track=f'SRID=3857;{_line(dx, dx + 1000)}',
+        )
+
+    for document in _list(client)['documents']:
+        assert [s['outings'] for s in document['suggestions']] == [0]
+        assert document['outings_without_access'] == []
+
+
+def test_waterfall_of_a_redirected_route(client, session, docs):
+    waterfall = _waypoint(session, 'waterfall', 'Cascade')
+    route = _route(
+        session,
+        'Glace',
+        waterfall,
+        activities=['ice_climbing'],
+        main_waypoint=waterfall,
+    )
+    assert _ids(client, SITES) == [waterfall.document_id]
+
+    route.redirects_to = docs.route.document_id
+    session.flush()
+    assert _ids(client, SITES) == []
+
+
 def test_route_with_access(client, session, docs):
     _link(session, docs.access, docs.route)
     assert _ids(client) == [docs.used_route.document_id]
@@ -201,8 +321,8 @@ def test_route_of_a_climbing_site(
 
 @pytest.mark.parametrize('access_is_parent', [True, False])
 def test_climbing_sites(client, session, docs, access_is_parent):
-    unused = _waypoint(session, 'climbing_outdoor', 'Bloc')
     site = _waypoint(session, 'climbing_outdoor', 'Site')
+    unused = _waypoint(session, 'climbing_outdoor', 'Bloc')
     _route(session, 'Voie', site, main_waypoint=site)
     first, second = _list(client, SITES)['documents']
     assert first['document_id'] == site.document_id

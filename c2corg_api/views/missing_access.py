@@ -11,17 +11,25 @@
 # site needs none: it is reached through the site, where the access is missing.
 # A hut or a climbing site has an access when one is linked to it, whichever is
 # the parent. The access of a climbing site is that of its sectors too.
+# The tracks of the outings of a route tell where it starts: the access near them
+# is suggested first, and without any, one may have to be created.
+
+from collections import Counter
 
 from geoalchemy2.functions import (
     ST_Y,
     ST_AsGeoJSON,
     ST_Distance,
+    ST_DWithin,
+    ST_EndPoint,
     ST_Force2D,
     ST_GeometryN,
+    ST_IsEmpty,
+    ST_NumGeometries,
     ST_StartPoint,
     ST_Transform,
 )
-from sqlalchemy import and_, exists, func, or_, select, union
+from sqlalchemy import and_, exists, func, or_, select, true, union
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -48,6 +56,13 @@ LIMIT_MAX = 100
 SUGGESTIONS_OF_WAYPOINTS = 3
 SUGGESTIONS_NEAREST = 6
 SUGGESTIONS_MAX_KM = 20
+# the tracks of the last outings of a route, and how far from an access they can
+# start. On the routes that have an access, the one most tracks are near is theirs
+# for 84 % (as at 300 m); 16 % have no track near any access.
+TRACKS_PER_ROUTE = 10
+TRACK_MAX_METERS = 1000
+# the outings given when none of their tracks is near an access
+OUTINGS_WITHOUT_ACCESS = 3
 
 # the sites whose access is the one of their routes; a waterfall is a climbing
 # site for the ice climbing routes only. The indoor ones are not listed: they
@@ -148,9 +163,16 @@ def _missing_climbing_sites():
         .prefix_with('MATERIALIZED')
     )
     # not an EXISTS: in the OR, the routes would be read for each waterfall
-    ice_climbing = select(_routes.c.main_waypoint_id).where(
-        _routes.c.activities.contains(['ice_climbing']),
-        _routes.c.main_waypoint_id.isnot(None),
+    route_documents = _documents.alias()
+    ice_climbing = (
+        select(_routes.c.main_waypoint_id)
+        .join(route_documents, route_documents.c.document_id == _routes.c.document_id)
+        .where(
+            _routes.c.activities.contains(['ice_climbing']),
+            _routes.c.main_waypoint_id.isnot(None),
+            # not a route merged into another one
+            route_documents.c.redirects_to.is_(None),
+        )
     )
     return [
         or_(
@@ -214,10 +236,12 @@ def list_missing_accesses(
         .limit(limit)
     ).all()
     ids = [row.document_id for row in rows]
-    titles = _titles(ids)
+    tracks = _outing_tracks(ids) if kind == ROUTES else []
+    without_access = _outings_without_access(tracks)
+    titles = _titles([*ids, *(i for shown in without_access.values() for i in shown)])
     activities = _activities(ids) if kind == ROUTES else {}
     geometries = _geometries(ids)
-    suggestions = _suggested_accesses(ids, kind)
+    suggestions = _suggested_accesses(ids, kind, tracks)
     dismissals = _dismissals(ids) if dismissed else {}
     return {
         'total': total,
@@ -228,6 +252,10 @@ def list_missing_accesses(
                 'uses': row.uses,
                 'geometry': geometries.get(row.document_id),
                 'suggestions': suggestions.get(row.document_id, []),
+                'outings_without_access': [
+                    {'document_id': i, 'title': _titled(i, titles)['title']}
+                    for i in without_access.get(row.document_id, [])
+                ],
                 'dismissed': dismissals.get(row.document_id),
             }
             for row in rows
@@ -356,15 +384,137 @@ def _accesses_of_waypoints(route_ids):
     ).all()
 
 
-def _suggested_accesses(ids, kind):
+def _outing_tracks(route_ids):
+    """Return the last tracks of each route, with the access they are near."""
+    # Only the outings of a single route: with several, the track starts at the
+    # first one. The access near the start, or else near the end: a track can be
+    # started late, or on the way down.
+    if not route_ids:
+        return []
+    of_route, other = aliased(Association), aliased(Association)
+    track = aliased(DocumentGeometry)
+    last = (
+        select(
+            of_route.child_document_id.label('outing_id'),
+            ST_Force2D(track.geom_detail).label('geom'),
+        )
+        .join(track, track.document_id == of_route.child_document_id)
+        .where(
+            of_route.parent_document_id == _routes.c.document_id,
+            of_route.child_document_type == OUTING_TYPE,
+            track.geom_detail.isnot(None),
+            ~ST_IsEmpty(track.geom_detail),
+            ~exists().where(
+                other.child_document_id == of_route.child_document_id,
+                other.parent_document_type == ROUTE_TYPE,
+                other.parent_document_id != of_route.parent_document_id,
+            ),
+        )
+        .order_by(of_route.child_document_id.desc())
+        .limit(TRACKS_PER_ROUTE)
+        .correlate(_routes)
+        .lateral('last')
+    )
+    ends = (
+        select(
+            _routes.c.document_id,
+            last.c.outing_id,
+            ST_StartPoint(ST_GeometryN(last.c.geom, 1)).label('start_point'),
+            ST_EndPoint(ST_GeometryN(last.c.geom, ST_NumGeometries(last.c.geom))).label(
+                'end_point'
+            ),
+        )
+        .select_from(_routes)
+        .join(last, true())
+        .where(_routes.c.document_id.in_(route_ids))
+        .cte('ends')
+        # each track read once
+        .prefix_with('MATERIALIZED')
+    )
+    near_start = _access_near(ends.c.start_point, ends, 'near_start')
+    near_end = _access_near(ends.c.end_point, ends, 'near_end')
+    return DBSession.execute(
+        select(
+            ends.c.document_id,
+            ends.c.outing_id,
+            func.coalesce(near_start.c.document_id, near_end.c.document_id).label(
+                'access_id'
+            ),
+        )
+        .select_from(ends)
+        .outerjoin(near_start, true())
+        .outerjoin(near_end, true())
+        .where(ends.c.start_point.isnot(None))
+        .order_by(ends.c.document_id, ends.c.outing_id.desc())
+    ).all()
+
+
+def _access_near(point, ends, name):
+    """Return the nearest access of a point, within TRACK_MAX_METERS."""
+    place, documents = aliased(DocumentGeometry), _documents.alias()
+    # the distances in Web Mercator grow with the latitude
+    radius = TRACK_MAX_METERS / func.cos(func.radians(ST_Y(ST_Transform(point, 4326))))
+    return (
+        select(place.document_id)
+        .join(_waypoints, _waypoints.c.document_id == place.document_id)
+        .join(documents, documents.c.document_id == place.document_id)
+        .where(
+            ST_DWithin(place.geom, point, radius),
+            _waypoints.c.waypoint_type == 'access',
+            documents.c.redirects_to.is_(None),
+        )
+        .order_by(ST_Distance(place.geom, point), place.document_id)
+        .limit(1)
+        .correlate(ends)
+        .lateral(name)
+    )
+
+
+def _outings_without_access(tracks):
+    """Return the last outings of the routes with no track near an access."""
+    outings, near = {}, set()
+    for row in tracks:
+        outings.setdefault(row.document_id, []).append(row.outing_id)
+        if row.access_id:
+            near.add(row.document_id)
+    return {
+        route_id: outing_ids[:OUTINGS_WITHOUT_ACCESS]
+        for route_id, outing_ids in outings.items()
+        if route_id not in near
+    }
+
+
+def _distances(pairs):
+    """Return the distance of each (document, access), from the document."""
+    if not pairs:
+        return {}
+    origins = _origins({document_id for document_id, _ in pairs})
+    place = aliased(DocumentGeometry)
+    rows = DBSession.execute(
+        select(
+            origins.c.document_id,
+            place.document_id.label('access_id'),
+            (ST_Distance(place.geom, origins.c.geom) * origins.c.km).label('km'),
+        )
+        .select_from(origins)
+        .join(place, place.document_id.in_({access_id for _, access_id in pairs}))
+    )
+    return {(row.document_id, row.access_id): row.km for row in rows}
+
+
+def _suggested_accesses(ids, kind, tracks):
     """Return the accesses suggested for each document.
 
-    Those of the waypoints of a route first, then the nearest ones.
+    Those its outings start from first, then those of the waypoints of a route,
+    then the nearest ones.
     """
     if not ids:
         return {}
     # {document: {access: (distance, waypoint it is linked to)}}
     found = {document_id: {} for document_id in ids}
+    outings = Counter(
+        (row.document_id, row.access_id) for row in tracks if row.access_id
+    )
     if kind == ROUTES:
         for row in _accesses_of_waypoints(ids):
             accesses = found[row.document_id]
@@ -372,6 +522,12 @@ def _suggested_accesses(ids, kind):
                 accesses.setdefault(row.access_id, (row.km, row.waypoint_id))
     for row in _nearest_accesses(ids):
         found[row.document_id].setdefault(row.access_id, (row.km, None))
+    # not among these ones when the route has no point, or a wrong one
+    others = [pair for pair in outings if pair[1] not in found[pair[0]]]
+    distances = _distances(others)
+    for document_id, access_id in others:
+        km = distances.get((document_id, access_id))
+        found[document_id][access_id] = (km, None)
 
     access_ids = list({i for accesses in found.values() for i in accesses})
     waypoint_ids = {w for accesses in found.values() for _, w in accesses.values() if w}
@@ -379,7 +535,7 @@ def _suggested_accesses(ids, kind):
     geometries = _geometries(access_ids)
     details = _access_details(access_ids)
 
-    def suggestion(access_id, km, waypoint_id):
+    def suggestion(document_id, access_id, km, waypoint_id):
         elevation, rating = details[access_id]
         waypoint = waypoint_id and _titled(waypoint_id, titles)
         return {
@@ -391,12 +547,16 @@ def _suggested_accesses(ids, kind):
             'distance_km': None if km is None else round(km, 2),
             'access_of': waypoint
             and {k: waypoint[k] for k in ('document_id', 'title', 'waypoint_type')},
+            'outings': outings[document_id, access_id],
         }
 
     return {
         document_id: [
-            suggestion(access_id, km, waypoint_id)
-            for access_id, (km, waypoint_id) in accesses.items()
+            suggestion(document_id, access_id, km, waypoint_id)
+            # the sort keeps the order of those with as many outings
+            for access_id, (km, waypoint_id) in sorted(
+                accesses.items(), key=lambda item: -outings[document_id, item[0]]
+            )
         ]
         for document_id, accesses in found.items()
     }
