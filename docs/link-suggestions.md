@@ -18,6 +18,9 @@ routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the 
   and their links in the texts left alone (a profile linked twice is not suggested for removal: 127 such suggestions on
   the production copy before);
 - the villages and the access points are suggested, and so are the documents already associated;
+- a name written in lower case more often than not in all the texts is a word of every day (`neige`, `chemin`): not
+  suggested, unless the mention itself is capitalized within a sentence, the name has two significant words or more and
+  its document is associated or within 10 km (`l'Escalier croulant`, which most outings write `l'escalier croulant`);
 - one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
 
 Two levels of confidence, from the precision measured by hand:

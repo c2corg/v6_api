@@ -37,7 +37,9 @@ from c2corg_api.linksuggest.names import (
 # 4: nor the local products; the climbing sites get a rule of their own
 # 5: the mask in linear time (a bracket in a label, an image in a legend), the ids
 #    of links of 18 digits at most
-RULES_VERSION = 5
+# 6: a name mostly written in lower case is suggested where it is capitalized within
+#    a sentence, with two significant words, for a target associated or near
+RULES_VERSION = 6
 
 HIGH = 'high'
 CHECK = 'check'
