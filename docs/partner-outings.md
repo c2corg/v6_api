@@ -506,8 +506,15 @@ its route pages in the step (40 requests a step, shared between route pages and 
 environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
 unset it when every source is `done` and, for skitour and gulliver, its `routes.done` is true too (the routes walk is
 separate). The route details wait in `partner_lookups`, which the harvest purges after its retention: if a routes walk
-is interrupted for longer, `--reset` it. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (5 seasons back),
+is interrupted for longer, `--reset` it. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR`,
 `PARTNERS_BACKFILL_TRACKS` and `PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS` tune it.
+
+**Floor** (the oldest outing date imported). By default the start of the season 8 seasons ago for skitour.fr and
+gulliver.it (2019-09-01 in December 2026), 5 for the others (2022-09-01); `PARTNERS_BACKFILL_FLOOR`, when set, is the
+floor of every source. When it is lower than the one of a walk's last step (`floor` of its state), a skitour.fr or
+gulliver.it walk goes on to it, also when it was `done`: skitour.fr reads the older seasons from where it stopped;
+gulliver.it starts over from the first route, since the route pages it passed dropped their older reports (one request
+a route again, about 40 000; the reports already stored are not asked again). The other walks need `--reset`.
 
 **Routes of the outings stored before the table** (`jobs/backfill_partner_routes.py`, tracking issue
 [#2958](https://github.com/c2corg/v6_api/issues/2958); an alternative to `make fill-partner-routes`, which reads

@@ -36,7 +36,8 @@ def _parser():
         '--floor',
         type=datetime.date.fromisoformat,
         help='oldest outing date (default: $PARTNERS_BACKFILL_FLOOR, else the '
-        f'start of the season {backfill.DEFAULT_SEASONS} seasons ago)',
+        f'start of the season {backfill.DEFAULT_SEASONS} seasons ago, '
+        f'{backfill.SOURCE_SEASONS["skitour"]} for skitour and gulliver)',
     )
     parser.add_argument(
         '--steps', type=int, default=1, help='steps per source (default: 1)'

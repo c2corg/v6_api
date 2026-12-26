@@ -100,6 +100,20 @@ class SkitourBackfill:
     def requests(self, pages, details):
         return pages + 1  # + a page of the topos
 
+    def rewind(self, cursor, floor):
+        """Return the cursor of a walk made with `floor`, now lowered.
+
+        The seasons newer than the one of `floor` were read whole, and it too
+        when `floor` is its first day: the walk goes on from the newest season
+        it did not read whole, or from where it is when it has not got there.
+        """
+        season = season_of(floor)
+        if floor == datetime.date(season - 1, 9, 1):
+            season -= 1
+        if cursor.get('season', 0) > season:
+            return cursor
+        return {'season': season, 'page': 1}
+
     def step(self, ctx, pages, details):
         adapter = skitour.SkitourAdapter()
         require_secrets(ctx, adapter.required_secrets)
@@ -321,6 +335,15 @@ class GulliverBackfill:
     def requests(self, pages, details):
         # the first step also reads the index and the sitemaps (41 today)
         return 60 + details
+
+    def rewind(self, cursor, floor):
+        """Return the cursor of a walk made with `floor`, now lowered: none.
+
+        The routes passed dropped their older reports, and nothing says which
+        had some: every route page is read again. The reports already stored
+        are not asked again.
+        """
+        return {}
 
     def step(self, ctx, pages, details):
         cursor = ctx.cursor or {}
