@@ -1,15 +1,16 @@
-"""The routes and huts without access, listed for the moderators."""
+"""The routes, huts and climbing sites without access, for the moderators."""
 
 # Read from the database at each request: nothing is stored nor kept up to date
 # when a document changes, but the documents a moderator told need no access
 # (DismissedMissingAccess).
 #
-# A route has an access when one of its waypoints is an access, or when its main
-# waypoint is a climbing site that has one: the route is reached through the
-# site. The access of its hut is not enough, nor that of another waypoint: the
-# route does not always start there, and its public transport rating is
-# computed from its own accesses only. These accesses are suggested first.
-# A hut has an access when one is linked to it, whichever is the parent.
+# A route has an access when one of its waypoints is an access. The access of its
+# hut is not enough, nor that of another waypoint: the route does not always start
+# there, and its public transport rating is computed from its own accesses only.
+# These accesses are suggested first. A route whose main waypoint is a climbing
+# site needs none: it is reached through the site, where the access is missing.
+# A hut or a climbing site has an access when one is linked to it, whichever is
+# the parent. The access of a climbing site is that of its sectors too.
 
 from geoalchemy2.functions import (
     ST_Y,
@@ -49,12 +50,15 @@ SUGGESTIONS_NEAREST = 6
 SUGGESTIONS_MAX_KM = 20
 
 # the sites whose access is the one of their routes; a waterfall is a climbing
-# site for the ice climbing routes only
+# site for the ice climbing routes only. The indoor ones are not listed: they
+# have an address, and no route.
 WATERFALL = 'waterfall'
 CLIMBING_SITES = ('climbing_outdoor', 'climbing_indoor', WATERFALL)
+LISTED_WAYPOINTS = ('hut', 'climbing_outdoor', WATERFALL)
 
 ROUTES = 'routes'
 HUTS = 'huts'
+CLIMBING_SITES_KIND = 'climbing_sites'
 
 # the tables alone: the mapped classes add the table of the documents
 _documents = Document.__table__
@@ -74,29 +78,10 @@ def _accesses():
     )
 
 
-def _sites_below(parents):
-    """Return the climbing sites that are children of the waypoints."""
-    return (
-        select(_waypoints.c.document_id, _waypoints.c.waypoint_type)
-        .join(Association, Association.child_document_id == _waypoints.c.document_id)
-        .join(parents, parents.c.document_id == Association.parent_document_id)
-        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
-    )
-
-
 def _missing_routes(activity=None):
     """Return the conditions of the routes without access."""
     accesses = _accesses()
-    # with an access of its own, or of the site it is a sector of
-    parents = (
-        select(_waypoints.c.document_id, _waypoints.c.waypoint_type)
-        .join(Association, Association.parent_document_id == _waypoints.c.document_id)
-        .join(accesses, accesses.c.document_id == Association.child_document_id)
-        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
-    )
-    # whichever is the parent of the other, as for the huts
-    sites = union(_sites_below(accesses), parents).cte('sites')
-    served = union(select(sites), _sites_below(sites)).cte('served')
+    main_waypoints = _waypoints.alias()
     conditions = [
         _documents.c.type == ROUTE_TYPE,
         # the slacklines have none, most often
@@ -105,10 +90,12 @@ def _missing_routes(activity=None):
             Association.child_document_id == _documents.c.document_id,
             Association.parent_document_id == accesses.c.document_id,
         ),
+        # the access is the one of the site, listed itself without one
         ~exists().where(
-            served.c.document_id == _routes.c.main_waypoint_id,
+            main_waypoints.c.document_id == _routes.c.main_waypoint_id,
+            main_waypoints.c.waypoint_type.in_(CLIMBING_SITES),
             or_(
-                served.c.waypoint_type != WATERFALL,
+                main_waypoints.c.waypoint_type != WATERFALL,
                 _routes.c.activities.contains(['ice_climbing']),
             ),
         ),
@@ -118,11 +105,9 @@ def _missing_routes(activity=None):
     return conditions
 
 
-def _missing_huts():
-    """Return the conditions of the huts without access."""
-    accesses = _accesses()
+def _without_access(accesses):
+    """Return the conditions of a waypoint not linked to an access."""
     return [
-        _waypoints.c.waypoint_type == 'hut',
         # two NOT EXISTS, not one with an OR (see image_orphans)
         ~exists().where(
             Association.child_document_id == _documents.c.document_id,
@@ -135,12 +120,63 @@ def _missing_huts():
     ]
 
 
+def _missing_huts():
+    """Return the conditions of the huts without access."""
+    return [_waypoints.c.waypoint_type == 'hut', *_without_access(_accesses())]
+
+
+def _missing_climbing_sites():
+    """Return the conditions of the climbing sites without access."""
+    accesses = _accesses()
+    sites = (
+        select(_waypoints.c.document_id)
+        .where(_waypoints.c.waypoint_type.in_(CLIMBING_SITES))
+        .cte('sites')
+    )
+    # whichever is the parent of the other, as for the huts
+    served = (
+        union(
+            select(sites.c.document_id)
+            .join(Association, Association.child_document_id == sites.c.document_id)
+            .join(accesses, accesses.c.document_id == Association.parent_document_id),
+            select(sites.c.document_id)
+            .join(Association, Association.parent_document_id == sites.c.document_id)
+            .join(accesses, accesses.c.document_id == Association.child_document_id),
+        )
+        .cte('served')
+        # computed once, not for each site
+        .prefix_with('MATERIALIZED')
+    )
+    # not an EXISTS: in the OR, the routes would be read for each waterfall
+    ice_climbing = select(_routes.c.main_waypoint_id).where(
+        _routes.c.activities.contains(['ice_climbing']),
+        _routes.c.main_waypoint_id.isnot(None),
+    )
+    return [
+        or_(
+            _waypoints.c.waypoint_type == 'climbing_outdoor',
+            and_(
+                _waypoints.c.waypoint_type == WATERFALL,
+                _waypoints.c.document_id.in_(ice_climbing),
+            ),
+        ),
+        *_without_access(accesses),
+        # a sector is reached through its site
+        ~exists().where(
+            Association.child_document_id == _documents.c.document_id,
+            Association.parent_document_id == served.c.document_id,
+        ),
+    ]
+
+
 def list_missing_accesses(
     offset, limit, kind=ROUTES, activity=None, area=None, dismissed=False
 ):
-    """Return the routes or huts without access, the most used first."""
+    """Return the documents without access, the most used first."""
     if kind == HUTS:
         table, conditions, used_by = _waypoints, _missing_huts(), ROUTE_TYPE
+    elif kind == CLIMBING_SITES_KIND:
+        table, conditions, used_by = _waypoints, _missing_climbing_sites(), ROUTE_TYPE
     else:
         table, conditions, used_by = _routes, _missing_routes(activity), OUTING_TYPE
     conditions.append(_documents.c.redirects_to.is_(None))
@@ -405,7 +441,7 @@ def _dismissals(ids):
 
 
 def read_missing_accesses(request):
-    """List the routes or the huts without access."""
+    """List the routes, the huts or the climbing sites without access."""
     # `GET` `/documents/missing-access?kind=routes&activity=&area=&dismissed=
     # &offset=0&limit=30`
     validated = request.validated
@@ -428,8 +464,8 @@ class RestoreSchema(Schema):
     document_id: Int
 
 
-def validate_route_or_hut(request, **kwargs):
-    """Check that the document is a route or a hut."""
+def validate_document_with_access(request, **kwargs):
+    """Check that the document is one that can be listed."""
     document_id = request.validated.get('document_id')
     if document_id is None:
         return
@@ -442,21 +478,23 @@ def validate_route_or_hut(request, **kwargs):
             (_documents.c.type == ROUTE_TYPE)
             | and_(
                 _documents.c.type == WAYPOINT_TYPE,
-                _waypoints.c.waypoint_type == 'hut',
+                _waypoints.c.waypoint_type.in_(LISTED_WAYPOINTS),
             ),
         )
     ).scalar()
     if found is None:
-        request.errors.add('body', 'document_id', 'not a route nor a hut')
+        request.errors.add(
+            'body', 'document_id', 'not a route, a hut nor a climbing site'
+        )
 
 
 @write(
-    validators=[body_validator(DismissSchema), validate_route_or_hut],
+    validators=[body_validator(DismissSchema), validate_document_with_access],
     permission='moderator',
     json=True,
 )
 def dismiss_missing_access(request):
-    """Tell that a route or a hut needs no access: it is listed no more."""
+    """Tell that a document needs no access: it is listed no more."""
     # `POST` `/documents/missing-access/dismiss`
     # {'document_id': @document_id@, 'reason': '...'}
     values = {
@@ -478,7 +516,7 @@ def dismiss_missing_access(request):
     json=True,
 )
 def restore_missing_access(request):
-    """List again a route or a hut told to need no access."""
+    """List again a document told to need no access."""
     # `POST` `/documents/missing-access/restore` {'document_id': @document_id@}
     DBSession.query(DismissedMissingAccess).filter_by(
         document_id=request.validated['document_id']

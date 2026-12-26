@@ -49,9 +49,11 @@ class MissingAccessDismissal(Inline):
 
 class DocumentWithoutAccess(SuggestedDocument):
     activities: list[str] | None = Field(
-        description='The activities of a route, null for a hut.'
+        description='The activities of a route, null for a waypoint.'
     )
-    uses: int = Field(description='The outings of the route, the routes of the hut.')
+    uses: int = Field(
+        description='The outings of the route, the routes of the waypoint.'
+    )
     geometry: PointGeometry | None
     suggestions: list[SuggestedAccess] = Field(
         description='The accesses of the waypoints of the route (three at most), '
@@ -63,7 +65,7 @@ class DocumentWithoutAccess(SuggestedDocument):
 
 
 class MissingAccesses(ResponseModel):
-    """The routes or the huts without access, the most used first."""
+    """The routes, huts or climbing sites without access, the most used first."""
 
     total: int
     documents: list[DocumentWithoutAccess]

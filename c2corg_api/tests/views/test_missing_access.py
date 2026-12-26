@@ -14,6 +14,7 @@ from c2corg_api.tests import auth_headers
 from c2corg_api.views.document import create_new_version
 
 PREFIX = '/documents/missing-access'
+SITES = '?kind=climbing_sites'
 X, Y = 635956, 5723604
 
 
@@ -178,46 +179,59 @@ def test_access_of_another_waypoint(client, session, docs, waypoint_type):
 
 
 @pytest.mark.parametrize(
-    ('waypoint_type', 'activity', 'listed'),
+    ('waypoint_type', 'activity', 'route_listed', 'site_listed'),
     [
-        ('climbing_outdoor', 'rock_climbing', False),
-        ('climbing_indoor', 'rock_climbing', False),
-        ('waterfall', 'ice_climbing', False),
+        ('climbing_outdoor', 'rock_climbing', False, True),
+        # it has an address
+        ('climbing_indoor', 'rock_climbing', False, False),
+        ('waterfall', 'ice_climbing', False, True),
         # a hike to a waterfall
-        ('waterfall', 'hiking', True),
+        ('waterfall', 'hiking', True, False),
     ],
 )
-def test_access_of_the_climbing_site(
-    client, session, docs, waypoint_type, activity, listed
+def test_route_of_a_climbing_site(
+    client, session, docs, waypoint_type, activity, route_listed, site_listed
 ):
+    """The access is missing on the site, not on each of its routes."""
     site = _waypoint(session, waypoint_type, 'Site')
     route = _route(session, 'Voie', site, activities=[activity], main_waypoint=site)
-    assert route.document_id in _ids(client)
-    _link(session, docs.access, site)
-    assert (route.document_id in _ids(client)) is listed
+    assert (route.document_id in _ids(client)) is route_listed
+    assert _ids(client, SITES) == ([site.document_id] if site_listed else [])
 
 
-def test_access_child_of_the_climbing_site(client, session, docs):
+@pytest.mark.parametrize('access_is_parent', [True, False])
+def test_climbing_sites(client, session, docs, access_is_parent):
+    unused = _waypoint(session, 'climbing_outdoor', 'Bloc')
     site = _waypoint(session, 'climbing_outdoor', 'Site')
-    route = _route(session, 'Voie', site, main_waypoint=site)
-    _link(session, site, docs.access)
-    assert route.document_id not in _ids(client)
+    _route(session, 'Voie', site, main_waypoint=site)
+    first, second = _list(client, SITES)['documents']
+    assert first['document_id'] == site.document_id
+    assert first['waypoint_type'] == 'climbing_outdoor'
+    assert first['uses'] == 1
+    assert first['activities'] is None
+    assert first['suggestions'][0]['document_id'] == docs.access.document_id
+    assert second['document_id'] == unused.document_id
+
+    ends = [docs.access, site]
+    _link(session, *(ends if access_is_parent else reversed(ends)))
+    assert _ids(client, SITES) == [unused.document_id]
+    _post(client, 'dismiss', {'document_id': unused.document_id})
+    assert _ids(client, SITES) == []
+    assert _ids(client, SITES + '&dismissed=true') == [unused.document_id]
 
 
 def test_access_of_the_parent_of_the_climbing_site(client, session, docs):
     sector = _waypoint(session, 'climbing_outdoor', 'Secteur')
-    route = _route(
-        session, 'Voie', sector, activities=['rock_climbing'], main_waypoint=sector
-    )
     # not that of the hut above the site
     _link(session, docs.access, docs.hut)
     _link(session, docs.hut, sector)
-    assert route.document_id in _ids(client)
+    assert _ids(client, SITES) == [sector.document_id]
 
     site = _waypoint(session, 'climbing_outdoor', 'Site')
     _link(session, site, sector)
+    assert set(_ids(client, SITES)) == {site.document_id, sector.document_id}
     _link(session, docs.access, site)
-    assert route.document_id not in _ids(client)
+    assert _ids(client, SITES) == []
 
 
 def test_access_of_a_climbing_site_not_main(client, session, docs):
@@ -376,9 +390,10 @@ def test_dismiss_then_restore(client, session, docs):
     assert route_id in _ids(client)
 
 
-def test_dismiss_checks(client, docs):
+def test_dismiss_checks(client, session, docs):
+    gym = _waypoint(session, 'climbing_indoor', 'Salle')
     _post(client, 'dismiss', {'document_id': docs.hut.document_id})
-    for document_id in (docs.summit.document_id, 9999999):
+    for document_id in (docs.summit.document_id, gym.document_id, 9999999):
         _post(client, 'dismiss', {'document_id': document_id}, status=400)
     _post(client, 'dismiss', {}, status=422)
     _post(

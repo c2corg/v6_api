@@ -255,14 +255,14 @@ WRITES = [
         'POST',
         dismiss_missing_access,
         tags.LINK_AND_IMAGE_CHECKS,
-        'Tell that a route or a hut needs no access',
+        'Tell that a route, a hut or a climbing site needs no access',
     ),
     (
         '/documents/missing-access/restore',
         'POST',
         restore_missing_access,
         tags.LINK_AND_IMAGE_CHECKS,
-        'List again a route or a hut told to need no access',
+        'List again a document told to need no access',
     ),
     (
         '/documents/site-addresses/rewrite',
@@ -353,7 +353,7 @@ def include(app):
             '/documents/missing-access',
             missing_accesses,
             tags.LINK_AND_IMAGE_CHECKS,
-            'List the routes or the huts without access',
+            'List the routes, huts or climbing sites without access',
         ),
         (
             '/images/duplicates',
@@ -715,12 +715,12 @@ def missing_accesses(
     user: User,
     _: Moderator,
     kind: Annotated[
-        Literal['routes', 'huts'] | None,
-        Query(description='The routes (by default) or the huts.'),
+        Literal['routes', 'huts', 'climbing_sites'] | None,
+        Query(description='The routes (by default), the huts or the climbing sites.'),
     ] = None,
     activity: Annotated[
         Activity | None,
-        Query(description='Only the routes with this activity; not for the huts.'),
+        Query(description='Only the routes with this activity; not for the others.'),
     ] = None,
     area: Annotated[
         natural('area') | None,
@@ -737,7 +737,7 @@ def missing_accesses(
         Limit | None, Query(description='How many: 30 by default, 100 at most.')
     ] = None,
 ):
-    """Return the routes or the huts without access, the most used first."""
+    """Return the documents without access, the most used first."""
     validated = {
         'kind': kind,
         'activity': activity,
