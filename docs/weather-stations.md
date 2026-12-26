@@ -269,6 +269,36 @@ A manual station has often the abbreviation of an automatic one of the same plac
   for some), `station_data_since`, `station_height_barometer_masl`, `station_exposition_en`; `metadata_url`:
   `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth` only.
 
+### ARPA Lombardia (`weather.arpa_lombardia.*`)
+
+Two datasets of the [open data of Regione Lombardia](https://www.dati.lombardia.it) (Socrata), CC0 1.0, « ARPA
+Lombardia », no key: [the sensors](https://www.dati.lombardia.it/d/nf78-nj6b) and
+[the measures of the current month](https://www.dati.lombardia.it/d/647i-nhxk) of all of them (58 million rows: always
+asked by sensor and time). `data` is **UTC+1 all year** (« ora solare ») and ends the interval; the data is 1 to 3 hours
+behind.
+
+- `weather.arpa_lombardia.stations`, weekly: the stations from 800 m up with a snow depth or a wind sensor without
+  `datastop` (66), with all their sensors but the rivers'. Their sensors are the state of its source.
+- `weather.arpa_lombardia.observations`, every 30 minutes, one request (CSV): the last 6 hours; after a gap (or at
+  first) from 4 hours before the last time got, 3 days at most. A file which reaches `$limit` fails: rows would be
+  missing. The dataset starts at the 1st of the month: the first hour in it is not whole, and left out.
+
+| Column | `tipologia`, `idoperatore` (1 mean, 3 maximum, 4 sum) |
+| --- | --- |
+| `snow_depth` | `Altezza Neve`, 1 (cm) |
+| `temperature`; `_min`, `_max` | `Temperatura`, 1; of the readings of the hour |
+| `wind_speed`, `wind_direction` | `Velocità Vento` 1 (m/s), `Direzione Vento` 1 |
+| `wind_gust`, `wind_gust_direction` | the same, 3 |
+| `humidity` | `Umidità Relativa`, 1 |
+| `precipitation_1h` | `Precipitazione`, 4, all of the hour (10 minutes; some gauges every minute: the interval is found in the data) |
+| `extra` | the others, under `tipologia` (and the operator: `Direzione Vento 3`): `Radiazione Globale` (W/m²) |
+
+- `-9999` and `-999` are missing (null). A direction `777`/`7777` (calm) or `888`/`8888` (variable) is no number of
+  degrees: the column is null, the code in `extra`.
+- `stato`: `VA`, `VV` valid; a value of another state (`NA`, `NV`, `NC` invalid, `NI` doubtful) is in `suspect`, and
+  `extra.stato` gives the state of the values which are not `VA` in the reading at the hour.
+- Station `extra`: `sensori` (`{tipologia: idsensore}`), `provincia`, `note`. The place is that of the snow sensor.
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from

@@ -398,6 +398,8 @@ def test_enabled_harvesters():
         'weather.meteoswiss.stations',
         'weather.meteoswiss.smn',
         'weather.meteoswiss.nime',
+        'weather.arpa_lombardia.stations',
+        'weather.arpa_lombardia.observations',
     ]
 
 

@@ -385,6 +385,8 @@ the scheduler.
 | `weather.meteoswiss.stations` | `list`: 4 files | weekly | 1 day |
 | `weather.meteoswiss.smn` | a station of the list, 10 a minute | every hour | 1 day |
 | `weather.meteoswiss.nime` | a station of the list, 10 a minute | every hour from 03:30 to 10:00 UTC, else 6 hours | 7 days |
+| `weather.arpa_lombardia.stations` | `stations`: the sensors | weekly | 1 day |
+| `weather.arpa_lombardia.observations` | `data`: the sensors kept, one request | every 30 minutes | none |
 
 ## Read path and caching
 
