@@ -482,6 +482,12 @@ about 9,100 observations a day, so 270,000 rows and 120 MB with the index for 30
 row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
 
+The seven other providers ([above](#the-other-open-data-providers)), all switched on, live on 2026-12-26: about 1,000
+stations, 740 of them automatic, so some 18,000 rows a day (one an hour), 540,000 for 30 days, and **180 MB** at 333
+bytes a row with the index (29,586 rows measured). With Météo-France and ARPA Piemonte: some 800,000 rows and 300 MB
+(estimates). The list of 965 active stations is 873 kB (67 kB gzipped); at 1,500 stations and 1,080,000 observations
+(a test database), its derived query takes 0.12 to 0.2 s and the whole list 0.14 to 0.26 s to build.
+
 The scheduler has little memory: a file of Météo-France is about 200 MB once unzipped, so it is read as a stream
 (`save_observations` takes a generator). An observation which changes nothing is not written: it is left out of the
 insert, not only of the update, which would lock its row, and a lock goes to the WAL.
