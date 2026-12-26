@@ -1,8 +1,9 @@
 """The routes an outing's GPS track most likely followed, best first."""
 # Used by the outing editor once a track is added: it lists these routes to
-# associate. The score was tuned on 300 outings of a 2018 dump with a track
-# and one route: the right route is in the first 5 for 89% of them (29% when
-# sorted by title, as the editor did from a search in the map box).
+# associate. The weights were fitted on the 565 outings of the dev database
+# (July 2026) that have a track, then rounded: a route of the outing is in the
+# first 5 for 9 outings out of 10, the first one for 6 out of 10. Measure any
+# change of the score with scripts/routes/benchmark_suggestions.py.
 #
 # Elasticsearch only has the point of a route, so this runs in PostGIS, which
 # has the route tracks and the waypoints.
@@ -10,7 +11,7 @@
 # The route tracks are sampled with ST_LineInterpolatePoint and
 # generate_series (the start of the track included). Measuring the route track
 # inside a buffer of the outing track ranked as well but took 1 to 2 s (p90):
-# with the samples, the whole query takes 6 ms (median), 12 ms (p90).
+# with the samples, the whole query takes 10 ms (median), 18 ms (p90).
 #
 # JIT is off for this query (#2635). Its estimated cost is close to
 # jit_above_cost (100,000: 92,000 to 97,000 on the 2018 dump, more on prod),
@@ -35,19 +36,46 @@ CANDIDATE_DISTANCE = 2000
 MAX_CANDIDATES = 300
 # a waypoint or a point of a route track this close is on the track, in metres
 NEAR = 300
+# the same for the overlap of the two tracks: tighter, to tell apart the
+# routes of a same valley or summit
+CLOSE = 100
 # the points taken along a route track: SAMPLES + 1
 SAMPLES = 20
-# the weights of the score
-TRACK_WEIGHT = 2
-MAIN_WAYPOINT_WEIGHT = 1
-WAYPOINTS_WEIGHT = 1
-# the distance between the route point and the track lowers the score by 1
-# every DISTANCE_SCALE metres
-DISTANCE_SCALE = 10000
-# the popularity (the outings of the route) only sorts routes that geometry
-# alone cannot tell apart, as routes to the same summit: on a log scale, and
-# small, so that the routes with few outings are still found
-POPULARITY_WEIGHT = 0.2
+# the points taken along the GPS track: TRACK_SAMPLES + 1
+TRACK_SAMPLES = 40
+# the weights of the score. Most of the signals are between 0 and 1
+WEIGHTS = {
+    # the part of the route track near the GPS track, and close to it
+    'route_near': 0.2,
+    'route_close': 1.3,
+    # the part of the GPS track close to the route track
+    'track_close': 2.1,
+    # the route has a track. Negative: the overlaps above only exist for such
+    # a route, so one the GPS track did not follow ranks below a route without
+    # a track, of which nothing is known
+    'has_track': -1.7,
+    # the main waypoint is near the GPS track, the part of the waypoints that are
+    'main_waypoint': 1.5,
+    'waypoints': 2.0,
+    # the route point is near the GPS track (see DISTANCE_SCALE)
+    'distance': 1.8,
+    # the highest point and the climb of the route are those of the GPS track
+    'elevation_max': 2.0,
+    'height_diff_up': 1.0,
+    # the outings of the route, on a log scale: it only sorts routes that the
+    # rest cannot tell apart. Not fitted: the dev database has few of the
+    # outings, and the weight it gives (0.7) lets the popular routes win on the
+    # counts of production
+    'popularity': 0.3,
+}
+# the closeness of two values is exp(-difference / scale): these scales, in
+# metres, for the distance, the highest points and the climbs
+DISTANCE_SCALE = 500
+ELEVATION_MAX_SCALE = 80
+HEIGHT_DIFF_UP_SCALE = 200
+# the closeness when one of the two values is missing: neither a match, nor as
+# bad as a mismatch
+UNKNOWN_CLOSENESS = 0.2
 
 LIMIT_DEFAULT = 50
 LIMIT_MAX = 100
@@ -55,7 +83,9 @@ LIMIT_MAX = 100
 # Distances are in metres on the ground: EPSG:3857 stretches them by
 # 1 / cos(latitude), so the distances in metres are multiplied by `k`.
 # The candidates use the index on the route point (ST_DWithin). The overlap is
-# only computed for a route track whose box touches the track.
+# only computed for a route track whose box touches the track. The exponents
+# stop at -50 (0 for the score): exp() fails on an underflow.
+# greatest() ignores the nulls: a missing value is replaced inside.
 SUGGESTION_QUERY = text(
     """
 with t as (
@@ -67,7 +97,8 @@ with t as (
 ),
 c as (
   select r.document_id rid, r.main_waypoint_id main_wp, g.geom rgeom,
-    g.geom_detail rtrk, t.trk, t.k
+    g.geom_detail rtrk, r.elevation_max, r.height_diff_up, t.trk, t.k,
+    g.geom_detail is not null and st_dimension(g.geom_detail) = 1 has_track
   from t
   join guidebook.documents_geometries g
     on st_dwithin(g.geom, t.trk, :candidate_distance * t.k)
@@ -80,14 +111,16 @@ c as (
   limit :max_candidates
 ),
 s as (
-  select c.rid, st_distance(c.rgeom, c.trk) / c.k distance,
+  select c.rid, c.has_track, c.elevation_max, c.height_diff_up,
+    st_distance(c.rgeom, c.trk) / c.k distance,
+    coalesce(o.near, 0) route_near, coalesce(o.close, 0) route_close,
     coalesce((
-      select avg(st_dwithin(st_lineinterpolatepoint(p.geom, i::float / :samples),
-        c.trk, :near * c.k)::int)
-      from st_dump(c.rtrk) p, generate_series(0, :samples) i
-      where c.rtrk && st_expand(c.trk, :near * c.k)
-        and st_dimension(c.rtrk) = 1 and st_length(p.geom) > 0
-    ), 0) track,
+      select avg(st_dwithin(
+        st_lineinterpolatepoint(c.trk, i::float / :track_samples),
+        c.rtrk, :close * c.k)::int)
+      from generate_series(0, :track_samples) i
+      where c.has_track and c.rtrk && st_expand(c.trk, :close * c.k)
+    ), 0) track_close,
     coalesce((
       select st_dwithin(wg.geom, c.trk, :near * c.k)::int
       from guidebook.documents_geometries wg
@@ -103,13 +136,31 @@ s as (
     (
       select count(*) from guidebook.associations a
       where a.parent_document_id = c.rid and a.child_document_type = 'o'
+        and a.child_document_id is distinct from cast(:without_outing as integer)
     ) outings
   from c
+  left join lateral (
+    select avg((d <= :near * c.k)::int) near, avg((d <= :close * c.k)::int) as close
+    from (
+      select st_distance(
+        st_lineinterpolatepoint(p.geom, i::float / :samples), c.trk) d
+      from st_dump(c.rtrk) p, generate_series(0, :samples) i
+      where st_length(p.geom) > 0
+    ) points
+  ) o on c.has_track and c.rtrk && st_expand(c.trk, :near * c.k)
 )
 select rid from s
-order by :track_weight * track + :main_waypoint_weight * main_waypoint
-  + :waypoints_weight * waypoints - distance / :distance_scale
-  + :popularity_weight * ln(1 + outings) desc, distance, rid
+order by :w_route_near * route_near + :w_route_close * route_close
+  + :w_track_close * track_close + :w_has_track * has_track::int
+  + :w_main_waypoint * main_waypoint + :w_waypoints * waypoints
+  + :w_distance * exp(greatest(-distance / :distance_scale, -50))
+  + :w_elevation_max * exp(greatest(coalesce(
+      -abs(elevation_max - cast(:elevation_max as float))
+      / :elevation_max_scale, ln(:unknown)), -50))
+  + :w_height_diff_up * exp(greatest(coalesce(
+      -abs(height_diff_up - cast(:height_diff_up as float))
+      / :height_diff_up_scale, ln(:unknown)), -50))
+  + :w_popularity * ln(1 + outings) desc, distance, rid
 limit :limit
 """
 ).bindparams(bindparam('activities', type_=ARRAY(String)))
@@ -122,13 +173,29 @@ def suggest_routes(request):
         validated['track'],
         validated.get('activities'),
         min(validated.get('limit') or LIMIT_DEFAULT, LIMIT_MAX),
+        elevation_max=validated.get('elevation_max'),
+        height_diff_up=validated.get('height_diff_up'),
     )
     # the listing keeps the order of the ids
     return get_documents_for_ids(ids, validated.get('lang'), route_documents_config)
 
 
-def suggested_route_ids(points, activities, limit):
-    """Return the ids of the routes near a track of (lon, lat), best first."""
+def suggested_route_ids(
+    points,
+    activities,
+    limit,
+    *,
+    elevation_max=None,
+    height_diff_up=None,
+    without_outing=None,
+    weights=WEIGHTS,
+):
+    """Return the ids of the routes near a track of (lon, lat), best first.
+
+    `elevation_max` and `height_diff_up` are those of the track, in metres, if
+    known. The benchmark leaves an outing out of the popularity
+    (`without_outing`) and tries other `weights`.
+    """
     wkt = 'LINESTRING({})'.format(', '.join(f'{lon!r} {lat!r}' for lon, lat in points))
     # until the end of the request's transaction: see the top of this module
     DBSession.execute(text('SET LOCAL jit = off'))
@@ -143,11 +210,16 @@ def suggested_route_ids(points, activities, limit):
             'max_candidates': MAX_CANDIDATES,
             'near': NEAR,
             'samples': SAMPLES,
-            'track_weight': TRACK_WEIGHT,
-            'main_waypoint_weight': MAIN_WAYPOINT_WEIGHT,
-            'waypoints_weight': WAYPOINTS_WEIGHT,
+            'close': CLOSE,
+            'track_samples': TRACK_SAMPLES,
+            'elevation_max': elevation_max,
+            'height_diff_up': height_diff_up,
             'distance_scale': DISTANCE_SCALE,
-            'popularity_weight': POPULARITY_WEIGHT,
+            'elevation_max_scale': ELEVATION_MAX_SCALE,
+            'height_diff_up_scale': HEIGHT_DIFF_UP_SCALE,
+            'unknown': UNKNOWN_CLOSENESS,
+            'without_outing': without_outing,
+            **{f'w_{name}': weight for name, weight in weights.items()},
         },
     )
     return [rid for (rid,) in rows]

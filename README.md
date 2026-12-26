@@ -243,6 +243,8 @@ container (VS Code does), or install `pre-commit` on the host too (`uv tool inst
     outing is deleted.
 - Compute again the quality ("complétude") of the outings, after the rules of the UI changed (see
   [c2corg_api/scripts/outings/README.md](c2corg_api/scripts/outings/README.md)): `recompute_outing_quality development.ini --dry-run`.
+- Measure the routes suggested for the track of an outing (`/routes/suggest`), before and after a change of their
+  score: `benchmark_route_suggestions development.ini` (read only, see `--help`; `--sample 2000` on a full database).
 
 ## Continuous deployment
 

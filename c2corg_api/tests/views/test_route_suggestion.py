@@ -80,7 +80,7 @@ def add_waypoint(session, waypoint_type, lon_lat):
     return waypoint
 
 
-def add_route(session, activity, main_waypoint, waypoints, geom_detail=None):
+def add_route(session, activity, main_waypoint, waypoints, geom_detail=None, **fields):
     # the point of a route is its main waypoint
     route = Route(
         activities=[activity],
@@ -90,6 +90,7 @@ def add_route(session, activity, main_waypoint, waypoints, geom_detail=None):
             geom_detail=geom_detail,
         ),
         locales=[RouteLocale(lang='fr', title='Voie')],
+        **fields,
     )
     session.add(route)
     session.flush()
@@ -105,11 +106,12 @@ def add_route(session, activity, main_waypoint, waypoints, geom_detail=None):
     return route
 
 
-def add_outing(session, route):
+def add_outing(session, route, geom_detail=None):
     outing = Outing(
         activities=['skitouring'],
         date_start=datetime.date(2026, 1, 1),
         date_end=datetime.date(2026, 1, 1),
+        geometry=DocumentGeometry(geom_detail=geom_detail) if geom_detail else None,
     )
     session.add(outing)
     session.flush()
@@ -121,6 +123,7 @@ def add_outing(session, route):
             child_document_type=OUTING_TYPE,
         )
     )
+    return outing
 
 
 def suggested(client, status=200, **params):
@@ -161,6 +164,63 @@ def test_activities(client, docs):
     assert suggested_ids(client, act='paragliding') == []
 
 
+def test_elevations(client, session):
+    # routes without a track to the same summit, but by its shoulder or its top,
+    # and with a longer climb
+    summit = add_waypoint(session, 'summit', SUMMIT)
+    shoulder, top, long, unknown = (
+        add_route(session, 'hiking', summit, [summit], **heights).document_id
+        for heights in (
+            {'elevation_max': 2500, 'height_diff_up': 1000},
+            {'elevation_max': 3000, 'height_diff_up': 1500},
+            {'elevation_max': 3000, 'height_diff_up': 2500},
+            {},
+        )
+    )
+    session.flush()
+    # not known: they do not count
+    assert suggested_ids(client) == [shoulder, top, long, unknown]
+    assert suggested_ids(client, elevation_max=3010, height_diff_up=1450) == [
+        top,
+        long,
+        # nothing tells it is not the one, unlike the shoulder
+        unknown,
+        shoulder,
+    ]
+    # far from any route: no underflow
+    assert len(suggested_ids(client, elevation_max=-500, height_diff_up=99999)) == 4
+
+
+def test_tight_overlap(client, session):
+    # two routes of a valley, 220 m apart: the GPS track follows the second one
+    summit = add_waypoint(session, 'summit', SUMMIT)
+    beside, followed = (
+        add_route(
+            session,
+            'hiking',
+            summit,
+            [summit],
+            geom_detail=line([(lon + shift, lat) for lon, lat in TRACK]),
+        ).document_id
+        for shift in (0.003, 0.0005)
+    )
+    session.flush()
+    assert suggested_ids(client) == [followed, beside]
+
+
+def test_without_outing(session):
+    # its only outing puts the second route first
+    summit = add_waypoint(session, 'summit', SUMMIT)
+    first, second = (add_route(session, 'hiking', summit, [summit]) for _ in 'ab')
+    outing = add_outing(session, second)
+    session.flush()
+    ids = [first.document_id, second.document_id]
+    assert suggested_route_ids(TRACK, None, 10) == ids[::-1]
+    assert (
+        suggested_route_ids(TRACK, None, 10, without_outing=outing.document_id) == ids
+    )
+
+
 def test_without_jit(docs):
     # compiling the query costs more than running it (#2635)
     assert suggested_route_ids(TRACK, None, 10)[0] == docs.on_track.document_id
@@ -181,6 +241,9 @@ def test_no_route_near(client, docs):
         ({'track': encode_polyline([(200.0, 45.0), (6.0, 45.0)])}, 'track'),
         ({'act': 'flying'}, 'act'),
         ({'limit': 'many'}, 'limit'),
+        ({'elevation_max': 'high'}, 'elevation_max'),
+        ({'elevation_max': 10000}, 'elevation_max'),
+        ({'height_diff_up': -1}, 'height_diff_up'),
     ],
 )
 def test_invalid(client, params, name):

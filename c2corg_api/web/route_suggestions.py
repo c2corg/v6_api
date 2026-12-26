@@ -20,7 +20,7 @@ from c2corg_api.views.route_suggestion import (
 from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.handlers import serve_read, typed_values
-from c2corg_api.web.params import Lang, Limit
+from c2corg_api.web.params import Lang, Limit, integer
 from c2corg_api.web.responses.documents import Documents
 
 User = Annotated[CurrentUser | None, Depends(current_user)]
@@ -47,6 +47,23 @@ def _activities(value):
     if not values or any(a not in activities for a in values):
         raise PydanticCustomError('c2corg', 'invalid act')
     return values
+
+
+def _height(name, minimum, maximum):
+    """Return the type of a number of metres, `invalid <name>` out of bounds."""
+    # wide bounds: a GPS gives wrong elevations, and an error would leave the
+    # user without any suggestion
+
+    def check(value):
+        if not minimum <= value <= maximum:
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return value
+
+    return Annotated[
+        integer(name),
+        AfterValidator(check),
+        WithJsonSchema({'type': 'integer', 'minimum': minimum, 'maximum': maximum}),
+    ]
 
 
 # a string for FastAPI, a list once checked
@@ -90,6 +107,20 @@ def suggested_routes(
             description='Only the routes of one of these activities, comma separated.'
         ),
     ] = None,
+    elevation_max: Annotated[
+        _height('elevation_max', -9999, 9999) | None,
+        Query(
+            description='The highest point of the track, in metres: the polyline '
+            'has no elevation. With it, the routes that go as high rank first.'
+        ),
+    ] = None,
+    height_diff_up: Annotated[
+        _height('height_diff_up', 0, 999999) | None,
+        Query(
+            description='The elevation gain of the track, in metres. With it, the '
+            'routes that climb as much rank first.'
+        ),
+    ] = None,
     limit: Annotated[
         Limit | None,
         Query(
@@ -107,8 +138,15 @@ def suggested_routes(
     ] = None,
 ):
     """Return the routes the track most likely followed, best first."""
-    # route tracks, waypoints and outings near the track decide the order
-    validated = {'track': track, 'activities': act, 'limit': limit, 'lang': lang}
+    # route tracks, waypoints, elevations and outings decide the order
+    validated = {
+        'track': track,
+        'activities': act,
+        'elevation_max': elevation_max,
+        'height_diff_up': height_diff_up,
+        'limit': limit,
+        'lang': lang,
+    }
     return serve_read(request, user, [typed_values(validated)], suggest_routes)
 
 
