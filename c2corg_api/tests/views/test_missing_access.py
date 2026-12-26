@@ -255,14 +255,16 @@ def test_suggestions_of_the_hut_first(client, session, docs, access_is_parent):
     assert all(s['access_of'] for s in suggestions)
 
 
-def test_suggestions_at_most_three_nearest(client, session, docs):
-    near = [_waypoint(session, 'access', f'P{dx}', dx) for dx in (4000, 2000, 3000)]
+def test_suggestions_at_most_six_nearest(client, session, docs):
+    near = [
+        _waypoint(session, 'access', f'P{dx}', dx) for dx in range(7000, 1000, -1000)
+    ]
 
     suggestions = _list(client)['documents'][0]['suggestions']
     assert [s['document_id'] for s in suggestions] == [
         docs.access.document_id,
-        near[1].document_id,
-        near[2].document_id,
+        # not the farthest one
+        *(access.document_id for access in reversed(near[1:])),
     ]
 
 
