@@ -5,6 +5,7 @@ Their data/<provider>_* files are cut from the real answers of 2026-12-26.
 
 import json
 from datetime import UTC, datetime
+from itertools import cycle
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -42,7 +43,8 @@ def response(data=b'', status=200, **headers):
     answer = Mock(status_code=status, ok=status < 400, headers=headers)
     answer.__enter__ = Mock(return_value=answer)
     answer.__exit__ = Mock(return_value=False)
-    answer.iter_content.return_value = [data]
+    # the body, then its end: again for each download of the same answer
+    answer.raw.read1.side_effect = cycle([data, b''])
     if status >= 400:
         answer.raise_for_status.side_effect = requests.HTTPError(
             str(status), response=answer

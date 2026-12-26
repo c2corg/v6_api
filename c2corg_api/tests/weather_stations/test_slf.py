@@ -86,6 +86,36 @@ def test_stations(db_session):
     assert found['BOG4'].sensors == ['humidity', 'snow_depth', 'temperature']
 
 
+def without(found, name, code, after):
+    """Leave out of a file the records of a station after a time."""
+    found[name] = [
+        r
+        for r in found[name]
+        if r['station_code'] != code or r['measure_date'] <= after
+    ]
+    return found
+
+
+@pytest.mark.parametrize('name', ['measurements', 'precipitation'])
+def test_an_hour_waits_for_both_series(db_session, name):
+    # one file has reached 01:00, the other not yet
+    store_imis(db_session, without(data(), name, 'ADE2', '2026-12-26T00:50:00Z'))
+    assert sorted(providers.observations(db_session, 'slf:ADE2')) == [MIDNIGHT]
+    # the other stations do not wait for this one
+    assert utc(2026, 12, 26, 1) in providers.observations(db_session, 'slf:BOG4')
+    store_imis(db_session)
+    row = providers.observations(db_session, 'slf:ADE2')[utc(2026, 12, 26, 1)]
+    assert row.temperature is not None and row.precipitation_1h is not None
+
+
+def test_a_stopped_series_is_not_waited_for(db_session):
+    found = without(data(), 'precipitation', 'ADE2', '2026-12-25T22:50:00Z')
+    store_imis(db_session, found)
+    rows = providers.observations(db_session, 'slf:ADE2')
+    assert sorted(rows) == [MIDNIGHT, utc(2026, 12, 26, 1)]
+    assert rows[utc(2026, 12, 26, 1)].precipitation_1h is None
+
+
 def test_one_row_an_hour(db_session):
     store_imis(db_session)
     rows = providers.observations(db_session, 'slf:ADE2')

@@ -14,8 +14,9 @@ docs/weather-stations.md, "Meteotrentino".
 import json
 import re
 from datetime import UTC, datetime, time, timedelta
-from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
+
+from defusedxml.ElementTree import fromstring
 
 from c2corg_api.harvest.harvester import Harvester, NotModified, Payload, Stored
 from c2corg_api.harvest.policy import Policy, Window
@@ -80,7 +81,7 @@ EMPTY = re.compile(r'/*')
 
 
 def _root(content, name):
-    root = ElementTree.fromstring(content)
+    root = fromstring(content)
     if root.tag != NAMESPACE + name:
         raise ValueError(f'meteotrentino: {root.tag} instead of {name}')
     return root

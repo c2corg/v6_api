@@ -12,6 +12,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from defusedxml.common import DefusedXmlException
 
 from c2corg_api.harvest import runner
 from c2corg_api.harvest.harvester import NotModified, Payload, State
@@ -189,6 +190,16 @@ def test_other_units(db_session):
     content = data_xml('T0360').replace(b'UM_speed="m/s"', b'UM_speed="km/h"')
     with pytest.raises(ValueError, match='wind10m'):
         store_data(db_session, 'T0360', content)
+
+
+def test_entities_are_refused():
+    content = (
+        b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]>'
+        b'<ArrayOfPointOfMeasureInfo xmlns="http://www.meteotrentino.it/">'
+        b'&a;</ArrayOfPointOfMeasureInfo>'
+    )
+    with pytest.raises(DefusedXmlException):
+        mt.listed_stations(content)
 
 
 def test_broken_list(db_session):

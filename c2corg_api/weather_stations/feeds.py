@@ -66,7 +66,9 @@ def get(url, state=None, headers=None, max_bytes=MAX_BYTES):
         response.raise_for_status()
         deadline = time.monotonic() + FETCH_SECONDS
         content = bytearray()
-        for chunk in response.iter_content(1 << 16):
+        # not iter_content: it waits for a whole chunk, so a server which
+        # trickles bytes would keep it past the deadline
+        while chunk := response.raw.read1(1 << 16, decode_content=True):
             content += chunk
             if len(content) > max_bytes:
                 raise ValueError(f'{url}: more than {max_bytes} bytes')
@@ -257,7 +259,7 @@ class Reading:
     suspect: frozenset = frozenset()
 
 
-def hourly(station, readings, covered_from, step=None):
+def hourly(station, readings, covered_from, step=None, covered_to=None):
     """Return the observations of the hours of the readings of a station.
 
     At the hour H: the columns and the `extra` of the reading at H. Over
@@ -267,7 +269,9 @@ def hourly(station, readings, covered_from, step=None):
 
     `covered_from`: the readings hold everything after it. An hour which starts
     before it would be partial, and replace the whole row stored by an earlier
-    harvest: it is left out. So is an hour not ended in the readings.
+    harvest: it is left out. So is an hour not ended in the readings,
+    or ending after `covered_to`: the time up to which every series has come,
+    for readings of several files.
     """
     merged = {}
     for reading in readings:
@@ -284,6 +288,8 @@ def hourly(station, readings, covered_from, step=None):
     for moment in sorted(merged):
         hours.setdefault(_hour_of(moment), []).append(merged[moment])
     end = max(merged, default=None)
+    if covered_to is not None and end is not None:
+        end = min(end, covered_to)
     return [
         _observation(station, hour, merged, found, step)
         for hour, found in hours.items()

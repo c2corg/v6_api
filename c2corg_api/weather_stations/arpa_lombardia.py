@@ -276,6 +276,8 @@ def readings(content, sensors):
     As {station: (readings, interval of its precipitation)}.
     """
     found = {}
+    # by station, every time of its rain gauge, with a value or not
+    rain = {}
     first = last = None
     count = 0
     for row in read_csv(content, DATA_FIELDS, 'the data'):
@@ -284,6 +286,8 @@ def readings(content, sensors):
         moment = datetime.fromisoformat(row['data']).replace(tzinfo=TZ)
         first = moment if first is None else min(first, moment)
         last = moment if last is None else max(last, moment)
+        if COLUMNS.get((kind, row['idoperatore'])) == 'precipitation':
+            rain.setdefault(code, set()).add(moment)
         values, extra, suspect = found.setdefault(code, {}).setdefault(
             moment, ({}, {}, set())
         )
@@ -297,11 +301,7 @@ def readings(content, sensors):
                     feeds.Reading(moment, values, extra, frozenset(suspect))
                     for moment, (values, extra, suspect) in times.items()
                 ],
-                _step(
-                    moment
-                    for moment, (values, _, _) in times.items()
-                    if 'precipitation' in values
-                ),
+                _step(rain.get(code, ())),
             )
             for code, times in found.items()
         },

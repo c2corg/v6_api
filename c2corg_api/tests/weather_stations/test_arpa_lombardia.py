@@ -222,6 +222,20 @@ def test_a_rain_gauge_of_a_minute(db_session):
     assert (row.precipitation_1h, row.temperature) == (None, 2)
 
 
+def test_a_rain_gauge_missing_every_other_value(db_session):
+    state = store_list(db_session).state
+    # every 10 minutes, -999 one time out of two: not a gauge of 20 minutes
+    rows = [
+        measure('14018', '0.2' if i % 2 else '-999', time, '4')
+        for i, time in enumerate(('16:10', '16:20', '16:30', '16:40', '16:50', '17:00'))
+    ]
+    store_data(db_session, state, csv_of([*rows, measure('14014', '2')]))
+    row = providers.observations(db_session, 'arpa_lombardia:1077')[
+        utc(2026, 12, 26, 16)
+    ]
+    assert (row.precipitation_1h, row.temperature) == (None, 2)
+
+
 def test_a_month_which_starts_in_the_window(db_session):
     state = store_list(db_session).state
     # asked from 6 hours before, the dataset starts at 00:00 of the 1st

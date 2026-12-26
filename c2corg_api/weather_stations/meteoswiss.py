@@ -46,6 +46,8 @@ NIME_SUFFIX = '-nime'
 
 # the cadence of the automatic stations
 STEP = timedelta(minutes=10)
+# the time of the last of them in a day
+LAST_STEP = time(23, 50)
 # `_t_recent` ends the day before: written again by then
 RECENT_FROM = time(3, 30)
 # its end read: some 3 days of 144 rows
@@ -208,7 +210,7 @@ class MeteoSwissSmnHarvester(_StationHarvester):
         state = dict(feeds.source_state(session, self, source))
         yesterday = feeds.now().date() - timedelta(days=1)
         # the file up to yesterday is read: not again today
-        if recent and recent[-1].time >= datetime.combine(yesterday, time(23), UTC):
+        if recent and recent[-1].time >= datetime.combine(yesterday, LAST_STEP, UTC):
             state['recent'] = feeds.now().date().isoformat()
         return Stored(published=bool(written), state=state)
 

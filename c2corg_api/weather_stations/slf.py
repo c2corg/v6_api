@@ -43,6 +43,8 @@ STUDY_PLOT_URLS = {
 # the cadences: of the measurements, and of the precipitation
 STEP = timedelta(minutes=30)
 PRECIPITATION_STEP = timedelta(minutes=10)
+# a series this far behind the other has stopped: it is not waited for
+LATE = timedelta(hours=2)
 
 # source field to column, of the IMIS measurements
 COLUMNS = {
@@ -93,7 +95,7 @@ class SlfImisHarvester(Harvester):
     def store(self, session, source, payload):
         data = json.loads(payload.content)
         listed = _listed(session, self, source, data['stations'])
-        readings, sensors, covered_from = imis_readings(data)
+        readings, sensors, covered_from, covered_to = imis_readings(data)
         stations = [
             station_of(entry, sensors[entry['code']], AUTOMATIC)
             for entry in data['stations']
@@ -103,7 +105,11 @@ class SlfImisHarvester(Harvester):
             observation
             for code, station in selected.items()
             for observation in feeds.hourly(
-                station.id, readings[code], covered_from, PRECIPITATION_STEP
+                station.id,
+                readings[code],
+                covered_from,
+                PRECIPITATION_STEP,
+                covered_to.get(code),
             )
         )
         written = feeds.save_observations(session, self.settings, observations)
@@ -196,8 +202,10 @@ def station_of(entry, sensors, kind):
 def imis_readings(data):
     """Return the readings and the sensors of each station, and the window.
 
-    The window: the time after which the files hold every reading. The service
-    sends the last 24 hours, of a start of its own for each file.
+    The window: the time after which the files hold every reading (the service
+    sends the last 24 hours, of a start of its own for each file), and by
+    station the time up to which its measurements and precipitation both have
+    come: the one may be published before the other.
     """
     measurements, precipitation = data['measurements'], data['precipitation']
     missing = EXPECTED - {name for record in measurements for name in record}
@@ -207,20 +215,22 @@ def imis_readings(data):
         raise ValueError(f'slf: no {PRECIPITATION_FIELD} in the precipitation')
 
     readings, sensors = defaultdict(list), defaultdict(set)
+    # by station, the last time of each series
+    ends = defaultdict(dict)
     for record in measurements:
         reading = _measurement(record)
         code = record['station_code']
         readings[code].append(reading)
         sensors[code] |= {SENSORS[name] for name in reading.values}
+        _came(ends[code], 'measurements', reading.time)
     for record in precipitation:
         value = feeds.number(record.get(PRECIPITATION_FIELD))
         if value is None:
             continue
-        code = record['station_code']
-        readings[code].append(
-            feeds.Reading(_time(record), values={'precipitation': value})
-        )
+        code, moment = record['station_code'], _time(record)
+        readings[code].append(feeds.Reading(moment, values={'precipitation': value}))
         sensors[code].add('precipitation')
+        _came(ends[code], 'precipitation', moment)
     # the daily snow, modelled by the SLF: not measured, so in `extra`, of the
     # row of its time (00:00)
     for record in data['daily_snow']:
@@ -233,7 +243,17 @@ def imis_readings(data):
         min(map(_time, measurements)) - STEP,
         min(map(_time, precipitation)) - PRECIPITATION_STEP,
     )
-    return readings, sensors, covered_from
+    covered_to = {code: _covered_to(series) for code, series in ends.items()}
+    return readings, sensors, covered_from, covered_to
+
+
+def _came(series, name, moment):
+    series[name] = max(moment, series.get(name, moment))
+
+
+def _covered_to(series):
+    newest = max(series.values())
+    return min(end for end in series.values() if newest - end <= LATE)
 
 
 def _measurement(record):

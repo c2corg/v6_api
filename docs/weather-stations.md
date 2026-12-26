@@ -18,7 +18,8 @@ meaning. Two layers reconcile them:
 The rule a harvester is tested on: **every non-empty field of a reading which is stored is found again**, from a
 column (by a conversion that can be reversed) or from `extra`. What can be computed again from the rest is the only
 exception, and is listed below. A reading finer than an hour which is not at the hour is not stored ("One row an
-hour").
+hour"). Nor does the rule hold for the fields aggregated over an hour (the gust and its direction, the sum of the
+precipitation, the extremes of the temperature): the result is kept, the single readings are not.
 
 ## Routes
 
@@ -73,6 +74,8 @@ An invalid `bbox` or `near`: 400 (`errors`, as the other routes); another invali
 unreachable: 503. Both answers have an `ETag` and `Cache-Control: public, max-age=600`, and are kept up to an hour in
 Redis, under a key that changes when a harvest writes something of the stations: at once for the series of a station,
 at most every 10 minutes for the list (with sources harvested station by station, something changes every minute).
+That bound is of the time of the last change only, in the key of the list: the number of stations is in it too, so a
+station added or removed changes it at once (as do the day and the regions).
 
 ## Observations: `weather_observations`
 
@@ -158,6 +161,9 @@ of Météo-France (`weather_stations/feeds.py`, `hourly`):
 - only the **hours ended** in the data, and only those the fetched window covers **entirely**: a row replaces the
   stored one, so a partial first hour of a window would destroy what an earlier harvest stored.
 
+So not every row is on the hour: ARPA Piemonte has one every 30 minutes, and the feeds which only give the latest
+values have theirs at whatever time they give.
+
 The feeds which only give the **latest values** cannot be aggregated: they are read every hour, one row by harvest at
 the time the feed gives, without resampling. A station stuck at a time older than the retention is not stored.
 
@@ -214,7 +220,8 @@ www.slf.ch** in digital products ([terms](https://www.slf.ch/en/services-and-pro
 
 - **IMIS**, about 200 automatic stations (snow and wind): the list, the measurements (every 30 minutes), the
   precipitation (every 10) and the daily snow of the last 24 hours of all of them, four requests every 30 minutes, into
-  one row an hour. The measurements are **means over the 30 minutes before**, so those read "at the hour" are of its
+  one row an hour. An hour is stored once the measurements and the precipitation of its station have both reached it (one
+  of them more than 2 hours behind the other has stopped, and is not waited for). The measurements are **means over the 30 minutes before**, so those read "at the hour" are of its
   second half. No history is asked: after more than a day without harvest, the hours in between stay empty.
 - **Study plots**, about 100 sites read by observers (`kind` `manual`, snow only), once a day around 06:00 UTC: the
   measurements of the last 24 hours. A day without harvest is lost. The list is that of the plots observed: it may

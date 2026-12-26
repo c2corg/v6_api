@@ -1,6 +1,10 @@
 """What the harvesters of the open-data providers share (weather_stations.feeds)."""
 
+import gzip
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from time import monotonic, sleep
 from unittest.mock import Mock, patch
 
 import pytest
@@ -268,7 +272,7 @@ def response(content=b'{}', status=200, headers=None):
     answer = Mock(status_code=status, headers=headers or {})
     answer.__enter__ = Mock(return_value=answer)
     answer.__exit__ = Mock(return_value=False)
-    answer.iter_content.return_value = [content]
+    answer.raw.read1.side_effect = [content, b'']
     if status >= 400:
         answer.raise_for_status.side_effect = requests.HTTPError(str(status))
     return answer
@@ -291,6 +295,69 @@ def test_get():
     with patch.object(feeds.requests, 'get', return_value=response(b'12345')):
         with pytest.raises(ValueError, match='more than 4 bytes'):
             feeds.get('https://example.org/a', max_bytes=4)
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """Serve GET requests with a function writing the answer, on a real socket."""
+    # the suite's requests.get is for Navitia only
+    monkeypatch.setattr(feeds.requests, 'get', requests.api.get)
+    servers = []
+
+    def start(write):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                try:
+                    write(self)
+                except OSError:
+                    # the client left
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        servers.append(server)
+        Thread(target=server.serve_forever, daemon=True).start()
+        return f'http://127.0.0.1:{server.server_port}/'
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_get_a_server_trickling_bytes(serve, monkeypatch):
+    monkeypatch.setattr(feeds, 'FETCH_SECONDS', 0.3)
+
+    def write(handler):
+        handler.send_response(200)
+        handler.end_headers()
+        for _ in range(40):
+            handler.wfile.write(b'x')
+            handler.wfile.flush()
+            sleep(0.1)
+
+    url = serve(write)
+    started = monotonic()
+    with pytest.raises(ValueError, match='not downloaded within'):
+        feeds.get(url)
+    # not the 4 seconds the whole answer takes
+    assert monotonic() - started < 2
+
+
+def test_get_a_compressed_answer(serve):
+    content = b'0123456789' * 100_000
+
+    def write(handler):
+        body = gzip.compress(content)
+        handler.send_response(200)
+        handler.send_header('Content-Encoding', 'gzip')
+        handler.send_header('Content-Length', str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    assert feeds.get(serve(write)).content == content
 
 
 def test_combined_files():

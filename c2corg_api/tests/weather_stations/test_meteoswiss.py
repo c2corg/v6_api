@@ -222,6 +222,14 @@ def test_a_recent_file_behind_is_read_again(db_session):
     ]
 
 
+def test_a_recent_file_short_of_the_last_reading_is_read_again(db_session):
+    save_dav(db_session)
+    lines = text('DAV_t_recent').splitlines()
+    assert lines[-1].startswith('DAV;25.12.2026 23:50;')
+    stored = store_smn(db_session, smn_payload(recent='\n'.join(lines[:-1])))
+    assert stored.state == {}
+
+
 def test_another_station(db_session):
     save_dav(db_session, 'ABO')
     with pytest.raises(ValueError, match='not the file of this station'):
