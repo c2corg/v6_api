@@ -13,10 +13,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import Path, Query, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from c2corg_api import caching
+from c2corg_api.avalanche_bulletins import region_polygons
+from c2corg_api.avalanche_bulletins.cache import CET
 from c2corg_api.httpexceptions import HTTPNotFound, HTTPServiceUnavailable
 from c2corg_api.models.weather_station import WeatherObservation, WeatherStation
 from c2corg_api.weather_stations.model import VARIABLES
@@ -41,6 +43,76 @@ ACTIVE = timedelta(days=7)
 EARTH_RADIUS = 6371008.8
 # new_snow comes with the hours it is measured over
 SERIES = (*VARIABLES[:3], 'new_snow_hours', *VARIABLES[3:])
+
+# What is computed for the stations (one, or all with a null `:id`):
+# - the change of the snow depth over the 7 days before the latest trusted one:
+#   against the trusted value nearest to 7 days before it, within a day; without
+#   one (the sensor of ARPA has 3.5 days of history at its first harvest), the
+#   checked depths of the provider on both ends, as they are not quite those of
+#   the sensor;
+# - the micro-region it is in, of those valid on `:day`: the smallest one where
+#   two files overlap.
+_DERIVED_QUERY = text(
+    """
+    WITH stations AS (
+        SELECT id, geom,
+               (latest -> 'snow_depth' ->> 'value')::float8 AS depth,
+               (latest -> 'snow_depth' ->> 'time')::timestamptz AS at
+        FROM guidebook.weather_stations
+        WHERE CAST(:id AS text) IS NULL OR id = :id
+    )
+    SELECT s.id,
+           COALESCE(
+               s.depth - sensor.depth::float8,
+               checked_now.depth::float8 - checked_before.depth::float8
+           ) AS change,
+           region.region_id
+    FROM stations s
+    LEFT JOIN LATERAL (
+        SELECT o.snow_depth AS depth FROM guidebook.weather_observations o
+        WHERE o.station_id = s.id AND o.snow_depth IS NOT NULL
+          AND o.time BETWEEN s.at - interval '192 hours'
+                         AND s.at - interval '144 hours'
+          AND (o.suspect IS NULL OR NOT 'snow_depth' = ANY(o.suspect))
+        ORDER BY abs(extract(epoch FROM o.time - s.at) + 604800), o.time
+        LIMIT 1
+    ) sensor ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT o.snow_depth_checked AS depth
+        FROM guidebook.weather_observations o
+        WHERE o.station_id = s.id AND o.snow_depth_checked IS NOT NULL
+          AND o.time BETWEEN s.at - interval '192 hours'
+                         AND s.at - interval '144 hours'
+          AND (o.suspect IS NULL OR NOT 'snow_depth_checked' = ANY(o.suspect))
+        ORDER BY abs(extract(epoch FROM o.time - s.at) + 604800), o.time
+        LIMIT 1
+    ) checked_before ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT o.snow_depth_checked AS depth
+        FROM guidebook.weather_observations o
+        WHERE o.station_id = s.id AND o.snow_depth_checked IS NOT NULL
+          AND o.time BETWEEN s.at - interval '24 hours'
+                         AND s.at + interval '24 hours'
+          AND (o.suspect IS NULL OR NOT 'snow_depth_checked' = ANY(o.suspect))
+        ORDER BY abs(extract(epoch FROM o.time - s.at)), o.time
+        LIMIT 1
+    ) checked_now ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT r.region_id FROM guidebook.avalanche_regions r
+        WHERE ST_Intersects(r.geom, s.geom)
+          AND r.start_date <= :day AND (r.end_date IS NULL OR r.end_date > :day)
+          -- the latest polygon of a region, if two are valid the same day
+          AND NOT EXISTS (
+              SELECT 1 FROM guidebook.avalanche_regions newer
+              WHERE newer.region_id = r.region_id
+                AND newer.start_date > r.start_date AND newer.start_date <= :day
+                AND (newer.end_date IS NULL OR newer.end_date > :day)
+          )
+        ORDER BY ST_Area(r.geom), r.region_id
+        LIMIT 1
+    ) region ON TRUE
+    """
+)
 
 Bbox = Annotated[
     str | None, Query(description='`west,south,east,north` (WGS84, EPSG:4326).')
@@ -130,8 +202,10 @@ def weather_stations(
             count, updated = session.execute(
                 select(func.count(), func.max(WeatherStation.updated_at))
             ).one()
+            day, regions = _regions(session)
             features = _cached(
-                f'list:{count}:{updated}', lambda: _all_features(session)
+                f'list:{count}:{updated}:{day}:{regions}',
+                lambda: _all_features(session, day),
             )
     except SQLAlchemyError:
         return _unavailable()
@@ -188,8 +262,11 @@ def weather_station_observations(request: Request, id: StationId, days: Days = 7
             if row is None:
                 return _unknown_station()
             station, lon, lat = row
-            key = f'observations:{station.id}:{days}:{station.updated_at}'
-            data = _cached(key, lambda: _observations(session, station, days))
+            day, regions = _regions(session)
+            key = (
+                f'observations:{station.id}:{days}:{station.updated_at}:{day}:{regions}'
+            )
+            data = _cached(key, lambda: _observations(session, station, days, day))
     except SQLAlchemyError:
         return _unavailable()
     return _answer(request, data)
@@ -200,7 +277,29 @@ def _station_query():
     return select(WeatherStation, func.ST_X(point), func.ST_Y(point))
 
 
-def _all_features(session):
+def _regions(session):
+    """Return the day of the regions of the stations, and what changes with them."""
+    # Europe/Paris, as the `region` of the partner outings
+    day = datetime.now(CET).date()
+    return day, region_polygons.version(session, day, None, False)
+
+
+def _derived(session, day, station_id=None):
+    """Return the computed properties of the stations, by id."""
+    rows = session.execute(_DERIVED_QUERY, {'day': day, 'id': station_id})
+    return {
+        row.id: {
+            'snow_depth_change_7d': (
+                None if row.change is None else round(row.change, 1)
+            ),
+            'region': row.region_id,
+        }
+        for row in rows
+    }
+
+
+def _all_features(session, day):
+    derived = _derived(session, day)
     rows = session.execute(_station_query().order_by(WeatherStation.id))
     return [
         {
@@ -210,13 +309,13 @@ def _all_features(session):
                 'type': 'Point',
                 'coordinates': [round(lon, 5), round(lat, 5)],
             },
-            'properties': _properties(station),
+            'properties': _properties(station, derived[station.id]),
         }
         for station, lon, lat in rows
     ]
 
 
-def _properties(station):
+def _properties(station, derived):
     return {
         'id': station.id,
         'provider': station.provider,
@@ -240,10 +339,11 @@ def _properties(station):
             }
             for name, value in station.latest.items()
         },
+        **derived,
     }
 
 
-def _observations(session, station, days):
+def _observations(session, station, days, day):
     since = datetime.now(UTC) - timedelta(days=days)
     columns = [getattr(WeatherObservation, name) for name in SERIES]
     rows = session.execute(
@@ -265,7 +365,7 @@ def _observations(session, station, days):
             None if doubted in (row.suspect or ()) else row[index] for row in rows
         ]
     return {
-        'station': _properties(station),
+        'station': _properties(station, _derived(session, day, station.id)[station.id]),
         'times': [_time(row.time) for row in rows],
         'series': series,
     }
