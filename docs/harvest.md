@@ -371,6 +371,18 @@ Not a documented API: what does not look as expected fails the source, and the s
 - **`weather.arpa_piemonte.archive`**: one source by Piemonte station, weekly, 2 a minute: the daily snow and weather
   of ARPA's documented API, from 1 January of the year before at first, into the days ([weather-stations.md](weather-stations.md)).
 
+## Weather stations (other open data)
+
+The harvesters of the other providers of [weather-stations.md](weather-stations.md), "The other open-data providers".
+Each provider has its switch, `harvest.weather.<provider>.enabled` (`harvest_weather_<provider>_enabled`), `false` in
+`env.default` whatever `harvest.enabled`; none needs a key. Switch them on one after the other, watching the memory of
+the scheduler.
+
+| Harvester | Sources | Schedule | Payloads kept |
+| --- | --- | --- | --- |
+| `weather.slf.imis` | `imis`: 4 files, some 5 MB | every 30 minutes | none |
+| `weather.slf.study_plot` | `study_plot`: 2 files | every 30 minutes from 06:15 to 10:00 UTC, else 3 hours | 1 day |
+
 ## Read path and caching
 
 

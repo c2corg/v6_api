@@ -393,6 +393,8 @@ def test_enabled_harvesters():
         'weather.arpa_piemonte.stations',
         'weather.arpa_piemonte.observations',
         'weather.arpa_piemonte.archive',
+        'weather.slf.imis',
+        'weather.slf.study_plot',
     ]
 
 

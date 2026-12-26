@@ -1,0 +1,5 @@
+[
+{"code":"VSC1","label":"Piz San Jon Dadaint","lon":10.3391321077,"lat":46.7532597113,"elevation":3092.0,"country_code":"CH","canton_code":"GR","type":"WIND"},
+{"code":"ADE2","label":"Engstligenalp","lon":7.5826331479,"lat":46.4343654484,"elevation":2304.0,"country_code":"CH","canton_code":"BE","type":"SNOW_FLAT"},
+{"code":"BOG4","label":"Bombögn Schnee","lon":8.490197,"lat":46.307255,"elevation":2031.0,"country_code":"CH","canton_code":"TI","type":"SNOW_SLOPE"}
+]

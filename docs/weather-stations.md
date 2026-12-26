@@ -197,6 +197,44 @@ source.
 **Decision (December 2026)**: Liguria and the Aosta Valley are harvested with Piemonte. camptocamp.org is a non
 commercial community project, which the terms above allow, those limited to non commercial use included.
 
+## The other open-data providers
+
+One module by provider in `weather_stations/`, each off unless `harvest.weather.<provider>.enabled` is `true`, without
+key. `weather_stations.<provider>.stations` (`weather_<provider>_stations`, station codes, comma separated) keeps a test
+environment small. A column not listed for a provider is null for it.
+
+A file which does not look as expected fails its source, and the stored data stays; so does a list of stations empty,
+or half of what it was.
+
+### SLF (`weather.slf.imis`, `weather.slf.study_plot`)
+
+`measurement-api.slf.ch` ([description](https://measurement-api.slf.ch/openapi.json), times in UTC), CC BY 4.0: the
+source is shown clearly, « WSL Institute for Snow and Avalanche Research SLF (www.slf.ch) », **as a link to
+www.slf.ch** in digital products ([terms](https://www.slf.ch/en/services-and-products/slf-data-service/)).
+
+- **IMIS**, about 200 automatic stations (snow and wind): the list, the measurements (every 30 minutes), the
+  precipitation (every 10) and the daily snow of the last 24 hours of all of them, four requests every 30 minutes, into
+  one row an hour. The measurements are **means over the 30 minutes before**, so those read "at the hour" are of its
+  second half. No history is asked: after more than a day without harvest, the hours in between stay empty.
+- **Study plots**, about 100 sites read by observers (`kind` `manual`, snow only), once a day around 06:00 UTC: the
+  measurements of the last 24 hours. A day without harvest is lost.
+
+| Column | IMIS | Study plots |
+| --- | --- | --- |
+| `snow_depth` | `HS` (cm) | `HS` (cm) |
+| `new_snow`, `new_snow_hours` | | `HN_1D` (cm), 24: measured |
+| `temperature`; `_min`, `_max` | `TA_30MIN_MEAN`; of the two of the hour | |
+| `wind_speed`, `wind_direction` | `VW_30MIN_MEAN`, `DW_30MIN_MEAN` (m/s, vector mean) | |
+| `wind_gust` | `VW_30MIN_MAX` (m/s, largest 5 s of the half hour), the largest of the hour; no direction | |
+| `humidity` | `RH_30MIN_MEAN` | |
+| `precipitation_1h` | `RR_10MIN_SUM`, the six of the hour | |
+| `extra` | `TSS_*`, `TS0_*` to `TS100_*`, `RSWR_*`, `DW_30MIN_SD`, `daily_snow` | `HNW_1D` (mm) |
+
+- `extra.daily_snow` (on the row of 00:00): `HS` and `HN_1D` of `imis/daily-snow`, **modelled** by the snow cover model
+  of the SLF, so not in the columns (`HN_1D` is not a measured new snow, and `HS` differs from the sensor).
+- Station `extra`: `canton_code`, `type` (IMIS: `SNOW_FLAT`, `SNOW_SLOPE`, `WIND`, `FLOWCAPT`). `sensors`: those with a
+  value in the files read so far; the study plots have `snow_depth`. Liechtenstein has a few stations (`country` `LI`).
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from
