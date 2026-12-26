@@ -223,6 +223,25 @@ def value(text):
     return integer if str(integer) == text else text
 
 
+# a request by time window reads back at least WINDOW; after a gap, from OVERLAP
+# before the last time got, and never further than OLDEST
+WINDOW = timedelta(hours=6)
+OVERLAP = timedelta(hours=4)
+OLDEST = timedelta(days=3)
+
+
+def window_start(now, until):
+    """Return the time from which to ask a provider its data.
+
+    `until`: the last time got by the previous harvest (ISO), None at the first.
+    """
+    start = now - OLDEST
+    if until is not None:
+        previous = datetime.fromisoformat(until) - OVERLAP
+        start = max(start, min(now - WINDOW, previous))
+    return start.replace(minute=0, second=0, microsecond=0)
+
+
 @dataclass(frozen=True)
 class Reading:
     """What a station gives at a time, at a cadence finer than an hour.

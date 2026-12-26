@@ -385,6 +385,32 @@ older than the last one of its station changes nothing.
 
 Station `extra`: `operator`, `operatorLink`, `plot`, `LWD-Nummer`, `LWD-Region`, `Beobachtungsbeginn`.
 
+### GeoSphere Austria (`weather.geosphere.*`)
+
+The [dataset API](https://dataset.api.hub.geosphere.at/v1/docs/) of GeoSphere Austria, its TAWES network, CC BY 4.0,
+« GeoSphere Austria », no key, 5 requests a second and 240 an hour (we make two).
+
+- `weather.geosphere.stations`, weekly: `station/historical/tawes-v1-10min/metadata`, the active stations from 800 m up
+  (96), kept in the state of its source. A station is stored when its values show a snow depth or a wind sensor.
+- `weather.geosphere.observations`, every 30 minutes, one request for all of them
+  (`station/historical/tawes-v1-10min`; `current` has the last step only): the last 6 hours; after a gap (or at first)
+  from 4 hours before the last time got, 3 days at most. Times in UTC, ending the interval of 10 minutes. The answer
+  has every time asked for, with `null` where nothing is measured: a time without any value is no reading. No quality
+  flags.
+
+| Column | Parameter (units checked) |
+| --- | --- |
+| `snow_depth` | `SCHNEE` (cm) |
+| `temperature`; `_min`, `_max` | `TL` (°C); `TLMIN`, `TLMAX` of the 10 minutes, over the hour |
+| `humidity` | `RF` (%) |
+| `wind_speed`, `wind_direction` | `FF` (m/s), `DD` |
+| `wind_gust`, `wind_gust_direction` | `FFX` (m/s), `DDX`, the largest of the hour |
+| `precipitation_1h` | `RR` (mm), the six of the hour |
+| `extra` | `TP` (dew point, °C), `TS` (air at 5 cm, °C), `P` (hPa), `SO` (sunshine, s of the 10 minutes), `GLOW` (W/m²) |
+
+The other parameters (ground temperatures, means, minute values) are not asked. Station `extra`: `state`, `valid_from`;
+the names are written in capitals, as given.
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from
