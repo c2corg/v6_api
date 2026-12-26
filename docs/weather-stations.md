@@ -15,9 +15,10 @@ meaning. Two layers reconcile them:
 - **`extra`** (JSONB) for everything else in the record, under the **names and in the units of the provider**. A field
   used enough to be queried across providers becomes a column, filled from `extra` by a migration.
 
-The rule a harvester is tested on: **every non-empty field of the source is found again**, from a column (by a
-conversion that can be reversed) or from `extra`. What can be computed again from the rest is the only exception, and
-is listed below.
+The rule a harvester is tested on: **every non-empty field of a reading which is stored is found again**, from a
+column (by a conversion that can be reversed) or from `extra`. What can be computed again from the rest is the only
+exception, and is listed below. A reading finer than an hour which is not at the hour is not stored ("One row an
+hour").
 
 ## Routes
 
@@ -70,12 +71,14 @@ of the table: the UI converts the wind to km/h. Times are UTC.
 
 An invalid `bbox` or `near`: 400 (`errors`, as the other routes); another invalid parameter: 422; the database
 unreachable: 503. Both answers have an `ETag` and `Cache-Control: public, max-age=600`, and are kept up to an hour in
-Redis, under a key that changes as soon as a harvest writes something of the stations.
+Redis, under a key that changes when a harvest writes something of the stations: at once for the series of a station,
+at most every 10 minutes for the list (with sources harvested station by station, something changes every minute).
 
 ## Observations: `weather_observations`
 
-One row by station and time, **at the cadence of the provider** (an hour, 30 minutes, twice a day): an hourly or daily
-series is made when reading, not when storing. `time` is the end of the measure, with its time zone.
+One row by station and time, **at the cadence of the provider** (an hour, 30 minutes, twice a day) down to an hour
+("One row an hour"): a daily series is made when reading, not when storing. `time` is the end of the measure, with its
+time zone.
 
 | Column | Unit | Météo-France (hourly CSV) | ARPA Piemonte (`misure_<id>.json`) |
 | --- | --- | --- | --- |
@@ -140,11 +143,33 @@ the change (the three networks). The files of the last 3.5 days are stored again
   the gust as the maximum of the hour before; in the feed, Piemonte gusts are on the hour only, those of the Aosta
   Valley every 30 minutes (over a period unknown).
 
+### One row an hour
+
+The automatic sources finer than an hour (10, 15 or 30 minutes) are stored as **one row an hour**: at their cadence
+they would be some 1.8 million rows and 800 MB for 30 days, hourly about 0.65 million rows and 250 MB (estimates), and
+a chart of 7 days needs no more. ARPA Piemonte stays at its 30 minutes. A row of the hour H has the meaning of those
+of Météo-France (`weather_stations/feeds.py`, `hourly`):
+
+- **read at H** (the reading at H, else null): `snow_depth`, `temperature`, `wind_speed`, `wind_direction`,
+  `humidity`, and the `extra` of that reading;
+- **over (H−1 h, H]**: `precipitation_1h`, the sum, null when an interval is missing; `wind_gust`, the maximum, with
+  its direction; `temperature_min` and `temperature_max`, the extremes of the provider, else of the readings. A
+  doubtful value is taken only when there is no other, and then named in `suspect`;
+- only the **hours ended** in the data, and only those the fetched window covers **entirely**: a row replaces the
+  stored one, so a partial first hour of a window would destroy what an earlier harvest stored.
+
+The feeds which only give the **latest values** cannot be aggregated: they are read every hour, one row by harvest at
+the time the feed gives, without resampling. A station stuck at a time older than the retention is not stored.
+
+The observations of these sources are never stored older than the retention, and their raw files are not kept (a day
+at most): no history is rebuilt from them.
+
 ## Stations: `weather_stations`
 
 - `id` is `<provider>:<code>`: `meteofrance:06073005`, `arpa_piemonte:PIE_001`.
 - **Which ones**: from 800 m up, with a snow depth or a wind sensor (snow depth only for ARPA, a request by station).
-  A snow station without a known elevation is kept (ARPA: `QUOTA` absent or 0).
+  A snow station without a known elevation is kept (ARPA: `QUOTA` absent or 0). A feed which does not list the sensors
+  shows them by its values: a sensor once seen stays.
 - `network`: ARPA Piemonte relays Liguria (`LIG`) and the Aosta Valley (`VDA`): `attribution` credits the network,
   not only the relay (see "ARPA licences").
 - `kind`: `manual` for the stations read by an observer (the ski patrols of the Météo-France `_NIVO` and `-S-` ones),
@@ -190,8 +215,9 @@ the day before.
   provider and later readings replace it.
 - A day computed from observations replaces an `archive` row, but keeps its `new_snow_24h` when the observations give
   none.
-- `snow_depth`: the reading of the morning (`snow_depth_checked` first, else the last one up to 08:00).
-  `snow_depth_min`, `snow_depth_max`: of `snow_depth`.
+- `snow_depth`: the reading of the morning (`snow_depth_checked` first, else the last one up to 08:00). For a
+  `manual` station without a reading up to 08:00, the first one after: the observers of several networks survey later,
+  often once. An automatic station without one has none. `snow_depth_min`, `snow_depth_max`: of `snow_depth`.
 - `new_snow_24h` is **measured** by the provider: the measures of the day that cover 24 hours without overlap, else
   null. A rise of the snow depth is not the same (it settles, it drifts): a figure computed from the depth has another
   name wherever it is shown. Météo-France measures over 6 hours, at 06:00 and 12:00 UTC at most: its days have none

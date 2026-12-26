@@ -180,8 +180,11 @@ class TestWeatherStations:
             session, [Observation(ISOLA.id, ago(0), temperature=-3)]
         )
         session.flush()
-        # the cached list is not served once the stations changed
-        response = browser.get('/weather-stations', headers={'If-None-Match': etag})
+        # the cached list is not served once the stations changed, from the next
+        # 10 minutes on
+        later = datetime.now(UTC) + views.LIST_SLOT
+        with patch.object(views, '_now', return_value=later):
+            response = browser.get('/weather-stations', headers={'If-None-Match': etag})
         feature = next(f for f in response.json['features'] if f['id'] == ISOLA.id)
         assert feature['properties']['latest']['temperature']['value'] == -3
 
