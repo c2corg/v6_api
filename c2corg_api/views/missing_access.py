@@ -24,6 +24,7 @@ from geoalchemy2.functions import (
     ST_EndPoint,
     ST_Force2D,
     ST_GeometryN,
+    ST_IsEmpty,
     ST_NumGeometries,
     ST_StartPoint,
     ST_Transform,
@@ -402,6 +403,7 @@ def _outing_tracks(route_ids):
             of_route.parent_document_id == _routes.c.document_id,
             of_route.child_document_type == OUTING_TYPE,
             track.geom_detail.isnot(None),
+            ~ST_IsEmpty(track.geom_detail),
             ~exists().where(
                 other.child_document_id == of_route.child_document_id,
                 other.parent_document_type == ROUTE_TYPE,

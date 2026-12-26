@@ -12,6 +12,7 @@ from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests import auth_headers
 from c2corg_api.views.document import create_new_version
+from c2corg_api.views.missing_access import TRACKS_PER_ROUTE
 
 PREFIX = '/documents/missing-access'
 SITES = '?kind=climbing_sites'
@@ -241,6 +242,16 @@ def test_tracks_without_access(client, session, docs):
     document = _document(client, docs.route)
     assert document['outings_without_access'] == []
     assert document['suggestions'][0]['outings'] == 1
+
+
+def test_empty_tracks_are_not_counted(client, session, docs):
+    _outing(session, docs.route, track=f'SRID=3857;{_line(1000, 6000)}')
+    for _ in range(TRACKS_PER_ROUTE):
+        _outing(session, docs.route, track='SRID=3857;LINESTRING EMPTY')
+
+    document = _document(client, docs.route)
+    assert document['suggestions'][0]['outings'] == 1
+    assert document['outings_without_access'] == []
 
 
 def test_tracks_of_several_routes(client, session, docs):
