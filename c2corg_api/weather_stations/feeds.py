@@ -230,14 +230,15 @@ OVERLAP = timedelta(hours=4)
 OLDEST = timedelta(days=3)
 
 
-def window_start(now, until):
+def window_start(now, until, overlap=OVERLAP):
     """Return the time from which to ask a provider its data.
 
     `until`: the last time got by the previous harvest (ISO), None at the first.
+    `overlap`: how far behind that time data may still arrive.
     """
     start = now - OLDEST
     if until is not None:
-        previous = datetime.fromisoformat(until) - OVERLAP
+        previous = datetime.fromisoformat(until) - overlap
         start = max(start, min(now - WINDOW, previous))
     return start.replace(minute=0, second=0, microsecond=0)
 

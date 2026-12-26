@@ -25,7 +25,6 @@ from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy
 from c2corg_api.models import DBSession
 from c2corg_api.weather_stations import config, feeds
-from c2corg_api.weather_stations.feeds import window_start
 from c2corg_api.weather_stations.model import Station, station_id
 
 PROVIDER = 'arpa_lombardia'
@@ -45,6 +44,8 @@ DATA_SOURCE = 'data'
 # the clock of `data`: « ora solare », all year
 TZ = timezone(timedelta(hours=1))
 STEP = timedelta(minutes=10)
+# a sensor can be 6 hours and more behind the newest one
+OVERLAP = timedelta(hours=8)
 
 SENSOR_OF = {
     'Altezza Neve': 'snow_depth',
@@ -194,6 +195,11 @@ class ArpaLombardiaObservationsHarvester(Harvester):
         )
         written = feeds.save_observations(session, self.settings, observations)
         return Stored(published=bool(written), state={'until': last.isoformat()})
+
+
+def window_start(now, until):
+    """Return the time from which to ask the data (feeds.window_start)."""
+    return feeds.window_start(now, until, OVERLAP)
 
 
 def read_csv(content, expected, what):

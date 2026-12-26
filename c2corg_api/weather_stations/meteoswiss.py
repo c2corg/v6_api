@@ -18,10 +18,14 @@ of the hour.
 import csv
 import io
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
+
+import requests
 
 from c2corg_api.harvest.harvester import Harvester, Payload, Stored
 from c2corg_api.harvest.policy import Policy, Window
+from c2corg_api.models.weather_station import WeatherObservation
 from c2corg_api.weather_stations import config, feeds
 from c2corg_api.weather_stations.model import (
     AUTOMATIC,
@@ -173,15 +177,7 @@ class MeteoSwissSmnHarvester(_StationHarvester):
         )
         # a 304 of today's file would leave out the recent one
         today = feeds.get(self.url(source), None if need_recent else state)
-        recent = ''
-        if need_recent:
-            url = file_url('smn', source, 't_recent')
-            header = feeds.get(url, headers={'Range': 'bytes=0-2047'}).content
-            end = feeds.get(url, headers={'Range': f'bytes=-{RECENT_BYTES}'}).content
-            # whole lines of the station: not the header, nor a line cut
-            start = f'{source};'.encode()
-            lines = [line for line in end.splitlines() if line.startswith(start)]
-            recent = b'\n'.join([header.splitlines()[0], *lines]).decode(ENCODING)
+        recent = _recent_end(source) if need_recent else ''
         content = {'now': today.content.decode(ENCODING), 'recent': recent}
         return Payload(
             json.dumps(content).encode(),
@@ -217,6 +213,28 @@ class MeteoSwissSmnHarvester(_StationHarvester):
         return Stored(published=bool(written), state=state)
 
 
+def _recent_end(source):
+    """Return the header and the last lines of `_t_recent`, '' without them.
+
+    On 1 January it is missing or empty: that of today is still read.
+    """
+    url = file_url('smn', source, 't_recent')
+    try:
+        header = feeds.get(url, headers={'Range': 'bytes=0-2047'}).content
+        end = feeds.get(url, headers={'Range': f'bytes=-{RECENT_BYTES}'}).content
+    except requests.HTTPError as e:
+        # 416: an empty file has no range to give
+        if e.response is None or e.response.status_code not in (404, 416):
+            raise
+        return ''
+    if not header.strip():
+        return ''
+    # whole lines of the station: not the header, nor a line cut
+    start = f'{source};'.encode()
+    lines = [line for line in end.splitlines() if line.startswith(start)]
+    return b'\n'.join([header.splitlines()[0], *lines]).decode(ENCODING)
+
+
 class MeteoSwissNimeHarvester(_StationHarvester):
     """The manual stations (source: `ARO-nime`), a reading a day."""
 
@@ -240,9 +258,37 @@ class MeteoSwissNimeHarvester(_StationHarvester):
         observations = nime_observations(source, payload.content.decode(ENCODING))
         limit = feeds.now()
         written = feeds.save_observations(
-            session, self.settings, [o for o in observations if o.time <= limit]
+            session,
+            self.settings,
+            _keep_the_eve(session, [o for o in observations if o.time <= limit]),
         )
         return Stored(published=bool(written))
+
+
+def _keep_the_eve(session, observations):
+    """Keep what fell before the first day of the file, as stored.
+
+    The file holds the current year: what fell up to the morning of its first
+    day is on the line of the day before, which it has no more from 2 January
+    on, and a row is replaced as a whole. `observations`: in order of time.
+    """
+    if not observations:
+        return observations
+    first, *others = observations
+    stored = session.get(
+        WeatherObservation, (first.station_id, first.time), populate_existing=True
+    )
+    if first.new_snow is None and stored is not None:
+        extra = dict(first.extra or {})
+        if 'rre150d0' in (stored.extra or {}):
+            extra.setdefault('rre150d0', stored.extra['rre150d0'])
+        first = replace(
+            first,
+            new_snow=stored.new_snow,
+            new_snow_hours=stored.new_snow_hours,
+            extra=extra or None,
+        )
+    return [first, *others]
 
 
 def read_csv(content, expected, what):

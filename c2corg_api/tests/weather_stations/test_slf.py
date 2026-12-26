@@ -246,6 +246,31 @@ def test_study_plots(db_session, monkeypatch):
     assert row.extra == {'HNW_1D': 1.0}
 
 
+@pytest.mark.parametrize('kept', [1, 0])
+def test_study_plots_close_at_the_end_of_the_season(db_session, monkeypatch, kept):
+    """The list is of the plots observed: it may halve or empty."""
+    providers.freeze(monkeypatch, utc(2026, 12, 26, 7))
+    harvester = slf.SlfStudyPlotHarvester()
+    found = data('study_plot', PLOTS)
+    db_session.add(
+        HarvestSource(
+            id=harvester.source_id('study_plot'),
+            harvester=harvester.name,
+            next_run_at=NOW,
+            state={'stations': 100},
+        )
+    )
+    db_session.flush()
+    closed = {**found, 'stations': found['stations'][:kept], 'measurements': []}
+    harvester.store(db_session, 'study_plot', payload(closed))
+
+
+def test_study_plot_list_which_is_not_one(db_session):
+    found = {**data('study_plot', PLOTS), 'stations': {}}
+    with pytest.raises(ValueError, match='no list'):
+        slf.SlfStudyPlotHarvester().store(db_session, 'study_plot', payload(found))
+
+
 def test_no_study_plot_measurement_out_of_season(db_session):
     # no observer then, the stations stay
     found = {**data('study_plot', PLOTS), 'measurements': []}

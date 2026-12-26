@@ -137,6 +137,8 @@ class MeteotrentinoObservationsHarvester(Harvester):
     name = 'weather.meteotrentino.observations'
     policy = Policy(default_every=60)
     requests_per_minute = 10
+    # 150 kB by station and hour
+    keep_payloads_days = 0
 
     def __init__(self, settings=None):
         self.settings = settings

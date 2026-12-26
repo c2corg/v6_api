@@ -44,7 +44,9 @@ def response(data=b'', status=200, **headers):
     answer.__exit__ = Mock(return_value=False)
     answer.iter_content.return_value = [data]
     if status >= 400:
-        answer.raise_for_status.side_effect = requests.HTTPError(str(status))
+        answer.raise_for_status.side_effect = requests.HTTPError(
+            str(status), response=answer
+        )
     return answer
 
 

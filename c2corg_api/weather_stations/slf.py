@@ -135,7 +135,9 @@ class SlfStudyPlotHarvester(Harvester):
 
     def store(self, session, source, payload):
         data = json.loads(payload.content)
-        listed = _listed(session, self, source, data['stations'])
+        # the plots observed: fewer, or none, out of the season (no check_list)
+        if not isinstance(data['stations'], list):
+            raise ValueError(f'{self.name}: no list of stations')
         stations = [
             station_of(entry, {'snow_depth'}, MANUAL) for entry in data['stations']
         ]
@@ -147,7 +149,7 @@ class SlfStudyPlotHarvester(Harvester):
             if record['station_code'] in selected
         ]
         written = feeds.save_observations(session, self.settings, observations)
-        return Stored(published=bool(written), state=listed)
+        return Stored(published=bool(written))
 
 
 def _fetch(urls):

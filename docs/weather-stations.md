@@ -204,7 +204,7 @@ key. `weather_stations.<provider>.stations` (`weather_<provider>_stations`, stat
 environment small. A column not listed for a provider is null for it.
 
 A file which does not look as expected fails its source, and the stored data stays; so does a list of stations empty,
-or half of what it was.
+or half of what it was (not that of the SLF study plots, see below).
 
 ### SLF (`weather.slf.imis`, `weather.slf.study_plot`)
 
@@ -217,7 +217,8 @@ www.slf.ch** in digital products ([terms](https://www.slf.ch/en/services-and-pro
   one row an hour. The measurements are **means over the 30 minutes before**, so those read "at the hour" are of its
   second half. No history is asked: after more than a day without harvest, the hours in between stay empty.
 - **Study plots**, about 100 sites read by observers (`kind` `manual`, snow only), once a day around 06:00 UTC: the
-  measurements of the last 24 hours. A day without harvest is lost.
+  measurements of the last 24 hours. A day without harvest is lost. The list is that of the plots observed: it may
+  shrink or be empty out of the season, which is not a failure.
 
 | Column | IMIS | Study plots |
 | --- | --- | --- |
@@ -265,6 +266,9 @@ A manual station has often the abbreviation of an automatic one of the same plac
 - The **hourly files (`_h_`) are not used**: their temperature, humidity and wind are means of the hour, not a reading.
 - A row of a manual station merges two days of the file. The depth of D and the new snow up to D are published in the
   night after D.
+- The files of the current year start anew on 1 January. The new snow stored on the first row of `_d_recent.csv` (from
+  31 December) is kept when the file no longer has that day, and a missing or empty `_t_recent.csv` does not stop the
+  reading of `_t_now.csv`: it is asked for again at the next run.
 - Station `extra`: `station_canton`, `station_wigos_id`, `station_type_en`, `station_dataowner` (« MeteoSchweiz, SLF »
   for some), `station_data_since`, `station_height_barometer_masl`, `station_exposition_en`; `metadata_url`:
   `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth` only.
@@ -280,8 +284,9 @@ behind.
 - `weather.arpa_lombardia.stations`, weekly: the stations from 800 m up with a snow depth or a wind sensor without
   `datastop` (66), with all their sensors but the rivers'. Their sensors are the state of its source.
 - `weather.arpa_lombardia.observations`, every 30 minutes, one request (CSV): the last 6 hours; after a gap (or at
-  first) from 4 hours before the last time got, 3 days at most. A file which reaches `$limit` fails: rows would be
-  missing. The dataset starts at the 1st of the month: the first hour in it is not whole, and left out.
+  first) from 8 hours before the last time got (a sensor can be 6 hours and more behind the newest), 3 days at most. A
+  file which reaches `$limit` fails: rows would be missing. The dataset starts at the 1st of the month: the first hour
+  in it is not whole, and left out.
 
 | Column | `tipologia`, `idoperatore` (1 mean, 3 maximum, 4 sum) |
 | --- | --- |

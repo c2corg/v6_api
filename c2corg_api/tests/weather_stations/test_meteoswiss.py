@@ -13,6 +13,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+import requests
 
 from c2corg_api.harvest import runner
 from c2corg_api.harvest.harvester import NotModified, Payload, State
@@ -295,6 +296,79 @@ def test_days_of_a_manual_station(db_session):
     assert found[utc(2026, 12, 18, 6)].new_snow is None
     # nothing of the 25th measured yet after 06:00 the next day
     assert max(found) == utc(2026, 12, 25, 6)
+
+
+NIME_HEADER = 'station_abbr;reference_timestamp;rre150d0;hns000d0;hto000d0\n'
+
+
+def store_nime(session, *lines):
+    content = NIME_HEADER + ''.join(f'ARO;{line}\n' for line in lines)
+    meteoswiss.MeteoSwissNimeHarvester().store(
+        session, 'ARO-nime', Payload(content.encode())
+    )
+    return providers.observations(session, 'meteoswiss:ARO-nime')
+
+
+# the line of 1 January with and without what fell that day
+@pytest.mark.parametrize('line', ['01.01.2027 00:00;4;3;41', '01.01.2027 00:00;;;41'])
+def test_nime_new_year_keeps_what_fell_on_new_years_eve(db_session, monkeypatch, line):
+    """The file holds the current year: from 2 January, not 31 December."""
+    store_list(db_session)
+    providers.freeze(monkeypatch, utc(2027, 1, 1, 8))
+    found = store_nime(db_session, '31.12.2026 00:00;12.5;9;40')
+    eve = utc(2027, 1, 1, 6)
+    assert (found[eve].new_snow, found[eve].new_snow_hours) == (9, 24)
+
+    providers.freeze(monkeypatch, utc(2027, 1, 2, 8))
+    row = store_nime(db_session, line)[eve]
+    assert (row.snow_depth, row.new_snow, row.new_snow_hours) == (41, 9, 24)
+    assert row.extra == {'rre150d0': 12.5}
+
+
+def test_nime_first_day_of_a_first_harvest(db_session, monkeypatch):
+    store_list(db_session)
+    providers.freeze(monkeypatch, utc(2027, 1, 2, 8))
+    found = store_nime(db_session, '01.01.2027 00:00;4;3;41')
+    row = found[utc(2027, 1, 1, 6)]
+    assert (row.snow_depth, row.new_snow) == (41, None)
+    assert found[utc(2027, 1, 2, 6)].new_snow == 3
+
+
+@pytest.mark.parametrize(
+    'recent',
+    [
+        providers.response(status=404),
+        providers.response(status=416),
+        providers.response(b''),
+    ],
+)
+def test_today_without_the_recent_file(recent):
+    """1 January: `_t_recent` missing or empty."""
+    today = providers.content('meteoswiss_DAV_t_now.csv')
+
+    def get(url, **kwargs):
+        return providers.response(today) if url.endswith('t_now.csv') else recent
+
+    with patch.object(feeds.requests, 'get', side_effect=get):
+        fetched = meteoswiss.MeteoSwissSmnHarvester().fetch('DAV', State())
+    content = json.loads(fetched.content)
+    assert content['recent'] == ''
+    assert content['now'] == today.decode('cp1252')
+
+
+def test_a_recent_file_failing_otherwise():
+    today = providers.content('meteoswiss_DAV_t_now.csv')
+
+    def get(url, **kwargs):
+        if url.endswith('t_now.csv'):
+            return providers.response(today)
+        return providers.response(status=500)
+
+    with (
+        patch.object(feeds.requests, 'get', side_effect=get),
+        pytest.raises(requests.HTTPError),
+    ):
+        meteoswiss.MeteoSwissSmnHarvester().fetch('DAV', State())
 
 
 def test_nime_nothing_from_the_future(db_session, monkeypatch):

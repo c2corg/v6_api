@@ -241,9 +241,10 @@ def test_a_month_which_starts_in_the_window(db_session):
         # at first: 3 days
         (None, utc(2026, 12, 23, 19)),
         # the data 2 hours behind: 6 hours
-        ('2026-12-26T18:00:00+01:00', utc(2026, 12, 26, 13)),
+        # sensors behind the newest one: 8 hours before it
+        ('2026-12-26T18:00:00+01:00', utc(2026, 12, 26, 9)),
         # after a gap, or a feed behind: from a while before
-        ('2026-12-25T18:00:00+01:00', utc(2026, 12, 25, 13)),
+        ('2026-12-25T18:00:00+01:00', utc(2026, 12, 25, 9)),
         # never further
         ('2026-12-01T18:00:00+01:00', utc(2026, 12, 23, 19)),
     ],
@@ -270,9 +271,9 @@ def test_the_query(db_session):
         )
     query = parse_qs(urlsplit(get.call_args.args[0]).query)
     # UTC+1
-    assert query['$where'] == ["idsensore in ('9020') AND data > '2026-12-26T14:00:00'"]
+    assert query['$where'] == ["idsensore in ('9020') AND data > '2026-12-26T10:00:00'"]
     assert query['$limit'] == [str(arpa.DATA_LIMIT)]
-    assert fetched.since == utc(2026, 12, 26, 13)
+    assert fetched.since == utc(2026, 12, 26, 9)
     assert state['codes']
 
 

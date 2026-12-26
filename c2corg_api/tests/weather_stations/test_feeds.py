@@ -7,6 +7,7 @@ import pytest
 import requests
 from sqlalchemy import select
 
+from c2corg_api.harvest import runner
 from c2corg_api.harvest.harvester import NotModified, State
 from c2corg_api.models.weather_station import (
     WeatherObservation,
@@ -342,3 +343,27 @@ def test_the_list_is_built_again_once_in_ten_minutes_at_most():
     assert key(at(12, 9), at(12, 10)) == key(at(12, 9), at(19)) == at(12, 10)
     # a change after a quiet time is seen at once
     assert key(at(18, 55), at(19)) != key(at(12, 9), at(12, 10))
+
+
+# docs/harvest.md, "Weather stations (other open data)": the days payloads are kept
+PAYLOADS_KEPT = {
+    'weather.slf.imis': 0,
+    'weather.slf.study_plot': 1,
+    'weather.meteoswiss.stations': 1,
+    'weather.meteoswiss.smn': 1,
+    'weather.meteoswiss.nime': 7,
+    'weather.arpa_lombardia.stations': 1,
+    'weather.arpa_lombardia.observations': 0,
+    'weather.bolzano': 1,
+    'weather.meteotrentino.stations': 1,
+    'weather.meteotrentino.observations': 0,
+    'weather.meteotrentino.snow_plots': 1,
+    'weather.tirol': 1,
+    'weather.geosphere.stations': 1,
+    'weather.geosphere.observations': 0,
+}
+
+
+def test_payloads_kept():
+    kept = {h.name: h.keep_payloads_days for h in runner.harvesters()}
+    assert {name: kept[name] for name in PAYLOADS_KEPT} == PAYLOADS_KEPT
