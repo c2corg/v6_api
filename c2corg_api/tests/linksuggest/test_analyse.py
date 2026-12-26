@@ -153,6 +153,8 @@ def escalier():
         # the capital of a sentence, a line or a heading tells nothing
         ("Escalade. L'Escalier croulant est à droite.", None),
         ("## L'Escalier croulant", None),
+        ("Approche\nL'Escalier croulant est à droite.", None),
+        ("Approche\r\n  L'Escalier croulant est à droite.", None),
     ],
 )
 def test_name_mostly_in_lower_case_elsewhere(text, matched):
@@ -186,6 +188,12 @@ def test_name_mostly_in_lower_case_elsewhere_with_one_significant_word():
     text = 'Las vías de la Cara Este.'
     assert adds(suggest(index, text, lang='es'))
     assert adds(suggest(index, text, lang='es', cap_rates={'cara este': 0.28})) == []
+    # a direction in one letter
+    index = route_index(Target('r', {'fr': 'Couloir N de la Blanche'}))
+    text = 'Descendre par le Couloir N de la Blanche.'
+    rates = {'couloir n de la blanche': 0.28}
+    assert adds(suggest(index, text))
+    assert adds(suggest(index, text, cap_rates=rates)) == []
 
 
 def test_short_name_of_an_associated_waypoint_only():

@@ -45,6 +45,7 @@ _NOT_SIGNIFICANT = (
     | GENERIC_KEYS
     | PARTICLES
     | set('norte sur este oeste ovest ost north south east west normal'.split())
+    | set('n s e w o ne nw no se sw so'.split())
 )
 
 
@@ -129,14 +130,18 @@ def _spans(keys, masked):
         i += n
 
 
-def _written_as_name(key, capitalized, sentence_start):
+def _written_as_name(key, capitalized, sentence_start, before):
     """Tell whether a mention is a name, however the other texts write it.
 
-    Capitalized within a sentence, with two words or more that are neither
-    articles, generic nor directions: "l'Escalier croulant", a route that most outings
-    write in lower case. One such word is not enough ("le Grand Plan").
+    Capitalized within a sentence and a line (`before`: the text before it),
+    with two words or more that are neither articles, generic nor directions:
+    "l'Escalier croulant", a route that most outings write in lower case. One
+    such word is not enough ("le Grand Plan").
     """
     if not capitalized or sentence_start:
+        return False
+    # `sentence_start` does not see the end of a line without punctuation
+    if before.rstrip(' \t').endswith('\n'):
         return False
     return sum(w not in _NOT_SIGNIFICANT for w in key.split()) >= 2
 
@@ -148,13 +153,16 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
     if points is None:
         points = index.references(doc_id, neighbours)
     result = []
+    masked = mask(text)
     for start, end, key, capitalized, sentence_start, noun_before, longer in spans(
-        index, mask(text)
+        index, masked
     ):
         if longer:
             continue
         everyday = cap_rates.get(key, 1.0) < MIN_CAP_RATE
-        if everyday and not _written_as_name(key, capitalized, sentence_start):
+        if everyday and not _written_as_name(
+            key, capitalized, sentence_start, masked[:start]
+        ):
             continue
         candidates = index.candidates(key)
         n_candidates = sum(1 for t in candidates if t != doc_id)
