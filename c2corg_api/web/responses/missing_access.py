@@ -37,6 +37,18 @@ class SuggestedAccess(Inline):
         description='The waypoint of the route this access is linked to, its hut '
         'for example. null: suggested for its distance only.'
     )
+    outings: int = Field(
+        description='The outings of this route only, among the last ten with a '
+        'track, whose track starts within 1 km of this access, or else ends there. '
+        '0 for a waypoint.'
+    )
+
+
+class OutingWithoutAccess(Inline):
+    """An outing whose track is not near any access."""
+
+    document_id: int
+    title: str | None
 
 
 class MissingAccessDismissal(Inline):
@@ -56,8 +68,14 @@ class DocumentWithoutAccess(SuggestedDocument):
     )
     geometry: PointGeometry | None
     suggestions: list[SuggestedAccess] = Field(
-        description='The accesses of the waypoints of the route (three at most), '
+        description='The accesses the tracks of its outings are near, the most '
+        'outings first, then those of the waypoints of the route (three at most), '
         'then the others of the six nearest ones, within 20 km.'
+    )
+    outings_without_access: list[OutingWithoutAccess] = Field(
+        description='The last outings with a track (three at most), when none is '
+        'near an access: one may have to be created. Empty otherwise, and for a '
+        'waypoint.'
     )
     dismissed: MissingAccessDismissal | None = Field(
         description='null: not told to need no access.'
