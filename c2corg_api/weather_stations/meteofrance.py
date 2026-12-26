@@ -207,10 +207,12 @@ class MeteoFranceStationsHarvester(Harvester):
             code: window if previous and station.id in known else None
             for code, station in stations.items()
         }
+        manual = {s.id for s in stations.values() if s.kind == MANUAL}
         written = summaries = 0
         for rows in observations(payload.content, since):
             ended = []
-            written += store.save_observations(session, _retained(rows, kept, ended))
+            retained = _retained(rows, kept, ended, manual)
+            written += store.save_observations(session, retained)
             summaries += days.save_days(session, ended)
         log.info(
             'Météo-France %s: %d stations, %d observations and %d days written',
@@ -225,12 +227,12 @@ class MeteoFranceStationsHarvester(Harvester):
         )
 
 
-def _retained(rows, kept, summaries):
+def _retained(rows, kept, summaries, manual):
     """Yield the observations of a station to store: those of the retention.
 
     The summaries of the days of all of them are added to `summaries`.
     """
-    summarizer = days.Summarizer()
+    summarizer = days.Summarizer(manual)
     for o in rows:
         summaries += summarizer.add(o)
         if o.time >= kept:

@@ -1,0 +1,99 @@
+{
+ "title": "TAWES",
+ "parameters": [
+  {
+   "name": "SCHNEE",
+   "long_name": "Schneehöhe",
+   "desc": "Gesamtschneehöhe 10 Minuten aus Schneepegelmessung",
+   "unit": "cm"
+  },
+  {
+   "name": "TL",
+   "long_name": "Lufttemperatur",
+   "desc": "Lufttemperatur 10 Minuten",
+   "unit": "°C"
+  }
+ ],
+ "frequency": "10min",
+ "type": "station",
+ "mode": "historical",
+ "response_formats": [
+  "geojson",
+  "csv"
+ ],
+ "start_time": "2026-09-25T00:10+00:00",
+ "end_time": "2026-12-26T20:00+00:00",
+ "stations": [
+  {
+   "type": "INDIVIDUAL",
+   "id": "11343",
+   "name": "SONNBLICK - AUTOM.",
+   "state": "Salzburg",
+   "lat": 47.05416666666667,
+   "lon": 12.9575,
+   "altitude": 3109.0,
+   "valid_from": "1997-08-31T00:00:00",
+   "valid_to": "2027-12-26T20:07:31",
+   "has_sunshine": false,
+   "has_global_radiation": false,
+   "is_active": true
+  },
+  {
+   "type": "INDIVIDUAL",
+   "id": "11266",
+   "name": "ACHENKIRCH CAMPINGPLATZ",
+   "state": "Tirol",
+   "lat": 47.49944444444444,
+   "lon": 11.706666666666665,
+   "altitude": 931.0,
+   "valid_from": "2016-06-28T00:00:00",
+   "valid_to": "2027-12-26T20:07:31",
+   "has_sunshine": false,
+   "has_global_radiation": false,
+   "is_active": true
+  },
+  {
+   "type": "INDIVIDUAL",
+   "id": "11125",
+   "name": "ALPBACH",
+   "state": "Tirol",
+   "lat": 47.39694444444444,
+   "lon": 11.940277777777778,
+   "altitude": 929.0,
+   "valid_from": "2007-10-22T00:00:00",
+   "valid_to": "2027-12-26T20:07:31",
+   "has_sunshine": false,
+   "has_global_radiation": false,
+   "is_active": true
+  },
+  {
+   "type": "INDIVIDUAL",
+   "id": "11330",
+   "name": "MAYRHOFEN",
+   "state": "Tirol",
+   "lat": 47.1625,
+   "lon": 11.851666666666667,
+   "altitude": 640.0,
+   "valid_from": "2007-08-28T00:00:00",
+   "valid_to": "2027-12-26T20:07:31",
+   "has_sunshine": false,
+   "has_global_radiation": false,
+   "is_active": true
+  },
+  {
+   "type": "INDIVIDUAL",
+   "id": "11384",
+   "name": "HIRSCHENKOGEL",
+   "state": "Niederösterreich",
+   "lat": 47.623333333333335,
+   "lon": 15.833333333333334,
+   "altitude": 1318.0,
+   "valid_from": "1994-06-13T00:00:00",
+   "valid_to": "2025-05-21T00:00:00",
+   "has_sunshine": false,
+   "has_global_radiation": false,
+   "is_active": false
+  }
+ ],
+ "id_type": "Synop"
+}

@@ -38,6 +38,9 @@ log = logging.getLogger(__name__)
 # after that; Redis keeps it an hour, under a key that changes with the data
 CACHE_CONTROL = 'public, max-age=600'
 EXPIRATION = caching.REDIS_TTL[caching.cache_weather_stations]
+# the list is built again at most once in this time: with sources harvested
+# station by station, something changes every minute
+LIST_SLOT = timedelta(minutes=10)
 # without an observation for this long, a station is not listed
 ACTIVE = timedelta(days=7)
 EARTH_RADIUS = 6371008.8
@@ -204,7 +207,7 @@ def weather_stations(
             ).one()
             day, regions = _regions(session)
             features = _cached(
-                f'list:{count}:{updated}:{day}:{regions}',
+                f'list:{count}:{_list_time(updated)}:{day}:{regions}',
                 lambda: _all_features(session, day),
             )
     except SQLAlchemyError:
@@ -247,6 +250,27 @@ def weather_stations(
             key=lambda f: (f['properties']['distance'], f['id']),
         )[:limit]
     return _answer(request, {'type': 'FeatureCollection', 'features': features})
+
+
+def _list_time(updated):
+    """Return what the key of the list holds of the last change of a station.
+
+    The current slot of 10 minutes while something changes, then the one after
+    the last change: a list is at most that old, and is not built again while
+    nothing changes.
+    """
+    if updated is None:
+        return None
+    return min(_slot(_now()), _slot(updated) + LIST_SLOT)
+
+
+def _slot(moment):
+    seconds = LIST_SLOT.total_seconds()
+    return datetime.fromtimestamp(moment.timestamp() // seconds * seconds, UTC)
+
+
+def _now():
+    return datetime.now(UTC)
 
 
 def weather_station_observations(request: Request, id: StationId, days: Days = 7):

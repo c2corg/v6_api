@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfRilievo_neve xmlns="http://www.meteotrentino.it/">
+  <rilievo_neve>
+    <dataMis>26/12/2026 00:00:00</dataMis>
+    <codStaz>1PEI</codStaz>
+    <oraDB>1000</oraDB>
+    <ww>00</ww>
+    <n>0</n>
+    <v>4</v>
+    <vq1>2</vq1>
+    <vq2>2</vq2>
+    <ta>4  </ta>
+    <tmin>-2 </tmin>
+    <tmax>8  </tmax>
+    <hs>072</hs>
+    <hn>000</hn>
+    <fi>///</fi>
+    <t10>-4 </t10>
+    <t30>-2 </t30>
+    <pr>011</pr>
+    <cs>23</cs>
+    <s>2</s>
+    <b>0</b>
+  </rilievo_neve>
+  <rilievo_neve>
+    <dataMis>25/12/2026 00:00:00</dataMis>
+    <codStaz>35VC</codStaz>
+    <oraDB>831</oraDB>
+    <ww>60</ww>
+    <n>8</n>
+    <v>2</v>
+    <vq1>1</vq1>
+    <vq2>0</vq2>
+    <ta>3  </ta>
+    <tmin>0  </tmin>
+    <tmax>4  </tmax>
+    <hs>080</hs>
+    <hn>807</hn>
+    <fi>120</fi>
+    <t10>-1 </t10>
+    <t30>-1 </t30>
+    <pr>028</pr>
+    <cs>21</cs>
+    <s>1</s>
+    <b>0</b>
+  </rilievo_neve>
+  <rilievo_neve>
+    <dataMis>25/12/2026 00:00:00</dataMis>
+    <codStaz>35VC</codStaz>
+    <oraDB>830</oraDB>
+    <ww>60</ww>
+    <n>8</n>
+    <v>2</v>
+    <vq1>1</vq1>
+    <vq2>0</vq2>
+    <ta>3  </ta>
+    <tmin>0  </tmin>
+    <tmax>4  </tmax>
+    <hs>089</hs>
+    <hn>807</hn>
+    <fi>120</fi>
+    <t10>-1 </t10>
+    <t30>-1 </t30>
+    <pr>028</pr>
+    <cs>21</cs>
+    <s>1</s>
+    <b>0</b>
+  </rilievo_neve>
+  <rilievo_neve>
+    <dataMis>25/12/2026 00:00:00</dataMis>
+    <codStaz>25TO</codStaz>
+    <oraDB>830</oraDB>
+    <ww>00</ww>
+    <n>5</n>
+    <v>3</v>
+    <vq1>3</vq1>
+    <vq2>2</vq2>
+    <ta>4  </ta>
+    <tmin>1  </tmin>
+    <tmax>4  </tmax>
+    <hs>083</hs>
+    <hn>999</hn>
+    <fi>///</fi>
+    <t10>-1 </t10>
+    <t30>-1 </t30>
+    <pr>023</pr>
+    <cs>21</cs>
+    <s>5</s>
+    <b>0</b>
+  </rilievo_neve>
+  <rilievo_neve>
+    <dataMis>22/12/2026 00:00:00</dataMis>
+    <codStaz>19PF</codStaz>
+    <oraDB>1100</oraDB>
+    <ww>44</ww>
+    <n>6</n>
+    <v>3</v>
+    <vq1>/</vq1>
+    <vq2>/</vq2>
+    <ta>2  </ta>
+    <tmin>// </tmin>
+    <tmax>// </tmax>
+    <hs>018</hs>
+    <hn>818</hn>
+    <fi>442</fi>
+    <t10>0  </t10>
+    <t30>// </t30>
+    <pr>010</pr>
+    <cs>21</cs>
+    <s>2</s>
+    <b>0</b>
+  </rilievo_neve>
+  <rilievo_neve>
+    <dataMis>21/12/2026 00:00:00</dataMis>
+    <codStaz>26SP</codStaz>
+    <oraDB>820</oraDB>
+    <ww>00</ww>
+    <n>8</n>
+    <v>2</v>
+    <vq1>0</vq1>
+    <vq2>0</vq2>
+    <ta>-1 </ta>
+    <tmin>-3 </tmin>
+    <tmax>3  </tmax>
+    <hs>064</hs>
+    <hn>815</hn>
+    <fi>160</fi>
+    <t10>-1 </t10>
+    <t30>-1 </t30>
+    <pr>008</pr>
+    <cs>11</cs>
+    <s>1</s>
+    <b>0</b>
+  </rilievo_neve>
+  <rilievo_neve>
+    <dataMis>21/12/2026 00:00:00</dataMis>
+    <codStaz>11AN</codStaz>
+    <oraDB>800</oraDB>
+    <ww>69</ww>
+    <n>8</n>
+    <v>1</v>
+    <vq1>/</vq1>
+    <vq2>/</vq2>
+    <ta>1  </ta>
+    <tmin>1  </tmin>
+    <tmax>3  </tmax>
+    <hs>000</hs>
+    <hn>899</hn>
+    <fi>///</fi>
+    <t10>// </t10>
+    <t30>// </t30>
+    <pr>///</pr>
+    <cs>//</cs>
+    <s>/</s>
+    <b>/</b>
+  </rilievo_neve>
+</ArrayOfRilievo_neve>

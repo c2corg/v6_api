@@ -1,6 +1,9 @@
 """What a harvester gives: a station and its observations, in common units.
 
 The meaning of each field, and what goes in `extra`: docs/weather-stations.md.
+Nothing of a reading which is stored is lost: it is in a column or in `extra`.
+The sources finer than an hour are stored as one row an hour: the other readings
+are not stored (weather_stations.feeds).
 """
 
 from dataclasses import dataclass, field, fields
