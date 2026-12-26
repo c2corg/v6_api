@@ -502,24 +502,12 @@ The routes of a backfilled outing get their [facts](#facts-of-a-route) the same 
 its route pages in the step (40 requests a step, shared between route pages and reports), and a skitour.fr step also reads one page of the topos into the lookup cache
 (an outing whose topo is not cached yet has no facts until the harvest or a later step reads it again).
 
-**Production only, opt-in.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
-environment of the scheduler: set it on the workers VM only, next to `SKITOUR_API_KEY`, then restart the scheduler;
+**Production only.** Nothing runs unless `PARTNERS_BACKFILL_SOURCES` (`all` or a list) is set in the
+environment of the scheduler. The production compose file (c2corg/v6-docker-compose) sets it to `all`;
 unset it when every source is `done` and, for skitour and gulliver, its `routes.done` is true too (the routes walk is
 separate). The route details wait in `partner_lookups`, which the harvest purges after its retention: if a routes walk
-is interrupted for longer, `--reset` it. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR`,
+is interrupted for longer, `--reset` it. A run starts no new source after 25 minutes, and the next run begins with the source whose last step is the oldest, so a slow source (bivouak: 10 minutes a step) never starves the others when a run goes over the interval (the scheduler skips a tick while a run is going). `PARTNERS_BACKFILL_EVERY_MINUTES` (30), `PARTNERS_BACKFILL_FLOOR` (10 seasons back),
 `PARTNERS_BACKFILL_TRACKS` and `PARTNERS_BACKFILL_TRACKS_INTERVAL_SECONDS` tune it.
-
-**Floor** (the oldest outing date imported). By default the start of the season 8 seasons ago for skitour.fr and
-gulliver.it (2019-09-01 in December 2026), 5 for the others (2022-09-01); `PARTNERS_BACKFILL_FLOOR`, when set, is the
-floor of every source. When it is lower than the one of a walk's last step (`floor` of its state), a skitour.fr or
-gulliver.it walk goes on to it, also when it was `done`: skitour.fr reads the older seasons from where it stopped;
-gulliver.it starts over from the first route, since the route pages it passed dropped their older reports. The reports
-already stored are not asked again: that is about 40 000 requests for the route pages, plus about one for each older
-report (roughly 27 000 estimated for the 3 seasons), so about 5 weeks at the default settings (an estimate, not
-measured). The other walks need `--reset`.
-
-**Warning:** a step run with a `--floor` temporarily later than the stored one (`floor` of the state) stores it, and the
-next normal step, whose floor is lower, restarts gulliver.it's walk from the first route.
 
 **Routes of the outings stored before the table** (`jobs/backfill_partner_routes.py`, tracking issue
 [#2958](https://github.com/c2corg/v6_api/issues/2958); an alternative to `make fill-partner-routes`, which reads
@@ -532,6 +520,9 @@ step, through `store_routes` with those facts, so the rows of `partner_routes` g
 (the places of the route) and the links derived from the outings. Idempotent (the upsert merges). The bivouak.net and
 gipfelbuch.ch routes have no facts to read: `make fill-partner-routes` writes them. `PARTNERS_BACKFILL_ROUTES` (or
 `--routes N`) sets the requests a step, 0 only replays what is cached.
+
+**An earlier floor** than the last step's starts the walk of the source over, and its routes step with it, also when
+they were `done`.
 
 **State.** `GET /partner-outings/backfill` (public, read only): per source the walk (`status`, `cursor`, `done`,
 `steps`, `last_run_at`, `detail`) and what it stored: `outings`, `with_routes` / `routes_unread`, `with_waypoints`,
@@ -892,8 +883,7 @@ in place.
   header `X-Request-Type: fetch`, as the route page does when a report is unfolded, answers its texts, snow line and
   GPX track only. Both kinds of address are read from the site's answers: one outside `https://www.gulliver.it` is not
   asked, and a redirect is followed only on the same host over https (counted in the budget). A step makes 40 requests, route pages and reports together, so it reads fewer routes where there is
-  more to read: about five weeks at a step every 30 minutes for 5 seasons (some 25 000 to 30 000 reports besides the
-  routes, estimated; an earlier [floor](#backfill-temporary) adds its own). A
+  more to read: about five weeks at a step every 30 minutes (some 25 000 to 30 000 reports besides the routes). A
   route with more reports than a step can read is resumed (`route`, `below` in the cursor). A route page or report
   that does not answer is skipped, not asked again: the step ends `degraded` (`route_unread`, `report_unread`, both
   also `lookup_failed`), and 3 in a row make it `down`, the cursor kept.
