@@ -1,0 +1,11 @@
+station_abbr;parameter_shortname;meas_cat_nr;data_since;data_till;owner
+ABG;hns000d0;1;31.03.2013 00:00;;MeteoSchweiz
+ABG;hto000d0;1;01.04.2013 00:00;;MeteoSchweiz
+ABO;hns000d0;1;31.12.1965 00:00;31.12.2013 23:59;MeteoSchweiz
+ABO;hns000d0;1;01.01.2014 00:00;;WSL-Institut für Schnee- und Lawinenforschung SLF
+ABO;hto000d0;1;01.11.1965 00:00;31.12.2013 23:59;MeteoSchweiz
+ABO;hto000d0;1;01.01.2014 00:00;;WSL-Institut für Schnee- und Lawinenforschung SLF
+ARO;hns000d0;1;01.01.1890 00:00;15.12.2015 23:59;MeteoSchweiz
+ARO;hns000d0;1;16.12.2015 00:00;;WSL-Institut für Schnee- und Lawinenforschung SLF
+ARO;hto000d0;1;01.07.1949 00:00;15.12.2015 23:59;MeteoSchweiz
+ARO;hto000d0;1;16.12.2015 00:00;;WSL-Institut für Schnee- und Lawinenforschung SLF

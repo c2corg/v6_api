@@ -254,6 +254,15 @@ def test_numbers():
         assert feeds.number(value) is None
 
 
+def test_values_of_extra():
+    for text, expected in (('1', 1), ('1.5', 1.5), ('-0.2', -0.2), ('x', 'x')):
+        found = feeds.value(text)
+        assert (found, type(found)) == (expected, type(expected))
+    # they could not be written back the same
+    for text in ('007', '1.50', '1e3', 'nan', ''):
+        assert feeds.value(text) == text
+
+
 def response(content=b'{}', status=200, headers=None):
     answer = Mock(status_code=status, headers=headers or {})
     answer.__enter__ = Mock(return_value=answer)

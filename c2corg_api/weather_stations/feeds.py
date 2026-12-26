@@ -191,6 +191,16 @@ def number(value):
     return found if math.isfinite(found) else None
 
 
+def value(text):
+    """Return a text as a number when it can be written back the same."""
+    try:
+        integer = int(text)
+    except ValueError:
+        found = number(text)
+        return found if found is not None and repr(found) == text else text
+    return integer if str(integer) == text else text
+
+
 @dataclass(frozen=True)
 class Reading:
     """What a station gives at a time, at a cadence finer than an hour.

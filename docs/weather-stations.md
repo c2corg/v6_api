@@ -235,6 +235,40 @@ www.slf.ch** in digital products ([terms](https://www.slf.ch/en/services-and-pro
 - Station `extra`: `canton_code`, `type` (IMIS: `SNOW_FLAT`, `SNOW_SLOPE`, `WIND`, `FLOWCAPT`). `sensors`: those with a
   value in the files read so far; the study plots have `snow_depth`. Liechtenstein has a few stations (`country` `LI`).
 
+### MeteoSwiss (`weather.meteoswiss.*`)
+
+CSV files by station on `data.geo.admin.ch` (`;`, Windows-1252, ETag), [CC BY 4.0, « Source:
+MeteoSwiss »](https://opendatadocs.meteoswiss.ch/general/terms-of-use). Times are UTC; for 10 minutes and an hour
+[they end the interval, for a day and more they start
+it](https://opendatadocs.meteoswiss.ch/general/download).
+
+| Harvester | Stations kept | Reads |
+| --- | --- | --- |
+| `weather.meteoswiss.stations` | | the lists and data inventories of both networks, weekly; the codes kept are its state |
+| `weather.meteoswiss.smn` | SwissMetNet (automatic), from 800 m, snow or wind: 72, 34 with snow | by station, every hour: `_t_now.csv` (today); once a day from 03:30 UTC, and at its first run, the end of `_t_recent.csv` (up to yesterday, 7 MB a year: two `Range` requests) |
+| `weather.meteoswiss.nime` | manual precipitation stations from 800 m measuring the snow: 111 | by station: `_d_recent.csv` (the days of the year), every hour from 03:30 to 10:00 UTC, else every 6 |
+
+A manual station has often the abbreviation of an automatic one of the same place (25 among those kept): its code is
+`<abbr>-nime` (`meteoswiss:ARO-nime`). Country `CH` (`LI` for the canton `FL`).
+
+| Column | SMN, `_t_now.csv` | NIME, `_d_recent.csv` |
+| --- | --- | --- |
+| `snow_depth` | `htoauts0` (cm) | `hto000d0`: of the day D, at D 06:00 UTC |
+| `new_snow`, `new_snow_hours` | | `hns000d0` of the day D: D 06:00 to D+1 06:00, on the row of D+1 06:00; 24 |
+| `temperature`; `_min`, `_max` | `tre200s0`; of the readings of the hour | |
+| `wind_speed`, `wind_direction` | `fkl010z0` (m/s, mean of 10 minutes), `dkl010z0` | |
+| `wind_gust` | `fkl010z1` (m/s, 1 s), the largest of the hour; no direction | |
+| `humidity` | `ure200s0` | |
+| `precipitation_1h` | `rre150z0`, the six of the hour | |
+| `extra` | the other parameters, `fu3010*` (the wind in km/h) among them | `rre150d0` (mm, of the same 24 hours as `hns000d0`, on its row) |
+
+- The **hourly files (`_h_`) are not used**: their temperature, humidity and wind are means of the hour, not a reading.
+- A row of a manual station merges two days of the file. The depth of D and the new snow up to D are published in the
+  night after D.
+- Station `extra`: `station_canton`, `station_wigos_id`, `station_type_en`, `station_dataowner` (« MeteoSchweiz, SLF »
+  for some), `station_data_since`, `station_height_barometer_masl`, `station_exposition_en`; `metadata_url`:
+  `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth` only.
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from

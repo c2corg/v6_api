@@ -395,6 +395,9 @@ def test_enabled_harvesters():
         'weather.arpa_piemonte.archive',
         'weather.slf.imis',
         'weather.slf.study_plot',
+        'weather.meteoswiss.stations',
+        'weather.meteoswiss.smn',
+        'weather.meteoswiss.nime',
     ]
 
 

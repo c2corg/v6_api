@@ -382,6 +382,9 @@ the scheduler.
 | --- | --- | --- | --- |
 | `weather.slf.imis` | `imis`: 4 files, some 5 MB | every 30 minutes | none |
 | `weather.slf.study_plot` | `study_plot`: 2 files | every 30 minutes from 06:15 to 10:00 UTC, else 3 hours | 1 day |
+| `weather.meteoswiss.stations` | `list`: 4 files | weekly | 1 day |
+| `weather.meteoswiss.smn` | a station of the list, 10 a minute | every hour | 1 day |
+| `weather.meteoswiss.nime` | a station of the list, 10 a minute | every hour from 03:30 to 10:00 UTC, else 6 hours | 7 days |
 
 ## Read path and caching
 

@@ -69,6 +69,11 @@ def harvesters(settings=None):
         ArpaPiemonteArchiveHarvester,
     )
     from c2corg_api.weather_stations.meteofrance import MeteoFranceStationsHarvester
+    from c2corg_api.weather_stations.meteoswiss import (
+        MeteoSwissNimeHarvester,
+        MeteoSwissSmnHarvester,
+        MeteoSwissStationsHarvester,
+    )
     from c2corg_api.weather_stations.slf import SlfImisHarvester, SlfStudyPlotHarvester
 
     return [
@@ -85,6 +90,9 @@ def harvesters(settings=None):
         ArpaPiemonteArchiveHarvester(settings),
         SlfImisHarvester(settings),
         SlfStudyPlotHarvester(settings),
+        MeteoSwissStationsHarvester(),
+        MeteoSwissSmnHarvester(settings),
+        MeteoSwissNimeHarvester(settings),
     ]
 
 
