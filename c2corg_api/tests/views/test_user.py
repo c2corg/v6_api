@@ -717,15 +717,45 @@ def test_password_reset_ends_the_sessions(
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
-def test_password_reset_opens_a_new_session(
-    _send_email, client, session, user_ids, discourse
-):
+def test_password_reset_opens_no_session(_send_email, client, session, user_ids):
     user_id = user_ids['contributor']
 
     body = _reset_password(client, _send_email, session.get(User, user_id).email)
 
-    body = get_json_with_token(client, '/users/account', body['token'], status=200)
-    assert_body_equal(body, 'name', 'Contributor')
+    assert body == {}
+    assert session.query(Token).filter(Token.userid == user_id).count() == 0
+    # the user signs in with the new password
+    body = send_json(
+        client,
+        'post',
+        '/users/login',
+        {'username': 'contributor', 'password': 'New$Password1'},  # nosec - test
+    ).json
+    assert body['id'] == user_id
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_password_reset_of_an_account_blocked_meanwhile(
+    _send_email, client, session, user_ids
+):
+    user = session.get(User, user_ids['contributor'])
+    password = user.password
+    send_json(client, 'post', '/users/request_password_change', {'email': user.email})
+    nonce = extract_nonce(_send_email, 'change_password')
+    user.blocked = True
+    session.flush()
+
+    body = send_json(
+        client,
+        'post',
+        f'/users/validate_new_password/{nonce}',
+        {'password': 'New$Password1'},  # nosec - test fixture
+        status=403,
+    ).json
+
+    assert_errors_contain(body, 'Forbidden', 'account blocked')
+    session.refresh(user)
+    assert user.password == password
 
 
 @patch('c2corg_api.emails.email_service.EmailService._send_email')
