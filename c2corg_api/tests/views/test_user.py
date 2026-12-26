@@ -1709,6 +1709,19 @@ def test_renew_locks_the_user(client, tokens, user_locks):
     assert len(user_locks) == 1
 
 
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_nonce_read_with_the_user_locked(
+    _send_email, client, session, user_ids, user_locks
+):
+    # of two requests with the link of an email, the second one waits for the
+    # first, and finds the nonce used: the lock is taken by the query of the nonce
+    email = session.get(User, user_ids['contributor']).email
+    _reset_password(client, _send_email, email)
+
+    nonce = extract_nonce(_send_email, 'change_password')
+    assert hash_nonce(nonce) in user_locks[0].values()
+
+
 def test_concurrent_renewals_give_one_token(client, settings, passwords, monkeypatch):
     # two renewals of a token read its expiry before either revokes it: the
     # second one finds the token renewed when it revokes it, and is refused

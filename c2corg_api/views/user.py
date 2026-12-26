@@ -318,6 +318,8 @@ def validate_user_from_nonce(purpose, request, **kwargs):
         request.errors.add('querystring', 'nonce', 'invalid nonce')
     else:
         now = datetime.datetime.now(datetime.UTC)
+        # a nonce is used once: of two requests with the same one, the second
+        # waits here for the end of the first, then no longer finds the nonce
         user = (
             DBSession.query(User)
             .filter(
@@ -326,6 +328,8 @@ def validate_user_from_nonce(purpose, request, **kwargs):
                     User.validation_nonce_expire > now,
                 )
             )
+            .populate_existing()
+            .with_for_update()
             .first()
         )
         if user is None:
