@@ -400,6 +400,7 @@ def test_enabled_harvesters():
         'weather.meteoswiss.nime',
         'weather.arpa_lombardia.stations',
         'weather.arpa_lombardia.observations',
+        'weather.bolzano',
     ]
 
 

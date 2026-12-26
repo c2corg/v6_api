@@ -299,6 +299,33 @@ behind.
   `extra.stato` gives the state of the values which are not `VA` in the reading at the hour.
 - Station `extra`: `sensori` (`{tipologia: idsensore}`), `provincia`, `note`. The place is that of the snow sensor.
 
+### South Tyrol (`weather.bolzano`)
+
+The web service of the [weather open data of the Province of Bolzano](https://data.civis.bz.it/dataset/p-bz-southtyrolean-weatherservice-weatherstations),
+CC0 1.0, « Provincia autonoma di Bolzano - Alto Adige », no key:
+`api-weather.services.siag.it/api/v2/station?categoryId=<n>`, the valley (1) and the mountain (3) stations, both every
+hour (one source). Kept: from 800 m up with `HS` (snow depth), `WG` or `WR` (wind) in their `measurements` (about 80).
+
+It gives **the latest values only** (written every 10 minutes): one row by station and harvest, at the time it gives, no
+hourly aggregation, no history. Hours without a harvest stay empty, and the gusts of a day are **understated**.
+
+- `lastUpdated` has no zone: the clock of `Europe/Rome` (UTC+1 seen in winter; **summer not checked**). In summer, a
+  newest time 50 minutes old or more fails the source: the feed is stopped, or stays at UTC+1. A station without
+  `lastUpdated` is left out; a value older than the last one of its station changes nothing.
+- `--` is missing (null). Units from the dataset's description.
+
+| Column | Field |
+| --- | --- |
+| `snow_depth` | `hs` (cm) |
+| `temperature` | `t` (°C) |
+| `wind_speed` | `ff` (km/h, mean; its period is not said) |
+| `wind_gust` | `wMax` (**km/h**; its period is not said; no direction) |
+| `wind_direction` | `dd`, eight compass sectors (`N`, `NE`...): the degrees of their middle |
+| `humidity` | `rh` |
+| `extra` | `n` (mm **since midnight**, so not `precipitation_1h`), `p` (hPa), `gs` (global radiation, W/m²), `sd` (sunshine, h:min), `wt` (water, °C), `q`, `w` |
+
+Station `extra`: `id`, `categoryId`, `lwdType`, `measurements`, `visibility` and `zoomLevel` (of their map).
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from

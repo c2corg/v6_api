@@ -180,6 +180,28 @@ def on_time(observations, what):
     return [o for o in observations if o.time <= limit]
 
 
+def save_latest_values(session, settings, observations, what):
+    """Store the observations of a feed which only gives the latest values.
+
+    One by station, at the time the feed gives. One older than what the station
+    has changes nothing (a station stuck, a feed going back).
+    """
+    observations = on_time(observations, what)
+    last = dict(
+        session.execute(
+            select(WeatherStation.id, WeatherStation.last_observation).where(
+                WeatherStation.id.in_([o.station_id for o in observations])
+            )
+        ).all()
+    )
+    newer = [
+        o
+        for o in observations
+        if (known := last.get(o.station_id)) is None or o.time >= known
+    ]
+    return save_observations(session, settings, newer)
+
+
 def number(value):
     """Return a value as a finite number, None if it is not one."""
     if isinstance(value, bool):

@@ -148,6 +148,9 @@ harvest.weather.meteoswiss.enabled = {harvest_weather_meteoswiss_enabled}
 # the weather stations of ARPA Lombardia: off unless switched on here (off in
 # env.default), whatever harvest.enabled
 harvest.weather.arpa_lombardia.enabled = {harvest_weather_arpa_lombardia_enabled}
+# the weather stations of the Province of Bolzano: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.bolzano.enabled = {harvest_weather_bolzano_enabled}
 # a smaller harvest, for a test environment (docs/weather-stations.md); empty:
 # every station, and the observations of 30 days
 weather_stations.meteofrance.departments = {weather_meteofrance_departments}
@@ -155,6 +158,7 @@ weather_stations.arpa_piemonte.stations = {weather_arpa_piemonte_stations}
 weather_stations.slf.stations = {weather_slf_stations}
 weather_stations.meteoswiss.stations = {weather_meteoswiss_stations}
 weather_stations.arpa_lombardia.stations = {weather_arpa_lombardia_stations}
+weather_stations.bolzano.stations = {weather_bolzano_stations}
 weather_stations.retention_days = {weather_retention_days}
 # minutes between two runs of a source, and the base of its backoff
 partners.interval_minutes = {partners_interval}
