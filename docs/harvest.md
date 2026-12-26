@@ -388,6 +388,9 @@ the scheduler.
 | `weather.arpa_lombardia.stations` | `stations`: the sensors | weekly | 1 day |
 | `weather.arpa_lombardia.observations` | `data`: the sensors kept, one request | every 30 minutes | none |
 | `weather.bolzano` | `stations`: 2 files, the latest values | every hour | 1 day |
+| `weather.meteotrentino.stations` | `list`: the stations | weekly | 1 day |
+| `weather.meteotrentino.observations` | a station of the list, 10 a minute | every hour (a day without snow nor wind) | none |
+| `weather.meteotrentino.snow_plots` | `snow_plots`: 2 files | every 30 minutes from 7:00 to 12:00 (Trento), else 3 hours | 1 day |
 
 ## Read path and caching
 

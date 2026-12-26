@@ -326,6 +326,41 @@ hourly aggregation, no history. Hours without a harvest stay empty, and the gust
 
 Station `extra`: `id`, `categoryId`, `lwdType`, `measurements`, `visibility` and `zoomLevel` (of their map).
 
+### Meteotrentino (`weather.meteotrentino.*`)
+
+`dati.meteotrentino.it/service.asmx`, CC BY 4.0, « Meteotrentino - Provincia autonoma di Trento », no key (datasets
+[stations](https://dati.trentino.it/dataset/meteo-data), [snow plots](https://dati.trentino.it/dataset/dati-recenti-dei-campi-neve)).
+
+- `weather.meteotrentino.stations`, weekly: `getListOfMeteoStations`, the stations without `enddate` from 800 m up
+  (78), kept in the state of its source.
+- `weather.meteotrentino.observations`, one source by station of the list, every hour, 10 a minute:
+  `getLastDataOfMeteoStation?codice=`, the values of yesterday and today every 15 minutes, `date` with its offset, end of
+  the interval. A station is stored when it gives a snow depth or wind (about 40); the others are asked again a day
+  later.
+- `weather.meteotrentino.snow_plots` (`kind` `manual`): the sites read by observers (`listaCampiNeveJson`, 55) and
+  their readings of the last week (`tuttiUltimiRilieviNeve`), every 30 minutes from 7:00 to 12:00 (Trento), else every
+  3 hours. `dataMis` and `oraDB` (`830`) are read on the clock of Trento; a reading without them is left out.
+
+The units are those written in the file; other ones fail the station.
+
+| Column | Stations | Snow plots |
+| --- | --- | --- |
+| `snow_depth` | `snow_depth` (cm) | `hs` (cm) |
+| `new_snow`, `new_snow_hours` | | `hn` (cm), 24: measured |
+| `temperature`; `_min`, `_max` | `air_temperature`; of the readings of the hour | `ta` (°C) |
+| `wind_speed`, `wind_direction` | `speed_value` (m/s), `direction_value` (degrees) | |
+| `wind_gust` | `windgust` (m/s), the largest of the hour; no direction | |
+| `humidity` | `relative_humidity` | |
+| `precipitation_1h` | `precipitation` (mm), the four of the hour | |
+| `extra` | `global_radiation` (W/m²) | the other fields as written: `tmin`, `tmax` (since the day before, so not the extremes of an hour), `fi` (density, kg/m³), `ww`, `n`, `v`, `vq1`, `vq2`, `t10`, `t30`, `pr`, `cs`, `s`, `b` |
+
+- **Codes of `hn`** (AINEVA sheet): `8NN` is `NN` cm of new snow **with rain** (`new_snow` `NN`, `extra.hn` the code);
+  `899` (rain) and `999` (traces) give no `new_snow`, the code stays in `extra.hn`. No public table of the codes was
+  found: this is how the service itself decodes them (`rilieviNeveDiUnGiornoJson`: `HNnum`, `pioggia`; seen on days
+  of December 2026 and of January to March 2026). A value of `hs` or `hn` from 800 is never a depth.
+- `/`, `//`, `///`: not noted (null).
+- Station `extra`: `shortname`, `startdate`; `nomebreve` for the plots.
+
 ## Days: `weather_observation_days`
 
 One row by station and day (Europe/Paris), **kept forever**; the observations are kept 30 days. Computed from

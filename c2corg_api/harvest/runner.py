@@ -79,6 +79,11 @@ def harvesters(settings=None):
         MeteoSwissSmnHarvester,
         MeteoSwissStationsHarvester,
     )
+    from c2corg_api.weather_stations.meteotrentino import (
+        MeteotrentinoObservationsHarvester,
+        MeteotrentinoSnowPlotsHarvester,
+        MeteotrentinoStationsHarvester,
+    )
     from c2corg_api.weather_stations.slf import SlfImisHarvester, SlfStudyPlotHarvester
 
     return [
@@ -101,6 +106,9 @@ def harvesters(settings=None):
         ArpaLombardiaStationsHarvester(),
         ArpaLombardiaObservationsHarvester(settings),
         BolzanoHarvester(settings),
+        MeteotrentinoStationsHarvester(),
+        MeteotrentinoObservationsHarvester(settings),
+        MeteotrentinoSnowPlotsHarvester(settings),
     ]
 
 
