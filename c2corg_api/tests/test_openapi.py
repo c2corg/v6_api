@@ -618,7 +618,7 @@ class TestOpenApiResponses:
             ('GET', '/users/token'): 'TokenInfo',
             ('POST', '/users/update_preferred_language'): 'Empty',
             ('POST', '/users/validate_change_email/{nonce}'): 'Null',
-            ('POST', '/users/validate_new_password/{nonce}'): 'Login',
+            ('POST', '/users/validate_new_password/{nonce}'): 'Empty',
             ('POST', '/users/validate_register_email/{nonce}'): 'Login',
         }.items():
             assert _schema_of_200(operations[key]) == {
