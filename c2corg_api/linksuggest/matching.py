@@ -14,6 +14,7 @@ import re
 from c2corg_api.linksuggest.index import distance_km, title_key
 from c2corg_api.linksuggest.names import (
     BLANK,
+    BLANK_TAG,
     FAR_MAX_KM,
     FEATURE_NOUNS,
     GENERIC_KEYS,
@@ -36,7 +37,7 @@ MIN_CAP_RATE = 0.5
 # waypoint is rarely the place a text means, a local product never
 NOT_TARGETS = frozenset({'virtual', 'local_product'})
 
-_BREAK_RE = re.compile(r'[.;!?\n()]')
+_BREAK_RE = re.compile(r'[.;!?\n()' + BLANK + ']')
 _SENTENCE_END = '.!?\n:*#-|>'
 _GENERIC_WORDS = set(places._GENERIC.split())
 # not significant in a name (with the generic keys, in French): "Cara Este",
@@ -69,7 +70,7 @@ def _spans(keys, masked):
             span = words[i : i + n]
             # a name does not run over a sentence, a line or a blanked part
             between = masked[span[0][2] : span[-1][1]]
-            if BLANK in between or _BREAK_RE.search(between):
+            if BLANK_TAG in between or _BREAK_RE.search(between):
                 continue
             key = ' '.join(w for w, _, _ in span)
             if key in keys:
@@ -106,7 +107,7 @@ def _spans(keys, masked):
         k, last = i + n, end
         while k < len(words) and k < i + n + 3:
             w, s, e = words[k]
-            if masked[last:s].strip(" '’-" + BLANK):
+            if masked[last:s].strip(" '’-" + BLANK_TAG):
                 break
             if w not in PARTICLES:
                 longer = masked[s].isupper() and (

@@ -82,6 +82,8 @@ LINK_TYPE_LETTERS = {
     'users': 'u',
 }
 
+# inline code, between one to three `
+_INLINE_CODE = r'`{2,3}[^`]+`{2,3}|`[^`]*`'
 # what is not plain text: the links (their label is linked already), URLs, images,
 # videos, code
 # Linear in the length of the text: no part scans over the opening of another
@@ -94,15 +96,21 @@ NOT_TEXT_RE = re.compile(
     r'|\[img[^\[\]]*\](?:[^\[]|\[(?!/?img\b))*\[/img\]|\[img[^\[\]]*/\]'
     r'|\[video\](?:[^\[]|\[(?!/?video\b))*\[/video\]'
     r'|https?://\S+|www\.\S+'
-    r'|`[^`]*`',
+    r'|' + _INLINE_CODE,
     re.IGNORECASE | re.DOTALL,
 )
 # the blocks of code and the quotes, whose words are not the contributor's own
 # text or are to be kept as they are: in HTML
-_HTML_BLOCK_TAG = r'<(?P<close>/?)(?P<tag>pre|code|blockquote)\b[^<>]*>'
-_HTML_BLOCK_TAG_RE = re.compile(_HTML_BLOCK_TAG, re.IGNORECASE)
-# out of them, a tag written in inline code is none
-_CODE_OR_TAG_RE = re.compile(r'`[^`]*`|' + _HTML_BLOCK_TAG, re.IGNORECASE)
+_HTML_BLOCK_TAGS = frozenset({'pre', 'code', 'blockquote'})
+# any tag, for one written in an attribute not to be read as a tag; the attributes
+# are bounded, for the mask to stay linear
+_HTML_TAG = (
+    r'<(?P<close>/?)(?P<tag>[a-z][a-z0-9]*)\b'
+    r'(?:[^<>"\']*(?:(?:"[^"]{0,200}"|\'[^\']{0,200}\')[^<>"\']*){0,10}>|[^<>]*>)'
+)
+_HTML_TAG_RE = re.compile(_HTML_TAG, re.IGNORECASE)
+# out of the blocks, a tag written in inline code is none
+_CODE_OR_TAG_RE = re.compile(_INLINE_CODE + '|' + _HTML_TAG, re.IGNORECASE)
 # and in Markdown, line by line, as the parser of the site reads them
 _LINE_RE = re.compile(r'[^\n]*\n|[^\n]+')
 _ALERT_LINE_RE = re.compile(r' {0,3}!{2,4}(?!!)')
@@ -119,10 +127,12 @@ SITE_URL_RE = re.compile(
     r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d{1,18})(?!\d)', re.IGNORECASE
 )
 WORD_RE = re.compile(r'[^\W_]+')
+_TAGS_RE = re.compile(r'(?:<[^<>]*>)+')
 _NOT_LINE_END_RE = re.compile(r'[^\r\n]')
-# written by `mask`: a white space for the patterns and str.split, but not one that
-# a text has, for a name not to run over it
-BLANK = '\x1f'
+# written by `mask`: white spaces for the patterns and str.split, but not ones that
+# a text has. A name runs over none of them.
+BLANK = '\x1f'  # over words: those on both sides of it do not go together
+BLANK_TAG = '\x1e'  # over an HTML tag: they do ("glacier <b>Diablons</b>")
 
 # names which are words of every day, or which designate no single place: never
 # suggested alone (completed from the most frequent matches of the first runs)
@@ -278,13 +288,14 @@ def _html_blocks(text):
     opened = {}  # {tag: the starts of those not closed yet}
     m = _CODE_OR_TAG_RE.search(text)
     while m:
-        if m.group('tag'):
-            starts = opened.setdefault(m.group('tag').lower(), [])
+        tag = (m.group('tag') or '').lower()
+        if tag in _HTML_BLOCK_TAGS:
+            starts = opened.setdefault(tag, [])
             if not m.group('close'):
                 starts.append(m.start())
             elif starts:
                 yield starts.pop(), m.end()
-        pattern = _HTML_BLOCK_TAG_RE if any(opened.values()) else _CODE_OR_TAG_RE
+        pattern = _HTML_TAG_RE if any(opened.values()) else _CODE_OR_TAG_RE
         m = pattern.search(text, m.end())
 
 
@@ -370,9 +381,17 @@ def _blank(text, spans, char):
     return ''.join(parts) + text[last:]
 
 
+def _is_tags(part):
+    """Tell whether a part is HTML tags only, with no word between them."""
+    return part[0] == '<' and _TAGS_RE.fullmatch(part) is not None
+
+
 def mask(text):
     """Blank out what is not plain text, keeping the offsets and the line ends."""
-    return _blank(text, not_text_spans(text), BLANK)
+    spans = not_text_spans(text)
+    # a tag alone; a block is one span with its tags
+    tags = [(start, end) for start, end in spans if _is_tags(text[start:end])]
+    return _blank(_blank(text, spans, BLANK), tags, BLANK_TAG)
 
 
 def linked_targets(text):

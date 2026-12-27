@@ -486,6 +486,10 @@ def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
         # tags shown in inline code, and code in a block
         ('`<code>` texte `</code>`', 'texte'),
         ('<pre>`</pre> texte', 'texte'),
+        ('``code`` texte ``code``', 'texte'),
+        ('``<pre>`` texte ``</pre>``', 'texte'),
+        # a > in an attribute
+        ("<pre title='>'>a</pre> texte", 'texte'),
         # an alert banner is text
         ('!! Attention', '!! Attention'),
     ],
@@ -513,13 +517,37 @@ def test_no_suggestion_in_quotes_and_code(block):
     assert all(s.start > len(quoted) and not s.mentions for s in found)
 
 
+def test_a_tag_in_an_attribute_opens_no_block():
+    index = route_index(summit('Pointe de la Galise'))
+    text = '<b title="<pre>">a</b> la Pointe de la Galise <b title="</pre>">b</b>'
+    assert adds(suggest(index, text))
+
+
 def test_name_not_over_a_blanked_part():
     index = route_index(summit('Pointe de la Galise'))
     assert adds(suggest(index, 'Monter à la Pointe de la Galise'))
-    for between in ('`x`', '<code>x</code>', '<blockquote>x</blockquote>'):
+    for between in (
+        '`x`',
+        '<code>x</code>',
+        '<blockquote>x</blockquote>',
+        '<b>',
+        '[[routes/1|x]]',
+    ):
         # but its shorter name, in one part
         found = suggest(index, f'Monter à la Pointe {between} de la Galise')
         assert [s.matched for s in found] == ['Galise']
+
+
+@pytest.mark.parametrize('block', ['`x`', '<blockquote>x</blockquote>'])
+def test_words_over_a_block_do_not_go_with_a_name(block):
+    index = route_index(summit('Pic des Diablons'), summit('Mont Blanc'))
+    # part of a longer name, or the name of another feature, but over the block
+    assert suggest(index, 'Vers le Mont Blanc Descendre') == []
+    assert adds(suggest(index, f'Vers le Mont Blanc {block} Descendre'))
+    assert suggest(index, 'Vers le glacier Mont Blanc') == []
+    assert adds(suggest(index, f'Vers le glacier {block} Mont Blanc'))
+    # a tag is no word
+    assert suggest(index, 'Vers le glacier <b>Mont Blanc</b>') == []
 
 
 def test_mask_of_unclosed_openings_is_linear():
@@ -539,7 +567,14 @@ def test_mask_of_unclosed_openings_is_linear():
         '<pre>',
         '<pre><code>',
         '`<pre>',
+        '``',
+        '``x',
+        '``x`',
         '<pre>`',
+        '<b "',
+        '<b "x" ',
+        '<b title="" x',
+        '<b \'"',
         '> ',
         '\n    x',
     ):
