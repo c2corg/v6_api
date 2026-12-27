@@ -482,6 +482,10 @@ def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
         # a quote in an alert banner
         ('!!!! > cité\nAprès', 'Après'),
         ('!! Attention\n!! suite\nAprès', '!! Attention !! suite Après'),
+        ('!!!! > cité\n!!!! cité\n!! Attention', '!! Attention'),
+        # tags shown in inline code, and code in a block
+        ('`<code>` texte `</code>`', 'texte'),
+        ('<pre>`</pre> texte', 'texte'),
         # an alert banner is text
         ('!! Attention', '!! Attention'),
     ],
@@ -513,7 +517,9 @@ def test_name_not_over_a_blanked_part():
     index = route_index(summit('Pointe de la Galise'))
     assert adds(suggest(index, 'Monter à la Pointe de la Galise'))
     for between in ('`x`', '<code>x</code>', '<blockquote>x</blockquote>'):
-        assert suggest(index, f'Monter à la Pointe {between} de la Galise') == []
+        # but its shorter name, in one part
+        found = suggest(index, f'Monter à la Pointe {between} de la Galise')
+        assert [s.matched for s in found] == ['Galise']
 
 
 def test_mask_of_unclosed_openings_is_linear():
@@ -532,6 +538,8 @@ def test_mask_of_unclosed_openings_is_linear():
         '[[a|',
         '<pre>',
         '<pre><code>',
+        '`<pre>',
+        '<pre>`',
         '> ',
         '\n    x',
     ):

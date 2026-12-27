@@ -518,6 +518,45 @@ def test_undo_dismissal_of_words_in_a_quote(client, session, data):  # noqa: F81
     assert back.mentions == []
 
 
+def test_undo_dismissal_of_words_in_a_quote_and_another_field(
+    client,
+    session,  # noqa: F811
+    data,  # noqa: F811
+):
+    galise = suggested(session, data)[('add', data['galise'])]
+    suggestion_id, field, words = galise.id, galise.field, galise.matched
+    other = 'gear' if field != 'gear' else 'remarks'
+    decision_id = dismiss(client, suggestion_id)
+    restore = session.get(LinkSuggestionDecision, decision_id).restore
+    place = (len(words) + 4, 2 * len(words) + 4)
+
+    def put_back(text):
+        """The words in a quote first, and in another field."""
+        decision = session.get(LinkSuggestionDecision, decision_id)
+        locale = session.get(Document, data['route']).get_locale('fr')
+        setattr(locale, field, text)
+        setattr(locale, other, f'{"x" * (len(words) + 3)} {words}')
+        session.flush()
+        decision.restore = {
+            **restore,
+            'locale_version': locale.version,
+            'start': 2,
+            'end': 2 + len(words),
+            'mentions': [[other, *place]],
+        }
+        back = views._put_back(decision, locale)
+        session.flush()
+        result = (back.field, back.start_pos, back.end_pos, back.mentions)
+        session.delete(back)
+        session.flush()
+        return result
+
+    # nowhere else in its field: in the other one
+    assert put_back(f'> {words}') == (other, *place, [])
+    # at the same place in both: the other one still a mention
+    assert put_back(f'> {words}\n\n{words}') == (field, *place, [[other, *place]])
+
+
 def test_words_at_in_a_long_quote_is_fast():
     text = '> Carro\n' * 25_000
     started = time.perf_counter()

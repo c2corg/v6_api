@@ -13,6 +13,7 @@ import re
 
 from c2corg_api.linksuggest.index import distance_km, title_key
 from c2corg_api.linksuggest.names import (
+    BLANK,
     FAR_MAX_KM,
     FEATURE_NOUNS,
     GENERIC_KEYS,
@@ -66,8 +67,9 @@ def _spans(keys, masked):
         found = None
         for n in range(min(MAX_KEY_WORDS, len(words) - i), 0, -1):
             span = words[i : i + n]
-            # a name does not run over a sentence or a line
-            if _BREAK_RE.search(masked[span[0][2] : span[-1][1]]):
+            # a name does not run over a sentence, a line or a blanked part
+            between = masked[span[0][2] : span[-1][1]]
+            if BLANK in between or _BREAK_RE.search(between):
                 continue
             key = ' '.join(w for w, _, _ in span)
             if key in keys:
@@ -104,7 +106,7 @@ def _spans(keys, masked):
         k, last = i + n, end
         while k < len(words) and k < i + n + 3:
             w, s, e = words[k]
-            if masked[last:s].strip(" '’-"):
+            if masked[last:s].strip(" '’-" + BLANK):
                 break
             if w not in PARTICLES:
                 longer = masked[s].isupper() and (
@@ -157,8 +159,7 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
     for start, end, key, capitalized, sentence_start, noun_before, longer in spans(
         index, masked
     ):
-        # nor words on both sides of a link, of code... blanked out
-        if longer or masked[start:end] != text[start:end]:
+        if longer:
             continue
         everyday = cap_rates.get(key, 1.0) < MIN_CAP_RATE
         if everyday and not _written_as_name(

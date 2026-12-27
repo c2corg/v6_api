@@ -1143,7 +1143,16 @@ def _put_back(decision, locale, near=None):
             mentions = [m for m in mentions if plain[m[0]](m[1], m[2])]
             if not plain[field](*place):
                 place = _words_at(text, decision.matched, place[0])
-                mentions = [m for m in mentions if place != (m[1], m[2])]
+                # else the same words in another field
+                same = [
+                    m
+                    for m in mentions
+                    if getattr(locale, m[0])[m[1] : m[2]] == decision.matched
+                ]
+                if place is None and same:
+                    field, *place = same[0]
+                if place is not None:
+                    mentions = [m for m in mentions if m != [field, *place]]
     elif decision.action == 'add':
         place = _words_at(
             text, decision.matched, restore['start'] if near is None else near

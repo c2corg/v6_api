@@ -99,9 +99,10 @@ NOT_TEXT_RE = re.compile(
 )
 # the blocks of code and the quotes, whose words are not the contributor's own
 # text or are to be kept as they are: in HTML
-_HTML_BLOCK_TAG_RE = re.compile(
-    r'<(?P<close>/?)(?P<tag>pre|code|blockquote)\b[^<>]*>', re.IGNORECASE
-)
+_HTML_BLOCK_TAG = r'<(?P<close>/?)(?P<tag>pre|code|blockquote)\b[^<>]*>'
+_HTML_BLOCK_TAG_RE = re.compile(_HTML_BLOCK_TAG, re.IGNORECASE)
+# out of them, a tag written in inline code is none
+_CODE_OR_TAG_RE = re.compile(r'`[^`]*`|' + _HTML_BLOCK_TAG, re.IGNORECASE)
 # and in Markdown, line by line, as the parser of the site reads them
 _LINE_RE = re.compile(r'[^\n]*\n|[^\n]+')
 _ALERT_LINE_RE = re.compile(r' {0,3}!{2,4}(?!!)')
@@ -119,6 +120,9 @@ SITE_URL_RE = re.compile(
 )
 WORD_RE = re.compile(r'[^\W_]+')
 _NOT_LINE_END_RE = re.compile(r'[^\r\n]')
+# written by `mask`: a white space for the patterns and str.split, but not one that
+# a text has, for a name not to run over it
+BLANK = '\x1f'
 
 # names which are words of every day, or which designate no single place: never
 # suggested alone (completed from the most frequent matches of the first runs)
@@ -272,12 +276,16 @@ def key_variants(key):
 def _html_blocks(text):
     """Yield the HTML quotes and code, with those inside them: (start, end)."""
     opened = {}  # {tag: the starts of those not closed yet}
-    for m in _HTML_BLOCK_TAG_RE.finditer(text):
-        starts = opened.setdefault(m.group('tag').lower(), [])
-        if not m.group('close'):
-            starts.append(m.start())
-        elif starts:
-            yield starts.pop(), m.end()
+    m = _CODE_OR_TAG_RE.search(text)
+    while m:
+        if m.group('tag'):
+            starts = opened.setdefault(m.group('tag').lower(), [])
+            if not m.group('close'):
+                starts.append(m.start())
+            elif starts:
+                yield starts.pop(), m.end()
+        pattern = _HTML_BLOCK_TAG_RE if any(opened.values()) else _CODE_OR_TAG_RE
+        m = pattern.search(text, m.end())
 
 
 def _markdown_blocks(text):
@@ -289,15 +297,16 @@ def _markdown_blocks(text):
     item, in a list. The lines of an alert banner are read without their `!!`.
     """
     block = None  # the block the line before belongs to
-    alert = False  # in an alert banner
+    alert = None  # the marks of the alert banner (`!!`), None out of one
     level = 0  # the depth of the list, 0 out of a list
     start = 0
     for line in _LINE_RE.findall(text):
         end = start + len(line)
         if block not in ('quote', 'pitch') or alert:
             mark = _ALERT_LINE_RE.match(line)
-            if bool(mark) != alert:
-                block, alert, level = None, bool(mark), 0
+            marks = mark.group().strip() if mark else None
+            if marks != alert:
+                block, alert, level = None, marks, 0
             if mark:
                 line = line[mark.end() :]
         words = line.lstrip()
@@ -363,7 +372,7 @@ def _blank(text, spans, char):
 
 def mask(text):
     """Blank out what is not plain text, keeping the offsets and the line ends."""
-    return _blank(text, not_text_spans(text), ' ')
+    return _blank(text, not_text_spans(text), BLANK)
 
 
 def linked_targets(text):
