@@ -449,13 +449,73 @@ def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
     ]
 
 
+@pytest.mark.parametrize(
+    ('text', 'left'),
+    [
+        # indented code, after a blank line, a heading or at the start
+        ('Avant\n\n    code\n    code\nAprès', 'Avant Après'),
+        ('Avant\r\n\r\n    code\r\n\r\n    code\r\n\r\nAprès', 'Avant Après'),
+        ('### Titre\n    code\n\n\tcode', '### Titre'),
+        ('    code', ''),
+        # not code: the next line of a paragraph, or of an item of a list
+        ('Avant\n    suite', 'Avant suite'),
+        ('* item\n\n    suite\n\n    fin', '* item suite fin'),
+        ('* item\n\nTexte\n\n    code', '* item Texte'),
+        # a quote runs to the next blank line
+        ('Avant\n> cité\ncité\n\nAprès', 'Avant Après'),
+        ('> cité\n>\n> cité\n\nAprès', 'Après'),
+        ('> cité\n## Titre', '## Titre'),
+        ('5 > 4 mètres', '5 > 4 mètres'),
+        # HTML and fences
+        ('a <blockquote>cité <b>x</b>\n\ncité</blockquote> b', 'a b'),
+        ('a <PRE class="x">code</pre> b <code>code</code> c', 'a b c'),
+        ('a\n```\ncode\n\ncode\n```\nb', 'a b'),
+        # an alert banner is text
+        ('!! Attention', '!! Attention'),
+    ],
+)
+def test_mask_of_quotes_and_code(text, left):
+    from c2corg_api.linksuggest.names import mask
+
+    masked = mask(text)
+    assert len(masked) == len(text)
+    assert masked.count('\n') == text.count('\n')
+    assert ' '.join(masked.split()) == left
+
+
+@pytest.mark.parametrize('block', ['> {}', '    {}', '<pre>{}</pre>'])
+def test_no_suggestion_in_quotes_and_code(block):
+    index = route_index(summit('Pointe de la Galise'), waypoint('Carro', 'access'))
+    name = 'la Pointe de la Galise, depuis le parking'
+    quoted = block.format(name)
+    assert adds(suggest(index, name))
+    assert suggest(index, quoted) == []
+    # the mention out of the block is linked, the other is not proposed
+    text = f'{quoted}\n\nMonter à {name}.'
+    found = suggest(index, text)
+    assert found
+    assert all(s.start > len(quoted) and not s.mentions for s in found)
+
+
 def test_mask_of_unclosed_openings_is_linear():
     import time
 
     from c2corg_api.linksuggest.names import mask
 
     # the editor sends its texts as typed: 200 000 characters at most
-    for opening in ('[', '[[', '<', '[img]', '[video]', '[x](', '[[a|'):
+    for opening in (
+        '[',
+        '[[',
+        '<',
+        '[img]',
+        '[video]',
+        '[x](',
+        '[[a|',
+        '<pre>',
+        '<pre><code>',
+        '> ',
+        '\n    x',
+    ):
         text = opening * (200_000 // len(opening))
         started = time.perf_counter()
         assert len(mask(text)) == len(text)

@@ -39,7 +39,8 @@ from c2corg_api.linksuggest.names import (
 #    of links of 18 digits at most
 # 6: a name mostly written in lower case is suggested where it is capitalized within
 #    a sentence, with two significant words, for a target associated or near
-RULES_VERSION = 6
+# 7: no name suggested in a quote nor in a block of code
+RULES_VERSION = 7
 
 HIGH = 'high'
 CHECK = 'check'

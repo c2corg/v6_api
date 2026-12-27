@@ -27,6 +27,7 @@ from c2corg_api.linksuggest.names import (
     WIKILINK_RE,
     linked_targets,
     mask,
+    not_text_spans,
 )
 from c2corg_api.linksuggest.runs import (
     _FIELD_ORDER,
@@ -974,10 +975,10 @@ def _validate_undo(request, **kwargs):
 def _words_at(text, words, near):
     """Return the place of these words in plain text, the nearest to `near`.
 
-    Not in a link (wikilink or Markdown), a URL, an image or code: what the
-    analysis does not read either.
+    Not in a link (wikilink or Markdown), a URL, an image, code or a quote: what
+    the analysis does not read either.
     """
-    links = [(m.start(), m.end()) for m in NOT_TEXT_RE.finditer(text)]
+    links = not_text_spans(text)
     found = []
     start = text.find(words)
     while start >= 0:

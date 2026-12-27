@@ -97,6 +97,20 @@ NOT_TEXT_RE = re.compile(
     r'|`[^`]*`',
     re.IGNORECASE | re.DOTALL,
 )
+# the blocks of code and the quotes, whose words are not the contributor's own
+# text or are to be kept as they are. In HTML: linear, a scan stops at the next
+# opening of the same tag
+_HTML_BLOCK_RE = re.compile(
+    r'<(?P<tag>pre|code|blockquote)\b[^<>]*>(?:[^<]|<(?!/?(?P=tag)\b))*'
+    r'</(?P=tag)\s*>',
+    re.IGNORECASE,
+)
+# in Markdown, line by line, as the parser of the site reads them
+_QUOTE_LINE_RE = re.compile(r'[ \t]*>')
+_LINE_RE = re.compile(r'[^\n]*\n|[^\n]+')
+_CODE_LINE_RE = re.compile(r' {4}| {0,3}\t')
+_PITCH_LINE_RE = re.compile(r' {0,3}[LR]#')
+_LIST_LINE_RE = re.compile(r' {0,3}(?:[-*+]|\d+\.)\s')
 # the ids: 18 digits at most, an int whatever the text (int() refuses more than
 # 4300 digits); linear, as the mask: no part scans over the opening of another
 # link
@@ -108,6 +122,7 @@ SITE_URL_RE = re.compile(
     r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d{1,18})(?!\d)', re.IGNORECASE
 )
 WORD_RE = re.compile(r'[^\W_]+')
+_NOT_LINE_END_RE = re.compile(r'[^\r\n]')
 
 # names which are words of every day, or which designate no single place: never
 # suggested alone (completed from the most frequent matches of the first runs)
@@ -258,9 +273,57 @@ def key_variants(key):
     return result
 
 
+def _markdown_blocks(text):
+    """Yield the lines of the quotes and of the indented code: (start, end).
+
+    A quote runs to the next blank line, heading or pitch line, its following
+    lines with or without `>`. Indented code starts after a blank line or a
+    heading; after a list, an indented line is the text of its last item.
+    """
+    block = None  # the block the line before belongs to
+    in_list = False
+    start = 0
+    for line in _LINE_RE.findall(text):
+        end = start + len(line)
+        if not line.strip():
+            block = None
+        elif line.startswith('#'):
+            block, in_list = None, False
+        elif _PITCH_LINE_RE.match(line):
+            block, in_list = 'pitch', False
+        elif block not in ('quote', 'pitch') and _QUOTE_LINE_RE.match(line):
+            block, in_list = 'quote', in_list and line[0] in ' \t'
+        elif block in (None, 'code'):
+            if not _CODE_LINE_RE.match(line):
+                block = 'text'
+                in_list = bool(_LIST_LINE_RE.match(line))
+            elif block is None:
+                block = 'text' if in_list else 'code'
+        if block in ('quote', 'code'):
+            yield start, end
+        start = end
+
+
+def not_text_spans(text):
+    """Return the parts of a text whose names get no link: [(start, end)].
+
+    The links, URLs, images, videos, code and quotes.
+    """
+    spans = [m.span() for m in NOT_TEXT_RE.finditer(text)]
+    spans += [m.span() for m in _HTML_BLOCK_RE.finditer(text)]
+    spans += _markdown_blocks(text)
+    return spans
+
+
 def mask(text):
-    """Blank out what is not plain text, keeping the offsets."""
-    return NOT_TEXT_RE.sub(lambda m: ' ' * len(m.group()), text)
+    """Blank out what is not plain text, keeping the offsets and the line ends."""
+    parts, last = [], 0
+    for start, end in sorted(not_text_spans(text)):
+        start = max(start, last)
+        if start < end:
+            parts += text[last:start], _NOT_LINE_END_RE.sub(' ', text[start:end])
+            last = end
+    return ''.join(parts) + text[last:]
 
 
 def linked_targets(text):
