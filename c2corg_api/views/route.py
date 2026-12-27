@@ -131,14 +131,13 @@ def validate_required_associations(request, **kwargs):
 )
 def create_route(request):
     linked_waypoints = request.validated.get('associations', {}).get('waypoints', [])
-    created = create_document(
+    return create_document(
         request,
         route_schema,
         before_add=functools.partial(set_default_geometry, linked_waypoints),
         after_add=init_linked_attributes,
+        after_associations=rate_with_saved_accesses,
     )
-    _rate_with_saved_accesses(created['document_id'])
-    return created
 
 
 @write(
@@ -154,24 +153,23 @@ def create_route(request):
     json=True,
 )
 def update_route(request):
-    answer = put_document(
+    return put_document(
         request,
         Route,
         route_schema,
         before_update=update_default_geometry,
         after_update=update_linked_attributes,
+        after_associations=rate_with_saved_accesses,
     )
-    _rate_with_saved_accesses(request.validated['id'])
-    return answer
 
 
-def _rate_with_saved_accesses(route_id):
-    """Update the public transportation rating of a route just saved."""
+def rate_with_saved_accesses(route):
+    """Update the public transportation rating of a route, once its links are saved."""
     # its waypoints are saved after the route itself: `update_linked_attributes`
     # does not see those (un)linked by this save, and it is not called when
     # nothing else changes
     DBSession.flush()
-    update_pt_rating(DBSession.get(Route, route_id))
+    update_pt_rating(route)
 
 
 def list_routes(request):

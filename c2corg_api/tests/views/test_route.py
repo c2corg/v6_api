@@ -12,7 +12,7 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association, AssociationLog
 from c2corg_api.models.book import Book
-from c2corg_api.models.cache_version import update_cache_version
+from c2corg_api.models.cache_version import CacheVersion, update_cache_version
 from c2corg_api.models.common.attributes import activities, quality_types
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion
@@ -1418,6 +1418,7 @@ def test_rating_of_the_accesses_saved_with_the_route(client, session, docs):
 
     route_id = create(summit)
     assert read(route_id)['public_transportation_rating'] == 'unknown service'
+    version = session.get(CacheVersion, route_id).version
 
     for waypoints, username, rating in (
         ([summit, access], 'contributor', 'poor service'),
@@ -1432,6 +1433,52 @@ def test_rating_of_the_accesses_saved_with_the_route(client, session, docs):
             status=200,
         )
         assert read(route_id)['public_transportation_rating'] == rating
+        # a cached answer has the former rating
+        assert session.get(CacheVersion, route_id).version > version
+        version = session.get(CacheVersion, route_id).version
+
+
+def test_rating_not_written_without_a_change_of_links(client, session, docs):
+    """A save that changes no link does not overwrite the rating."""
+    headers = auth_headers(username='contributor')
+    body = {
+        'main_waypoint_id': docs.waypoint.document_id,
+        'activities': ['hiking'],
+        'route_types': ['return_same_way'],
+        'geometry': {
+            'geom_detail': '{"type": "LineString", "coordinates": '
+            '[[635956, 5723604], [635966, 5723644]]}'
+        },
+        'locales': [{'lang': 'en', 'title': 'Loop'}],
+        'associations': {
+            'waypoints': [
+                {'document_id': docs.waypoint.document_id},
+                {'document_id': docs.waypoint_tc.document_id},
+            ]
+        },
+    }
+    response = client.post_json('/routes', body, headers=headers, status=200)
+    route_id = response.json['document_id']
+    session.query(Route).filter(Route.document_id == route_id).update(
+        {Route.public_transportation_rating: 'good service'}
+    )
+    # not the answer cached before
+    session.get(CacheVersion, route_id).version += 1
+    session.flush()
+    session.expire_all()
+    document = client.get(f'/routes/{route_id}', status=200).json
+    assert document['public_transportation_rating'] == 'good service'
+    version = session.get(CacheVersion, route_id).version
+    client.put_json(
+        f'/routes/{route_id}',
+        {'message': 'Nothing', 'document': document},
+        headers=headers,
+        status=200,
+    )
+    session.expire_all()
+    route = session.get(Route, route_id)
+    assert route.public_transportation_rating == 'good service'
+    assert session.get(CacheVersion, route_id).version == version
 
 
 def test_put_success_figures_only(client, session, docs):
