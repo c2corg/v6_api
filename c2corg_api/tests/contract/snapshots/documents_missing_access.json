@@ -33,6 +33,13 @@
         "waypoint_type": "null"
       }
     ],
+    "ranges": [
+      {
+        "document_id": "int",
+        "documents": "int",
+        "title": "str"
+      }
+    ],
     "total": "int"
   },
   "headers": {

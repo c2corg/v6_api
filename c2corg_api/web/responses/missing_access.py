@@ -84,10 +84,23 @@ class DocumentWithoutAccess(SuggestedDocument):
     )
 
 
+class RangeWithoutAccess(Inline):
+    """A range and its documents without access."""
+
+    document_id: int
+    title: str | None
+    documents: int
+
+
 class MissingAccesses(ResponseModel):
     """The routes, huts or climbing sites without access, the most used first."""
 
     total: int
+    ranges: list[RangeWithoutAccess] | None = Field(
+        None,
+        description='On the first page: the ranges of these documents (the '
+        'filters but the area), the most first, for the area filter.',
+    )
     documents: list[DocumentWithoutAccess]
 
 

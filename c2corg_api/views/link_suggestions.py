@@ -240,24 +240,28 @@ def _ranges(validated):
         .distinct()
         .subquery()
     )
-    rows = DBSession.execute(
+    return [
+        {'document_id': area_id, 'title': title, 'texts': count}
+        for area_id, title, count in count_by_range(texts)
+    ]
+
+
+def count_by_range(rows):
+    """Return the ranges of a subquery's documents: (id, title, rows), most first."""
+    counts = DBSession.execute(
         select(Area.document_id, func.count())
-        .select_from(texts)
-        .join(AreaAssociation, AreaAssociation.document_id == texts.c.document_id)
+        .select_from(rows)
+        .join(AreaAssociation, AreaAssociation.document_id == rows.c.document_id)
         .join(Area, Area.document_id == AreaAssociation.area_id)
         .where(Area.area_type == 'range')
         .group_by(Area.document_id)
         .order_by(func.count().desc(), Area.document_id)
         .limit(RANGES_MAX)
     ).all()
-    titles = document_locales({area_id for area_id, _ in rows})
+    titles = document_locales({area_id for area_id, _ in counts})
     return [
-        {
-            'document_id': area_id,
-            'title': titles.get(area_id, (None, None))[0],
-            'texts': count,
-        }
-        for area_id, count in rows
+        (area_id, titles.get(area_id, (None, None))[0], count)
+        for area_id, count in counts
     ]
 
 

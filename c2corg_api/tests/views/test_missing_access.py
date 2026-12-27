@@ -510,6 +510,47 @@ def test_filters_and_pages(client, session, docs):
     _list(client, '?kind=nope', status=422)
 
 
+def test_ranges(client, session, docs):
+    def area(area_type, title, *documents):
+        added = _add(
+            session,
+            Area(area_type=area_type, locales=[DocumentLocale(lang='fr', title=title)]),
+        )
+        for document in documents:
+            session.add(
+                AreaAssociation(
+                    document_id=document.document_id, area_id=added.document_id
+                )
+            )
+        session.flush()
+        return added.document_id
+
+    small = area('range', 'Petit', docs.route)
+    # the summit is not in the list
+    large = area('range', 'Grand', docs.route, docs.used_route, docs.summit)
+    huts = area('range', 'Refuges', docs.hut)
+    # neither the administrative limits, nor the ranges without any
+    area('admin_limits', 'Savoie', docs.route)
+    area('range', 'Vide')
+
+    ranges = [
+        {'document_id': large, 'title': 'Grand', 'documents': 2},
+        {'document_id': small, 'title': 'Petit', 'documents': 1},
+    ]
+    assert _list(client)['ranges'] == ranges
+    # those of the other filters, whatever the area
+    body = _list(client, f'?area={small}')
+    assert body['total'] == 1
+    assert body['ranges'] == ranges
+    assert _list(client, '?activity=rock_climbing')['ranges'] == []
+    assert _list(client, '?dismissed=true')['ranges'] == []
+    assert _list(client, '?kind=huts')['ranges'] == [
+        {'document_id': huts, 'title': 'Refuges', 'documents': 1}
+    ]
+    # on the first page only
+    assert _list(client, '?offset=1')['ranges'] is None
+
+
 def test_dismiss_then_restore(client, session, docs):
     route_id = docs.route.document_id
     _post(client, 'dismiss', {'document_id': route_id, 'reason': 'By boat'})
