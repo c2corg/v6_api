@@ -51,7 +51,7 @@ from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int, Str
 from c2corg_api.views.document_trash import _user, _users
-from c2corg_api.views.link_suggestions import _titled, _titles
+from c2corg_api.views.link_suggestions import _titled, _titles, count_by_range
 from c2corg_api.views.resource import write
 from c2corg_api.web.responses import Empty
 
@@ -216,6 +216,9 @@ def list_missing_accesses(
         DismissedMissingAccess.document_id == _documents.c.document_id
     )
     conditions.append(is_dismissed if dismissed else ~is_dismissed)
+    source = _documents.join(table, table.c.document_id == _documents.c.document_id)
+    # for the area filter: those of the list without it
+    ranges = _ranges(source, conditions) if not offset else None
     if area is not None:
         conditions.append(
             _documents.c.document_id.in_(
@@ -233,7 +236,6 @@ def list_missing_accesses(
         .correlate(_documents)
         .scalar_subquery()
     )
-    source = _documents.join(table, table.c.document_id == _documents.c.document_id)
     total = DBSession.execute(
         select(func.count()).select_from(source).where(*conditions)
     ).scalar()
@@ -257,6 +259,7 @@ def list_missing_accesses(
     dismissals = _dismissals(ids) if dismissed else {}
     return {
         'total': total,
+        'ranges': ranges,
         'documents': [
             {
                 **_titled(row.document_id, titles),
@@ -279,6 +282,20 @@ def list_missing_accesses(
             for row in rows
         ],
     }
+
+
+def _ranges(source, conditions):
+    """Return the ranges of the documents without access, the most documents first."""
+    documents = (
+        select(_documents.c.document_id)
+        .select_from(source)
+        .where(*conditions)
+        .subquery()
+    )
+    return [
+        {'document_id': area_id, 'title': title, 'documents': count}
+        for area_id, title, count in count_by_range(documents)
+    ]
 
 
 def _activities(ids):
