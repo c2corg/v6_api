@@ -352,7 +352,12 @@ the key of an openAIP account in the header `x-openaip-api-key`.
   above zoom 12 (422: the map overzooms); `x`/`y` outside the zoom level: 400. Redis (`cache_airspace_tiles`), keyed by
   the tile and the version of the rows (their count and last `updated_at`), with an `ETag` of the bytes answered: kept a
   day, a browser revalidates with `If-None-Match` after that. Credit openAIP (CC BY-NC 4.0) wherever the layer is shown.
-  The layer of c2c_ui comes next.
+- **A box**: `GET /airspaces?bbox=minx,miny,maxx,maxy` (WGS84, at most 3 degrees wide and high, else 400;
+  `airspaces/features.py`) answers the airspaces whose box overlaps it as a GeoJSON FeatureCollection (WGS84, 5
+  decimals), each once, with the same properties as the tiles: for the notice of the airspaces a paragliding outing or
+  route crosses (c2c_ui#5359), asked as the sensitive areas of Biodiv'Sports are, the page telling which ones its track
+  or points really cross. Read as asked (an indexed query over a small box, no Redis), with an `ETag` of the box and the
+  version of the rows, kept a day.
 
 ## Weather stations (ARPA Piemonte)
 

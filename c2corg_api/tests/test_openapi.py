@@ -573,6 +573,7 @@ class TestOpenApiResponses:
             ('GET', '/avalanche/days'): 'AvalancheDays',
             ('GET', '/avalanche/regions'): 'AvalancheRegions',
             ('GET', '/avalanche/regions/polygons'): 'AvalancheRegionPolygons',
+            ('GET', '/airspaces'): 'Airspaces',
         }.items():
             assert _schema_of_200(operations[key]) == {
                 '$ref': f'#/components/schemas/{component}'
