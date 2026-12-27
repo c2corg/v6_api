@@ -386,8 +386,12 @@ def _blank(text, spans, char):
 
 
 def _is_tags(part):
-    """Tell whether a part is HTML tags only, with no word between them."""
-    return part[0] == '<' and _TAGS_RE.fullmatch(part) is not None
+    """Tell whether a part is HTML tags only: no word, nor a block, even empty."""
+    return (
+        part[0] == '<'
+        and _TAGS_RE.fullmatch(part) is not None
+        and not any(_html_blocks(part))
+    )
 
 
 def mask(text):

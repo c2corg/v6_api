@@ -541,7 +541,9 @@ def test_name_not_over_a_blanked_part():
         assert [s.matched for s in found] == ['Galise']
 
 
-@pytest.mark.parametrize('block', ['`x`', '<blockquote>x</blockquote>'])
+@pytest.mark.parametrize(
+    'block', ['`x`', '<blockquote>x</blockquote>', '<blockquote></blockquote>']
+)
 def test_words_over_a_block_do_not_go_with_a_name(block):
     index = route_index(summit('Pic des Diablons'), summit('Mont Blanc'))
     # part of a longer name, or the name of another feature, but over the block
@@ -551,6 +553,18 @@ def test_words_over_a_block_do_not_go_with_a_name(block):
     assert adds(suggest(index, f'Vers le glacier {block} Mont Blanc'))
     # a tag is no word
     assert suggest(index, 'Vers le glacier <b>Mont Blanc</b>') == []
+
+
+@pytest.mark.parametrize('block', ['`x`', '<blockquote>x</blockquote>'])
+def test_words_over_a_block_do_not_go_with_a_generic_word(block):
+    index = route_index(waypoint('Carro', 'access'))
+    # another car park, but over the block
+    for after in ('Descendre', 'de la gare'):
+        assert suggest(index, f'Du parking {after}') == []
+        found = suggest(index, f'Du parking {block} {after}')
+        assert [s.matched for s in found] == ['parking']
+    # nor the article before
+    assert suggest(index, f'Du {block} parking, monter.') == []
 
 
 def test_mask_of_unclosed_openings_is_linear():
@@ -569,6 +583,7 @@ def test_mask_of_unclosed_openings_is_linear():
         '[[a|',
         '<pre>',
         '<pre><code>',
+        '<pre></pre>',
         '`<pre>',
         '``',
         '``x',

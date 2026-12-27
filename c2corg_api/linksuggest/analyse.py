@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from c2corg_api.linksuggest.index import distance_km
 from c2corg_api.linksuggest.matching import NEAR_KM, NOT_TARGETS, match
 from c2corg_api.linksuggest.names import (
+    BLANK,
     LINK_TYPE_LETTERS,
     PROFILE_TYPE,
     TARGET_TYPES,
@@ -354,7 +355,9 @@ def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
         mentions = []
         stop = False
         for name, text in fields.items():
-            masked = mask(text)
+            # the words on both sides of a blanked part do not go together: no
+            # white space for the patterns
+            masked = mask(text).replace(BLANK, '|')
             # the case of the original text, the letters of the folded one
             folded = _fold_text(masked)
             lowered = ''.join(
