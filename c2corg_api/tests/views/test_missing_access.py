@@ -11,6 +11,7 @@ from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.tests import auth_headers
+from c2corg_api.views import missing_access
 from c2corg_api.views.document import create_new_version
 from c2corg_api.views.missing_access import TRACKS_PER_ROUTE
 
@@ -171,7 +172,7 @@ def _outing(session, *routes, track=None):
         Outing(
             activities=['hiking'],
             date_start='2026-01-01',
-            date_end='2026-01-01',
+            date_end='2026-01-02',
             geometry=DocumentGeometry(geom=_point(), geom_detail=track),
             locales=[OutingLocale(lang='fr', title='Sortie')],
         ),
@@ -233,7 +234,13 @@ def test_tracks_without_access(client, session, docs):
 
     # the last ones
     assert _document(client, docs.route)['outings_without_access'] == [
-        {'document_id': o.document_id, 'title': 'Sortie'} for o in outings[:0:-1]
+        {
+            'document_id': o.document_id,
+            'title': 'Sortie',
+            'date_start': '2026-01-01',
+            'date_end': '2026-01-02',
+        }
+        for o in outings[:0:-1]
     ]
     assert _document(client, docs.used_route)['outings_without_access'] == []
 
@@ -242,6 +249,20 @@ def test_tracks_without_access(client, session, docs):
     document = _document(client, docs.route)
     assert document['outings_without_access'] == []
     assert document['suggestions'][0]['outings'] == 1
+
+
+def test_outing_deleted_since_its_track_was_read(client, session, docs, monkeypatch):
+    track = f'SRID=3857;{_line(5000, 6000)}'
+    deleted, kept = (_outing(session, docs.route, track=track) for _ in range(2))
+    outing_dates = missing_access._outing_dates
+    monkeypatch.setattr(
+        missing_access,
+        '_outing_dates',
+        lambda ids: outing_dates([i for i in ids if i != deleted.document_id]),
+    )
+
+    outings = _document(client, docs.route)['outings_without_access']
+    assert [o['document_id'] for o in outings] == [kept.document_id]
 
 
 def test_empty_tracks_are_not_counted(client, session, docs):

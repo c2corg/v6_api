@@ -49,6 +49,8 @@ class OutingWithoutAccess(Inline):
 
     document_id: int
     title: str | None
+    date_start: datetime.date
+    date_end: datetime.date
 
 
 class MissingAccessDismissal(Inline):
