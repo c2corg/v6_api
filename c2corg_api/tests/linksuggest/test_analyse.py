@@ -449,13 +449,156 @@ def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
     ]
 
 
+@pytest.mark.parametrize(
+    ('text', 'left'),
+    [
+        # indented code, after a blank line, a heading or at the start
+        ('Avant\n\n    code\n    code\nAprès', 'Avant Après'),
+        ('Avant\r\n\r\n    code\r\n\r\n    code\r\n\r\nAprès', 'Avant Après'),
+        ('### Titre\n    code\n\n\tcode', '### Titre'),
+        ('    code', ''),
+        # not code: the next line of a paragraph, or of an item of a list
+        ('Avant\n    suite', 'Avant suite'),
+        ('* item\n\n    suite\n\n    fin', '* item suite fin'),
+        ('* item\n\nTexte\n\n    code', '* item Texte'),
+        # a quote runs to the next blank line
+        ('Avant\n> cité\ncité\n\nAprès', 'Avant Après'),
+        ('> cité\n>\n> cité\n\nAprès', 'Après'),
+        ('> cité\n## Titre', '## Titre'),
+        ('5 > 4 mètres', '5 > 4 mètres'),
+        # HTML and fences
+        ('a <blockquote>cité <b>x</b>\n\ncité</blockquote> b', 'a b'),
+        ('a <PRE class="x">code</pre> b <code>code</code> c', 'a b c'),
+        ('a\n```\ncode\n\ncode\n```\nb', 'a b'),
+        ('<blockquote>a <blockquote>b</blockquote> c</blockquote> d', 'd'),
+        ('<pre>\n> code\n</pre>\nAprès', 'Après'),
+        # the first one never closed: no block
+        ('<pre>a <pre>b</pre> c', 'a c'),
+        # code which looks like a quote, in a list, in a nested one
+        ('    > code\nAprès', 'Après'),
+        ('* item\n\n        code\n\n    suite', '* item suite'),
+        ('* a\n    * b\n\n        suite\n\n            code', '* a * b suite'),
+        ('* item\n\n    > cité', '* item'),
+        # a quote in an alert banner
+        ('!!!! > cité\nAprès', 'Après'),
+        ('!! Attention\n!! suite\nAprès', '!! Attention !! suite Après'),
+        ('!!!! > cité\n!!!! cité\n!! Attention', '!! Attention'),
+        # tags shown in inline code, and code in a block
+        ('`<code>` texte `</code>`', 'texte'),
+        ('<pre>`</pre> texte', 'texte'),
+        ('``code`` texte ``code``', 'texte'),
+        ('``<pre>`` texte ``</pre>``', 'texte'),
+        ('``<pre>`x`` texte ``</pre>``', 'texte'),
+        ('``code `code` code`` texte', 'texte'),
+        ('```code ``code`` code``` texte', 'texte'),
+        # a > in an attribute
+        ("<pre title='>'>a</pre> texte", 'texte'),
+        # an alert banner is text
+        ('!! Attention', '!! Attention'),
+    ],
+)
+def test_mask_of_quotes_and_code(text, left):
+    from c2corg_api.linksuggest.names import mask
+
+    masked = mask(text)
+    assert len(masked) == len(text)
+    assert masked.count('\n') == text.count('\n')
+    assert ' '.join(masked.split()) == left
+
+
+@pytest.mark.parametrize('block', ['> {}', '    {}', '<pre>{}</pre>'])
+def test_no_suggestion_in_quotes_and_code(block):
+    index = route_index(summit('Pointe de la Galise'), waypoint('Carro', 'access'))
+    name = 'la Pointe de la Galise, depuis le parking'
+    quoted = block.format(name)
+    assert adds(suggest(index, name))
+    assert suggest(index, quoted) == []
+    # the mention out of the block is linked, the other is not proposed
+    text = f'{quoted}\n\nMonter à {name}.'
+    found = suggest(index, text)
+    assert found
+    assert all(s.start > len(quoted) and not s.mentions for s in found)
+
+
+def test_a_tag_in_an_attribute_opens_no_block():
+    index = route_index(summit('Pointe de la Galise'))
+    text = '<b title="<pre>">a</b> la Pointe de la Galise <b title="</pre>">b</b>'
+    assert adds(suggest(index, text))
+
+
+def test_name_not_over_a_blanked_part():
+    index = route_index(summit('Pointe de la Galise'))
+    assert adds(suggest(index, 'Monter à la Pointe de la Galise'))
+    for between in (
+        '`x`',
+        '<code>x</code>',
+        '<blockquote>x</blockquote>',
+        '<b>',
+        '[[routes/1|x]]',
+    ):
+        # but its shorter name, in one part
+        found = suggest(index, f'Monter à la Pointe {between} de la Galise')
+        assert [s.matched for s in found] == ['Galise']
+
+
+@pytest.mark.parametrize(
+    'block', ['`x`', '<blockquote>x</blockquote>', '<blockquote></blockquote>']
+)
+def test_words_over_a_block_do_not_go_with_a_name(block):
+    index = route_index(summit('Pic des Diablons'), summit('Mont Blanc'))
+    # part of a longer name, or the name of another feature, but over the block
+    assert suggest(index, 'Vers le Mont Blanc Descendre') == []
+    assert adds(suggest(index, f'Vers le Mont Blanc {block} Descendre'))
+    assert suggest(index, 'Vers le glacier Mont Blanc') == []
+    assert adds(suggest(index, f'Vers le glacier {block} Mont Blanc'))
+    # a tag is no word
+    assert suggest(index, 'Vers le glacier <b>Mont Blanc</b>') == []
+
+
+@pytest.mark.parametrize('block', ['`x`', '<blockquote>x</blockquote>'])
+def test_words_over_a_block_do_not_go_with_a_generic_word(block):
+    index = route_index(waypoint('Carro', 'access'))
+    # another car park, but over the block
+    for after in ('Descendre', 'de la gare'):
+        assert suggest(index, f'Du parking {after}') == []
+        found = suggest(index, f'Du parking {block} {after}')
+        assert [s.matched for s in found] == ['parking']
+    # nor the article before
+    assert suggest(index, f'Du {block} parking, monter.') == []
+
+
 def test_mask_of_unclosed_openings_is_linear():
     import time
 
     from c2corg_api.linksuggest.names import mask
 
     # the editor sends its texts as typed: 200 000 characters at most
-    for opening in ('[', '[[', '<', '[img]', '[video]', '[x](', '[[a|'):
+    for opening in (
+        '[',
+        '[[',
+        '<',
+        '[img]',
+        '[video]',
+        '[x](',
+        '[[a|',
+        '<pre>',
+        '<pre><code>',
+        '<pre></pre>',
+        '`<pre>',
+        '``',
+        '``x',
+        '``x`',
+        '``x```',
+        '```x``',
+        '````x`',
+        '<pre>`',
+        '<b "',
+        '<b "x" ',
+        '<b title="" x',
+        '<b \'"',
+        '> ',
+        '\n    x',
+    ):
         text = opening * (200_000 // len(opening))
         started = time.perf_counter()
         assert len(mask(text)) == len(text)

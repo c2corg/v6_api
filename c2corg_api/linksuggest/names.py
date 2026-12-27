@@ -82,6 +82,12 @@ LINK_TYPE_LETTERS = {
     'users': 'u',
 }
 
+# inline code, between one to three `, with fewer of them in it
+_INLINE_CODE = (
+    r'(?<!`)```(?!`)(?:[^`]|(?<!`)`{1,2}(?!`))+```(?!`)'
+    r'|(?<!`)``(?!`)(?:[^`]|(?<!`)`(?!`))+``(?!`)'
+    r'|`[^`]*`'
+)
 # what is not plain text: the links (their label is linked already), URLs, images,
 # videos, code
 # Linear in the length of the text: no part scans over the opening of another
@@ -94,9 +100,26 @@ NOT_TEXT_RE = re.compile(
     r'|\[img[^\[\]]*\](?:[^\[]|\[(?!/?img\b))*\[/img\]|\[img[^\[\]]*/\]'
     r'|\[video\](?:[^\[]|\[(?!/?video\b))*\[/video\]'
     r'|https?://\S+|www\.\S+'
-    r'|`[^`]*`',
+    r'|' + _INLINE_CODE,
     re.IGNORECASE | re.DOTALL,
 )
+# the blocks of code and the quotes, whose words are not the contributor's own
+# text or are to be kept as they are: in HTML
+_HTML_BLOCK_TAGS = frozenset({'pre', 'code', 'blockquote'})
+# any tag, for one written in an attribute not to be read as a tag; the attributes
+# are bounded, for the mask to stay linear
+_HTML_TAG = (
+    r'<(?P<close>/?)(?P<tag>[a-z][a-z0-9]*)\b'
+    r'(?:[^<>"\']*(?:(?:"[^"]{0,200}"|\'[^\']{0,200}\')[^<>"\']*){0,10}>|[^<>]*>)'
+)
+_HTML_TAG_RE = re.compile(_HTML_TAG, re.IGNORECASE)
+# out of the blocks, a tag written in inline code is none
+_CODE_OR_TAG_RE = re.compile(_INLINE_CODE + '|' + _HTML_TAG, re.IGNORECASE)
+# and in Markdown, line by line, as the parser of the site reads them
+_LINE_RE = re.compile(r'[^\n]*\n|[^\n]+')
+_ALERT_LINE_RE = re.compile(r' {0,3}!{2,4}(?!!)')
+_PITCH_LINE_RE = re.compile(r' {0,3}[LR]#')
+_LIST_LINE_RE = re.compile(r'\s*(?:[-*+]|\d+\.)\s')
 # the ids: 18 digits at most, an int whatever the text (int() refuses more than
 # 4300 digits); linear, as the mask: no part scans over the opening of another
 # link
@@ -108,6 +131,12 @@ SITE_URL_RE = re.compile(
     r'camptocamp\.org/(?P<type>[a-z]+)/(?P<id>\d{1,18})(?!\d)', re.IGNORECASE
 )
 WORD_RE = re.compile(r'[^\W_]+')
+_TAGS_RE = re.compile(r'(?:<[^<>]*>)+')
+_NOT_LINE_END_RE = re.compile(r'[^\r\n]')
+# written by `mask`: white spaces for the patterns and str.split, but not ones that
+# a text has. A name runs over none of them.
+BLANK = '\x1f'  # over words: those on both sides of it do not go together
+BLANK_TAG = '\x1e'  # over an HTML tag: they do ("glacier <b>Diablons</b>")
 
 # names which are words of every day, or which designate no single place: never
 # suggested alone (completed from the most frequent matches of the first runs)
@@ -258,9 +287,119 @@ def key_variants(key):
     return result
 
 
+def _html_blocks(text):
+    """Yield the HTML quotes and code, with those inside them: (start, end)."""
+    opened = {}  # {tag: the starts of those not closed yet}
+    m = _CODE_OR_TAG_RE.search(text)
+    while m:
+        tag = (m.group('tag') or '').lower()
+        if tag in _HTML_BLOCK_TAGS:
+            starts = opened.setdefault(tag, [])
+            if not m.group('close'):
+                starts.append(m.start())
+            elif starts:
+                yield starts.pop(), m.end()
+        pattern = _HTML_TAG_RE if any(opened.values()) else _CODE_OR_TAG_RE
+        m = pattern.search(text, m.end())
+
+
+def _markdown_blocks(text):
+    """Yield the lines of the quotes and of the indented code: (start, end).
+
+    A quote runs to the next blank line, heading or pitch line, its following
+    lines with or without `>`. Indented code starts after a blank line or a
+    heading, one level (4 spaces) deeper than the text around it: that of the
+    item, in a list. The lines of an alert banner are read without their `!!`.
+    """
+    block = None  # the block the line before belongs to
+    alert = None  # the marks of the alert banner (`!!`), None out of one
+    level = 0  # the depth of the list, 0 out of a list
+    start = 0
+    for line in _LINE_RE.findall(text):
+        end = start + len(line)
+        if block not in ('quote', 'pitch') or alert:
+            mark = _ALERT_LINE_RE.match(line)
+            marks = mark.group().strip() if mark else None
+            if marks != alert:
+                block, alert, level = None, marks, 0
+            if mark:
+                line = line[mark.end() :]
+        words = line.lstrip()
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip())
+        if not words:
+            block = None
+        elif line.startswith('#'):
+            block, level = None, 0
+        elif _PITCH_LINE_RE.match(line):
+            block, level = 'pitch', 0
+        elif block in (None, 'code') and indent >= 4 * (level + 1):
+            block = 'code'
+        elif block not in ('quote', 'pitch'):
+            if block != 'text':
+                level = min(level, indent // 4)
+            if words.startswith('>') and indent < 4 * (level + 1):
+                block = 'quote'
+            else:
+                if _LIST_LINE_RE.match(line) and (level or block != 'text'):
+                    level = min(level, indent // 4) + 1
+                block = 'text'
+        if block in ('quote', 'code'):
+            yield start, end
+        start = end
+
+
+def not_text_spans(text):
+    """Return the parts of a text whose names get no link: [(start, end)].
+
+    The links, URLs, images, videos, code and quotes; in order, apart from each
+    other.
+    """
+    html = _merge(_html_blocks(text))
+    # what is in the HTML blocks is no Markdown
+    markdown = _blank(text, html, 'x')
+    return _merge(
+        [m.span() for m in NOT_TEXT_RE.finditer(text)]
+        + html
+        + list(_markdown_blocks(markdown))
+    )
+
+
+def _merge(spans):
+    """Return the spans in order, those which overlap or touch merged."""
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _blank(text, spans, char):
+    """Write a character over the spans (merged), but over their line ends."""
+    parts, last = [], 0
+    for start, end in spans:
+        parts += text[last:start], _NOT_LINE_END_RE.sub(char, text[start:end])
+        last = end
+    return ''.join(parts) + text[last:]
+
+
+def _is_tags(part):
+    """Tell whether a part is HTML tags only: no word, nor a block, even empty."""
+    return (
+        part[0] == '<'
+        and _TAGS_RE.fullmatch(part) is not None
+        and not any(_html_blocks(part))
+    )
+
+
 def mask(text):
-    """Blank out what is not plain text, keeping the offsets."""
-    return NOT_TEXT_RE.sub(lambda m: ' ' * len(m.group()), text)
+    """Blank out what is not plain text, keeping the offsets and the line ends."""
+    spans = not_text_spans(text)
+    # a tag alone; a block is one span with its tags
+    tags = [(start, end) for start, end in spans if _is_tags(text[start:end])]
+    return _blank(_blank(text, spans, BLANK), tags, BLANK_TAG)
 
 
 def linked_targets(text):
