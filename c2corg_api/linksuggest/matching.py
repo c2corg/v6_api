@@ -157,7 +157,8 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
     for start, end, key, capitalized, sentence_start, noun_before, longer in spans(
         index, masked
     ):
-        if longer:
+        # nor words on both sides of a link, of code... blanked out
+        if longer or masked[start:end] != text[start:end]:
             continue
         everyday = cap_rates.get(key, 1.0) < MIN_CAP_RATE
         if everyday and not _written_as_name(

@@ -10,6 +10,7 @@ docs/link-suggestions.md.
 """
 
 import re
+from bisect import bisect_left
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, tuple_
@@ -972,13 +973,29 @@ def _validate_undo(request, **kwargs):
             request.errors.add('body', 'version', 'the version of the text')
 
 
+def _in_plain_text(text):
+    """Return the test of a place of a text: out of what the analysis blanks.
+
+    A link (wikilink or Markdown), a URL, an image, code or a quote.
+    """
+    spans = not_text_spans(text)
+    starts = [start for start, _ in spans]
+
+    def test(start, end):
+        # the last one starting before the end of the place
+        i = bisect_left(starts, end) - 1
+        return i < 0 or spans[i][1] <= start
+
+    return test
+
+
 def _words_at(text, words, near):
     """Return the place of these words in plain text, the nearest to `near`.
 
     Not in a link (wikilink or Markdown), a URL, an image, code or a quote: what
     the analysis does not read either.
     """
-    links = not_text_spans(text)
+    plain = _in_plain_text(text)
     found = []
     start = text.find(words)
     while start >= 0:
@@ -986,7 +1003,7 @@ def _words_at(text, words, near):
         if (
             not (start and text[start - 1].isalnum())
             and not (end < len(text) and text[end].isalnum())
-            and not any(a < end and start < b for a, b in links)
+            and plain(start, end)
         ):
             found.append((abs(start - near), start, end))
         start = text.find(words, start + 1)
@@ -1117,6 +1134,16 @@ def _put_back(decision, locale, near=None):
         and restore.get('locale') == locale.id
     ):
         place, mentions = (restore['start'], restore['end']), restore['mentions']
+        if decision.action == 'add':
+            # dismissed under former rules, maybe: not in a quote...
+            plain = {
+                f: _in_plain_text(getattr(locale, f, None) or '')
+                for f in {field, *(m[0] for m in mentions)}
+            }
+            mentions = [m for m in mentions if plain[m[0]](m[1], m[2])]
+            if not plain[field](*place):
+                place = _words_at(text, decision.matched, place[0])
+                mentions = [m for m in mentions if place != (m[1], m[2])]
     elif decision.action == 'add':
         place = _words_at(
             text, decision.matched, restore['start'] if near is None else near

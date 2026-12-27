@@ -98,19 +98,15 @@ NOT_TEXT_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 # the blocks of code and the quotes, whose words are not the contributor's own
-# text or are to be kept as they are. In HTML: linear, a scan stops at the next
-# opening of the same tag
-_HTML_BLOCK_RE = re.compile(
-    r'<(?P<tag>pre|code|blockquote)\b[^<>]*>(?:[^<]|<(?!/?(?P=tag)\b))*'
-    r'</(?P=tag)\s*>',
-    re.IGNORECASE,
+# text or are to be kept as they are: in HTML
+_HTML_BLOCK_TAG_RE = re.compile(
+    r'<(?P<close>/?)(?P<tag>pre|code|blockquote)\b[^<>]*>', re.IGNORECASE
 )
-# in Markdown, line by line, as the parser of the site reads them
-_QUOTE_LINE_RE = re.compile(r'[ \t]*>')
+# and in Markdown, line by line, as the parser of the site reads them
 _LINE_RE = re.compile(r'[^\n]*\n|[^\n]+')
-_CODE_LINE_RE = re.compile(r' {4}| {0,3}\t')
+_ALERT_LINE_RE = re.compile(r' {0,3}!{2,4}(?!!)')
 _PITCH_LINE_RE = re.compile(r' {0,3}[LR]#')
-_LIST_LINE_RE = re.compile(r' {0,3}(?:[-*+]|\d+\.)\s')
+_LIST_LINE_RE = re.compile(r'\s*(?:[-*+]|\d+\.)\s')
 # the ids: 18 digits at most, an int whatever the text (int() refuses more than
 # 4300 digits); linear, as the mask: no part scans over the opening of another
 # link
@@ -273,32 +269,57 @@ def key_variants(key):
     return result
 
 
+def _html_blocks(text):
+    """Yield the HTML quotes and code, with those inside them: (start, end)."""
+    opened = {}  # {tag: the starts of those not closed yet}
+    for m in _HTML_BLOCK_TAG_RE.finditer(text):
+        starts = opened.setdefault(m.group('tag').lower(), [])
+        if not m.group('close'):
+            starts.append(m.start())
+        elif starts:
+            yield starts.pop(), m.end()
+
+
 def _markdown_blocks(text):
     """Yield the lines of the quotes and of the indented code: (start, end).
 
     A quote runs to the next blank line, heading or pitch line, its following
     lines with or without `>`. Indented code starts after a blank line or a
-    heading; after a list, an indented line is the text of its last item.
+    heading, one level (4 spaces) deeper than the text around it: that of the
+    item, in a list. The lines of an alert banner are read without their `!!`.
     """
     block = None  # the block the line before belongs to
-    in_list = False
+    alert = False  # in an alert banner
+    level = 0  # the depth of the list, 0 out of a list
     start = 0
     for line in _LINE_RE.findall(text):
         end = start + len(line)
-        if not line.strip():
+        if block not in ('quote', 'pitch') or alert:
+            mark = _ALERT_LINE_RE.match(line)
+            if bool(mark) != alert:
+                block, alert, level = None, bool(mark), 0
+            if mark:
+                line = line[mark.end() :]
+        words = line.lstrip()
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip())
+        if not words:
             block = None
         elif line.startswith('#'):
-            block, in_list = None, False
+            block, level = None, 0
         elif _PITCH_LINE_RE.match(line):
-            block, in_list = 'pitch', False
-        elif block not in ('quote', 'pitch') and _QUOTE_LINE_RE.match(line):
-            block, in_list = 'quote', in_list and line[0] in ' \t'
-        elif block in (None, 'code'):
-            if not _CODE_LINE_RE.match(line):
+            block, level = 'pitch', 0
+        elif block in (None, 'code') and indent >= 4 * (level + 1):
+            block = 'code'
+        elif block not in ('quote', 'pitch'):
+            if block != 'text':
+                level = min(level, indent // 4)
+            if words.startswith('>') and indent < 4 * (level + 1):
+                block = 'quote'
+            else:
+                if _LIST_LINE_RE.match(line) and (level or block != 'text'):
+                    level = min(level, indent // 4) + 1
                 block = 'text'
-                in_list = bool(_LIST_LINE_RE.match(line))
-            elif block is None:
-                block = 'text' if in_list else 'code'
         if block in ('quote', 'code'):
             yield start, end
         start = end
@@ -307,23 +328,42 @@ def _markdown_blocks(text):
 def not_text_spans(text):
     """Return the parts of a text whose names get no link: [(start, end)].
 
-    The links, URLs, images, videos, code and quotes.
+    The links, URLs, images, videos, code and quotes; in order, apart from each
+    other.
     """
-    spans = [m.span() for m in NOT_TEXT_RE.finditer(text)]
-    spans += [m.span() for m in _HTML_BLOCK_RE.finditer(text)]
-    spans += _markdown_blocks(text)
-    return spans
+    html = _merge(_html_blocks(text))
+    # what is in the HTML blocks is no Markdown
+    markdown = _blank(text, html, 'x')
+    return _merge(
+        [m.span() for m in NOT_TEXT_RE.finditer(text)]
+        + html
+        + list(_markdown_blocks(markdown))
+    )
+
+
+def _merge(spans):
+    """Return the spans in order, those which overlap or touch merged."""
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _blank(text, spans, char):
+    """Write a character over the spans (merged), but over their line ends."""
+    parts, last = [], 0
+    for start, end in spans:
+        parts += text[last:start], _NOT_LINE_END_RE.sub(char, text[start:end])
+        last = end
+    return ''.join(parts) + text[last:]
 
 
 def mask(text):
     """Blank out what is not plain text, keeping the offsets and the line ends."""
-    parts, last = [], 0
-    for start, end in sorted(not_text_spans(text)):
-        start = max(start, last)
-        if start < end:
-            parts += text[last:start], _NOT_LINE_END_RE.sub(' ', text[start:end])
-            last = end
-    return ''.join(parts) + text[last:]
+    return _blank(text, not_text_spans(text), ' ')
 
 
 def linked_targets(text):

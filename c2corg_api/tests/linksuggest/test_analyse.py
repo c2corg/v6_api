@@ -470,6 +470,18 @@ def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
         ('a <blockquote>cité <b>x</b>\n\ncité</blockquote> b', 'a b'),
         ('a <PRE class="x">code</pre> b <code>code</code> c', 'a b c'),
         ('a\n```\ncode\n\ncode\n```\nb', 'a b'),
+        ('<blockquote>a <blockquote>b</blockquote> c</blockquote> d', 'd'),
+        ('<pre>\n> code\n</pre>\nAprès', 'Après'),
+        # the first one never closed: no block
+        ('<pre>a <pre>b</pre> c', 'a c'),
+        # code which looks like a quote, in a list, in a nested one
+        ('    > code\nAprès', 'Après'),
+        ('* item\n\n        code\n\n    suite', '* item suite'),
+        ('* a\n    * b\n\n        suite\n\n            code', '* a * b suite'),
+        ('* item\n\n    > cité', '* item'),
+        # a quote in an alert banner
+        ('!!!! > cité\nAprès', 'Après'),
+        ('!! Attention\n!! suite\nAprès', '!! Attention !! suite Après'),
         # an alert banner is text
         ('!! Attention', '!! Attention'),
     ],
@@ -495,6 +507,13 @@ def test_no_suggestion_in_quotes_and_code(block):
     found = suggest(index, text)
     assert found
     assert all(s.start > len(quoted) and not s.mentions for s in found)
+
+
+def test_name_not_over_a_blanked_part():
+    index = route_index(summit('Pointe de la Galise'))
+    assert adds(suggest(index, 'Monter à la Pointe de la Galise'))
+    for between in ('`x`', '<code>x</code>', '<blockquote>x</blockquote>'):
+        assert suggest(index, f'Monter à la Pointe {between} de la Galise') == []
 
 
 def test_mask_of_unclosed_openings_is_linear():
