@@ -20,6 +20,8 @@
         },
         "outings_without_access": [
           {
+            "date_end": "str",
+            "date_start": "str",
             "document_id": "int",
             "title": "str"
           }

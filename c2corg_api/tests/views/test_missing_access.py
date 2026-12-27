@@ -171,7 +171,7 @@ def _outing(session, *routes, track=None):
         Outing(
             activities=['hiking'],
             date_start='2026-01-01',
-            date_end='2026-01-01',
+            date_end='2026-01-02',
             geometry=DocumentGeometry(geom=_point(), geom_detail=track),
             locales=[OutingLocale(lang='fr', title='Sortie')],
         ),
@@ -233,7 +233,13 @@ def test_tracks_without_access(client, session, docs):
 
     # the last ones
     assert _document(client, docs.route)['outings_without_access'] == [
-        {'document_id': o.document_id, 'title': 'Sortie'} for o in outings[:0:-1]
+        {
+            'document_id': o.document_id,
+            'title': 'Sortie',
+            'date_start': '2026-01-01',
+            'date_end': '2026-01-02',
+        }
+        for o in outings[:0:-1]
     ]
     assert _document(client, docs.used_route)['outings_without_access'] == []
 

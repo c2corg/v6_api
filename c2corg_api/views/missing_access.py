@@ -45,7 +45,7 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association
 from c2corg_api.models.document import Document, DocumentGeometry
 from c2corg_api.models.missing_access import REASON_MAX_LENGTH, DismissedMissingAccess
-from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.outing import OUTING_TYPE, Outing
 from c2corg_api.models.route import ROUTE_TYPE, Route
 from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.schemas.base import Schema, body_validator
@@ -86,6 +86,7 @@ CLIMBING_SITES_KIND = 'climbing_sites'
 
 # the tables alone: the mapped classes add the table of the documents
 _documents = Document.__table__
+_outings = Outing.__table__
 _routes = Route.__table__
 _waypoints = Waypoint.__table__
 
@@ -247,7 +248,9 @@ def list_missing_accesses(
     ids = [row.document_id for row in rows]
     tracks = _outing_tracks(ids) if kind == ROUTES else []
     without_access = _outings_without_access(tracks)
-    titles = _titles([*ids, *(i for shown in without_access.values() for i in shown)])
+    outing_ids = [i for shown in without_access.values() for i in shown]
+    dates = _outing_dates(outing_ids)
+    titles = _titles([*ids, *outing_ids])
     activities = _activities(ids) if kind == ROUTES else {}
     geometries = _geometries(ids)
     suggestions = _suggested_accesses(ids, kind, tracks)
@@ -262,7 +265,11 @@ def list_missing_accesses(
                 'geometry': geometries.get(row.document_id),
                 'suggestions': suggestions.get(row.document_id, []),
                 'outings_without_access': [
-                    {'document_id': i, 'title': _titled(i, titles)['title']}
+                    {
+                        'document_id': i,
+                        'title': _titled(i, titles)['title'],
+                        **dates[i],
+                    }
                     for i in without_access.get(row.document_id, [])
                 ],
                 'dismissed': dismissals.get(row.document_id),
@@ -541,6 +548,21 @@ def _outings_without_access(tracks):
         route_id: outing_ids[:OUTINGS_WITHOUT_ACCESS]
         for route_id, outing_ids in outings.items()
         if route_id not in near
+    }
+
+
+def _outing_dates(ids):
+    """Return the first and the last day of each outing."""
+    if not ids:
+        return {}
+    rows = DBSession.execute(
+        select(
+            _outings.c.document_id, _outings.c.date_start, _outings.c.date_end
+        ).where(_outings.c.document_id.in_(ids))
+    )
+    return {
+        document_id: {'date_start': start, 'date_end': end}
+        for document_id, start, end in rows
     }
 
 
