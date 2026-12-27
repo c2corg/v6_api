@@ -547,3 +547,162 @@ def test_dismissal_restored_with_the_document(client, session, user_ids, docs):
         f'/documents/deleted/{entry["id"]}/restore', {}, headers=headers, status=200
     )
     assert session.get(DismissedMissingAccess, route_id).reason == 'By boat'
+
+
+# the position of X, Y
+PLACE = 'lon=5.71288995&lat=45.64476396'
+
+
+def _suggest(client, query, status=200, username='contributor'):
+    return client.get(
+        f'/documents/access-suggestions?{query}',
+        headers=auth_headers(username=username),
+        status=status,
+    ).json
+
+
+def test_suggest_from_a_position(client, docs):
+    (access,) = _suggest(client, PLACE)['accesses']
+
+    # as for the moderators
+    assert [access] == _document(client, docs.route)['suggestions']
+    assert access['document_id'] == docs.access.document_id
+
+
+def test_suggest_nothing_near(client, docs):
+    assert _suggest(client, 'lon=-120&lat=-40') == {'accesses': []}
+
+
+def test_suggest_from_the_tracks_first(client, session, docs):
+    for _ in range(2):
+        _outing(session, docs.route, track=f'SRID=3857;{_line(150000, 0)}')
+    route = f'route={docs.route.document_id}'
+
+    # as for the moderators
+    accesses = _suggest(client, f'{PLACE}&{route}')['accesses']
+    assert accesses == _document(client, docs.route)['suggestions']
+    assert [(a['document_id'], a['outings']) for a in accesses] == [
+        (docs.far_access.document_id, 2),
+        (docs.access.document_id, 0),
+    ]
+
+    # already linked
+    linked = f'waypoints={docs.far_access.document_id}'
+    (access,) = _suggest(client, f'{PLACE}&{linked}&{route}')['accesses']
+    assert access['document_id'] == docs.access.document_id
+
+    # not on the map
+    summit = f'waypoints={docs.summit.document_id}'
+    (access,) = _suggest(client, f'{summit}&{route}')['accesses']
+    assert (access['document_id'], access['distance_km']) == (
+        docs.far_access.document_id,
+        None,
+    )
+
+    # not a route given: nothing from the tracks
+    for other in ('', f'&route={docs.hut.document_id}', '&route=99999999999'):
+        (access,) = _suggest(client, PLACE + other)['accesses']
+        assert (access['document_id'], access['outings']) == (
+            docs.access.document_id,
+            0,
+        )
+
+
+def test_suggest_not_the_start_of_the_tracks(client, session, docs):
+    """No track near an access: nothing tells there is one."""
+    _outing(session, docs.route, track=f'SRID=3857;{_line(5000, 6000)}')
+    route = f'route={docs.route.document_id}'
+    assert _suggest(client, f'{PLACE}&{route}') == _suggest(client, PLACE)
+
+
+@pytest.mark.parametrize('access_is_parent', [True, False])
+def test_suggest_the_accesses_of_the_waypoints_first(
+    client, session, docs, access_is_parent
+):
+    ends = [docs.far_access, docs.hut]
+    _link(session, *(ends if access_is_parent else reversed(ends)))
+    waypoints = f'waypoints={docs.summit.document_id},{docs.hut.document_id}'
+
+    first, second = _suggest(client, f'{PLACE}&{waypoints}')['accesses']
+    assert first['document_id'] == docs.far_access.document_id
+    assert first['distance_km'] == pytest.approx(105, abs=1)
+    assert first['access_of'] == {
+        'document_id': docs.hut.document_id,
+        'title': 'Refuge',
+        'waypoint_type': 'hut',
+    }
+    assert second['document_id'] == docs.access.document_id
+    assert second['access_of'] is None
+
+    # not on the map yet
+    (only,) = _suggest(client, waypoints)['accesses']
+    assert only['document_id'] == docs.far_access.document_id
+    assert only['distance_km'] is None
+
+
+def test_suggest_at_most_three_of_the_waypoints(client, session, docs):
+    far = [_waypoint(session, 'access', f'P{dx}', dx) for dx in (90000, 80000, 70000)]
+    for access in (*far, docs.far_access):
+        _link(session, access, docs.hut)
+
+    accesses = _suggest(client, f'{PLACE}&waypoints={docs.hut.document_id}')['accesses']
+    assert [a['document_id'] for a in accesses] == [
+        far[2].document_id,
+        far[1].document_id,
+        far[0].document_id,
+        docs.access.document_id,
+    ]
+
+
+def test_suggest_not_the_linked_accesses(client, session, docs):
+    near = [
+        _waypoint(session, 'access', f'P{dx}', dx) for dx in range(2000, 8000, 1000)
+    ]
+    _link(session, docs.access, docs.hut)
+    waypoints = f'waypoints={docs.access.document_id},{docs.hut.document_id}'
+
+    # still six others
+    accesses = _suggest(client, f'{PLACE}&{waypoints}')['accesses']
+    assert [a['document_id'] for a in accesses] == [a.document_id for a in near]
+
+
+def test_suggest_not_the_accesses_of_a_route(client, session, docs):
+    """The id of a route is none of a waypoint."""
+    _link(session, docs.far_access, docs.route)
+    assert _suggest(client, f'waypoints={docs.route.document_id}') == {'accesses': []}
+
+
+def test_suggest_not_a_merged_access(client, session, docs):
+    docs.access.redirects_to = docs.far_access.document_id
+    session.flush()
+    assert _suggest(client, PLACE) == {'accesses': []}
+
+
+@pytest.mark.parametrize(
+    ('query', 'status'),
+    [
+        ('', 400),
+        ('lon=5', 400),
+        ('lat=45', 400),
+        ('lat=45&waypoints=1', 400),
+        # an empty list is none
+        ('waypoints=', 400),
+        ('lon=5&lat=86', 422),
+        ('lon=181&lat=45', 422),
+        ('lon=nan&lat=45', 422),
+        ('waypoints=1,a', 422),
+        ('waypoints=-1', 422),
+        ('route=1', 400),
+        ('waypoints=1&route=a', 422),
+        ('waypoints=2147483648', 422),
+        ('waypoints=' + ','.join(['1'] * 101), 422),
+    ],
+)
+def test_suggest_checks(client, query, status):
+    _suggest(client, query, status=status)
+
+
+def test_suggest_reserved_to_the_users(client, docs):
+    # before the parameters are checked
+    for query in (PLACE, '', 'waypoints=a'):
+        client.get(f'/documents/access-suggestions?{query}', status=403)

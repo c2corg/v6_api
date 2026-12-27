@@ -242,6 +242,15 @@ def test_missing_accesses(browser):
     check_snapshot('documents_missing_access', response)
 
 
+@contract(('GET', '/documents/access-suggestions'))
+def test_access_suggestions(browser):
+    url = '/documents/access-suggestions'
+    response = browser.get(url + '?lon=5.71&lat=45.64', user='contributor')
+    check_snapshot('documents_access_suggestions', response)
+    response = browser.get(url, status=403)
+    check_snapshot('documents_access_suggestions_anonymous', response)
+
+
 @contract(('POST', '/documents/missing-access/dismiss'))
 def test_dismiss_missing_access_unknown(browser):
     response = browser.post(

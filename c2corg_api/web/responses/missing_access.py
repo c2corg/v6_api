@@ -1,4 +1,4 @@
-"""The answer of the list of the documents without access (views.missing_access)."""
+"""The answers about the documents without access (views.missing_access)."""
 
 import datetime
 
@@ -87,3 +87,13 @@ class MissingAccesses(ResponseModel):
 
     total: int
     documents: list[DocumentWithoutAccess]
+
+
+class AccessSuggestions(ResponseModel):
+    """The accesses suggested for a document being edited."""
+
+    accesses: list[SuggestedAccess] = Field(
+        description='Those the tracks of the outings of the route given are near, the '
+        'most outings first, then those of the waypoints given (three at most), '
+        'then the others of the six nearest ones, within 20 km.'
+    )
