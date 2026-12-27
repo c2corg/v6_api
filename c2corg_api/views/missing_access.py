@@ -271,6 +271,8 @@ def list_missing_accesses(
                         **dates[i],
                     }
                     for i in without_access.get(row.document_id, [])
+                    # not one deleted since its track was read
+                    if i in dates
                 ],
                 'dismissed': dismissals.get(row.document_id),
             }
