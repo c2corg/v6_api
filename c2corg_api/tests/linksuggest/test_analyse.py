@@ -488,6 +488,9 @@ def test_mask_keeps_the_offsets_and_blanks_what_is_not_text():
         ('<pre>`</pre> texte', 'texte'),
         ('``code`` texte ``code``', 'texte'),
         ('``<pre>`` texte ``</pre>``', 'texte'),
+        ('``<pre>`x`` texte ``</pre>``', 'texte'),
+        ('``code `code` code`` texte', 'texte'),
+        ('```code ``code`` code``` texte', 'texte'),
         # a > in an attribute
         ("<pre title='>'>a</pre> texte", 'texte'),
         # an alert banner is text
@@ -570,6 +573,9 @@ def test_mask_of_unclosed_openings_is_linear():
         '``',
         '``x',
         '``x`',
+        '``x```',
+        '```x``',
+        '````x`',
         '<pre>`',
         '<b "',
         '<b "x" ',

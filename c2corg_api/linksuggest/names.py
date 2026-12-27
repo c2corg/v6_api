@@ -82,8 +82,12 @@ LINK_TYPE_LETTERS = {
     'users': 'u',
 }
 
-# inline code, between one to three `
-_INLINE_CODE = r'`{2,3}[^`]+`{2,3}|`[^`]*`'
+# inline code, between one to three `, with fewer of them in it
+_INLINE_CODE = (
+    r'(?<!`)```(?!`)(?:[^`]|(?<!`)`{1,2}(?!`))+```(?!`)'
+    r'|(?<!`)``(?!`)(?:[^`]|(?<!`)`(?!`))+``(?!`)'
+    r'|`[^`]*`'
+)
 # what is not plain text: the links (their label is linked already), URLs, images,
 # videos, code
 # Linear in the length of the text: no part scans over the opening of another
