@@ -765,6 +765,7 @@ def missing_accesses(
 def access_suggestions(
     request: Request,
     user: User,
+    _: Annotated[None, Depends(permission_check('authenticated'))],
     lon: Annotated[
         within('lon', 180) | None,
         Query(
@@ -785,16 +786,22 @@ def access_suggestions(
             'access among them is not suggested again.'
         ),
     ] = None,
+    route: Annotated[
+        natural('route') | None,
+        Query(
+            description='The id of the route being edited, once saved: the '
+            'accesses the tracks of its outings are near come first.'
+        ),
+    ] = None,
 ):
     """Return the accesses a document may start from, saved or not."""
     # given by the editor, not read from the document: it may not be saved yet
-    validated = {'lon': lon, 'lat': lat, 'waypoints': waypoints}
+    validated = {'lon': lon, 'lat': lat, 'waypoints': waypoints, 'route': route}
     return serve_read(
         request,
         user,
         [typed_values(validated), validate_place],
         read_access_suggestions,
-        permission='authenticated',
     )
 
 

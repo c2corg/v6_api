@@ -21,8 +21,8 @@ class WaypointOfAccess(Inline):
     waypoint_type: str
 
 
-class NearbyAccess(Inline):
-    """An access suggested for a document being edited."""
+class SuggestedAccess(Inline):
+    """An access suggested for a document without one."""
 
     document_id: int
     title: str | None
@@ -37,11 +37,6 @@ class NearbyAccess(Inline):
         description='The waypoint of the route this access is linked to, its hut '
         'for example. null: suggested for its distance only.'
     )
-
-
-class SuggestedAccess(NearbyAccess):
-    """An access suggested for a document without one."""
-
     outings: int = Field(
         description='The outings of this route only, among the last ten with a '
         'track, whose track starts within 1 km of this access, or else ends there. '
@@ -97,7 +92,8 @@ class MissingAccesses(ResponseModel):
 class AccessSuggestions(ResponseModel):
     """The accesses suggested for a document being edited."""
 
-    accesses: list[NearbyAccess] = Field(
-        description='Those of the waypoints given (three at most), then the others '
-        'of the six nearest ones, within 20 km; each group the nearest first.'
+    accesses: list[SuggestedAccess] = Field(
+        description='Those the tracks of the outings of the route given are near, the '
+        'most outings first, then those of the waypoints given (three at most), '
+        'then the others of the six nearest ones, within 20 km.'
     )

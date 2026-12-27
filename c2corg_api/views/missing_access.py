@@ -15,8 +15,9 @@
 # is suggested first, and without any, one may have to be created.
 #
 # The list is for the moderators. The editors get the suggestions for the document
-# being edited (`suggest_accesses`), saved or not, but never what the tracks tell:
-# some start at the home of their author.
+# being edited (`suggest_accesses`), saved or not: the tracks of its outings only
+# name an access, never where they start, which can be the home of their author,
+# nor the outings without access.
 
 from collections import Counter
 
@@ -69,7 +70,7 @@ TRACKS_PER_ROUTE = 10
 TRACK_MAX_METERS = 1000
 # the outings given when none of their tracks is near an access
 OUTINGS_WITHOUT_ACCESS = 3
-# stands for the id of the document being edited, which may have none yet
+# stands for the id of a document being edited, when it is not a saved route
 EDITED = 0
 
 # the sites whose access is the one of their routes; a waterfall is a climbing
@@ -309,11 +310,11 @@ def _origins(ids):
     )
 
 
-def _origin_at(lon, lat):
-    """Return a position as `_origins` does, for a document not saved yet."""
+def _origin_at(document_id, lon, lat):
+    """Return a position as `_origins` does, for a document being edited."""
     return _origins_cte(
         select(
-            literal(EDITED).label('document_id'),
+            literal(document_id).label('document_id'),
             ST_Transform(ST_SetSRID(ST_MakePoint(lon, lat), 4326), 3857).label('geom'),
             _km_per_unit(lat).label('km'),
         )
@@ -422,6 +423,8 @@ def _accesses_linked_to(waypoint_ids, origins):
     query = (
         select(links.c.access_id, links.c.waypoint_id)
         .join(DocumentGeometry, DocumentGeometry.document_id == links.c.access_id)
+        # not the routes: the ids are those the client gives
+        .join(_waypoints, _waypoints.c.document_id == links.c.waypoint_id)
         .where(
             links.c.waypoint_id.in_(waypoint_ids),
             links.c.access_id.notin_(waypoint_ids),
@@ -541,11 +544,10 @@ def _outings_without_access(tracks):
     }
 
 
-def _distances(pairs):
-    """Return the distance of each (document, access), from the document."""
-    if not pairs:
+def _distances(origins, access_ids):
+    """Return the distance of each (document, access), from its origin."""
+    if origins is None or not access_ids:
         return {}
-    origins = _origins({document_id for document_id, _ in pairs})
     place = aliased(DocumentGeometry)
     rows = DBSession.execute(
         select(
@@ -554,7 +556,7 @@ def _distances(pairs):
             (ST_Distance(place.geom, origins.c.geom) * origins.c.km).label('km'),
         )
         .select_from(origins)
-        .join(place, place.document_id.in_({access_id for _, access_id in pairs}))
+        .join(place, place.document_id.in_(access_ids))
     )
     return {(row.document_id, row.access_id): row.km for row in rows}
 
@@ -569,17 +571,23 @@ def _suggested_accesses(ids, kind, tracks):
         return {}
     # {document: {access: (distance, waypoint it is linked to)}}
     found = {document_id: {} for document_id in ids}
-    outings = Counter(
-        (row.document_id, row.access_id) for row in tracks if row.access_id
-    )
+    origins = _origins(ids)
     if kind == ROUTES:
         for row in _accesses_of_waypoints(ids):
             _add_access_of_waypoint(found[row.document_id], row)
-    for row in _nearest_accesses(_origins(ids)):
+    for row in _nearest_accesses(origins):
         found[row.document_id].setdefault(row.access_id, (row.km, None))
+    return _with_tracks(found, origins, tracks)
+
+
+def _with_tracks(found, origins, tracks):
+    """Return the accesses found, those the tracks are near first."""
+    outings = Counter(
+        (row.document_id, row.access_id) for row in tracks if row.access_id
+    )
     # not among these ones when the route has no point, or a wrong one
     others = [pair for pair in outings if pair[1] not in found[pair[0]]]
-    distances = _distances(others)
+    distances = _distances(origins, {access_id for _, access_id in others})
     for document_id, access_id in others:
         km = distances.get((document_id, access_id))
         found[document_id][access_id] = (km, None)
@@ -602,13 +610,14 @@ def _add_access_of_waypoint(accesses, row):
         accesses.setdefault(row.access_id, (row.km, row.waypoint_id))
 
 
-def suggest_accesses(position=None, waypoint_ids=()):
+def suggest_accesses(position=None, waypoint_ids=(), route_id=None):
     """Return the accesses suggested for a document being edited.
 
-    Those of the waypoints linked to it, then the nearest ones; not the accesses
-    linked to it.
+    Those the outings of a saved route start from, then those of the waypoints
+    linked to the document, then the nearest ones; not the accesses linked to it.
     """
-    origins = None if position is None else _origin_at(*position)
+    edited = EDITED if route_id is None else route_id
+    origins = None if position is None else _origin_at(edited, *position)
     accesses = {}
     if waypoint_ids:
         for row in _accesses_linked_to(waypoint_ids, origins):
@@ -616,7 +625,9 @@ def suggest_accesses(position=None, waypoint_ids=()):
     if origins is not None:
         for row in _nearest_accesses(origins, without=waypoint_ids):
             accesses.setdefault(row.access_id, (row.km, None))
-    return _described({EDITED: accesses})[EDITED]
+    tracks = [] if route_id is None else _outing_tracks([route_id])
+    tracks = [row for row in tracks if row.access_id not in waypoint_ids]
+    return _with_tracks({edited: accesses}, origins, tracks)[edited]
 
 
 def _described(found):
@@ -715,10 +726,14 @@ def validate_place(request, **kwargs):
 
 def read_access_suggestions(request):
     """Suggest accesses for a document being edited, saved or not."""
-    # `GET` `/documents/access-suggestions?lon=&lat=&waypoints=1,2`
+    # `GET` `/documents/access-suggestions?lon=&lat=&waypoints=1,2&route=3`
     validated = request.validated
     position = (validated['lon'], validated['lat']) if 'lon' in validated else None
-    return {'accesses': suggest_accesses(position, validated.get('waypoints', ()))}
+    return {
+        'accesses': suggest_accesses(
+            position, validated.get('waypoints', ()), validated.get('route')
+        )
+    }
 
 
 class DismissSchema(Schema):
