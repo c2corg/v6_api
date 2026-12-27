@@ -1387,6 +1387,53 @@ def test_put_success_all(client, session, docs):
     assert archive_locale.gear == 'paraglider'
 
 
+def test_rating_of_the_accesses_saved_with_the_route(client, session, docs):
+    """The accesses (un)linked by a save count at once, changed alone too."""
+    access = {'document_id': docs.waypoint_tc.document_id}
+    summit = {'document_id': docs.waypoint.document_id}
+    route = {
+        'main_waypoint_id': docs.waypoint.document_id,
+        'activities': ['hiking'],
+        'route_types': ['return_same_way'],
+        'geometry': {
+            'geom_detail': '{"type": "LineString", "coordinates": '
+            '[[635956, 5723604], [635966, 5723644]]}'
+        },
+        'locales': [{'lang': 'en', 'title': 'Loop'}],
+    }
+
+    def create(*waypoints):
+        body = {**route, 'associations': {'waypoints': list(waypoints)}}
+        headers = auth_headers(username='contributor')
+        response = client.post_json('/routes', body, headers=headers, status=200)
+        return response.json['document_id']
+
+    def read(route_id):
+        session.expire_all()
+        return client.get(f'/routes/{route_id}', status=200).json
+
+    assert read(create(summit, access))['public_transportation_rating'] == (
+        'poor service'
+    )
+
+    route_id = create(summit)
+    assert read(route_id)['public_transportation_rating'] == 'unknown service'
+
+    for waypoints, username, rating in (
+        ([summit, access], 'contributor', 'poor service'),
+        ([summit], 'moderator', 'unknown service'),
+    ):
+        document = read(route_id)
+        document['associations'] = {'waypoints': waypoints}
+        client.put_json(
+            f'/routes/{route_id}',
+            {'message': 'Access', 'document': document},
+            headers=auth_headers(username=username),
+            status=200,
+        )
+        assert read(route_id)['public_transportation_rating'] == rating
+
+
 def test_put_success_figures_only(client, session, docs):
     body = {
         'message': 'Changing figures',
