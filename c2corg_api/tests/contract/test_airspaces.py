@@ -94,6 +94,14 @@ class TestAirspaces:
         assert (error['location'], error['name']) == ('querystring', 'bbox')
 
     @contract(AIRSPACES)
+    @pytest.mark.parametrize('bbox', ['6,45,9,46', '5.3,45,8.3,46', '6,43,7,46'])
+    def test_three_degrees(self, browser, session, bbox):
+        # 8.3 - 5.3 is 3.000000000000001: still three degrees
+        store_polygon(session)
+        response = browser.get('/airspaces', params={'bbox': bbox})
+        assert [f['id'] for f in response.json['features']] == ['ctr-annecy']
+
+    @contract(AIRSPACES)
     def test_bbox_is_required(self, browser):
         browser.get('/airspaces', status=422)
 
@@ -106,9 +114,12 @@ class TestAirspaces:
             '/airspaces', params=params, headers={'If-None-Match': etag}, status=304
         )
         assert again.headers['ETag'] == etag
-        # another box, or another version of the airspaces: another tag
+        # the tag of the airspaces answered: another box over the same ones has
+        # it too, other airspaces another one
         other = browser.get('/airspaces', params={'bbox': '6,45.5,7,46.4'})
-        assert other.headers['ETag'] != etag
+        assert other.headers['ETag'] == etag
+        empty = browser.get('/airspaces', params={'bbox': '0,40,1,41'})
+        assert empty.headers['ETag'] != etag
         OpenAipAirspacesHarvester().store(
             session, 'FR', payload(airspace(name='ANNECY CTR 2', geometry=POLYGON))
         )

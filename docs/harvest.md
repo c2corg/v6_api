@@ -356,8 +356,8 @@ the key of an openAIP account in the header `x-openaip-api-key`.
   `airspaces/features.py`) answers the airspaces whose box overlaps it as a GeoJSON FeatureCollection (WGS84, 5
   decimals), each once, with the same properties as the tiles: for the notice of the airspaces a paragliding outing or
   route crosses (c2c_ui#5359), asked as the sensitive areas of Biodiv'Sports are, the page telling which ones its track
-  or points really cross. Read as asked (an indexed query over a small box, no Redis), with an `ETag` of the box and the
-  version of the rows, kept a day.
+  or points really cross. Read as asked (an indexed query over a small box, no Redis), with an `ETag` of the airspaces
+  answered, kept a day.
 
 ## Weather stations (ARPA Piemonte)
 

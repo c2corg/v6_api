@@ -2,9 +2,10 @@
 # Harvested weekly from openAIP (airspaces.openaip): the tiles follow the
 # rows, cached in Redis by the tile and the version of the rows. The airspaces
 # of a box, for the notice of those a flight crosses, are read as they are
-# asked (an indexed query over a small box), tagged with the version.
+# asked (an indexed query over a small box), tagged with what is answered.
 
 import hashlib
+import json
 import logging
 import math
 from typing import Annotated
@@ -29,6 +30,8 @@ log = logging.getLogger(__name__)
 # a day, revalidated with its ETag after that
 CACHE_CONTROL = 'public, max-age=86400'
 EXPIRATION = 86400
+# far under the 5 decimals of a coordinate (about a meter)
+SPAN_TOLERANCE = 1e-9
 
 Zoom = Annotated[int, Path(ge=0, le=MAX_ZOOM, description='The zoom level.')]
 Column = Annotated[int, Path(ge=0, description='The column of the tile (XYZ).')]
@@ -71,20 +74,23 @@ def airspaces(request: Request, response: Response, bbox: Bbox):
     box = _bbox(bbox)
     if box is None:
         return error_response([('querystring', 'bbox', 'invalid bbox')])
-    if box[2] - box[0] > MAX_SPAN or box[3] - box[1] > MAX_SPAN:
+    # with a margin for the rounding of the subtraction: 8.3 - 5.3 is
+    # 3.000000000000001
+    span = MAX_SPAN + SPAN_TOLERANCE
+    if box[2] - box[0] > span or box[3] - box[1] > span:
         return error_response(
             [('querystring', 'bbox', f'wider than {MAX_SPAN} degrees')]
         )
     try:
         with request_session() as session:
-            key = f'{box}:{version(session)}'
             data = feature_collection(session, box)
     except SQLAlchemyError:
         log.exception('Reading the airspaces failed')
         return http_error(HTTPServiceUnavailable('the airspaces are not available'))
-    # the tag of the box and of the version of the rows: another harvest,
-    # another tag
-    etag = f'"{hashlib.sha256(key.encode()).hexdigest()[:32]}"'
+    # the tag of the airspaces answered, as for the tiles: one read, so a
+    # harvest committed meanwhile cannot give an answer the tag of another
+    content = json.dumps(data, sort_keys=True, separators=(',', ':'))
+    etag = f'"{hashlib.sha256(content.encode()).hexdigest()[:32]}"'
     if etag.strip('"') in parse_if_none_match(request.headers.get('If-None-Match')):
         return Response(
             status_code=304, headers={'ETag': etag, 'Cache-Control': CACHE_CONTROL}
