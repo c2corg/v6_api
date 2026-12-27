@@ -189,6 +189,78 @@ def test_norway_single_day_without_tendency():
     assert 'tendency' not in bulletin
 
 
+def unrated(day):
+    """NVE's placeholder of a day not forecast yet, at the dates of `day`."""
+    return {
+        **day,
+        'DangerLevel': '0',
+        'IsTendency': False,
+        'RegId': 0,
+        'PublishTime': day['ValidFrom'],
+        'MainText': 'No Rating',
+        'AvalancheProblems': None,
+        'AvalancheDanger': None,
+        'SnowSurface': None,
+        'CurrentWeaklayers': None,
+    }
+
+
+def norway_days():
+    """The days of the fixture, their texts (identical in it) told apart."""
+    return [
+        {**day, 'MainText': f'Text of the {day["ValidFrom"][8:10]}th'}
+        for day in json.loads(fixture('NO-3011.json'))
+    ]
+
+
+def norway(days):
+    return pyavacore.bulletins(FEEDS['NO'], 'NO-3011', json.dumps(days).encode())
+
+
+def test_norway_leaves_out_the_days_not_forecast():
+    d17, d18, d19 = norway_days()
+    today, tomorrow = norway([d17, d18, unrated(d19)])
+    assert today['tendency'][0]['comment'] == 'Text of the 18th'
+    # "No Rating" is no tendency
+    assert 'tendency' not in tomorrow
+
+
+def test_norway_days_not_forecast_only():
+    d17, d18, _ = norway_days()
+    assert norway([unrated(d17), unrated(d18)]) == []
+
+
+def test_norway_forecast_not_hidden_by_a_placeholder(session):
+    d17, d18, _ = norway_days()
+    store.save(session, 'NO', 'en', norway([d17, unrated(d18)]))
+    noon = datetime(2026, 12, 17, 12, tzinfo=UTC)
+    [latest] = store.latest_for_region(session, 'NO-3011', 'en', now=noon)
+    assert latest['customData']['ALBINA']['mainDate'] == '2026-12-17'
+    # published since, before 00:00 of its day
+    store.save(session, 'NO', 'en', norway([d17, d18]))
+    day = date(2026, 12, 18)
+    [bulletin] = store.for_region_and_date(session, 'NO-3011', day, 'en')
+    assert bulletin['dangerRatings'][0]['mainValue'] == 'low'
+    row = session.get(AvalancheBulletinRegion, ('NO-3011', day))
+    assert row.max_rating == 1
+    assert row.publication_time == datetime.fromisoformat(d18['PublishTime'] + '+01:00')
+
+
+def test_norway_harvest_without_any_forecast(harvest_session, clock):  # noqa: F811
+    clock.now = datetime(2026, 12, 17, 16, 30, tzinfo=UTC)
+    harvester = PyAvaCoreHarvester()
+    harvester.sources = lambda: ['NO:NO-3011']
+    days = [unrated(day) for day in norway_days()]
+    with patch(GET, return_value=answer(200, json.dumps(days).encode())):
+        runner.harvest_tick(all_harvesters=[harvester], workers=1)
+    harvest_session.expire_all()
+    assert harvest_session.scalars(select(AvalancheBulletin)).all() == []
+    assert harvest_session.scalars(select(AvalancheBulletinRegion)).all() == []
+    source = harvest_session.get(HarvestSource, 'avalanche.pyavacore:NO:NO-3011')
+    assert source.error_count == 0
+    assert source.last_success == clock.now
+
+
 def test_conditional_get_and_errors():
     state = State('"abc"', 'Sun, 22 Nov 2026 16:00:00 GMT')
     with patch(GET, return_value=answer(200, b'[]', ETag='"d"')) as get:

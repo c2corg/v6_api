@@ -18,6 +18,9 @@ routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the 
   and their links in the texts left alone (a profile linked twice is not suggested for removal: 127 such suggestions on
   the production copy before);
 - the villages and the access points are suggested, and so are the documents already associated;
+- a name written in lower case more often than not in all the texts is a word of every day (`neige`, `chemin`): not
+  suggested, unless the mention itself is capitalized within a sentence, the name has two significant words or more and
+  its document is associated or within 10 km (`l'Escalier croulant`, which most outings write `l'escalier croulant`);
 - one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
 
 Two levels of confidence, from the precision measured by hand:
@@ -141,6 +144,8 @@ Decided:
 - **One link per document** (per locale and target), routes included.
 - **Not in a heading nor in the summary when possible**: on the first mention outside them; on the first mention in
   them only when the name is nowhere else.
+- **Never in a quote nor in code** (inline, an indented block, or the HTML tags `blockquote`, `pre` and `code`): these
+  words are quoted, or shown as they are written. The alert banners (`!!`) are read as the rest of the text.
 - **The moderator sees every mention** of the target in the line of the suggestion and can move the link to another
   one in a click (`corrected`, with the position): the decisions then measure which mention moderators prefer, and
   the rule is adjusted on that.
@@ -496,7 +501,7 @@ decisions (the ids are in the answers of apply and dismiss):
 
 - **A dismissal**: the decision is deleted, no version; the suggestion is back, at its place if the text (the same
   locale) did not change since, else (its other mentions left to the next run): an `add` at the same words in plain text
-  (not in a link, a URL or code), the nearest; a `retarget` on the nearest link to the document linked then with the
+  (not in a link, a URL, code or a quote), the nearest; a `retarget` on the nearest link to the document linked then with the
   same label (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, the pair
   suggested meanwhile, an `add` whose target is linked meanwhile, a target merged since (applied as suggested, it would
   link the retired id), or an `add` whose name a moderator (or the feedback) set aside since: the answer has `restored:

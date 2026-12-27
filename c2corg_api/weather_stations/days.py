@@ -11,8 +11,13 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
 
-from c2corg_api.models.weather_station import WeatherObservation, WeatherObservationDay
+from c2corg_api.models.weather_station import (
+    WeatherObservation,
+    WeatherObservationDay,
+    WeatherStation,
+)
 from c2corg_api.weather_stations.model import (
+    MANUAL,
     OBSERVATION_COLUMNS,
     VARIABLES,
     Observation,
@@ -53,14 +58,14 @@ def start_of(day):
     return datetime.combine(day, time(), TZ).astimezone(UTC)
 
 
-def retention_start(now):
+def retention_start(now, retention=None):
     """Return the time before which observations are not kept (a midnight)."""
-    return start_of(day_of(now) - RETENTION)
+    return start_of(day_of(now) - (retention or RETENTION))
 
 
-def summarize(observations):
+def summarize(observations, manual=()):
     """Yield the summaries of the days of observations (see Summarizer)."""
-    summarizer = Summarizer()
+    summarizer = Summarizer(manual)
     for o in observations:
         yield from summarizer.add(o)
     yield from summarizer.close()
@@ -79,9 +84,14 @@ class Summarizer:
     the day of that time; what is measured over the hour before (the
     precipitation, the extremes, the gust, the new snow) for the day that hour
     is in: at midnight, the day before.
+
+    `manual`: the ids of the stations read by an observer. Without a reading up
+    to MORNING, the depth of their day is the first one after: often the only
+    one.
     """
 
-    def __init__(self):
+    def __init__(self, manual=()):
+        self.manual = frozenset(manual)
         self.station = self.previous = None
         self.days = {}
 
@@ -118,14 +128,15 @@ class Summarizer:
     def _day(self, day):
         summary = self.days.get(day)
         if summary is None:
-            summary = self.days[day] = _Day()
+            summary = self.days[day] = _Day(self.station in self.manual)
         return summary
 
 
 class _Day:
     """What the observations of a day add up to."""
 
-    def __init__(self):
+    def __init__(self, manual):
+        self.manual = manual
         self.rows = self.observations = 0
         self.morning = self.checked = None
         self.depths = []
@@ -179,10 +190,13 @@ class _Day:
     def columns(self):
         direction, share = _main_direction(self.sectors, len(self.winds))
         calms = sum(speed < CALM for speed in self.winds)
+        morning = self.morning
+        if morning is None and self.manual and self.depths:
+            morning = self.depths[0]
         return {
             'source': 'observations' if self.observations else 'archive',
             'observations': self.observations or None,
-            'snow_depth': self.checked if self.checked is not None else self.morning,
+            'snow_depth': self.checked if self.checked is not None else morning,
             'snow_depth_min': min(self.depths, default=None),
             'snow_depth_max': max(self.depths, default=None),
             'new_snow_24h': _new_snow_24h(self.new_snow),
@@ -310,9 +324,13 @@ def refresh(session, station_id, first, last, only=None):
         Observation(**{**row._asdict(), 'suspect': frozenset(row.suspect or ())})
         for row in session.execute(query)
     )
+    kind = session.scalar(
+        select(WeatherStation.kind).where(WeatherStation.id == station_id)
+    )
+    manual = [station_id] if kind == MANUAL else []
     rows = [
         row
-        for row in summarize(observations)
+        for row in summarize(observations, manual)
         if first <= row['day'] <= last and (only is None or row['day'] in only)
     ]
     return save_days(session, rows)

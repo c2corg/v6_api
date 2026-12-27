@@ -88,7 +88,7 @@ WRITES = [
     (
         '/users/validate_new_password/{nonce}',
         validate_new_password,
-        'Set a new password from a reset email and log in',
+        'Set a new password from a reset email',
     ),
     (
         '/users/validate_change_email/{nonce}',

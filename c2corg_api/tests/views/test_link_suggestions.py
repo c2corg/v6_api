@@ -1,5 +1,6 @@
 """The routes of the suggestions of internal links (moderation)."""
 
+import time
 from unittest.mock import patch
 
 from sqlalchemy import select, update
@@ -488,6 +489,80 @@ def test_undo_dismissal(client, session, data):  # noqa: F811
     assert ('add', data['galise']) in fresh(session, data['route'])
     # undone already
     undo(client, decision, status=400)
+
+
+def test_undo_dismissal_of_words_in_a_quote(client, session, data):  # noqa: F811
+    galise = suggested(session, data)[('add', data['galise'])]
+    suggestion_id, field, words = galise.id, galise.field, galise.matched
+    decision_id = dismiss(client, suggestion_id)
+    # dismissed under rules which read the quotes, the text the same since
+    decision = session.get(LinkSuggestionDecision, decision_id)
+    locale = session.get(Document, data['route']).get_locale('fr')
+    text = f'> {words}\n\n{words}\n\n> {words}'
+    setattr(locale, field, text)
+    session.flush()
+    first, last = text.index(words), text.rindex(words)
+    decision.restore = {
+        **decision.restore,
+        'locale_version': locale.version,
+        'start': first,
+        'end': first + len(words),
+        'mentions': [[field, last, last + len(words)]],
+    }
+    session.commit()
+
+    undo(client, decision_id)
+
+    back = fresh(session, data['route'])[('add', data['galise'])]
+    assert back.start_pos == text.index(words, first + 1)
+    assert back.mentions == []
+
+
+def test_undo_dismissal_of_words_in_a_quote_and_another_field(
+    client,
+    session,  # noqa: F811
+    data,  # noqa: F811
+):
+    galise = suggested(session, data)[('add', data['galise'])]
+    suggestion_id, field, words = galise.id, galise.field, galise.matched
+    other = 'gear' if field != 'gear' else 'remarks'
+    decision_id = dismiss(client, suggestion_id)
+    restore = session.get(LinkSuggestionDecision, decision_id).restore
+    place = (len(words) + 4, 2 * len(words) + 4)
+
+    def put_back(text):
+        """The words in a quote first, and in another field."""
+        decision = session.get(LinkSuggestionDecision, decision_id)
+        locale = session.get(Document, data['route']).get_locale('fr')
+        setattr(locale, field, text)
+        setattr(locale, other, f'{"x" * (len(words) + 3)} {words}')
+        session.flush()
+        decision.restore = {
+            **restore,
+            'locale_version': locale.version,
+            'start': 2,
+            'end': 2 + len(words),
+            'mentions': [[other, *place]],
+        }
+        back = views._put_back(decision, locale)
+        session.flush()
+        result = (back.field, back.start_pos, back.end_pos, back.mentions)
+        session.delete(back)
+        session.flush()
+        return result
+
+    # nowhere else in its field: in the other one
+    assert put_back(f'> {words}') == (other, *place, [])
+    # at the same place in both: the other one still a mention
+    assert put_back(f'> {words}\n\n{words}') == (field, *place, [[other, *place]])
+
+
+def test_words_at_in_a_long_quote_is_fast():
+    text = '> Carro\n' * 25_000
+    started = time.perf_counter()
+    assert views._words_at(text, 'Carro', 0) is None
+    assert views._words_at(text + '\nCarro', 'Carro', 0) == (200_001, 200_006)
+    assert time.perf_counter() - started < 2
 
 
 def test_undo_dismissal_after_an_apply(client, session, data):  # noqa: F811

@@ -60,9 +60,11 @@
       "name": "str",
       "network": "null",
       "provider": "str",
+      "region": "null",
       "sensors": [
         "str"
-      ]
+      ],
+      "snow_depth_change_7d": "null"
     },
     "times": [
       "str"

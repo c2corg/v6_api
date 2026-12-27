@@ -1,0 +1,7 @@
+{"listacampineve":[
+{"codice": "11AN", "nome": "ANDALO", "nomebreve": "ANDALO", "quota": 1047, "lat": 46.1714423710406, "lon": 11.0010188825413, "utmlat": 654463.0, "utmlon": 5115044.0},
+{"codice": "35VC", "nome": "MALGA VAL CIGOLERA", "nomebreve": "CIGOLERA", "quota": 1880, "lat": 46.2613819837278, "lon": 11.7615064823126, "utmlat": 712817.0, "utmlon": 5126802.0},
+{"codice": "26SP", "nome": "PASSO SAN PELLEGRINO", "nomebreve": "P S.PELLEGRINO", "quota": 1980, "lat": 46.3841231298635, "lon": 11.7951385608181, "utmlat": 714927.22475, "utmlon": 5140530.5703},
+{"codice": "25TO", "nome": "PASSO TONALE SCUOLA PAT", "nomebreve": "P TONALE", "quota": 1880, "lat": 46.2625590154822, "lon": 10.5968280458386, "utmlat": 623059.2523, "utmlon": 5124460.0507},
+{"codice": "1PEI", "nome": "PEJO TARLENTA", "nomebreve": "PEJO", "quota": 1985, "lat": 46.370392344304, "lon": 10.6627118788752, "utmlat": 627885.0, "utmlon": 5136546.0}
+]}

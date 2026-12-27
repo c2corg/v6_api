@@ -618,7 +618,7 @@ class TestOpenApiResponses:
             ('GET', '/users/token'): 'TokenInfo',
             ('POST', '/users/update_preferred_language'): 'Empty',
             ('POST', '/users/validate_change_email/{nonce}'): 'Null',
-            ('POST', '/users/validate_new_password/{nonce}'): 'Login',
+            ('POST', '/users/validate_new_password/{nonce}'): 'Empty',
             ('POST', '/users/validate_register_email/{nonce}'): 'Login',
         }.items():
             assert _schema_of_200(operations[key]) == {
@@ -746,6 +746,10 @@ class TestOpenApiResponses:
             ('POST', '/documents/protect'): 'Empty',
             ('POST', '/documents/unprotect'): 'Empty',
             ('POST', '/documents/revert'): 'Empty',
+            ('GET', '/documents/access-suggestions'): 'AccessSuggestions',
+            ('GET', '/documents/missing-access'): 'MissingAccesses',
+            ('POST', '/documents/missing-access/dismiss'): 'Empty',
+            ('POST', '/documents/missing-access/restore'): 'Empty',
             ('GET', '/documents/site-addresses'): 'SiteAddresses',
             ('POST', '/documents/site-addresses/rewrite'): 'SiteAddressesRewritten',
             ('GET', '/images/broken-embeds'): 'BrokenEmbeds',

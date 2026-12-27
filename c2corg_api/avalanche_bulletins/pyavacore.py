@@ -133,6 +133,13 @@ def _icgc(key, content):
     return found
 
 
+def _unrated(day):
+    # A day NVE has not forecast yet is a placeholder: level 0, "No Rating",
+    # published at 00:00 of that day, so newer than the forecast to come,
+    # which it would hide (store). Level 0 is "not assessed", not "no snow".
+    return str(day.get('DangerLevel')) == '0'
+
+
 def _norway(region_id, content):
     data = json.loads(content)
     if not isinstance(data, list):
@@ -143,9 +150,12 @@ def _norway(region_id, content):
     processor.fetch_time_dependant = False
     bulletins = Bulletins()
     for i, day in enumerate(data):
-        if day.get('IsTendency'):
+        if day.get('IsTendency') or _unrated(day):
             continue
-        next_text = data[i + 1].get('MainText') if i + 1 < len(data) else None
+        following = data[i + 1] if i + 1 < len(data) else None
+        next_text = None
+        if following and not _unrated(following):
+            next_text = following.get('MainText')
         for bulletin in processor.parse_json(region_id, [day, {'MainText': next_text}]):
             if not next_text:
                 bulletin.tendency = []
@@ -263,6 +273,37 @@ def _download(url, headers, opened):
         )
 
 
+def download(url, headers):
+    """Return the Payload of a URL, downloaded in MAX_DOWNLOAD_SECONDS at most."""
+    # The deadline must hold while a read is pending (a server sending a
+    # byte per timeout never trips `timeout`): download in a thread, and
+    # close the response from here when time is up.
+    outcome = {}
+    opened = {}
+
+    def run():
+        try:
+            outcome['payload'] = _download(url, headers, opened)
+        except BaseException as e:
+            outcome['error'] = e
+
+    thread = threading.Thread(target=run, daemon=True, name='pyavacore')
+    thread.start()
+    thread.join(MAX_DOWNLOAD_SECONDS)
+    if thread.is_alive():
+        opened['expired'] = True
+        response = opened.get('response')
+        if response is not None:
+            response.close()
+        raise UpstreamError(f'{url} took too long to answer')
+    if 'error' in outcome:
+        e = outcome['error']
+        if isinstance(e, requests.exceptions.RequestException):
+            raise UpstreamError(str(e)) from e
+        raise e
+    return outcome['payload']
+
+
 class PyAvaCoreHarvester(Harvester):
     """The services read through pyAvaCore (sources: `NO:NO-3011`, `IS`)."""
 
@@ -287,33 +328,7 @@ class PyAvaCoreHarvester(Harvester):
         url = feed.url_for(key)
         # A validator for yesterday's ICGC URL cannot validate today's.
         headers = {} if '{date}' in feed.url_template else state.conditional_headers()
-        # The deadline must hold while a read is pending (a server sending a
-        # byte per timeout never trips `timeout`): download in a thread, and
-        # close the response from here when time is up.
-        outcome = {}
-        opened = {}
-
-        def download():
-            try:
-                outcome['payload'] = _download(url, headers, opened)
-            except BaseException as e:
-                outcome['error'] = e
-
-        thread = threading.Thread(target=download, daemon=True, name='pyavacore')
-        thread.start()
-        thread.join(MAX_DOWNLOAD_SECONDS)
-        if thread.is_alive():
-            opened['expired'] = True
-            response = opened.get('response')
-            if response is not None:
-                response.close()
-            raise UpstreamError(f'{url} took too long to answer')
-        if 'error' in outcome:
-            e = outcome['error']
-            if isinstance(e, requests.exceptions.RequestException):
-                raise UpstreamError(str(e)) from e
-            raise e
-        return outcome['payload']
+        return download(url, headers)
 
     def store(self, session, source, payload):
         # no bulletin (404)

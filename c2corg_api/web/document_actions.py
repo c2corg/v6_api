@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, Query, Request
 
+from c2corg_api.models.common.attributes import activities
 from c2corg_api.views.document_delete import (
     delete_document,
     delete_document_locale,
@@ -51,6 +52,13 @@ from c2corg_api.views.link_suggestions import (
     set_link_suggestion_name,
     undo_link_suggestion,
 )
+from c2corg_api.views.missing_access import (
+    dismiss_missing_access,
+    read_access_suggestions,
+    read_missing_accesses,
+    restore_missing_access,
+    validate_place,
+)
 from c2corg_api.views.site_addresses import (
     read_document_link,
     read_site_addresses,
@@ -69,7 +77,9 @@ from c2corg_api.web.params import (
     Limit,
     Offset,
     day,
+    id_list,
     natural,
+    within,
 )
 from c2corg_api.web.responses import moderation
 from c2corg_api.web.responses.external_links import (
@@ -81,9 +91,14 @@ from c2corg_api.web.responses.link_suggestions import (
     LinkSuggestions,
     LinkSuggestionStats,
 )
+from c2corg_api.web.responses.missing_access import AccessSuggestions, MissingAccesses
 
+Activity = Literal[tuple(activities)]
 User = Annotated[CurrentUser | None, Depends(current_user)]
 Moderator = Annotated[None, Depends(permission_check('moderator'))]
+
+# the waypoints linked to a document being edited: enough for any, in a URL
+WAYPOINTS_MAX = 100
 
 # (path, HTTP method, function, tag, summary); a numeric id only, as the
 # document routes
@@ -243,6 +258,20 @@ WRITES = [
         'Set how a name is suggested as an internal link',
     ),
     (
+        '/documents/missing-access/dismiss',
+        'POST',
+        dismiss_missing_access,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'Tell that a route, a hut or a climbing site needs no access',
+    ),
+    (
+        '/documents/missing-access/restore',
+        'POST',
+        restore_missing_access,
+        tags.LINK_AND_IMAGE_CHECKS,
+        'List again a document told to need no access',
+    ),
+    (
         '/documents/site-addresses/rewrite',
         'POST',
         rewrite_site_addresses,
@@ -326,6 +355,18 @@ def include(app):
             document_link_suggestions,
             tags.LINK_AND_IMAGE_CHECKS,
             'List the suggested internal links of a document',
+        ),
+        (
+            '/documents/missing-access',
+            missing_accesses,
+            tags.LINK_AND_IMAGE_CHECKS,
+            'List the routes, huts or climbing sites without access',
+        ),
+        (
+            '/documents/access-suggestions',
+            access_suggestions,
+            tags.DOCUMENTS,
+            'Suggest accesses for a document being edited',
         ),
         (
             '/images/duplicates',
@@ -682,6 +723,92 @@ def duplicate_images(
     return serve_read(request, user, [typed_values(validated)], read_duplicate_images)
 
 
+def missing_accesses(
+    request: Request,
+    user: User,
+    _: Moderator,
+    kind: Annotated[
+        Literal['routes', 'huts', 'climbing_sites'] | None,
+        Query(description='The routes (by default), the huts or the climbing sites.'),
+    ] = None,
+    activity: Annotated[
+        Activity | None,
+        Query(description='Only the routes with this activity; not for the others.'),
+    ] = None,
+    area: Annotated[
+        natural('area') | None,
+        Query(description='Only the documents in this area (its id).'),
+    ] = None,
+    dismissed: Annotated[
+        bool | None,
+        Query(description='The ones told to need no access, instead of the others.'),
+    ] = None,
+    offset: Annotated[
+        Offset | None, Query(description='The first document, from 0.')
+    ] = None,
+    limit: Annotated[
+        Limit | None, Query(description='How many: 30 by default, 100 at most.')
+    ] = None,
+):
+    """Return the documents without access, the most used first."""
+    validated = {
+        'kind': kind,
+        'activity': activity,
+        'area': area,
+        'dismissed': dismissed,
+        'offset': offset,
+        'limit': limit,
+    }
+    return serve_read(request, user, [typed_values(validated)], read_missing_accesses)
+
+
+def access_suggestions(
+    request: Request,
+    user: User,
+    _: Annotated[None, Depends(permission_check('authenticated'))],
+    lon: Annotated[
+        within('lon', 180) | None,
+        Query(
+            description='The longitude (WGS 84) of the start of the track of the '
+            'document, or of its point without one.'
+        ),
+    ] = None,
+    lat: Annotated[
+        # as far as Web Mercator goes
+        within('lat', 85) | None,
+        Query(description='The latitude (WGS 84), with the longitude.'),
+    ] = None,
+    waypoints: Annotated[
+        id_list('waypoints', WAYPOINTS_MAX) | None,
+        Query(
+            description='The ids of the waypoints linked to the document, comma '
+            f'separated, {WAYPOINTS_MAX} at most: their accesses come first. An '
+            'access among them is not suggested again.'
+        ),
+    ] = None,
+    route: Annotated[
+        natural('route') | None,
+        Query(
+            description='The id of the route being edited, once saved: the '
+            'accesses the tracks of its outings are near come first.'
+        ),
+    ] = None,
+):
+    """Return the accesses a document may start from, saved or not."""
+    # given by the editor, not read from the document: it may not be saved yet
+    validated = {'lon': lon, 'lat': lat, 'waypoints': waypoints, 'route': route}
+    return serve_read(
+        request,
+        user,
+        [typed_values(validated), validate_place],
+        read_access_suggestions,
+    )
+
+
+access_suggestions.permission = 'authenticated'
+access_suggestions.described = True
+
+
 def images_of_deletion(request: Request, user: User, id: Id):
     """Return how many images a deletion takes along, and leaves orphan."""
     # the checks of the deletion: who may delete this document, and whether
@@ -717,6 +844,7 @@ for _endpoint in (
     document_link_suggestions,
     link_suggestion_stats,
     site_addresses,
+    missing_accesses,
     duplicate_images,
 ):
     _endpoint.permission = 'moderator'
@@ -737,6 +865,8 @@ for _endpoint, _schema in (
     (link_suggestion_stats, LinkSuggestionStats),
     (site_addresses, moderation.SiteAddresses),
     (document_link, moderation.DocumentLink),
+    (missing_accesses, MissingAccesses),
+    (access_suggestions, AccessSuggestions),
     (duplicate_images, moderation.DuplicateImages),
     (images_of_deletion, moderation.DeletionImages),
 ):

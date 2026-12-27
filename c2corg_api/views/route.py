@@ -136,6 +136,7 @@ def create_route(request):
         route_schema,
         before_add=functools.partial(set_default_geometry, linked_waypoints),
         after_add=init_linked_attributes,
+        after_associations=rate_with_saved_accesses,
     )
 
 
@@ -158,7 +159,17 @@ def update_route(request):
         route_schema,
         before_update=update_default_geometry,
         after_update=update_linked_attributes,
+        after_associations=rate_with_saved_accesses,
     )
+
+
+def rate_with_saved_accesses(route):
+    """Update the public transportation rating of a route, once its links are saved."""
+    # its waypoints are saved after the route itself: `update_linked_attributes`
+    # does not see those (un)linked by this save, and it is not called when
+    # nothing else changes
+    DBSession.flush()
+    update_pt_rating(route)
 
 
 def list_routes(request):
@@ -354,7 +365,6 @@ def main_waypoint_has_changed(route, old_main_waypoint_id):
 
 def init_linked_attributes(route, user_id):
     check_title_prefix(route, create=True)
-    update_pt_rating(route)
 
 
 def update_linked_attributes(route, update_types, user_id):

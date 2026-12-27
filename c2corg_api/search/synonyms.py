@@ -50,25 +50,30 @@ SYNONYM_SETS = {
 }
 
 
-# a few seconds for the index of the sets to become searchable
-_READ_ATTEMPTS = 10
-_READ_DELAY = 0.5
+# Elasticsearch creates the index of the sets with the first set. Until it can be
+# searched, the reads and the writes of the sets, which search it, answer 503 (to
+# another process than the one writing that first set, such as a test worker):
+# made again for 30 s, a loaded machine takes seconds
+_ATTEMPTS = 60
+_DELAY = 0.5
+
+
+def _when_searchable(request, **kwargs):
+    """Return the answer of `request`, sent again while it is refused with a 503."""
+    for attempt in range(1, _ATTEMPTS + 1):
+        try:
+            return request(**kwargs)
+        except ApiError as error:
+            if error.meta.status != 503 or attempt == _ATTEMPTS:
+                raise
+            time.sleep(_DELAY)
 
 
 def _rules(client, name):
-    for attempt in range(1, _READ_ATTEMPTS + 1):
-        try:
-            response = client.synonyms.get_synonym(id=name, size=10000)
-            break
-        except NotFoundError:
-            return None
-        except ApiError as error:
-            # the index of the sets, that Elasticsearch creates with the first
-            # set (here by another process, such as a test worker), cannot be
-            # searched yet
-            if error.meta.status != 503 or attempt == _READ_ATTEMPTS:
-                raise
-            time.sleep(_READ_DELAY)
+    try:
+        response = _when_searchable(client.synonyms.get_synonym, id=name, size=10000)
+    except NotFoundError:
+        return None
     # in the order of their ids, which keep the order of the rules
     return [rule['synonyms'] for rule in response['synonyms_set']]
 
@@ -82,12 +87,13 @@ def put_synonym_sets(client):
     changed = []
     for name, rules in SYNONYM_SETS.items():
         if _rules(client, name) != rules:
-            client.synonyms.put_synonym(
-                id=name,
-                synonyms_set=[
-                    {'id': f'{number:04d}', 'synonyms': rule}
-                    for number, rule in enumerate(rules)
-                ],
+            synonyms_set = [
+                {'id': f'{number:04d}', 'synonyms': rule}
+                for number, rule in enumerate(rules)
+            ]
+            # idempotent: the whole set is replaced
+            _when_searchable(
+                client.synonyms.put_synonym, id=name, synonyms_set=synonyms_set
             )
             changed.append(name)
     return changed

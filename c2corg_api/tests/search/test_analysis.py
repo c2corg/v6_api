@@ -104,10 +104,58 @@ def test_a_changed_or_missing_set_is_written_in_the_order_of_its_rules():
     assert put['synonyms_set'] == _stored(SYNONYM_SETS[put['id']])['synonyms_set']
 
 
-def test_a_set_is_read_again_while_its_index_is_not_ready(monkeypatch):
-    monkeypatch.setattr(synonyms, '_READ_DELAY', 0)
+def _error(status):
+    return ApiError('search_phase_execution_exception', MagicMock(status=status), {})
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """Return the delays waited between two attempts, without waiting."""
+    delays = []
+    monkeypatch.setattr(synonyms.time, 'sleep', delays.append)
+    return delays
+
+
+def _no_set_yet():
     client = MagicMock()
-    not_ready = ApiError('search_phase_execution_exception', MagicMock(status=503), {})
+    client.synonyms.get_synonym.side_effect = NotFoundError(
+        'not found', MagicMock(status=404), {}
+    )
+    return client
+
+
+def test_a_set_is_written_again_while_its_index_is_not_ready(sleeps):
+    client = _no_set_yet()
+    client.synonyms.put_synonym.side_effect = [_error(503), _error(503), {}, {}]
+    assert put_synonym_sets(client) == list(SYNONYM_SETS)
+    first, second, third, _ = client.synonyms.put_synonym.call_args_list
+    assert first.kwargs == second.kwargs == third.kwargs
+    assert sleeps == [0.5, 0.5]
+
+
+def test_a_write_gives_up_after_half_a_minute(sleeps):
+    client = _no_set_yet()
+    client.synonyms.put_synonym.side_effect = _error(503)
+    with pytest.raises(ApiError):
+        put_synonym_sets(client)
+    assert client.synonyms.put_synonym.call_count == len(sleeps) + 1
+    assert 29 <= sum(sleeps) <= 30
+
+
+@pytest.mark.parametrize('call', ['get_synonym', 'put_synonym'])
+def test_another_error_of_the_sets_is_raised_at_once(sleeps, call):
+    client = _no_set_yet()
+    refused = getattr(client.synonyms, call)
+    refused.side_effect = _error(500)
+    with pytest.raises(ApiError):
+        put_synonym_sets(client)
+    assert refused.call_count == 1
+    assert sleeps == []
+
+
+def test_a_set_is_read_again_while_its_index_is_not_ready(sleeps):
+    client = MagicMock()
+    not_ready = _error(503)
     answers = {
         name: [not_ready, _stored(rules)] for name, rules in SYNONYM_SETS.items()
     }

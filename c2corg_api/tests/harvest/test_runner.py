@@ -393,6 +393,20 @@ def test_enabled_harvesters():
         'weather.arpa_piemonte.stations',
         'weather.arpa_piemonte.observations',
         'weather.arpa_piemonte.archive',
+        'weather.slf.imis',
+        'weather.slf.study_plot',
+        'weather.meteoswiss.stations',
+        'weather.meteoswiss.smn',
+        'weather.meteoswiss.nime',
+        'weather.arpa_lombardia.stations',
+        'weather.arpa_lombardia.observations',
+        'weather.bolzano',
+        'weather.meteotrentino.stations',
+        'weather.meteotrentino.observations',
+        'weather.meteotrentino.snow_plots',
+        'weather.tirol',
+        'weather.geosphere.stations',
+        'weather.geosphere.observations',
     ]
 
 

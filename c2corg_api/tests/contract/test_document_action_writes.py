@@ -108,6 +108,9 @@ DELETED_DOCUMENT_ROUTES = [
     ('POST', '/documents/link-suggestions/dismiss'),
     ('POST', '/documents/link-suggestions/undo'),
     ('POST', '/documents/link-suggestions/name'),
+    ('GET', '/documents/missing-access'),
+    ('POST', '/documents/missing-access/dismiss'),
+    ('POST', '/documents/missing-access/restore'),
 ]
 
 
@@ -231,6 +234,32 @@ def test_dismiss_duplicate_images_unknown(browser):
         status=400,
     )
     check_snapshot('images_duplicates_dismiss_unknown', response)
+
+
+@contract(('GET', '/documents/missing-access'))
+def test_missing_accesses(browser):
+    response = browser.get('/documents/missing-access', user='moderator')
+    check_snapshot('documents_missing_access', response)
+
+
+@contract(('GET', '/documents/access-suggestions'))
+def test_access_suggestions(browser):
+    url = '/documents/access-suggestions'
+    response = browser.get(url + '?lon=5.71&lat=45.64', user='contributor')
+    check_snapshot('documents_access_suggestions', response)
+    response = browser.get(url, status=403)
+    check_snapshot('documents_access_suggestions_anonymous', response)
+
+
+@contract(('POST', '/documents/missing-access/dismiss'))
+def test_dismiss_missing_access_unknown(browser):
+    response = browser.post(
+        '/documents/missing-access/dismiss',
+        {'document_id': 9999999},
+        user='moderator',
+        status=400,
+    )
+    check_snapshot('documents_missing_access_dismiss_unknown', response)
 
 
 @contract(('POST', '/images/rotate'))

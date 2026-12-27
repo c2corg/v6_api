@@ -199,6 +199,27 @@ In a deployment, run the script in the API container, with `production.ini`. The
 before (a file unchanged since is not stored again): until the backfill, `/avalanche/days` has no snow for it and a
 null `trend`.
 
+### Rebuild of the Norwegian bulletins (temporary)
+
+The unrated days of NVE (see `NO` in "Services read through pyAvaCore") were first stored as bulletins, hiding the
+real forecasts published before them. Once after deploying the fix, on each environment, when both the API and the
+scheduler run the new image (the previous one could store them again), in the API container:
+
+```sh
+python c2corg_api/scripts/jobs/backfill_norway_bulletins.py production.ini [--from 2026-12-17]
+# development only (development.ini): make backfill-norway-bulletins
+```
+
+(`jobs/backfill_norway_bulletins.py`) deletes the stored placeholders (no danger rating, and published at the start of
+their own day) and restores the forecasts they hid, then asks NVE the days since 2026-12-17 (24 requests, a second
+apart, `AvalancheWarningByRegion/Detail/{region}/2/{from}/{to}`) for those already pruned. It never deletes a
+forecast. Idempotent; it exits 1 and names the regions NVE gave nothing for: run it again. Then check that
+`GET /avalanche/days?from=<day>&to=<today>&regions=NO` has 24 rows a day with a `danger.max`. Delete the job, its
+script and this section afterwards.
+
+Do not run it around 02:00 (scheduler time), when the daily `prune_harvest` could delete a forecast being restored;
+running it again afterwards is safe.
+
 ## Avalanche regions
 
 The EAWS micro-region **polygons** (gitlab.com/eaws/eaws-regions, `public/micro-regions`), not the bulletins: a
@@ -350,6 +371,30 @@ Not a documented API: what does not look as expected fails the source, and the s
 - **`weather.arpa_piemonte.archive`**: one source by Piemonte station, weekly, 2 a minute: the daily snow and weather
   of ARPA's documented API, from 1 January of the year before at first, into the days ([weather-stations.md](weather-stations.md)).
 
+## Weather stations (other open data)
+
+The harvesters of the other providers of [weather-stations.md](weather-stations.md), "The other open-data providers".
+Each provider has its switch, `harvest.weather.<provider>.enabled` (`harvest_weather_<provider>_enabled`), `false` in
+`env.default` whatever `harvest.enabled`; none needs a key. Switch them on one after the other, watching the memory of
+the scheduler.
+
+| Harvester | Sources | Schedule | Payloads kept |
+| --- | --- | --- | --- |
+| `weather.slf.imis` | `imis`: 4 files, some 5 MB | every 30 minutes | none |
+| `weather.slf.study_plot` | `study_plot`: 2 files | every 30 minutes from 06:15 to 10:00 UTC, else 3 hours | 1 day |
+| `weather.meteoswiss.stations` | `list`: 4 files | weekly | 1 day |
+| `weather.meteoswiss.smn` | a station of the list, 10 a minute | every hour | 1 day |
+| `weather.meteoswiss.nime` | a station of the list, 10 a minute | every hour from 03:30 to 10:00 UTC, else 6 hours | 7 days |
+| `weather.arpa_lombardia.stations` | `stations`: the sensors | weekly | 1 day |
+| `weather.arpa_lombardia.observations` | `data`: the sensors kept, one request | every 30 minutes | none |
+| `weather.bolzano` | `stations`: 2 files, the latest values | every hour | 1 day |
+| `weather.tirol` | `stations`: one file, the latest values | every hour | 1 day |
+| `weather.geosphere.stations` | `stations`: the metadata | weekly | 1 day |
+| `weather.geosphere.observations` | `data`: all the stations, one request | every 30 minutes | none |
+| `weather.meteotrentino.stations` | `list`: the stations | weekly | 1 day |
+| `weather.meteotrentino.observations` | a station of the list, 10 a minute | every hour (a day without snow nor wind) | none |
+| `weather.meteotrentino.snow_plots` | `snow_plots`: 2 files | every 30 minutes from 7:00 to 12:00 (Trento), else 3 hours | 1 day |
+
 ## Read path and caching
 
 
@@ -464,7 +509,10 @@ Downloads are size-limited (4 MiB) and time-limited (30 s in all, so a slow stre
   (NVE sends no `ETag`: an unchanged body is skipped by its SHA-256) per region. `avalanche.pyavacore` claims at
   most 12 sources per tick, with at most two concurrent requests per host. The adapter stores every actual forecast
   in the response (typically today and tomorrow), including a final forecast without a following tendency.
-  `IsTendency` entries are never rated. Dates get separate bulletin IDs even when publication times are shared.
+  `IsTendency` entries are never rated. A day NVE has not forecast yet is answered with a placeholder (level 0,
+  "No Rating", published at 00:00 of that day): left out, and not used as a tendency, else it would be newer than the
+  real forecast and hide it. Out of season every day is one: nothing is stored. Dates get separate bulletin IDs even
+  when publication times are shared.
   Timestamps without an offset are interpreted in `Europe/Oslo`.
   The bulletin is stored as English, but NVE's detailed comments (`avalancheActivity.comment`,
   `snowpackStructure.comment`) are Norwegian only: they are kept as given, a better fallback than nothing (a client

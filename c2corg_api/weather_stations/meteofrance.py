@@ -35,7 +35,7 @@ from sqlalchemy import select
 from c2corg_api.harvest.harvester import Harvester, NotModified, Payload, Stored
 from c2corg_api.harvest.policy import Policy, Window
 from c2corg_api.models.weather_station import WeatherStation
-from c2corg_api.weather_stations import days, store
+from c2corg_api.weather_stations import config, days, store
 from c2corg_api.weather_stations.model import (
     AUTOMATIC,
     MANUAL,
@@ -148,8 +148,12 @@ class MeteoFranceStationsHarvester(Harvester):
     # a file a tick: some tens of seconds, and the other harvests wait for it
     requests_per_minute = 1
 
+    def __init__(self, settings=None):
+        self.settings = settings
+
     def sources(self):
-        return list(DEPARTMENTS)
+        key = 'weather_stations.meteofrance.departments'
+        return config.chosen(self.settings, key, DEPARTMENTS)
 
     def url(self, source):
         return file_urls(source, _now().year)[0]
@@ -193,7 +197,7 @@ class MeteoFranceStationsHarvester(Harvester):
         store.save_stations(session, stations.values())
         # the oldest observation kept, and the first day read again of the known
         # stations: further back, their days are computed again from the file
-        kept = days.retention_start(_now())
+        kept = days.retention_start(_now(), config.retention(self.settings))
         window = None
         if previous := payload.previous.get('until'):
             last = min(until, datetime.fromisoformat(previous))
@@ -203,10 +207,12 @@ class MeteoFranceStationsHarvester(Harvester):
             code: window if previous and station.id in known else None
             for code, station in stations.items()
         }
+        manual = {s.id for s in stations.values() if s.kind == MANUAL}
         written = summaries = 0
         for rows in observations(payload.content, since):
             ended = []
-            written += store.save_observations(session, _retained(rows, kept, ended))
+            retained = _retained(rows, kept, ended, manual)
+            written += store.save_observations(session, retained)
             summaries += days.save_days(session, ended)
         log.info(
             'Météo-France %s: %d stations, %d observations and %d days written',
@@ -221,12 +227,12 @@ class MeteoFranceStationsHarvester(Harvester):
         )
 
 
-def _retained(rows, kept, summaries):
+def _retained(rows, kept, summaries, manual):
     """Yield the observations of a station to store: those of the retention.
 
     The summaries of the days of all of them are added to `summaries`.
     """
-    summarizer = days.Summarizer()
+    summarizer = days.Summarizer(manual)
     for o in rows:
         summaries += summarizer.add(o)
         if o.time >= kept:

@@ -27,7 +27,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -72,9 +72,9 @@ from c2corg_api.partners.transport import FixtureTransport, HttpTransport
 
 log = logging.getLogger(__name__)
 
-# the default floor: the start of the season 5 seasons ago (2022-09-01 in
+# the default floor: the start of the season 10 seasons ago (2017-09-01 in
 # November 2026)
-DEFAULT_SEASONS = 5
+DEFAULT_SEASONS = 10
 DEFAULT_EVERY_MINUTES = 30
 # no new source is started in a run lasting more than this: a run over the
 # interval makes the scheduler skip the next one, and the sources behind the slow
@@ -187,6 +187,14 @@ def backfill_source(
     if state is None:
         session.rollback()
         return {**summary, 'status': 'busy', 'detail': 'another step runs'}
+    # the floor moved earlier: walk again, the routes too, for what was left out
+    if state.floor and floor < state.floor:
+        state.cursor = state.finished_at = None
+        session.execute(
+            delete(BackfillPartnerState).where(
+                BackfillPartnerState.source == f'routes-{name}'
+            )
+        )
     if state.cursor and state.cursor.get('done'):
         session.commit()
         return {**summary, 'status': 'done', 'cursor': state.cursor}
@@ -265,6 +273,7 @@ def backfill_source(
 
     if status in ('ok', 'degraded'):
         state.cursor = result.cursor
+        state.floor = floor
         if result.cursor and result.cursor.get('done'):
             state.finished_at = now
     else:
@@ -276,7 +285,6 @@ def backfill_source(
             .with_for_update()
         ).one()
     summary['requests'] = transport.request_count
-    state.floor = floor
     state.steps = (state.steps or 0) + 1
     state.requests = (state.requests or 0) + summary['requests']
     state.fetched = (state.fetched or 0) + summary['fetched']

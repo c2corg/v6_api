@@ -89,6 +89,34 @@ def test_the_steps_resume_until_done(db):
     assert state(db, 'skitourenportal').steps == 2
 
 
+def test_an_earlier_floor_starts_a_done_walk_over(db):
+    backfill.backfill_source(db, 'skitourenportal', SETTINGS, NOW, FLOOR, pages=20)
+    db.add(BackfillPartnerState(source='routes-skitourenportal'))
+    db.commit()
+    earlier = FLOOR - datetime.timedelta(days=30)
+
+    class Down:
+        request_count = 1
+
+        def get(self, url, *, params=None, headers=None):
+            raise SourceDown('timeout')
+
+    # a step that fails changes nothing: the next one starts over all the same
+    backfill.backfill_source(
+        db, 'skitourenportal', SETTINGS, NOW, earlier, transport=Down()
+    )
+    assert state(db, 'skitourenportal').floor == FLOOR
+    assert state(db, 'routes-skitourenportal') is not None
+
+    again = backfill.backfill_source(
+        db, 'skitourenportal', SETTINGS, NOW, earlier, pages=1
+    )
+    assert again['cursor'] == {'state': 0, 'page': 2}
+    row = state(db, 'skitourenportal')
+    assert row.floor == earlier and row.finished_at is None
+    assert state(db, 'routes-skitourenportal') is None
+
+
 def test_the_harvest_state_is_left_alone(db):
     before = (
         db.scalar(select(func.count()).select_from(PartnerSource)),
@@ -294,7 +322,7 @@ def test_the_sources_to_backfill(monkeypatch):
 def test_the_default_floor(monkeypatch):
     monkeypatch.delenv('PARTNERS_BACKFILL_FLOOR', raising=False)
     today = datetime.date(2026, 11, 28)
-    assert backfill.configured_floor({}, today) == datetime.date(2022, 9, 1)
+    assert backfill.configured_floor({}, today) == datetime.date(2017, 9, 1)
     monkeypatch.setenv('PARTNERS_BACKFILL_FLOOR', '2020-01-01')
     assert backfill.configured_floor({}, today) == datetime.date(2020, 1, 1)
 

@@ -49,7 +49,8 @@ def harvesters(settings=None):
     """Return all the harvesters.
 
     `settings`: the .ini settings, for the harvesters configured by them (the
-    partner outings: transport, retention, interval); None for their names.
+    partner outings: transport, retention, interval; the weather stations:
+    which ones, retention); None for their names.
     """
     from c2corg_api.airspaces.openaip import OpenAipAirspacesHarvester
     from c2corg_api.avalanche_bulletins.harvesters import (
@@ -60,6 +61,10 @@ def harvesters(settings=None):
     from c2corg_api.avalanche_bulletins.region_polygons import RegionsHarvester
     from c2corg_api.jobs.harvest_partner_outings import partner_harvesters
     from c2corg_api.waypoint_restrictions.ffvl import FfvlRestrictionsHarvester
+    from c2corg_api.weather_stations.arpa_lombardia import (
+        ArpaLombardiaObservationsHarvester,
+        ArpaLombardiaStationsHarvester,
+    )
     from c2corg_api.weather_stations.arpa_piemonte import (
         ArpaPiemonteObservationsHarvester,
         ArpaPiemonteStationsHarvester,
@@ -67,7 +72,24 @@ def harvesters(settings=None):
     from c2corg_api.weather_stations.arpa_piemonte_archive import (
         ArpaPiemonteArchiveHarvester,
     )
+    from c2corg_api.weather_stations.bolzano import BolzanoHarvester
+    from c2corg_api.weather_stations.geosphere import (
+        GeoSphereObservationsHarvester,
+        GeoSphereStationsHarvester,
+    )
     from c2corg_api.weather_stations.meteofrance import MeteoFranceStationsHarvester
+    from c2corg_api.weather_stations.meteoswiss import (
+        MeteoSwissNimeHarvester,
+        MeteoSwissSmnHarvester,
+        MeteoSwissStationsHarvester,
+    )
+    from c2corg_api.weather_stations.meteotrentino import (
+        MeteotrentinoObservationsHarvester,
+        MeteotrentinoSnowPlotsHarvester,
+        MeteotrentinoStationsHarvester,
+    )
+    from c2corg_api.weather_stations.slf import SlfImisHarvester, SlfStudyPlotHarvester
+    from c2corg_api.weather_stations.tirol import TirolHarvester
 
     return [
         MeteoFranceHarvester(),
@@ -76,11 +98,25 @@ def harvesters(settings=None):
         RegionsHarvester(),
         FfvlRestrictionsHarvester(),
         OpenAipAirspacesHarvester(),
-        MeteoFranceStationsHarvester(),
+        MeteoFranceStationsHarvester(settings),
         *partner_harvesters(settings or {}),
         ArpaPiemonteStationsHarvester(),
-        ArpaPiemonteObservationsHarvester(),
-        ArpaPiemonteArchiveHarvester(),
+        ArpaPiemonteObservationsHarvester(settings),
+        ArpaPiemonteArchiveHarvester(settings),
+        SlfImisHarvester(settings),
+        SlfStudyPlotHarvester(settings),
+        MeteoSwissStationsHarvester(),
+        MeteoSwissSmnHarvester(settings),
+        MeteoSwissNimeHarvester(settings),
+        ArpaLombardiaStationsHarvester(),
+        ArpaLombardiaObservationsHarvester(settings),
+        BolzanoHarvester(settings),
+        MeteotrentinoStationsHarvester(),
+        MeteotrentinoObservationsHarvester(settings),
+        MeteotrentinoSnowPlotsHarvester(settings),
+        TirolHarvester(settings),
+        GeoSphereStationsHarvester(),
+        GeoSphereObservationsHarvester(settings),
     ]
 
 

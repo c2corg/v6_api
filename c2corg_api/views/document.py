@@ -135,6 +135,7 @@ def update_document(
     before_update=None,
     after_update=None,
     manage_versions=None,
+    after_associations=None,
 ):
     user_id = request.authenticated_userid
 
@@ -200,6 +201,10 @@ def update_document(
             check_association_add=check_association_add,
             check_association_remove=check_association_remove,
         )
+        # before the cache versions, as `after_update`: the rows are locked in
+        # the same order as when an association is changed alone
+        if after_associations and (added_associations or removed_associations):
+            after_associations(document)
 
     if update_types or associations:
         # update search index
@@ -468,11 +473,22 @@ def make_validator_update(fields, type_field=None, valid_type_values=None):
 
 
 def create_document(
-    request, schema, before_add=None, after_add=None, allow_anonymous=False
+    request,
+    schema,
+    before_add=None,
+    after_add=None,
+    allow_anonymous=False,
+    after_associations=None,
 ):
     """Create the document of a request; return its id."""
     document = insert_document(
-        request, request.validated, schema, before_add, after_add, allow_anonymous
+        request,
+        request.validated,
+        schema,
+        before_add,
+        after_add,
+        allow_anonymous,
+        after_associations,
     )
     return {'document_id': document.document_id}
 
@@ -484,6 +500,7 @@ def insert_document(
     before_add=None,
     after_add=None,
     allow_anonymous=False,
+    after_associations=None,
 ):
     """Insert a document with its version, areas, maps and associations."""
     if (
@@ -528,6 +545,8 @@ def insert_document(
             user_id,
             check_association=check_association,
         )
+        if after_associations:
+            after_associations(document)
         update_cache_version_associations(added_associations, [], document.document_id)
 
     update_feed_document_create(document, user_id)
@@ -537,7 +556,13 @@ def insert_document(
 
 
 def put_document(
-    request, clazz, schema, clazz_locale=None, before_update=None, after_update=None
+    request,
+    clazz,
+    schema,
+    clazz_locale=None,
+    before_update=None,
+    after_update=None,
+    after_associations=None,
 ):
     """Update the document of a request, if its versions are current."""
     id = request.validated['id']
@@ -555,7 +580,14 @@ def put_document(
 
     check_versions(document, document_in)
 
-    update_document(document, document_in, request, before_update, after_update)
+    update_document(
+        document,
+        document_in,
+        request,
+        before_update,
+        after_update,
+        after_associations=after_associations,
+    )
 
     return {}
 

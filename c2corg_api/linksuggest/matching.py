@@ -13,8 +13,11 @@ import re
 
 from c2corg_api.linksuggest.index import distance_km, title_key
 from c2corg_api.linksuggest.names import (
+    BLANK,
+    BLANK_TAG,
     FAR_MAX_KM,
     FEATURE_NOUNS,
+    GENERIC_KEYS,
     MAX_KEY_WORDS,
     PARTICLES,
     ROUTE_NOUNS,
@@ -27,15 +30,25 @@ from c2corg_api.partners import places
 
 NEAR_KM = 10
 # a name mostly written in lower case in all the texts (the capitalization
-# rate) is a word of every day (neige, chemin, plan...): never suggested
+# rate) is a word of every day (neige, chemin, plan...): never suggested, but
+# where it is clearly written as a name (see `_written_as_name`)
 MIN_CAP_RATE = 0.5
 # the waypoint types that are never a target (see `match`): a virtual
 # waypoint is rarely the place a text means, a local product never
 NOT_TARGETS = frozenset({'virtual', 'local_product'})
 
-_BREAK_RE = re.compile(r'[.;!?\n()]')
+_BREAK_RE = re.compile(r'[.;!?\n()' + BLANK + ']')
 _SENTENCE_END = '.!?\n:*#-|>'
 _GENERIC_WORDS = set(places._GENERIC.split())
+# not significant in a name (with the generic keys, in French): "Cara Este",
+# "Normal Route" are the face, the route of any mountain
+_NOT_SIGNIFICANT = (
+    _GENERIC_WORDS
+    | GENERIC_KEYS
+    | PARTICLES
+    | set('norte sur este oeste ovest ost north south east west normal'.split())
+    | set('n s e w o ne nw no se sw so'.split())
+)
 
 
 def spans(index, masked):
@@ -55,8 +68,9 @@ def _spans(keys, masked):
         found = None
         for n in range(min(MAX_KEY_WORDS, len(words) - i), 0, -1):
             span = words[i : i + n]
-            # a name does not run over a sentence or a line
-            if _BREAK_RE.search(masked[span[0][2] : span[-1][1]]):
+            # a name does not run over a sentence, a line or a blanked part
+            between = masked[span[0][2] : span[-1][1]]
+            if BLANK_TAG in between or _BREAK_RE.search(between):
                 continue
             key = ' '.join(w for w, _, _ in span)
             if key in keys:
@@ -93,7 +107,7 @@ def _spans(keys, masked):
         k, last = i + n, end
         while k < len(words) and k < i + n + 3:
             w, s, e = words[k]
-            if masked[last:s].strip(" '’-"):
+            if masked[last:s].strip(" '’-" + BLANK_TAG):
                 break
             if w not in PARTICLES:
                 longer = masked[s].isupper() and (
@@ -119,6 +133,22 @@ def _spans(keys, masked):
         i += n
 
 
+def _written_as_name(key, capitalized, sentence_start, before):
+    """Tell whether a mention is a name, however the other texts write it.
+
+    Capitalized within a sentence and a line (`before`: the text before it),
+    with two words or more that are neither articles, generic nor directions:
+    "l'Escalier croulant", a route that most outings write in lower case. One
+    such word is not enough ("le Grand Plan").
+    """
+    if not capitalized or sentence_start:
+        return False
+    # `sentence_start` does not see the end of a line without punctuation
+    if before.rstrip(' \t').endswith('\n'):
+        return False
+    return sum(w not in _NOT_SIGNIFICANT for w in key.split()) >= 2
+
+
 def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=None):
     """Return the mentions of targets in a text: one dict per mention, in order."""
     if neighbours is None:
@@ -126,13 +156,16 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
     if points is None:
         points = index.references(doc_id, neighbours)
     result = []
-    for start, end, key, capitalized, _, noun_before, longer in spans(
-        index, mask(text)
+    masked = mask(text)
+    for start, end, key, capitalized, sentence_start, noun_before, longer in spans(
+        index, masked
     ):
         if longer:
             continue
-        rate = cap_rates.get(key, 1.0)
-        if rate < MIN_CAP_RATE:
+        everyday = cap_rates.get(key, 1.0) < MIN_CAP_RATE
+        if everyday and not _written_as_name(
+            key, capitalized, sentence_start, masked[:start]
+        ):
             continue
         candidates = index.candidates(key)
         n_candidates = sum(1 for t in candidates if t != doc_id)
@@ -179,6 +212,9 @@ def match(index, doc_id, text, cap_rates, lang=None, neighbours=None, points=Non
             ):
                 continue
             if mode == 'far' and dist is not None and dist > FAR_MAX_KM:
+                continue
+            # a name mostly in lower case elsewhere: only associated or near
+            if everyday and mode == 'far':
                 continue
             # a route title alone only near the document
             if variant == 'route_title' and mode == 'far':
