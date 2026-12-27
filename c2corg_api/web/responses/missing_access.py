@@ -1,4 +1,4 @@
-"""The answer of the list of the documents without access (views.missing_access)."""
+"""The answers about the documents without access (views.missing_access)."""
 
 import datetime
 
@@ -21,8 +21,8 @@ class WaypointOfAccess(Inline):
     waypoint_type: str
 
 
-class SuggestedAccess(Inline):
-    """An access suggested for a document without one."""
+class NearbyAccess(Inline):
+    """An access suggested for a document being edited."""
 
     document_id: int
     title: str | None
@@ -37,6 +37,11 @@ class SuggestedAccess(Inline):
         description='The waypoint of the route this access is linked to, its hut '
         'for example. null: suggested for its distance only.'
     )
+
+
+class SuggestedAccess(NearbyAccess):
+    """An access suggested for a document without one."""
+
     outings: int = Field(
         description='The outings of this route only, among the last ten with a '
         'track, whose track starts within 1 km of this access, or else ends there. '
@@ -87,3 +92,12 @@ class MissingAccesses(ResponseModel):
 
     total: int
     documents: list[DocumentWithoutAccess]
+
+
+class AccessSuggestions(ResponseModel):
+    """The accesses suggested for a document being edited."""
+
+    accesses: list[NearbyAccess] = Field(
+        description='Those of the waypoints given (three at most), then the others '
+        'of the six nearest ones, within 20 km; each group the nearest first.'
+    )

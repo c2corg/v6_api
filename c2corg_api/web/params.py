@@ -24,6 +24,9 @@ from c2corg_api.models.common.attributes import (
 from c2corg_api.views.validation import parse_datetime, parse_int_safe
 from c2corg_api.web.errors import error_response
 
+# the largest integer of PostgreSQL
+MAX_ID = 2**31 - 1
+
 
 def _id(name):
     def parse(value):
@@ -134,6 +137,22 @@ def comma_list(name, allowed):
     ]
 
 
+def id_list(name, most):
+    """Return the type of a list of ids, comma separated (`1,2`), `invalid <name>`.
+
+    An empty value is no value; the ids are given once each, `most` at most.
+    """
+
+    def parse(value):
+        ids = [_id(name)(v) for v in value.split(',') if v]
+        # a larger one is not an id: the database would refuse it
+        if len(ids) > most or any(i > MAX_ID for i in ids):
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return list(dict.fromkeys(ids)) or None
+
+    return Annotated[str, AfterValidator(parse), WithJsonSchema({'type': 'string'})]
+
+
 def quality_range(name):
     """Return the type of a range of qualities (`medium,great`), `invalid <name>`.
 
@@ -219,6 +238,22 @@ def finite(name):
     """Return the type of a finite number parameter, `invalid <name>` if not."""
     return Annotated[
         float, BeforeValidator(_finite(name)), WithJsonSchema({'type': 'number'})
+    ]
+
+
+def within(name, most):
+    """Return the type of a number from -most to most, `invalid <name>` if not."""
+
+    def parse(value):
+        value = _finite(name)(value)
+        if abs(value) > most:
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return value
+
+    return Annotated[
+        float,
+        BeforeValidator(parse),
+        WithJsonSchema({'type': 'number', 'minimum': -most, 'maximum': most}),
     ]
 
 

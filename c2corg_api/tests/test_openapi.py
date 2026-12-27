@@ -746,6 +746,7 @@ class TestOpenApiResponses:
             ('POST', '/documents/protect'): 'Empty',
             ('POST', '/documents/unprotect'): 'Empty',
             ('POST', '/documents/revert'): 'Empty',
+            ('GET', '/documents/access-suggestions'): 'AccessSuggestions',
             ('GET', '/documents/missing-access'): 'MissingAccesses',
             ('POST', '/documents/missing-access/dismiss'): 'Empty',
             ('POST', '/documents/missing-access/restore'): 'Empty',
