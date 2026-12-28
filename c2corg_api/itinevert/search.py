@@ -46,6 +46,7 @@ from c2corg_api.itinevert.reachability import (
     distance,
     minutes_from,
     route_access,
+    route_arrival,
     stop_times,
     uncompact,
     walking_minutes,
@@ -638,16 +639,70 @@ def _closest_stop_area(waypoint_id: int):
     return f'{row[0]};{row[1]}', row[2] or 0
 
 
+def _coordinates(section: dict) -> list[list[float]]:
+    """Return the path of a section of a journey, [[lon, lat]...].
+
+    Its geojson; else, for a line Navitia has no shape of, from stop to stop.
+    Rounded to about a meter: the answer stays light.
+    """
+    points = (section.get('geojson') or {}).get('coordinates') or [
+        [
+            float(stop['stop_point']['coord']['lon']),
+            float(stop['stop_point']['coord']['lat']),
+        ]
+        for stop in section.get('stop_date_times') or []
+        if (stop.get('stop_point') or {}).get('coord')
+    ]
+    return [[round(float(lon), 5), round(float(lat), 5)] for lon, lat, *_ in points]
+
+
+def _sections(day: date, journey: dict) -> list[dict]:
+    """Return the sections of a Navitia journey, to show it: lines, stops, times.
+
+    The waits are left out: the times of the sections tell them.
+    """
+    sections = []
+    for section in journey.get('sections') or []:
+        if section.get('type') == 'waiting' or 'departure_date_time' not in section:
+            continue
+        info = section.get('display_informations') or {}
+        sections.append(
+            {
+                'type': section.get('type'),
+                'mode': section.get('mode') or section.get('transfer_type'),
+                'departure': minutes_from(day, section['departure_date_time']),
+                'arrival': minutes_from(day, section['arrival_date_time']),
+                'from_name': (section.get('from') or {}).get('name'),
+                'to_name': (section.get('to') or {}).get('name'),
+                'line': info.get('code') or info.get('label') or None,
+                'commercial_mode': info.get('commercial_mode') or None,
+                'physical_mode': info.get('physical_mode') or None,
+                'network': info.get('network') or None,
+                'direction': info.get('direction') or None,
+                'color': info.get('color') or None,
+                'text_color': info.get('text_color') or None,
+                'coordinates': _coordinates(section),
+            }
+        )
+    return sections
+
+
 def _journey_times(day: date, journey: dict):
     return {
         'departure': minutes_from(day, journey['departure_date_time']),
         'arrival': minutes_from(day, journey['arrival_date_time']),
         'transfers': journey.get('nb_transfers', 0),
+        'sections': _sections(day, journey),
     }
 
 
 def check_access(
-    lon: float, lat: float, day: date, waypoint_id: int, return_waypoint_id: int
+    lon: float,
+    lat: float,
+    day: date,
+    waypoint_id: int,
+    return_waypoint_id: int,
+    one_way: bool = False,
 ):
     """Return the real arrival and departure at the access of a route.
 
@@ -658,12 +713,15 @@ def check_access(
     journey): the earliest arrival of the outbound, the latest departure of
     the return (None when Navitia finds nothing). The times are in minutes
     from the midnight of the date, the walk from the stop area to the waypoint
-    included. One request per direction, not cached.
+    included. One request per direction, not cached; one_way: the outbound
+    alone. The sections of the journeys show them (lines, stops, paths).
     """
     check_date(day, today_in_france())
     coverage = coverage_of(lon, lat)
     out_area, out_km = _closest_stop_area(waypoint_id)
-    back_area, back_km = _closest_stop_area(return_waypoint_id)
+    back_area, back_km = (
+        (None, None) if one_way else _closest_stop_area(return_waypoint_id)
+    )
 
     (out_start, out_end, out_seconds), (back_start, back_end, back_seconds) = windows()
     transfers = max_transfers()
@@ -682,17 +740,21 @@ def check_access(
             'max_nb_transfers': transfers,
         },
     ).get('journeys', [])
-    back = _navitia_or_nothing(
-        path,
-        {
-            'from': back_area,
-            'to': position,
-            'datetime': f'{stamp}T{back_end}',
-            'datetime_represents': 'arrival',
-            'max_duration': back_seconds,
-            'max_nb_transfers': transfers,
-        },
-    ).get('journeys', [])
+    back = (
+        []
+        if one_way
+        else _navitia_or_nothing(
+            path,
+            {
+                'from': back_area,
+                'to': position,
+                'datetime': f'{stamp}T{back_end}',
+                'datetime_represents': 'arrival',
+                'max_duration': back_seconds,
+                'max_nb_transfers': transfers,
+            },
+        ).get('journeys', [])
+    )
 
     out_journey = min(outbound, key=lambda j: j['arrival_date_time'], default=None)
     back_journey = max(back, key=lambda j: j['departure_date_time'], default=None)
@@ -718,6 +780,7 @@ def check_access(
         'time_on_site': time_on_site,
         'outbound': out_times,
         'return': back_times,
+        'one_way': one_way,
     }
     return value
 
@@ -773,8 +836,12 @@ def routes_of_waypoints(waypoint_ids):
     return routes
 
 
-def reachable(stop_times_value):
-    """Return the time on site of the waypoints and routes reachable."""
+def reachable(stop_times_value, one_way: bool = False):
+    """Return the time on site of the waypoints and routes reachable.
+
+    one_way: the routes reached by the outbound, the return another day or
+    from elsewhere; the earliest arrival first, no departure nor time on site.
+    """
     outbound = StopTimeIndex(uncompact(stop_times_value[OUTBOUND]), OUTBOUND)
     back = StopTimeIndex(uncompact(stop_times_value[RETURN]), RETURN)
     access = waypoint_access(stop_area_links(), outbound, back)
@@ -787,9 +854,14 @@ def reachable(stop_times_value):
     for route_id, (waypoint_ids, traverse, duration) in routes_of_waypoints(
         list(waypoints)
     ).items():
-        best = route_access(waypoint_ids, waypoints, traverse)
-        if best.time_on_site is None:
-            continue
+        if one_way:
+            best = route_arrival(waypoint_ids, waypoints)
+            if best.arrival is None:
+                continue
+        else:
+            best = route_access(waypoint_ids, waypoints, traverse)
+            if best.time_on_site is None:
+                continue
         routes.append(
             {
                 'id': route_id,
@@ -802,8 +874,12 @@ def reachable(stop_times_value):
                 'duration': duration,
             }
         )
-    # the longest time on site first
-    routes.sort(key=lambda r: (-r['time_on_site'], r['id']))
+    if one_way:
+        # the earliest arrival first
+        routes.sort(key=lambda r: (r['arrival'], r['id']))
+    else:
+        # the longest time on site first
+        routes.sort(key=lambda r: (-r['time_on_site'], r['id']))
     return {
         'waypoints': [
             {'id': w, 'arrival': a.arrival, 'departure': a.departure}
@@ -813,17 +889,20 @@ def reachable(stop_times_value):
     }
 
 
-def cached_route_ids(origin: str, day: date):
+def cached_route_ids(origin: str, day: date, one_way: bool = False):
     """Return the ids of the routes reachable, from a search in cache.
 
     (the ids of the routes whose time on site covers their duration, the ids
     of the routes of an unknown duration). The listings of the topoguide
     never call Navitia: the search is computed by /itinevert/reachable first.
+    one_way: (the routes reached by the outbound, []), with no time to cover.
     """
     klass = day_class(day, known_hub(origin)['insee'])
     cached = _get_json(redis_client(), _search_key(origin, klass))
     if cached is None:
         raise HTTPBadRequest('itinevert_search_not_computed')
+    if one_way:
+        return [route['id'] for route in reachable(cached, True)['routes']], []
     fitting, unknown = [], []
     for route in reachable(cached)['routes']:
         if route['duration'] is None:

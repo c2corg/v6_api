@@ -80,7 +80,8 @@ def read_reachable(request):
     arrival at and the latest departure from each access waypoint (the walk
     from the stop included), and per route the best access and its time on
     site. Computed with two Navitia calls on the first search of a class of
-    days, from the cache afterwards.
+    days, from the cache afterwards. one_way: the routes reached by the
+    outbound, from the same search.
     """
     origin = request.validated['origin']
     if not STOP_AREA.match(origin):
@@ -103,7 +104,7 @@ def read_reachable(request):
         'day_class': klass.key,
         # the date the class was computed on
         'computed_on': stop_times['date'],
-        **search.reachable(stop_times),
+        **search.reachable(stop_times, bool(request.validated.get('one_way'))),
     }
 
 
@@ -111,9 +112,9 @@ def read_check(request):
     """Return the real arrival and departure at the access of a route.
 
     Checked from the address of the search with the timetables of the date
-    (two light Navitia calls, not cached), not with the class of days of
-    /itinevert/reachable. The times are in minutes from the midnight of the
-    date, the walk included.
+    (two light Navitia calls, not cached; one for a one-way trip), not with
+    the class of days of /itinevert/reachable. The times are in minutes from
+    the midnight of the date, the walk included.
     """
     lon, lat = _position(request)
     day = _date(request)
@@ -124,4 +125,5 @@ def read_check(request):
         day,
         waypoint,
         request.validated.get('return_waypoint') or waypoint,
+        bool(request.validated.get('one_way')),
     )

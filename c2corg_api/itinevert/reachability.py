@@ -246,6 +246,23 @@ def route_access(
     return best or RouteAccess(None, None, None, None)
 
 
+def route_arrival(access_waypoint_ids: list[int], waypoints: dict[int, Access]):
+    """Return the earliest arrival at a route by its access waypoints.
+
+    A one-way trip (the return another day, or from elsewhere): the route is
+    reached by any of its access waypoints, a traverse too. No departure.
+    """
+    arrivals = [
+        (waypoints[w].arrival, w)
+        for w in access_waypoint_ids
+        if w in waypoints and waypoints[w].arrival is not None
+    ]
+    if not arrivals:
+        return RouteAccess(None, None, None, None)
+    arrival, waypoint_id = min(arrivals)
+    return RouteAccess(arrival, None, waypoint_id, None)
+
+
 def fits(access: RouteAccess, duration_minutes: int | None) -> bool | None:
     """Return whether the time on site is long enough for the route.
 
