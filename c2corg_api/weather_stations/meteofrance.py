@@ -10,10 +10,11 @@ The scheduler has a few hundred MB: the file is held as downloaded and read as
 a stream, twice: the stations first, then their observations, a station at a
 time.
 
-Stored: the stations from 800 m up with a snow depth or a wind sensor, found
-in the data. At the first run of a station, its observations of the retention
-(days.RETENTION) and the summaries of all its days in the file; afterwards the
-last 30 days only, corrected by Météo-France for a while.
+Stored: the stations from 800 m up with a snow depth, a wind or a
+precipitation sensor, found in the data. At the first run of a station, its
+observations of the retention (days.RETENTION) and the summaries of all its
+days in the file; afterwards the last 30 days only, corrected by Météo-France
+for a while.
 """
 
 import csv
@@ -35,7 +36,7 @@ from sqlalchemy import select
 from c2corg_api.harvest.harvester import Harvester, NotModified, Payload, Stored
 from c2corg_api.harvest.policy import Policy, Window
 from c2corg_api.models.weather_station import WeatherStation
-from c2corg_api.weather_stations import config, days, store
+from c2corg_api.weather_stations import config, days, feeds, store
 from c2corg_api.weather_stations.model import (
     AUTOMATIC,
     MANUAL,
@@ -304,7 +305,7 @@ def _station(header, row, sensors, rows_a_day):
     if elevation is None:
         if 'snow_depth' not in sensors:
             return None
-    elif elevation < MIN_ELEVATION or not sensors & {'snow_depth', 'wind'}:
+    elif elevation < MIN_ELEVATION or not sensors & feeds.KEPT_SENSORS:
         return None
     code = value['NUM_POSTE']
     return Station(

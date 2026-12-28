@@ -33,6 +33,8 @@ FETCH_SECONDS = 120
 MAX_BYTES = 16 * 1024 * 1024
 # from there up, and every snow station of an unknown elevation
 MIN_ELEVATION = 800
+# above it, a station with one of these is kept: rain gauges too
+KEPT_SENSORS = frozenset({'snow_depth', 'wind', 'precipitation'})
 # a station of a feed of many operators with a clock ahead is left out; more of
 # them is a wrong time zone, which store.save_observations refuses
 MAX_AHEAD = 0.1
@@ -98,7 +100,7 @@ def kept(elevation, sensors):
     """Tell whether a station is one to harvest."""
     if elevation is None:
         return 'snow_depth' in sensors
-    return elevation >= MIN_ELEVATION and bool({'snow_depth', 'wind'} & set(sensors))
+    return elevation >= MIN_ELEVATION and bool(KEPT_SENSORS & set(sensors))
 
 
 def known_sensors(session, stations):

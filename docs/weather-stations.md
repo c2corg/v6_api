@@ -37,14 +37,24 @@ unless `active=false`. Filters, all optional: `bbox=west,south,east,north`, `sno
    "sensors": ["snow_depth", "temperature"],
    "metadata_url": "https://...", "attribution": "Météo-France", "license": "Licence Ouverte 2.0",
    "last_observation": "2026-12-24T03:00:00Z",
-   "latest": {"snow_depth": {"value": 52, "time": "2026-12-24T03:00:00Z"}},
-   "snow_depth_change_7d": 18, "region": "FR-23"}}
+   "latest": {"snow_depth": {"value": 52, "time": "2026-12-24T03:00:00Z"},
+              "precipitation_1h": {"value": 0, "time": "2026-12-24T03:00:00Z"},
+              "precipitation_24h": {"value": 4.2, "time": "2026-12-24T03:00:00Z"}},
+   "snow_depth_change_24h": 4, "snow_depth_change_7d": 18, "precipitation_24h": 4.2, "region": "FR-23"}}
 ```
 
 `sensors` lists what the station measures, among `snow_depth`, `temperature`, `wind`, `humidity` and `precipitation`
 (`model.SENSORS`): no other value.
 
-Two properties are computed when reading, on both routes (`web.weather_stations`, one query for all the stations):
+Four properties are computed when reading, on both routes (`web.weather_stations`, one query for all the stations):
+
+- `snow_depth_change_24h` (cm, `null` without): as `snow_depth_change_7d`, against the trusted depth nearest to 24 h
+  before the latest one, between 18 and 36 h before it, so that a station read once a day at another hour has one.
+- `precipitation_24h` (mm, `null` when unknown or incomplete): the sum of the trusted `precipitation_1h` an hour apart
+  over the 24 h up to the latest one, 22 of the 24 at least. For the feeds without hourly values, what they give for
+  24 h (Tirol `N24`, MeteoSwiss NIME `rre150d0`, of their latest row which has it). South Tyrol gives only the amount since
+  midnight: `null`. When not `null`, `latest.precipitation_24h` holds it with the end of the 24 h, which counts for
+  `last_observation`. It may be old: a reader shows or filters its age.
 
 - `snow_depth_change_7d` (cm, `null` without): the latest trusted snow depth (`latest.snow_depth`, so counted from its
   time, not from now) less the trusted one nearest to 7 days before it, within a day. Without such a reading, the
@@ -54,6 +64,14 @@ Two properties are computed when reading, on both routes (`web.weather_stations`
 - `region` (`null` outside them): the EAWS micro-region the station is in, among the polygons valid today
   (Europe/Paris), as the `region` filter of the partner outings; the smallest one where two files overlap. Its name is
   in `/avalanche/regions`.
+
+The list leaves out the **repeated stations** of Météo-France: a ski patrol also sends its observation under a second
+station (`-S-`, at another altitude), at another hour of the day. A manual station is left out when each of its stored
+observations is found, with the same values, among those of a manual station within 3 km and less than 6 h apart (three
+with a temperature and a humidity at least; the one with more observations stays). Suspect values are not compared. It is found in the data, not by the
+name: one value which differs, and both are listed. Nothing is deleted, and the series of a station left out can still
+be read by its id. Seen on 2026-12-28: 28 such stations. Which of the two altitudes is right is not known; the one kept
+is that of the fuller series.
 
 `GET /weather-stations/{id}/observations?days=7` (1 to 30, back from now): the properties of the station, and the series
 as arrays of one length, at the cadence of the provider. A suspect value is null. Only the variables the station has:
@@ -173,7 +191,7 @@ at most): no history is rebuilt from them.
 ## Stations: `weather_stations`
 
 - `id` is `<provider>:<code>`: `meteofrance:06073005`, `arpa_piemonte:PIE_001`.
-- **Which ones**: from 800 m up, with a snow depth or a wind sensor (snow depth only for ARPA, a request by station).
+- **Which ones**: from 800 m up, with a snow depth, a wind or a precipitation sensor (rain gauges).
   A snow station without a known elevation is kept (ARPA: `QUOTA` absent or 0). A feed which does not list the sensors
   shows them by its values: a sensor once seen stays.
 - `network`: ARPA Piemonte relays Liguria (`LIG`) and the Aosta Valley (`VDA`): `attribution` credits the network,
@@ -253,8 +271,8 @@ it](https://opendatadocs.meteoswiss.ch/general/download).
 | Harvester | Stations kept | Reads |
 | --- | --- | --- |
 | `weather.meteoswiss.stations` | | the lists and data inventories of both networks, weekly; the codes kept are its state |
-| `weather.meteoswiss.smn` | SwissMetNet (automatic), from 800 m, snow or wind: 72, 34 with snow | by station, every hour: `_t_now.csv` (today); once a day from 03:30 UTC, and at its first run, the end of `_t_recent.csv` (up to yesterday, 7 MB a year: two `Range` requests) |
-| `weather.meteoswiss.nime` | manual precipitation stations from 800 m measuring the snow: 111 | by station: `_d_recent.csv` (the days of the year), every hour from 03:30 to 10:00 UTC, else every 6 |
+| `weather.meteoswiss.smn` | SwissMetNet (automatic), from 800 m, snow, wind or rain gauge: 73 (2026-12-28), 34 with snow | by station, every hour: `_t_now.csv` (today); once a day from 03:30 UTC, and at its first run, the end of `_t_recent.csv` (up to yesterday, 7 MB a year: two `Range` requests) |
+| `weather.meteoswiss.nime` | manual precipitation stations from 800 m: 122 (2026-12-28), 111 of them measuring the snow | by station: `_d_recent.csv` (the days of the year), every hour from 03:30 to 10:00 UTC, else every 6 |
 
 A manual station has often the abbreviation of an automatic one of the same place (25 among those kept): its code is
 `<abbr>-nime` (`meteoswiss:ARO-nime`). Country `CH` (`LI` for the canton `FL`).
@@ -278,7 +296,8 @@ A manual station has often the abbreviation of an automatic one of the same plac
   reading of `_t_now.csv`: it is asked for again at the next run.
 - Station `extra`: `station_canton`, `station_wigos_id`, `station_type_en`, `station_dataowner` (« MeteoSchweiz, SLF »
   for some), `station_data_since`, `station_height_barometer_masl`, `station_exposition_en`; `metadata_url`:
-  `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth` only.
+  `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth`,
+  `precipitation` or both.
 
 ### ARPA Lombardia (`weather.arpa_lombardia.*`)
 
@@ -288,7 +307,8 @@ Lombardia », no key: [the sensors](https://www.dati.lombardia.it/d/nf78-nj6b) a
 asked by sensor and time). `data` is **UTC+1 all year** (« ora solare ») and ends the interval; the data is 1 to 3 hours
 behind.
 
-- `weather.arpa_lombardia.stations`, weekly: the stations from 800 m up with a snow depth or a wind sensor without
+- `weather.arpa_lombardia.stations`, weekly: the stations from 800 m up with a snow depth, a wind or a precipitation
+  sensor without
   `datastop` (66), with all their sensors but the rivers'. Their sensors are the state of its source.
 - `weather.arpa_lombardia.observations`, every 30 minutes, one request (CSV): the last 6 hours; after a gap (or at
   first) from 8 hours before the last time got (a sensor can be 6 hours and more behind the newest), 3 days at most. A
@@ -316,7 +336,8 @@ behind.
 The web service of the [weather open data of the Province of Bolzano](https://data.civis.bz.it/dataset/p-bz-southtyrolean-weatherservice-weatherstations),
 CC0 1.0, « Provincia autonoma di Bolzano - Alto Adige », no key:
 `api-weather.services.siag.it/api/v2/station?categoryId=<n>`, the valley (1) and the mountain (3) stations, both every
-hour (one source). Kept: from 800 m up with `HS` (snow depth), `WG` or `WR` (wind) in their `measurements` (about 80).
+hour (one source). Kept: from 800 m up with `HS` (snow depth), `WG` or `WR` (wind) or `N`
+(precipitation) in their `measurements`.
 
 It gives **the latest values only** (written every 10 minutes): one row by station and harvest, at the time it gives, no
 hourly aggregation, no history. Hours without a harvest stay empty, and the gusts of a day are **understated**.
@@ -347,7 +368,7 @@ Station `extra`: `id`, `categoryId`, `lwdType`, `measurements`, `visibility` and
   (78), kept in the state of its source.
 - `weather.meteotrentino.observations`, one source by station of the list, every hour, 10 a minute:
   `getLastDataOfMeteoStation?codice=`, the values of yesterday and today every 15 minutes, `date` with its offset, end of
-  the interval. A station is stored when it gives a snow depth or wind (about 40); the others are asked again a day
+  the interval. A station is stored when it gives a snow depth, wind or precipitation; the others are asked again a day
   later.
 - `weather.meteotrentino.snow_plots` (`kind` `manual`): the sites read by observers (`listaCampiNeveJson`, 55) and
   their readings of the last week (`tuttiUltimiRilieviNeve`), every 30 minutes from 7:00 to 12:00 (Trento), else every
@@ -378,7 +399,7 @@ The units are those written in the file; other ones fail the station.
 « Wetterstationsdaten Tirol » ([data.gv.at](https://www.data.gv.at/katalog/dataset/bb43170b-30fb-48aa-893f-51c60d27056f)),
 the stations of LWD Tirol and HD Tirol, CC BY 4.0, « Datenquelle: Land Tirol - data.tirol.gv.at », no key:
 `lawine.tirol.gv.at/data/produkte/ogd.geojson` (redirected to `wiski.tirol.gv.at`), one file, every hour. Kept: from
-800 m up with `HS` or `WG`, `WG_BOE`, `WR` (about 195). The code of a station is the `id` of its feature (a UUID:
+800 m up with `HS`, `WG`, `WG_BOE`, `WR`, `N6` or `N24`. The code of a station is the `id` of its feature (a UUID:
 `LWD-Nummer` is not on all of them).
 
 The file has **the latest values only**: one row by station and harvest, at its `date` (with offset), no history. Hours
@@ -403,7 +424,8 @@ The [dataset API](https://dataset.api.hub.geosphere.at/v1/docs/) of GeoSphere Au
 « GeoSphere Austria », no key, 5 requests a second and 240 an hour (we make two).
 
 - `weather.geosphere.stations`, weekly: `station/historical/tawes-v1-10min/metadata`, the active stations from 800 m up
-  (96), kept in the state of its source. A station is stored when its values show a snow depth or a wind sensor.
+  (96), kept in the state of its source. A station is stored when its values show a snow depth, a wind or a
+  precipitation sensor.
 - `weather.geosphere.observations`, every 30 minutes, one request for all of them
   (`station/historical/tawes-v1-10min`; `current` has the last step only): the last 6 hours; after a gap (or at first)
   from 4 hours before the last time got, 3 days at most. Times in UTC, ending the interval of 10 minutes. The answer
@@ -489,7 +511,8 @@ ARPA) fills the days of the Piemonte stations from the documented API
 
 ## Volume
 
-449 stations of the two providers by the rule above (340 of Météo-France, 180 of them manual, and 109 of ARPA):
+Before the rain gauges were kept (their number is not known yet, so none of the figures below counts them), 449
+stations of the two providers (340 of Météo-France, 180 of them manual, and 109 of ARPA):
 about 9,100 observations a day, so 270,000 rows and 120 MB with the index for 30 days (extrapolated from 436 bytes a
 row, measured on 2026-12-24; more than half of it is `extra`). No partitions:
 the pruning goes by station, through the primary key, and the vacuum gives its space to the new rows.
@@ -533,7 +556,8 @@ A station stored before it was left out stays, without new observations.
   all its days in the file computed (from 2025-01-01 in the files of 2025-2026); afterwards the last 30 days only,
   counted back from the last time of the previous harvest (values and quality codes are corrected later). Older
   observations are never stored.
-- **Selection**: from 800 m up with a snow depth or a wind value in the file (of an unknown elevation: a snow depth).
+- **Selection**: from 800 m up with a snow depth, a wind or a precipitation value in the file (of an unknown elevation:
+  a snow depth). The départements listed were chosen with snow and wind only.
   `kind`: `manual` under 12 rows a day on average. `sensors`: the variables with a value in the file.
 - **Cost** (measured on a laptop, 2026-12-24, the files of 06, 20 and 73): 40 to 80 s for the first harvest of a
   département, 10 to 15 s afterwards, and at most 75 MB more than the 135 MB of the process. In all, 340 stations (160

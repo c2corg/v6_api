@@ -218,6 +218,12 @@ One exception: an invalid parameter or body (wrong type, missing field, not JSON
   moderation routes.
   Their operations say so in the routes.
 
+## Markdown
+
+The texts of the documents are written in Markdown, with extensions of camptocamp.org (links to documents, images,
+pitches...). [The Markdown of camptocamp.org](https://github.com/c2corg/v6_api/blob/master/c2corg_api/markdown/README.md)
+documents the syntax, and how to show the HTML rendered by the API (`cook` below, and `POST /cooker`).
+
 ## Languages
 
 The languages are `fr`, `it`, `de`, `en`, `es`, `ca`, `eu`, `sl` and `zh`.
