@@ -1,7 +1,7 @@
 """Add the stops and lines of Navitia matched with those of the map.
 
 Revision ID: c7e2b9a41d86
-Revises: a4d9c2e7f5b1
+Revises: b7e1f4a8c3d2
 Create Date: 2026-12-28 12:00:00.000000
 
 """
@@ -12,7 +12,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision = 'c7e2b9a41d86'
-down_revision = 'a4d9c2e7f5b1'
+down_revision = 'b7e1f4a8c3d2'
 branch_labels = None
 depends_on = None
 
