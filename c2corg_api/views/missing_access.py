@@ -36,8 +36,8 @@ from geoalchemy2.functions import (
     ST_StartPoint,
     ST_Transform,
 )
-from sqlalchemy import and_, exists, func, literal, or_, select, true, union
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import Integer, and_, exists, func, literal, or_, select, true, union
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by, insert
 from sqlalchemy.orm import aliased
 
 from c2corg_api.models import DBSession
@@ -471,7 +471,10 @@ def _accesses_linked_to(waypoint_ids, origins):
 
 
 def _outing_tracks(route_ids):
-    """Return the last tracks of each route, with the access they are near."""
+    """Return the last tracks of each route, with the accesses they are near.
+
+    `access_id` is the one they start from, `near` all of them.
+    """
     # Only the outings of a single route: with several, the track starts at the
     # first one. The access near the start, or else near the end: a track can be
     # started late, or on the way down.
@@ -517,31 +520,40 @@ def _outing_tracks(route_ids):
         # each track read once
         .prefix_with('MATERIALIZED')
     )
-    near_start = _access_near(ends.c.start_point, ends, 'near_start')
-    near_end = _access_near(ends.c.end_point, ends, 'near_end')
+    near_start = _accesses_near(ends.c.start_point, ends, 'near_start')
+    near_end = _accesses_near(ends.c.end_point, ends, 'near_end')
+    # the nearest first
+    near = func.array_cat(near_start.c.ids, near_end.c.ids, type_=ARRAY(Integer))
     return DBSession.execute(
         select(
             ends.c.document_id,
             ends.c.outing_id,
-            func.coalesce(near_start.c.document_id, near_end.c.document_id).label(
-                'access_id'
-            ),
+            near[1].label('access_id'),
+            near.label('near'),
         )
         .select_from(ends)
-        .outerjoin(near_start, true())
-        .outerjoin(near_end, true())
+        .join(near_start, true())
+        .join(near_end, true())
         .where(ends.c.start_point.isnot(None))
         .order_by(ends.c.document_id, ends.c.outing_id.desc())
     ).all()
 
 
-def _access_near(point, ends, name):
-    """Return the nearest access of a point, within TRACK_MAX_METERS."""
+def _accesses_near(point, ends, name):
+    """Return the accesses within TRACK_MAX_METERS of a point, the nearest first."""
     place, documents = aliased(DocumentGeometry), _documents.alias()
     # the distances in Web Mercator grow with the latitude
     radius = TRACK_MAX_METERS / func.cos(func.radians(ST_Y(ST_Transform(point, 4326))))
     return (
-        select(place.document_id)
+        # always a row, with null when there is none
+        select(
+            func.array_agg(
+                aggregate_order_by(
+                    place.document_id, ST_Distance(place.geom, point), place.document_id
+                ),
+                type_=ARRAY(Integer),
+            ).label('ids')
+        )
         .join(_waypoints, _waypoints.c.document_id == place.document_id)
         .join(documents, documents.c.document_id == place.document_id)
         .where(
@@ -549,8 +561,6 @@ def _access_near(point, ends, name):
             _waypoints.c.waypoint_type == 'access',
             documents.c.redirects_to.is_(None),
         )
-        .order_by(ST_Distance(place.geom, point), place.document_id)
-        .limit(1)
         .correlate(ends)
         .lateral(name)
     )
@@ -621,26 +631,51 @@ def _suggested_accesses(ids, kind, tracks):
     return _with_tracks(found, origins, tracks)
 
 
-def _with_tracks(found, origins, tracks):
+def _with_tracks(found, origins, tracks, without=()):
     """Return the accesses found, those the tracks are near first."""
-    outings = Counter(
-        (row.document_id, row.access_id) for row in tracks if row.access_id
+    # A track counts for all the accesses it is near, but only the one it starts
+    # from is added to those found, and comes first among as many outings.
+    started = Counter(
+        (row.document_id, row.access_id)
+        for row in tracks
+        if row.access_id and row.access_id not in without
     )
+    outings = Counter(
+        (row.document_id, access_id)
+        for row in tracks
+        for access_id in set(row.near or ())
+    )
+    with_track = Counter(row.document_id for row in tracks)
     # not among these ones when the route has no point, or a wrong one
-    others = [pair for pair in outings if pair[1] not in found[pair[0]]]
+    others = [pair for pair in started if pair[1] not in found[pair[0]]]
     distances = _distances(origins, {access_id for _, access_id in others})
     for document_id, access_id in others:
         km = distances.get((document_id, access_id))
         found[document_id][access_id] = (km, None)
 
+    def most_outings_first(document_id):
+        def key(access):
+            pair = document_id, access['document_id']
+            return -outings[pair], -started[pair]
+
+        return key
+
+    def tracks_read(document_id):
+        # not told when none is near these accesses: an editor would know there
+        # are outings without access
+        is_near = any(outings[document_id, i] for i in found[document_id])
+        return with_track[document_id] if is_near else 0
+
     described = _described(found)
     return {
         document_id: [
-            {**access, 'outings': outings[document_id, access['document_id']]}
+            {
+                **access,
+                'outings': outings[document_id, access['document_id']],
+                'outings_with_track': tracks_read(document_id),
+            }
             # the sort keeps the order of those with as many outings
-            for access in sorted(
-                accesses, key=lambda a: -outings[document_id, a['document_id']]
-            )
+            for access in sorted(accesses, key=most_outings_first(document_id))
         ]
         for document_id, accesses in described.items()
     }
@@ -667,8 +702,7 @@ def suggest_accesses(position=None, waypoint_ids=(), route_id=None):
         for row in _nearest_accesses(origins, without=waypoint_ids):
             accesses.setdefault(row.access_id, (row.km, None))
     tracks = [] if route_id is None else _outing_tracks([route_id])
-    tracks = [row for row in tracks if row.access_id not in waypoint_ids]
-    return _with_tracks({edited: accesses}, origins, tracks)[edited]
+    return _with_tracks({edited: accesses}, origins, tracks, waypoint_ids)[edited]
 
 
 def _described(found):
