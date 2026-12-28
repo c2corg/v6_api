@@ -39,8 +39,13 @@ class SuggestedAccess(Inline):
     )
     outings: int = Field(
         description='The outings of this route only, among the last ten with a '
-        'track, whose track starts within 1 km of this access, or else ends there. '
-        '0 for a waypoint.'
+        'track, whose track starts or ends within 1 km of this access. One counts '
+        'for each access it is near. 0 for a waypoint.'
+    )
+    outings_with_track: int = Field(
+        description='How many outings `outings` is counted among: those of this '
+        'route only with a track, ten at most. The same for all the accesses of the '
+        'document, 0 when none is near a track.'
     )
 
 

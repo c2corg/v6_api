@@ -193,16 +193,21 @@ def _document(client, route):
 
 
 @pytest.mark.parametrize(
-    'track',
+    ('track', 'near_the_other'),
     [
-        _line(9900, 0),
+        # ends near the other access, which counts it too, but starts here
+        (_line(9900, 0), 2),
         # started late
-        _line(5000, 10100),
+        (_line(5000, 10100), 0),
         # in two parts
-        f'MULTILINESTRING(({X + 9900} {Y}, {X + 9000} {Y}), ({X} {Y}, {X} {Y + 9}))',
+        (
+            f'MULTILINESTRING(({X + 9900} {Y}, {X + 9000} {Y}), '
+            f'({X} {Y}, {X} {Y + 9}))',
+            2,
+        ),
     ],
 )
-def test_suggestions_of_the_tracks_first(client, session, docs, track):
+def test_suggestions_of_the_tracks_first(client, session, docs, track, near_the_other):
     start = _waypoint(session, 'access', 'Départ', 10000)
     for _ in range(2):
         _outing(session, docs.route, track=f'SRID=3857;{track}')
@@ -210,9 +215,51 @@ def test_suggestions_of_the_tracks_first(client, session, docs, track):
     document = _document(client, docs.route)
     assert [(s['document_id'], s['outings']) for s in document['suggestions']] == [
         (start.document_id, 2),
-        (docs.access.document_id, 0),
+        (docs.access.document_id, near_the_other),
     ]
     assert document['outings_without_access'] == []
+
+
+def test_tracks_count_for_all_the_accesses_they_are_near(client, session, docs):
+    # 0.7 km and 0.35 km from the start of the tracks, at this latitude
+    near = _waypoint(session, 'access', 'Hameau', 500)
+    # near the end only
+    end = _waypoint(session, 'access', 'Arrivée', 8000)
+    away = _waypoint(session, 'access', 'Ailleurs', 5000)
+    for dx in (4000, 8000):
+        _outing(session, docs.route, track=f'SRID=3857;{_line(0, dx)}')
+    # near none
+    _outing(session, docs.route, track=f'SRID=3857;{_line(20000, 21000)}')
+
+    suggestions = _document(client, docs.route)['suggestions']
+    assert [
+        (s['document_id'], s['outings'], s['outings_with_track']) for s in suggestions
+    ] == [
+        (near.document_id, 2, 3),
+        (docs.access.document_id, 2, 3),
+        (away.document_id, 1, 3),
+        (end.document_id, 1, 3),
+    ]
+
+
+def test_access_near_both_ends_counts_an_outing_once(client, session, docs):
+    _outing(session, docs.route, track=f'SRID=3857;{_line(1000, 5000, 900)}')
+
+    (access,) = _document(client, docs.route)['suggestions']
+    assert (access['outings'], access['outings_with_track']) == (1, 1)
+
+
+def test_the_access_tracks_start_from_first(client, session, docs):
+    """Among as many outings: not the nearest of the route."""
+    # the route is at 0, the tracks start at 1100
+    start = _waypoint(session, 'access', 'Départ', 1100)
+    _outing(session, docs.route, track=f'SRID=3857;{_line(1100, 5000)}')
+
+    suggestions = _document(client, docs.route)['suggestions']
+    assert [(s['document_id'], s['outings']) for s in suggestions] == [
+        (start.document_id, 1),
+        (docs.access.document_id, 1),
+    ]
 
 
 def test_suggestion_of_the_tracks_not_among_the_nearest(client, session, docs):
@@ -645,13 +692,25 @@ def test_suggest_from_the_tracks_first(client, session, docs):
     assert accesses == _document(client, docs.route)['suggestions']
     assert [(a['document_id'], a['outings']) for a in accesses] == [
         (docs.far_access.document_id, 2),
-        (docs.access.document_id, 0),
+        # near the end of the tracks
+        (docs.access.document_id, 2),
     ]
 
     # already linked
     linked = f'waypoints={docs.far_access.document_id}'
     (access,) = _suggest(client, f'{PLACE}&{linked}&{route}')['accesses']
     assert access['document_id'] == docs.access.document_id
+
+    # another one near the same tracks still tells them
+    other = _waypoint(session, 'access', 'Autre', 150500)
+    both = f'waypoints={docs.far_access.document_id}'
+    far = 'lon=7.06&lat=45.64476396'
+    (access,) = _suggest(client, f'{far}&{both}&{route}')['accesses']
+    assert (access['document_id'], access['outings'], access['outings_with_track']) == (
+        other.document_id,
+        2,
+        2,
+    )
 
     # not on the map
     summit = f'waypoints={docs.summit.document_id}'
@@ -672,6 +731,7 @@ def test_suggest_from_the_tracks_first(client, session, docs):
 
 def test_suggest_not_the_start_of_the_tracks(client, session, docs):
     """No track near an access: nothing tells there is one."""
+    assert _suggest(client, PLACE)['accesses'][0]['outings_with_track'] == 0
     _outing(session, docs.route, track=f'SRID=3857;{_line(5000, 6000)}')
     route = f'route={docs.route.document_id}'
     assert _suggest(client, f'{PLACE}&{route}') == _suggest(client, PLACE)
