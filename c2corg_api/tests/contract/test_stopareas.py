@@ -151,7 +151,7 @@ class TestReachable:
     def test_waypoints_listing_filter(self, session, browser, access_id):
         """`/waypoints?rtp=true`: the access waypoints near a stop, their huts."""
 
-        def create_waypoint(waypoint_type, parent_id=None):
+        def create_waypoint(waypoint_type, parent_id=None, **fields):
             waypoint_id = browser.create(
                 'waypoints',
                 {
@@ -159,6 +159,7 @@ class TestReachable:
                     'elevation': 2000,
                     'geometry': {'geom': POINT},
                     'locales': [{'lang': 'en', 'title': waypoint_type}],
+                    **fields,
                 },
             )
             if parent_id:
@@ -172,12 +173,15 @@ class TestReachable:
                 )
             return waypoint_id
 
-        hut_id = create_waypoint('hut', access_id)
+        def create_hut(parent_id=None):
+            return create_waypoint('hut', parent_id, custodianship='no_warden')
+
+        hut_id = create_hut(access_id)
         # not reachable: a type without the public transport box, a hut without
         # access, a hut whose access has no stop
         create_waypoint('summit', access_id)
-        create_waypoint('hut')
-        create_waypoint('hut', create_waypoint('access'))
+        create_hut()
+        create_hut(create_waypoint('access'))
         session.flush()
 
         # the other waypoint linked to the stop area is not an access
