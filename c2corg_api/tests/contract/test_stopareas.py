@@ -1,8 +1,9 @@
 import pytest
 
 from c2corg_api.models.association import Association
+from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import ROUTE_TYPE
-from c2corg_api.models.waypoint import WAYPOINT_TYPE
+from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint, WaypointLocale
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.tests import invalid_parameters
 from c2corg_api.tests.contract import check_snapshot, contract
@@ -151,37 +152,33 @@ class TestReachable:
     def test_waypoints_listing_filter(self, session, browser, access_id):
         """`/waypoints?rtp=true`: the access waypoints near a stop, their huts."""
 
-        def create_waypoint(waypoint_type, parent_id=None, **fields):
-            waypoint_id = browser.create(
-                'waypoints',
-                {
-                    'waypoint_type': waypoint_type,
-                    'elevation': 2000,
-                    'geometry': {'geom': POINT},
-                    'locales': [{'lang': 'en', 'title': waypoint_type}],
-                    **fields,
-                },
+        def add_waypoint(waypoint_type, parent_id=None):
+            # not through the API: it limits how many documents a user saves
+            waypoint = Waypoint(
+                waypoint_type=waypoint_type,
+                elevation=2000,
+                geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
+                locales=[WaypointLocale(lang='en', title=waypoint_type)],
             )
+            session.add(waypoint)
+            session.flush()
             if parent_id:
                 session.add(
                     Association(
                         parent_document_id=parent_id,
                         parent_document_type=WAYPOINT_TYPE,
-                        child_document_id=waypoint_id,
+                        child_document_id=waypoint.document_id,
                         child_document_type=WAYPOINT_TYPE,
                     )
                 )
-            return waypoint_id
+            return waypoint.document_id
 
-        def create_hut(parent_id=None):
-            return create_waypoint('hut', parent_id, custodianship='no_warden')
-
-        hut_id = create_hut(access_id)
+        hut_id = add_waypoint('hut', access_id)
         # not reachable: a type without the public transport box, a hut without
         # access, a hut whose access has no stop
-        create_waypoint('summit', access_id)
-        create_hut()
-        create_hut(create_waypoint('access'))
+        add_waypoint('summit', access_id)
+        add_waypoint('hut')
+        add_waypoint('hut', add_waypoint('access'))
         session.flush()
 
         # the other waypoint linked to the stop area is not an access
