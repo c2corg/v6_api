@@ -31,7 +31,7 @@ fill_es_index development.ini               # about 5 minutes, 44,000 documents
 your checkout (see below).
 
 Everything (PostgreSQL, Elasticsearch, Redis, the API) fits in about 1.5 GB of memory
-(512 MB of heap is enough for Elasticsearch).
+(384 MB of heap is enough for Elasticsearch).
 
 Accounts (password `c2c` for all): `moderator`, `user`, `blocked`, `unvalidated`. Logging in works
 without a forum; the API only logs `Could not request nonce` when it cannot reach Discourse.
