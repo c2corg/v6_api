@@ -370,16 +370,21 @@ def test_create_filter_has_track():
 
 
 @pytest.mark.parametrize('value', ['true', '1'])
-def test_build_query_public_transport(monkeypatch, value):
-    """`rtp` keeps the routes with an access waypoint near a stop."""
-    monkeypatch.setattr(
-        search_filters, 'get_served_access_waypoint_ids', lambda: [12, 34]
-    )
+@pytest.mark.parametrize(
+    ('doc_type', 'field', 'ids_function'),
+    [
+        ('r', 'waypoints', 'get_served_access_waypoint_ids'),
+        ('w', 'id', 'get_served_waypoint_ids'),
+    ],
+)
+def test_build_query_public_transport(
+    monkeypatch, doc_type, field, ids_function, value
+):
+    """`rtp` keeps the routes and waypoints with an access near a stop."""
+    monkeypatch.setattr(search_filters, ids_function, lambda: [12, 34])
     meta_params = {'limit': 10, 'offset': 0}
-    query = build_query({'rtp': value}, meta_params, 'r')
-    assert {'terms': {'waypoints': [12, 34]}} in query.to_dict()['query']['bool'][
-        'filter'
-    ]
+    query = build_query({'rtp': value}, meta_params, doc_type)
+    assert {'terms': {field: [12, 34]}} in query.to_dict()['query']['bool']['filter']
 
 
 def test_build_query_public_transport_off(monkeypatch):
@@ -389,11 +394,12 @@ def test_build_query_public_transport_off(monkeypatch):
         raise AssertionError('the stops are not read')
 
     monkeypatch.setattr(search_filters, 'get_served_access_waypoint_ids', fail)
+    monkeypatch.setattr(search_filters, 'get_served_waypoint_ids', fail)
     meta_params = {'limit': 10, 'offset': 0}
     for params, doc_type in (
         ({'rtp': 'false'}, 'r'),
         ({'rtp': ''}, 'r'),
-        ({'rtp': 'true'}, 'w'),
+        ({'rtp': 'false'}, 'w'),
         ({'rtp': 'true'}, 'o'),
     ):
         assert 'query' not in build_query(params, meta_params, doc_type).to_dict()
