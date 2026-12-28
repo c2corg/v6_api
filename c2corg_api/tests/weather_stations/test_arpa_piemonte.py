@@ -1,6 +1,7 @@
 """The harvesters of ARPA Piemonte, on files cut from the real ones."""
 
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -492,7 +493,8 @@ def test_harvested_by_the_runner(harvest_session, clock):  # noqa: F811
         # the first run: the list only
         assert get.call_count == 1
         listed = sources(harvest_session)[list_id]
-        codes = listed.state['codes']
+        state = deepcopy(listed.state)
+        codes = state['codes']
         assert (listed.error_count, listed.last_error) == (0, None)
         clock.now += runner.SYNC_EVERY
         runner.harvest_tick(all_harvesters=harvesters, workers=1)
@@ -512,7 +514,7 @@ def test_harvested_by_the_runner(harvest_session, clock):  # noqa: F811
     runner.sync_sources(harvest_session, harvesters)
     found = sources(harvest_session)
     assert found[list_id].error_count == 1
-    assert found[list_id].state == listed.state
+    assert found[list_id].state == state
     assert not [s for s in found.values() if s.disabled_at]
 
 

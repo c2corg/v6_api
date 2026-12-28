@@ -501,19 +501,23 @@ def test_repeat_compares_what_is_trusted(browser, session, base, copy, listed):
 
 @pytest.mark.usefixtures('client')
 @contract(LIST)
-def test_repeat_sent_later(browser, session):
+@pytest.mark.parametrize(
+    ('hours_later', 'listed'),
+    # the same size: the first id stays
+    [(2, [BASE.id]), (6, [BASE.id, COPY.id])],
+)
+def test_repeat_sent_later(browser, session, hours_later, listed):
     store.save_stations(session, [BASE, COPY])
     store.save_observations(
         session,
         readings(BASE, (24, 48, 72))
         + [
-            replace(o, time=o.time + timedelta(hours=2))
+            replace(o, time=o.time + timedelta(hours=hours_later))
             for o in readings(COPY, (24, 48, 72))
         ],
     )
     session.flush()
-    # the same size: the first id stays
-    assert ids(browser.get('/weather-stations')) == [BASE.id]
+    assert ids(browser.get('/weather-stations')) == listed
 
 
 def square(region_id, west, south, size, start='2020-01-01', end=None):

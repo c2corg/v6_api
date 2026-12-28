@@ -218,8 +218,8 @@ _REPEATS_QUERY = text(
             AND NOT EXISTS (
                 SELECT 1 FROM observed s
                 WHERE s.station_id = original.id
-                  AND s.time BETWEEN r.time - interval '6 hours'
-                                 AND r.time + interval '6 hours'
+                  AND s.time > r.time - interval '6 hours'
+                  AND s.time < r.time + interval '6 hours'
                   AND s.reading @> r.reading
             )
       )
