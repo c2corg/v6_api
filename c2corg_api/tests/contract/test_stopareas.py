@@ -149,11 +149,42 @@ class TestReachable:
         ]
 
     def test_waypoints_listing_filter(self, session, browser, access_id):
-        """`/waypoints?rtp=true`: only the access waypoints near a stop."""
+        """`/waypoints?rtp=true`: the access waypoints near a stop, their huts."""
+
+        def create_waypoint(waypoint_type, parent_id=None):
+            waypoint_id = browser.create(
+                'waypoints',
+                {
+                    'waypoint_type': waypoint_type,
+                    'elevation': 2000,
+                    'geometry': {'geom': POINT},
+                    'locales': [{'lang': 'en', 'title': waypoint_type}],
+                },
+            )
+            if parent_id:
+                session.add(
+                    Association(
+                        parent_document_id=parent_id,
+                        parent_document_type=WAYPOINT_TYPE,
+                        child_document_id=waypoint_id,
+                        child_document_type=WAYPOINT_TYPE,
+                    )
+                )
+            return waypoint_id
+
+        hut_id = create_waypoint('hut', access_id)
+        # not reachable: a type without the public transport box, a hut without
+        # access, a hut whose access has no stop
+        create_waypoint('summit', access_id)
+        create_waypoint('hut')
+        create_waypoint('hut', create_waypoint('access'))
+        session.flush()
+
         # the other waypoint linked to the stop area is not an access
         reset_search_index(session)
         waypoints = browser.get('/waypoints', params={'rtp': 'true', 'pl': 'en'})
-        assert [d['document_id'] for d in waypoints.json['documents']] == [access_id]
+        ids = {d['document_id'] for d in waypoints.json['documents']}
+        assert ids == {access_id, hut_id}
 
     @contract(REACHABLE_ROUTES, REACHABLE_WAYPOINTS)
     def test_invalid_parameters(self, browser):

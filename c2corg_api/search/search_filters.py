@@ -21,6 +21,7 @@ from sqlalchemy import select
 
 from c2corg_api.models import DBSession
 from c2corg_api.models.article import ARTICLE_TYPE
+from c2corg_api.models.association import Association
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
@@ -48,6 +49,18 @@ log = logging.getLogger(__name__)
 # the types of the fields a search may be sorted by: Elasticsearch sorts them
 # from their doc values, not a text field (an error) or a script
 _SORTABLE_TYPES = frozenset({'integer', 'long', 'date', 'boolean'})
+# the waypoints reachable by public transport through their access waypoints:
+# the types having the public transport box in the UI, with `access`
+_TYPES_WITH_ACCESS = (
+    'hut',
+    'gite',
+    'climbing_outdoor',
+    'climbing_indoor',
+    'paragliding_landing',
+    'shelter',
+    'bivouac',
+    'camp_site',
+)
 _ES_MAPPINGS_DIR = Path(__file__).resolve().parent / 'es_mappings'
 
 
@@ -172,30 +185,51 @@ def build_relaxed_query(url_params, meta_params, doc_type):
     return build_query(url_params, meta_params, doc_type, level)
 
 
-def get_served_access_waypoint_ids():
-    """Return the ids of the access waypoints near a public transport stop."""
+def _select_served_access_waypoints():
     # the stops are found when a waypoint is saved and by the script of the
     # public transports: the table is read at each search, never outdated
-    query = (
+    return (
         select(WaypointStoparea.waypoint_id)
         .join(Waypoint, Waypoint.document_id == WaypointStoparea.waypoint_id)
         .where(Waypoint.waypoint_type == 'access')
         .distinct()
     )
-    return sorted(waypoint_id for (waypoint_id,) in DBSession.execute(query))
+
+
+def get_served_access_waypoint_ids():
+    """Return the ids of the access waypoints near a public transport stop."""
+    return sorted(DBSession.execute(_select_served_access_waypoints()).scalars())
+
+
+def get_served_waypoint_ids():
+    """Return the ids of the waypoints reachable by public transport.
+
+    The access waypoints near a stop, and the huts, climbing sites... having
+    one of them among their parents.
+    """
+    query = (
+        select(Association.child_document_id)
+        .join(Waypoint, Waypoint.document_id == Association.child_document_id)
+        .where(
+            Association.parent_document_id.in_(_select_served_access_waypoints()),
+            Waypoint.waypoint_type.in_(_TYPES_WITH_ACCESS),
+        )
+        .distinct()
+    )
+    children_ids = DBSession.execute(query).scalars()
+    return sorted({*get_served_access_waypoint_ids(), *children_ids})
 
 
 def create_public_transport_filter(doc_type):
     """Create the filter of the documents reachable by public transport.
 
-    The access waypoints near a public transport stop, or the routes having
-    one, as the "Accessible by public transport" box of a route: the index of
-    the routes has the ids of their waypoints.
+    Those having an access waypoint near a public transport stop, as the
+    "Accessible by public transport" box of the routes and waypoints.
     """
-    waypoint_ids = get_served_access_waypoint_ids()
     if doc_type == WAYPOINT_TYPE:
-        return Terms(id=waypoint_ids)
-    return Terms(waypoints=waypoint_ids)
+        return Terms(id=get_served_waypoint_ids())
+    # the index of the routes has the ids of their waypoints
+    return Terms(waypoints=get_served_access_waypoint_ids())
 
 
 def create_filter(field_name, query_term, search_model):
