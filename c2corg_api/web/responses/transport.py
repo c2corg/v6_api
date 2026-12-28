@@ -56,7 +56,13 @@ class TransportDepartures(Inline):
 
 
 class TransportLine(Inline):
+    """The line of Navitia, to tell whose timetable it is."""
+
     line_id: str = Field(description='The Navitia id.')
+    code: str | None
+    name: str | None
+    network: str | None
+    mode: str | None
 
 
 class TransportLineStop(Inline):
@@ -67,7 +73,8 @@ class TransportLineStop(Inline):
 
 class TransportTrip(Inline):
     times: list[str | None] = Field(
-        description='The time at each stop (HH:MM), null where it does not call.'
+        description='The time at each stop (HH:MM), null where it does not call. '
+        'A trip belongs to the day it starts: its last times may be after midnight.'
     )
     on_demand: bool
 
@@ -78,6 +85,10 @@ class TransportDirection(Inline):
     trips: list[TransportTrip]
 
 
+PUBLISHED = Field(
+    description='False when Navitia has no timetable for that day yet: nothing '
+    'is known, which is not a day without service.'
+)
 NEXT_DATE = Field(
     description='The next day of service (YYYY-MM-DD) when nothing runs that '
     'day, only with `search_next`; null without any within 30 days.'
@@ -90,6 +101,7 @@ class TransportStopSchedules(ResponseModel):
     stop_area: TransportStopArea
     date: str
     lines: list[TransportDepartures]
+    published: bool = PUBLISHED
     next_date: str | None = NEXT_DATE
     associations: TransportAssociations
 
@@ -101,5 +113,6 @@ class TransportLineSchedules(ResponseModel):
     date: str
     directions: list[TransportDirection]
     stop_area_ids: list[str] = Field(description='The stops of all the directions.')
+    published: bool = PUBLISHED
     next_date: str | None = NEXT_DATE
     associations: TransportAssociations

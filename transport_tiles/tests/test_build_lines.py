@@ -2,6 +2,7 @@ import datetime
 import os
 
 import build_lines
+import pytest
 
 FIXTURE = os.path.join(os.path.dirname(__file__), 'fixture.osm')
 TODAY = datetime.date(2026, 10, 23)
@@ -35,6 +36,27 @@ def test_directions_are_merged_in_one_line():
     geometry = line(lines, ref='A')['geometry']
     assert geometry['type'] == 'LineString'
     assert len(geometry['coordinates']) == 4
+
+
+def route(way, **tags):
+    return {'tags': {'route': 'bus', 'ref': '1', **tags}, 'members': [('w', way, '')]}
+
+
+@pytest.mark.parametrize(
+    'routes, lines',
+    [
+        # without a network, the line 1 of two towns; the directions of one meet
+        ({1: route(10), 2: route(20), 3: route(10)}, [[1, 3], [2]]),
+        ({1: route(10, operator='A'), 2: route(10, operator='B')}, [[1], [2]]),
+        ({1: route(10, network='A'), 2: route(20, network='A')}, [[1, 2]]),
+        ({1: route(10, network='A'), 2: route(10, network='B')}, [[1], [2]]),
+        ({1: route(10, ref=None), 2: route(10, ref=None)}, [[1], [2]]),
+        # the same route_master, whatever they share
+        ({7: route(10), 8: route(20, ref='2')}, [[7, 8]]),
+    ],
+)
+def test_the_routes_of_a_line(routes, lines):
+    assert build_lines.group_routes(routes, {7: 70, 8: 70}) == lines
 
 
 def test_closed_and_not_yet_open_lines_are_left_out():

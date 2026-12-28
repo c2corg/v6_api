@@ -5,13 +5,19 @@ its id: found here once for all the clicks. Reads the result of the osm step
 and the stop areas and lines imported from Navitia
 (`update_navitia_stopareas`: guidebook.navitia_map_stops, navitia_map_lines).
 
-* a stop gets the ``navitia_id`` and ``region`` of the stop area of the same
-  name within SAME_NAME_DISTANCE meters, else of the nearest one within
-  MAX_DISTANCE meters;
-* a line gets those of the Navitia line that has its number and serves most of
-  its stops;
-* a stop area near an access waypoint (guidebook.stopareas) without any stop of
-  OpenStreetMap nearby is added as a stop of its own (``source=navitia``).
+They have no id in common: those of Navitia come from the operators, and few
+lines and stops of OpenStreetMap carry one. A wrong timetable is worse than none,
+so when in doubt there is no id, and the map tells the timetable is unknown.
+
+* a stop gets the ``navitia_id`` of the stop area of the same
+  name within SAME_NAME_DISTANCE meters, or whose name has all its words (or the
+  reverse) within SIMILAR_NAME_DISTANCE meters;
+* a line gets the one of the Navitia line that has its number and a mode of the
+  same kind, and serves its stops: MIN_SHARE of them when the networks have a
+  word in common, MIN_SHARE_OTHER_NETWORK otherwise. Two lines that fit as well:
+  none is chosen;
+* a stop area near an access waypoint (guidebook.stopareas) that no stop of
+  OpenStreetMap was matched with is added as a stop of its own (``source=navitia``).
 
 A line or a stop that Navitia does not have stays on the map, without id.
 
@@ -35,25 +41,63 @@ import shapely
 from reconcile import read, write
 from shapely.geometry import box, shape
 
-MAX_DISTANCE = 30
 SAME_NAME_DISTANCE = 150
+SIMILAR_NAME_DISTANCE = 50
 # a line serves a stop area this close to one of its stops, or to its drawing
 LINE_DISTANCE = 150
 DRAWING_DISTANCE = 50
-# share of the stops of a line that the Navitia line must serve
-MIN_SHARE = 0.3
-# without stops in OpenStreetMap: share of the Navitia stops along the drawing
-MIN_DRAWING_SHARE = 0.6
+# share of the stops of a line that the Navitia line must serve (without stops
+# in OpenStreetMap: share of the Navitia stops along the drawing)
+MIN_SHARE = 0.5
+MIN_SHARE_OTHER_NETWORK = 0.8
 MAX_DROP = 10
 STOP_MIN_ZOOM = 12
 METERS_PER_DEGREE = 111_320
 
+# the words of a network name that say nothing of which network it is
+COMMON_WORDS = set(
+    'agglo agglomeration autocars bus car cars commun communaute communes compagnie '
+    'des departement departemental en express interurbain interurbains les ligne '
+    'lignes linee mobilite mobilites navette navettes pays public region regional '
+    'regionale regionaux regie reseau reseaux scolaire scolaires service services '
+    'societe the trans transport transports transporti trasporti tram urbain urbaine '
+    'urbains verkehrsbetriebe ville'.split()
+)
+# the kinds of vehicles in the names of the Navitia modes ("Autocar", "TER"),
+# the first that has a word of the name wins: a cable car is no car
+MODE_KINDS = (
+    ('cable', 'cable telepherique telecabine telesiege gondola seilbahn funivia'),
+    ('funicular', 'funicular funiculaire standseilbahn funicolare'),
+    ('water', 'ferry boat bateau maritime fluviale fluvial schiff ship battello'),
+    ('road', 'bus car coach autocar trolleybus trolley navette shuttle taxi tad bhns'),
+    ('urban', 'tram tramway metro subway underground monorail'),
+    (
+        'rail',
+        'train rail railway ter tgv rer sncf intercites intercity eurocity ice '
+        'ouigo transilien transn regionalzug regio regioexpress interregio bahn '
+        'zug treno express crossrail',
+    ),
+)
+# the kinds that a mode of OpenStreetMap may have in Navitia
+KINDS_OF_MODE = {
+    'bus': {'road'},
+    'trolleybus': {'road'},
+    'tram': {'urban', 'rail'},
+    'light_rail': {'urban', 'rail'},
+    'subway': {'urban'},
+    'monorail': {'urban', 'cable', 'funicular'},
+    'train': {'rail'},
+    'funicular': {'funicular', 'cable', 'rail', 'urban'},
+    'aerialway': {'cable'},
+    'ferry': {'water'},
+}
+
 STOPS_QUERY = """
-    SELECT navitia_id, name, region, lon, lat, line_ids
+    SELECT navitia_id, name, lon, lat, line_ids
     FROM guidebook.navitia_map_stops
 """
 LINES_QUERY = """
-    SELECT navitia_id, code, name, network, region
+    SELECT navitia_id, code, name, network, mode
     FROM guidebook.navitia_map_lines
 """
 # a row per line of a stop area: one stop on the map
@@ -71,7 +115,6 @@ ACCESS_QUERY = """
 class Stop(NamedTuple):
     navitia_id: str
     name: str
-    region: str | None
     lon: float
     lat: float
     line_ids: tuple
@@ -82,7 +125,7 @@ class Line(NamedTuple):
     code: str
     name: str
     network: str
-    region: str
+    mode: str
 
 
 class AccessStop(NamedTuple):
@@ -112,6 +155,27 @@ def number_keys(number):
 
 def words(text):
     return set(re.findall(r'[a-z0-9]{3,}', letters(text)))
+
+
+def similar_names(left, right):
+    """Tell whether all the words of a name are in the other."""
+    left, right = words(left), words(right)
+    return bool(left and right) and (left <= right or right <= left)
+
+
+def mode_kind(mode):
+    """Return the kind of vehicle of a Navitia mode, None when it is not known."""
+    found = set(re.findall(r'[a-z0-9]+', letters(mode)))
+    for kind, names in MODE_KINDS:
+        if found & set(names.split()):
+            return kind
+    return None
+
+
+def compatible_modes(osm_mode, navitia_mode):
+    kind = mode_kind(navitia_mode)
+    # a mode never seen: the number, the stops and the network decide
+    return kind is None or kind in KINDS_OF_MODE.get(osm_mode, {kind})
 
 
 def distance(lon1, lat1, lon2, lat2):
@@ -158,22 +222,26 @@ class Navitia:
         found = self.tree.query(geometry, predicate='dwithin', distance=reach)
         return [self.stops[i] for i in found]
 
-    def find_stop(self, lon, lat, name):
+    def named(self, lon, lat, name):
+        """Return the stop areas around with that name, the most alike first."""
         near = self.around(lon, lat, SAME_NAME_DISTANCE)
-        wanted = normalize(name)
-        for _, stop in near:
-            if wanted and normalize(stop.name) == wanted:
-                return stop
-        return near[0][1] if near and near[0][0] <= MAX_DISTANCE else None
+        same = [s for _, s in near if normalize(s.name) == normalize(name) != '']
+        similar = [
+            stop
+            for meters, stop in near
+            if meters <= SIMILAR_NAME_DISTANCE
+            and stop not in same
+            and similar_names(stop.name, name)
+        ]
+        return same + similar
 
-    def find_line(self, feature):
-        properties = feature['properties']
-        keys = number_keys(properties.get('ref')) or {normalize(properties.get('name'))}
-        candidates = set().union(*(self.by_number.get(key, ()) for key in keys))
-        if not candidates:
-            return None
+    def served(self, feature, candidates):
+        """Return the share of the stops of a line that each candidate serves.
 
-        positions = properties.get('stops') or []
+        As {line id: (share, number of stops)}, the share out of the stops of the
+        line, or out of those of the candidate when OpenStreetMap has none.
+        """
+        positions = feature['properties'].get('stops') or []
         votes = Counter()
         for lon, lat in positions:
             votes.update(
@@ -183,29 +251,40 @@ class Navitia:
                     for line_id in stop.line_ids
                 )
             )
-        # one stop is not enough, unless the line has a single one
-        needed = max(min(2, len(positions)), MIN_SHARE * len(positions))
         if not positions:
             for stop in self.along(shape(feature['geometry'])):
                 votes.update(candidates.intersection(stop.line_ids))
-        network = words(properties.get('network')) | words(properties.get('operator'))
-
-        def score(line_id):
-            common = len(network & words(self.lines[line_id].network))
-            # the id last: the same choice at each run
-            return votes[line_id], common, line_id
-
-        accepted = [
-            line_id
+        return {
+            line_id: (count / (len(positions) or self.stop_count[line_id]), count)
             for line_id, count in votes.items()
-            if count
-            >= (
-                needed
-                if positions
-                else max(2, MIN_DRAWING_SHARE * self.stop_count[line_id])
-            )
-        ]
-        return self.lines[max(accepted, key=score)] if accepted else None
+        }
+
+    def find_line(self, feature):
+        properties = feature['properties']
+        keys = number_keys(properties.get('ref')) or {normalize(properties.get('name'))}
+        candidates = {
+            line_id
+            for key in keys
+            for line_id in self.by_number.get(key, ())
+            if compatible_modes(properties['mode'], self.lines[line_id].mode)
+        }
+        if not candidates:
+            return None
+
+        network = words(properties.get('network')) | words(properties.get('operator'))
+        network -= COMMON_WORDS
+        # one stop in common is not enough, unless the line has a single one
+        single = len(properties.get('stops') or []) == 1
+        accepted = []
+        for line_id, (share, count) in self.served(feature, candidates).items():
+            common = len(network & words(self.lines[line_id].network))
+            needed = MIN_SHARE if common else MIN_SHARE_OTHER_NETWORK
+            if share >= needed and (count >= 2 or (single and common)):
+                accepted.append(((common > 0, count, common), line_id))
+        accepted.sort(reverse=True)
+        if not accepted or (len(accepted) > 1 and accepted[0][0] == accepted[1][0]):
+            return None
+        return self.lines[accepted[0][1]]
 
 
 def match_lines(features, navitia, counts):
@@ -220,7 +299,6 @@ def match_lines(features, navitia, counts):
             counts['lines matched'] += 1
             counts[f'lines matched:{properties["mode"]}'] += 1
             properties['navitia_id'] = line.navitia_id
-            properties['region'] = line.region
         yield feature
 
 
@@ -230,7 +308,6 @@ def access_feature(access, stop, lines):
         'name': access.name,
         'lines': ','.join(sorted(codes or access.labels)),
         'navitia_id': access.navitia_id,
-        'region': stop.region,
         'operator': access.operator,
         'source': 'navitia',
         'tippecanoe': {'minzoom': STOP_MIN_ZOOM},
@@ -243,21 +320,16 @@ def access_feature(access, stop, lines):
 
 
 def match_stops(features, navitia, access_stops, counts):
-    """Yield the stops, then the stop areas of access waypoints none is near."""
+    """Yield the stops, then the stop areas of access waypoints not among them."""
     on_the_map = set()
     for feature in features:
         lon, lat = feature['geometry']['coordinates']
-        stop = navitia.find_stop(lon, lat, feature['properties'].get('name'))
-        on_the_map.update(
-            near.navitia_id for _, near in navitia.around(lon, lat, MAX_DISTANCE)
-        )
+        found = navitia.named(lon, lat, feature['properties'].get('name'))
+        on_the_map.update(stop.navitia_id for stop in found)
         counts['stops'] += 1
-        if stop:
+        if found:
             counts['stops matched'] += 1
-            on_the_map.add(stop.navitia_id)
-            feature['properties']['navitia_id'] = stop.navitia_id
-            if stop.region:
-                feature['properties']['region'] = stop.region
+            feature['properties']['navitia_id'] = found[0].navitia_id
         yield feature
     by_id = {stop.navitia_id: stop for stop in navitia.stops}
     for access in access_stops:
@@ -316,7 +388,7 @@ def navitia_of(stops, lines, access_stops):
     """Join the Navitia network and the access stops outside its regions."""
     known = {stop.navitia_id for stop in stops}
     missing = [
-        Stop(a.navitia_id, a.name, None, a.lon, a.lat, ())
+        Stop(a.navitia_id, a.name, a.lon, a.lat, ())
         for a in access_stops
         if a.navitia_id not in known
     ]

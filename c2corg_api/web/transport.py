@@ -4,7 +4,8 @@ The map itself comes from static vector tiles (see transport_tiles/). A click on
 a line or a stop asks these routes for its planned timetable (Navitia, kept for
 a week) and for the waypoints, routes and outings that its stops lead to. The
 tiles give the Navitia id of the line or the stop; those without id have no
-timetable, and nothing is asked.
+timetable, and nothing is asked. Navitia is paid per request: an id that is not
+in the tables of the map is refused, and a client has a limit of requests a day.
 """
 
 import datetime
@@ -12,18 +13,19 @@ import logging
 import os
 from typing import Annotated
 
-from fastapi import Query, Response
+from fastapi import Query, Request, Response
 
 from c2corg_api import caching
 from c2corg_api.caching import cache_transport, get_or_create
 from c2corg_api.httpexceptions import HTTPNotFound
-from c2corg_api.transport import navitia
+from c2corg_api.security.rate_limiting import client_rate_limited, rate_limited
+from c2corg_api.transport import navitia, network
 from c2corg_api.transport.associations import get_linked_documents
 from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
-from c2corg_api.web.params import Lang, finite
+from c2corg_api.web.params import Lang
 from c2corg_api.web.responses.transport import (
     TransportLineSchedules,
     TransportStopSchedules,
@@ -40,14 +42,6 @@ DEFAULT_TIMETABLE_SECONDS = 7 * 86400
 # the map leaves some for the trip searches
 DEFAULT_REQUESTS_PER_DAY = 1000
 
-Lon = Annotated[
-    finite('lon'),
-    Query(ge=-180, le=180, description='The longitude of the place (WGS 84).'),
-]
-Lat = Annotated[
-    finite('lat'),
-    Query(ge=-90, le=90, description='The latitude of the place (WGS 84).'),
-]
 # checked by the route (400, as the days of the avalanche bulletins): the
 # window depends on today
 Day = Annotated[
@@ -57,13 +51,6 @@ Day = Annotated[
 NavitiaId = Annotated[
     str,
     Query(min_length=1, description='The Navitia id, given by the tiles of the map.'),
-]
-Region = Annotated[
-    str | None,
-    Query(
-        pattern='^[a-z0-9_-]+$',
-        description='The Navitia coverage of the id, given by the tiles of the map.',
-    ),
 ]
 SearchNext = Annotated[
     bool,
@@ -152,20 +139,30 @@ def cached(kind, key, creator):
     )
 
 
+def _cached_for(request):
+    """Return `cached`, counting for the client what has to be asked to Navitia."""
+
+    def cached_or_counted(kind, key, creator):
+        def counted():
+            client = request.client.host if request.client else None
+            wait = client_rate_limited(request.app.state.settings, 'timetable', client)
+            if wait:
+                raise navitia.NavitiaError(
+                    429, 'too_many_timetables', {'Retry-After': str(wait)}
+                )
+            return creator()
+
+        return cached(kind, key, counted)
+
+    return cached_or_counted
+
+
+@rate_limited('timetable')
 def transport_stop_schedules(
+    request: Request,
     response: Response,
-    lon: Lon,
-    lat: Lat,
     navitia_id: NavitiaId,
-    region: Region = None,
     date: Day = None,
-    name: Annotated[
-        str | None,
-        Query(
-            description='The name of the stop, to find it again nearby when '
-            'Navitia has changed its id.'
-        ),
-    ] = None,
     search_next: SearchNext = False,
     lang: TitleLang = None,
 ):
@@ -175,49 +172,26 @@ def transport_stop_schedules(
     the next day of service when asked for, and the waypoints, routes and
     outings near the stop.
     """
-    day = _day(date)
-    if not isinstance(day, datetime.date):
-        return day
-    try:
-        timetable = navitia.stop_timetable(
-            lon,
-            lat,
-            day,
-            cached,
-            navitia_id,
-            region=region,
-            name=name or None,
-            search_next=search_next,
-        )
-    except navitia.NavitiaError as error:
-        return _navitia_error(error)
-    if timetable is None:
-        return http_error(HTTPNotFound('unknown_stop'))
-    with request_session() as session:
-        associations = get_linked_documents(
-            session, [timetable['stop_area']['id']], lang or 'fr'
-        )
-    response.headers['Cache-Control'] = CACHE_CONTROL
-    return {**timetable, 'associations': associations}
+    return _schedules(
+        request,
+        response,
+        navitia_id,
+        date,
+        search_next,
+        lang,
+        find=network.find_stop,
+        read=navitia.stop_timetable,
+        stops_of=lambda timetable: [timetable['stop_area']['id']],
+        unknown='unknown_stop',
+    )
 
 
+@rate_limited('timetable')
 def transport_line_schedules(
+    request: Request,
     response: Response,
-    lon: Lon,
-    lat: Lat,
     navitia_id: NavitiaId,
-    region: Region = None,
     date: Day = None,
-    ref: Annotated[
-        str | None,
-        Query(
-            description='The number of the line, as in OSM: to find it again near '
-            'the place clicked when Navitia has changed its id.'
-        ),
-    ] = None,
-    network: Annotated[
-        str | None, Query(description='The network of the line, as in OSM.')
-    ] = None,
     search_next: SearchNext = False,
     lang: TitleLang = None,
 ):
@@ -227,29 +201,49 @@ def transport_line_schedules(
     when asked for, and the waypoints, routes and outings near the stops of the
     line.
     """
+    return _schedules(
+        request,
+        response,
+        navitia_id,
+        date,
+        search_next,
+        lang,
+        find=network.find_line,
+        read=navitia.line_timetable,
+        stops_of=lambda timetable: timetable['stop_area_ids'],
+        unknown='unknown_line',
+    )
+
+
+def _schedules(
+    request,
+    response,
+    navitia_id,
+    date,
+    search_next,
+    lang,
+    *,
+    find,
+    read,
+    stops_of,
+    unknown,
+):
     day = _day(date)
     if not isinstance(day, datetime.date):
         return day
+    # a session of its own: no connection is held while Navitia answers
+    with request_session() as session:
+        known = find(session, navitia_id)
+    if known is None:
+        return http_error(HTTPNotFound(unknown))
     try:
-        timetable = navitia.line_timetable(
-            lon,
-            lat,
-            day,
-            cached,
-            navitia_id,
-            region=region,
-            ref=ref or None,
-            network=network or None,
-            search_next=search_next,
-        )
+        timetable = read(known, day, _cached_for(request), search_next)
     except navitia.NavitiaError as error:
         return _navitia_error(error)
     if timetable is None:
-        return http_error(HTTPNotFound('unknown_line'))
+        return http_error(HTTPNotFound(unknown))
     with request_session() as session:
-        associations = get_linked_documents(
-            session, timetable['stop_area_ids'], lang or 'fr'
-        )
+        associations = get_linked_documents(session, stops_of(timetable), lang or 'fr')
     response.headers['Cache-Control'] = CACHE_CONTROL
     return {**timetable, 'associations': associations}
 

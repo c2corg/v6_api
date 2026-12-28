@@ -25,11 +25,12 @@
       }
     ],
     "next_date": "null",
+    "published": "bool",
     "stop_area": {
       "id": "str",
       "lat": "float",
       "lon": "float",
-      "name": "null"
+      "name": "str"
     }
   },
   "headers": {

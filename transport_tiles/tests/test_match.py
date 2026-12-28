@@ -16,17 +16,23 @@ def osm_stop(lon, lat, name='Gare'):
 def osm_line(ref, stops, coordinates=((6.0, 45.0), (6.1, 45.0)), **properties):
     return {
         'type': 'Feature',
-        'properties': {'ref': ref, 'mode': 'bus', 'stops': stops, **properties},
+        'properties': {
+            'ref': ref,
+            'mode': 'bus',
+            'network': 'SIBRA',
+            'stops': stops,
+            **properties,
+        },
         'geometry': {'type': 'LineString', 'coordinates': coordinates},
     }
 
 
-def stop(navitia_id, lon, lat, *line_ids, name='Gare', region='fr-se'):
-    return match.Stop(navitia_id, name, region, lon, lat, line_ids)
+def stop(navitia_id, lon, lat, *line_ids, name='Gare'):
+    return match.Stop(navitia_id, name, lon, lat, line_ids)
 
 
-def line(navitia_id, code, network='Sibra', name='', region='fr-se'):
-    return match.Line(navitia_id, code, name, network, region)
+def line(navitia_id, code, network='Sibra', name='', mode='Bus'):
+    return match.Line(navitia_id, code, name, network, mode)
 
 
 def access(navitia_id, lon, lat, name='Mairie', labels=('Bus A - Line A',)):
@@ -50,42 +56,41 @@ def matched_line(feature, stops, lines):
 # --- stops ---
 
 
-def test_a_stop_gets_the_id_and_the_region_of_the_stop_area_near_it():
-    # about 11 m to the east
-    (found,), counts = matched_stops(
-        [osm_stop(6.0, 45.0, 'Station')], [stop('n:1', 6.00014, 45.0, region='ch')]
-    )
-
-    assert found['properties']['navitia_id'] == 'n:1'
-    assert found['properties']['region'] == 'ch'
-    assert counts == {'stops': 1, 'stops matched': 1}
-
-
-def test_the_nearest_stop_area_is_chosen():
-    stops = [stop('far', 6.0002, 45.0), stop('near', 6.00005, 45.0)]
-    (found,), _ = matched_stops([osm_stop(6.0, 45.0, 'Station')], stops)
-
-    assert found['properties']['navitia_id'] == 'near'
-
-
-def test_the_same_name_a_little_further_is_preferred():
+def test_a_stop_gets_the_id_of_the_stop_area_of_its_name():
     # about 10 m and 80 m
     stops = [
         stop('near', 6.00013, 45.0, name='Mairie'),
         stop('same', 6.001, 45.0, name='Gare Routière'),
     ]
-    (found,), _ = matched_stops([osm_stop(6.0, 45.0, 'gare routiere')], stops)
+    (found,), counts = matched_stops([osm_stop(6.0, 45.0, 'gare routiere')], stops)
 
     assert found['properties']['navitia_id'] == 'same'
+    assert counts == {'stops': 1, 'stops matched': 1}
 
 
-def test_another_name_too_far_is_not_the_same_stop():
+def test_the_nearest_stop_area_of_that_name_is_chosen():
+    stops = [stop('far', 6.0002, 45.0), stop('near', 6.00005, 45.0)]
+    (found,), _ = matched_stops([osm_stop(6.0, 45.0)], stops)
+
+    assert found['properties']['navitia_id'] == 'near'
+
+
+@pytest.mark.parametrize(
+    'name, lon, matched',
+    [
+        ('Annecy, Gare', 6.0005, True),  # about 40 m
+        ('Annecy, Gare', 6.001, False),  # about 80 m
+        ('Mairie', 6.0, False),
+        ('', 6.0, False),
+    ],
+)
+def test_another_name_is_another_stop(name, lon, matched):
     (found,), counts = matched_stops(
-        [osm_stop(6.0, 45.0)], [stop('n:1', 6.001, 45.0, name='Mairie')]
+        [osm_stop(6.0, 45.0)], [stop('n:1', lon, 45.0, name=name)]
     )
 
-    assert 'navitia_id' not in found['properties']
-    assert match.rates(counts) == {'stops': 0.0}
+    assert ('navitia_id' in found['properties']) == matched
+    assert match.rates(counts) == {'stops': 100.0 if matched else 0.0}
 
 
 def test_a_stop_area_of_an_access_waypoint_without_osm_stop_is_added_once():
@@ -106,7 +111,6 @@ def test_a_stop_area_of_an_access_waypoint_without_osm_stop_is_added_once():
         'name': 'Mairie',
         'lines': 'A,B',
         'navitia_id': 'n:2',
-        'region': 'fr-se',
         'operator': 'Sibra',
         'source': 'navitia',
         'tippecanoe': {'minzoom': 12},
@@ -119,10 +123,11 @@ def test_an_access_stop_already_on_the_map_is_not_added():
     # the two directions of a street: one OSM stop on each side
     stops = [osm_stop(6.0, 45.0), osm_stop(6.0001, 45.0)]
     # outside the regions imported: known by its access waypoint only
-    found, _ = matched_stops(stops, [], access_stops=[access('n:4', 6.00005, 45.0)])
+    found, _ = matched_stops(
+        stops, [], access_stops=[access('n:4', 6.00005, 45.0, 'Gare')]
+    )
 
     assert [f['properties']['navitia_id'] for f in found] == ['n:4', 'n:4']
-    assert 'region' not in found[0]['properties']
 
 
 # --- lines ---
@@ -141,12 +146,57 @@ def test_a_line_is_the_one_with_its_number_that_serves_its_stops():
     assert matched_line(osm_line('1', STOPS), stops, lines) == 'l:ours'
 
 
+def on_every_stop(*line_ids):
+    return [stop(f'n:{i}', *at, *line_ids) for i, at in enumerate(STOPS)]
+
+
 def test_the_network_decides_between_two_lines_that_serve_the_same_stops():
-    stops = [stop(f'n:{i}', *at, 'l:1', 'l:2') for i, at in enumerate(STOPS)]
+    stops = on_every_stop('l:1', 'l:2')
     lines = [line('l:1', '1', 'Sibra Annecy'), line('l:2', '1', 'Réseau urbain')]
 
-    feature = osm_line('1', STOPS, network='SIBRA')
-    assert matched_line(feature, stops, lines) == 'l:1'
+    assert matched_line(osm_line('1', STOPS), stops, lines) == 'l:1'
+    # nothing tells which one it is
+    for network in (None, 'Réseau des transports'):
+        feature = osm_line('1', STOPS, network=network)
+        assert matched_line(feature, stops, lines) is None
+
+
+def test_another_network_has_to_serve_nearly_all_the_stops():
+    lines = [line('l:1', '1', 'Transports Haute-Savoie')]
+    feature = {'ref': '1', 'stops': STOPS, 'network': 'Transports Annecy'}
+    stops = on_every_stop('l:1')
+
+    assert matched_line(osm_line(**feature), stops, lines) == 'l:1'
+    assert matched_line(osm_line(**feature), stops[:2], lines) is None
+    # enough for the same network
+    feature['network'] = 'Haute-Savoie'
+    assert matched_line(osm_line(**feature), stops[:2], lines) == 'l:1'
+
+
+@pytest.mark.parametrize(
+    'osm_mode, navitia_mode, compatible',
+    [
+        ('bus', 'Autocar', True),
+        ('bus', 'Coach', True),
+        ('bus', 'Tramway', False),
+        ('bus', 'TER', False),
+        ('train', 'TER', True),
+        ('train', 'Autocar TER', False),
+        ('aerialway', 'Cable car', True),
+        ('bus', 'Cable car', False),
+        ('subway', 'Métro', True),
+        ('ferry', 'Navette maritime', True),
+        ('tram', 'A mode never seen', True),
+        ('bus', '', True),
+    ],
+)
+def test_a_line_has_a_mode_of_the_same_kind(osm_mode, navitia_mode, compatible):
+    lines = [line('l:1', '1', mode=navitia_mode)]
+    found = matched_line(
+        osm_line('1', STOPS, mode=osm_mode), on_every_stop('l:1'), lines
+    )
+
+    assert (found == 'l:1') == compatible
 
 
 def test_the_same_number_in_another_town_is_not_the_line():

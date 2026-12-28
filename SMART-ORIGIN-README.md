@@ -228,7 +228,9 @@ unavailable (error): the Grafana alert counts these lines.
 
 The timetables of the public transport map (`/transport/...`) are counted too, and have a lower limit
 of their own, `TRANSPORT_MAX_NAVITIA_REQUESTS_PER_DAY` (default 1000 a day), so that they leave some
-for the searches. They are kept 7 days (`TRANSPORT_CACHE_SECONDS`).
+for the searches. They are kept 7 days (`TRANSPORT_CACHE_SECONDS`). Only the lines and stops imported
+in the database are asked, and at most 100 calls a day for a client address
+(`rate_limiting.timetable_limit`): one visitor cannot use the whole budget.
 
 The stop area lookups made when an access waypoint is saved are counted too: refused, the
 waypoint is saved without them, and they are made again at its next save.

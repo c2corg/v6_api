@@ -3,7 +3,8 @@
 Reads an .osm.pbf extract (or any OSM file) and appends:
 
 * one feature per line to a GeoJSON sequence: both directions of a line are
-  merged into one geometry (by route_master, or network + ref);
+  merged into one geometry (by route_master, or network + ref, or ref + a way
+  in common when the network is not known);
 * one feature per stop to another GeoJSON sequence.
 
     python3 build_lines.py extract.osm.pbf lines.geojsonl stops.geojsonl
@@ -20,6 +21,7 @@ from collections import defaultdict
 import numpy as np
 import osmium
 import shapely
+from reconcile import Groups
 from shapely.geometry import LineString, Point, mapping
 from shapely.ops import linemerge, unary_union
 
@@ -225,18 +227,33 @@ def route_stops(route, ways, nodes):
     return found['platform'] or found['stop']
 
 
-def line_group(route_id, route, master_of):
-    """Routes of the same group are drawn as a single line."""
-    master_id = master_of.get(route_id)
-    if master_id is not None:
-        return ('master', master_id)
+def line_keys(route_id, route, master_of):
+    """Return the keys of a route: those that share one are a single line."""
+    if route_id in master_of:
+        return [('master', master_of[route_id])]
     tags = route['tags']
-    return (
-        'route',
-        tags['route'],
-        tags.get('network'),
-        tags.get('ref') or tags.get('name') or route_id,
-    )
+    number = tags.get('ref') or tags.get('name')
+    if not number:
+        return [('route', route_id)]
+    if tags.get('network'):
+        return [('line', tags['route'], tags['network'], number)]
+    # many towns have a line 1: without a network, its directions have to meet
+    line = ('line', tags['route'], None, tags.get('operator'), number)
+    return [('route', route_id)] + [
+        (*line, member_type, ref) for member_type, ref, _ in route['members']
+    ]
+
+
+def group_routes(routes, master_of):
+    """Return the ids of the routes of each line."""
+    route_ids = sorted(routes)
+    groups = Groups()
+    for route_id in route_ids:
+        groups.add(line_keys(route_id, routes[route_id], master_of))
+    lines = defaultdict(list)
+    for index, route_id in enumerate(route_ids):
+        lines[groups.find(index)].append(route_id)
+    return list(lines.values())
 
 
 def build(path, today=None):
@@ -244,13 +261,9 @@ def build(path, today=None):
     routes, master_of, masters = read_relations(path, today)
     ways, nodes = read_geometries(path, routes, today)
 
-    groups = defaultdict(list)
-    for route_id in sorted(routes):
-        groups[line_group(route_id, routes[route_id], master_of)].append(route_id)
-
     lines = []
     stops = {}
-    for key, route_ids in groups.items():
+    for route_ids in group_routes(routes, master_of):
         parts = []
         for route_id in route_ids:
             for member_type, ref, role in routes[route_id]['members']:
@@ -270,7 +283,7 @@ def build(path, today=None):
             continue
 
         first = routes[route_ids[0]]['tags']
-        master = masters.get(key[1], {}) if key[0] == 'master' else {}
+        master = masters.get(master_of.get(route_ids[0]), {})
 
         def tag(name, first=first, master=master):
             return first.get(name) or master.get(name)

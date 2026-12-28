@@ -200,7 +200,10 @@ def module_navitia_mocked():
 def no_navitia_rate_limit():
     """Never limit the Navitia routes: their counters stay in Redis between tests."""
     # tested in security/test_anonymous_rate_limiting and views/test_navitia
-    with patch('c2corg_api.web.navitia.navitia_rate_limited', return_value=False):
+    with (
+        patch('c2corg_api.web.navitia.navitia_rate_limited', return_value=False),
+        patch('c2corg_api.web.transport.client_rate_limited', return_value=0),
+    ):
         yield
 
 

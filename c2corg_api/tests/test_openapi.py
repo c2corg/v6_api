@@ -20,6 +20,7 @@ from c2corg_api.security import rate_limiting
 from c2corg_api.tests import configfile as test_configfile
 from c2corg_api.tests import settings
 from c2corg_api.tests.client import Client
+from c2corg_api.transport import network
 from c2corg_api.views.navitia import configure_jobs_redis
 from c2corg_api.web import openapi_tags, responses
 from c2corg_api.web.checks import REQUIRED
@@ -853,12 +854,17 @@ _LIMITERS = {
     'account_recovery_limited',
     'navitia_rate_limited',
     'pwned_range_limited',
+    'client_rate_limited',
     'favourites_rate_limited',
     'user_rate_limited',
     '_check_anonymous_rate_limit',
     'rate_limit_error',
 }
-_MARKED_ELSEWHERE = {('c2corg_api/web/handlers.py', '_serve_write')}
+_MARKED_ELSEWHERE = {
+    ('c2corg_api/web/handlers.py', '_serve_write'),
+    # counts for the two endpoints of the module, marked
+    ('c2corg_api/web/transport.py', 'counted'),
+}
 _NAVITIA_PARAMETERS = {
     'from': '5.0;45.0',
     'to': '5.1;45.1',
@@ -1061,6 +1067,22 @@ class TestOpenApiRateLimits:
         monkeypatch.setattr(
             'c2corg_api.web.navitia.navitia_rate_limited',
             rate_limiting.navitia_rate_limited,
+        )
+        monkeypatch.setattr(
+            'c2corg_api.web.transport.client_rate_limited',
+            rate_limiting.client_rate_limited,
+        )
+        # the timetables only count what is asked to Navitia: a stop and a line
+        # it has
+        monkeypatch.setattr(
+            network,
+            'find_stop',
+            lambda _, i: network.KnownStop(i, 'Gare', 'fr-se', 6.1, 45.9),
+        )
+        monkeypatch.setattr(
+            network,
+            'find_line',
+            lambda _, i: network.KnownLine(i, 'A', '', '', '', 'fr-se'),
         )
         app = _app()
         operations = _operations(_document(app))

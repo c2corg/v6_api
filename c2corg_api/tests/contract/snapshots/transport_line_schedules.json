@@ -28,9 +28,14 @@
       }
     ],
     "line": {
-      "line_id": "str"
+      "code": "str",
+      "line_id": "str",
+      "mode": "str",
+      "name": "str",
+      "network": "str"
     },
     "next_date": "null",
+    "published": "bool",
     "stop_area_ids": [
       "str"
     ]

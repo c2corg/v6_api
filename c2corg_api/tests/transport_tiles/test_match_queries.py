@@ -50,14 +50,13 @@ class TestMatchQueries:
             (
                 'stop_area:TEST:9301',
                 'Gare du lac',
-                'fr-se',
                 6.1234,
                 45.9012,
                 ['line:TEST:9301'],
             )
         ]
         assert rows_of(session, match.LINES_QUERY, match.Line) == [
-            ('line:TEST:9301', 'A', 'Line A', 'Sibra', 'fr-se')
+            ('line:TEST:9301', 'A', 'Line A', 'Sibra', 'Bus')
         ]
 
     def test_a_stop_area_of_several_lines_is_one_access_stop(self, session):
