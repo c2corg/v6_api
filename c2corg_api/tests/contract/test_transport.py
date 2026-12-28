@@ -17,18 +17,6 @@ from c2corg_api.web import transport as transport_web
 STOP = ('GET', '/transport/stops/schedules')
 LINE = ('GET', '/transport/lines/schedules')
 
-NEARBY = [
-    {
-        'id': 'stop_area:TEST:9201',
-        'distance': '40',
-        'stop_area': {
-            'id': 'stop_area:TEST:9201',
-            'name': 'Gare de Chamonix',
-            'coord': {'lon': '6.87', 'lat': '45.92'},
-        },
-    }
-]
-
 
 @pytest.fixture(autouse=True)
 def stoparea(session):
@@ -47,7 +35,6 @@ def stoparea(session):
 def fake_navitia():
     """Navitia answers without being asked, and nothing is kept in Redis."""
     answers = navitia_answers(
-        nearby=NEARBY,
         stop_schedules=[stop_schedule('A', 'line:A', ['0605', '1700'])],
         route_schedules=[
             route_schedule(
@@ -74,6 +61,7 @@ class TestTransportStopSchedules:
                 'lat': 45.92,
                 'date': TODAY_ISO,
                 'navitia_id': 'stop_area:TEST:9201',
+                'region': 'fr-se',
             },
         )
         check_snapshot('transport_stop_schedules', response)
@@ -82,7 +70,12 @@ class TestTransportStopSchedules:
     def test_invalid_date(self, browser):
         response = browser.get(
             '/transport/stops/schedules',
-            params={'lon': 6.87, 'lat': 45.92, 'date': '2000-01-01'},
+            params={
+                'lon': 6.87,
+                'lat': 45.92,
+                'navitia_id': 'stop_area:TEST:9201',
+                'date': '2000-01-01',
+            },
             status=400,
         )
         check_snapshot('transport_stop_schedules_invalid_date', response)
@@ -93,15 +86,30 @@ class TestTransportLineSchedules:
     def test_line(self, browser):
         response = browser.get(
             '/transport/lines/schedules',
-            params={'lon': 6.87, 'lat': 45.92, 'date': TODAY_ISO, 'ref': 'A'},
+            params={
+                'lon': 6.87,
+                'lat': 45.92,
+                'date': TODAY_ISO,
+                'navitia_id': 'line:A',
+                'region': 'fr-se',
+                'ref': 'A',
+            },
         )
         check_snapshot('transport_line_schedules', response)
 
     @contract(LINE)
     def test_unknown_line(self, browser):
-        response = browser.get(
-            '/transport/lines/schedules',
-            params={'lon': 6.87, 'lat': 45.92, 'date': TODAY_ISO, 'ref': 'Z9'},
-            status=404,
-        )
+        gone = navitia.NavitiaError(404, 'unknown_object')
+        with mock.patch.object(navitia, 'get_json', side_effect=gone):
+            response = browser.get(
+                '/transport/lines/schedules',
+                params={
+                    'lon': 6.87,
+                    'lat': 45.92,
+                    'date': TODAY_ISO,
+                    'navitia_id': 'line:GONE',
+                    'region': 'fr-se',
+                },
+                status=404,
+            )
         check_snapshot('transport_line_schedules_unknown', response)

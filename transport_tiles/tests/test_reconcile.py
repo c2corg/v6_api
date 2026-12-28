@@ -125,3 +125,11 @@ def test_files_are_replaced(tmp_path):
     assert len(lines.read_text().splitlines()) == 1
     assert json.loads(stops.read_text())['properties']['lines'] == 'X,Y'
     assert not (tmp_path / 'lines.geojsonl.reconciled').exists()
+
+
+def test_the_stops_of_the_pieces_of_a_line_are_put_together(tmp_path):
+    left = line(1, [1], [[5.0, 45.0], [5.1, 45.0]], stops=[[5.0, 45.0], [5.1, 45.0]])
+    right = line(1, [1], [[5.1, 45.0], [5.2, 45.0]], stops=[[5.1, 45.0], [5.2, 45.0]])
+    (found,), _ = reconciled(tmp_path, [left, right], reconcile.reconcile_lines)
+
+    assert found['properties']['stops'] == [[5.0, 45.0], [5.1, 45.0], [5.2, 45.0]]

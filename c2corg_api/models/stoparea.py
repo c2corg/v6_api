@@ -1,6 +1,7 @@
 from geoalchemy2 import shape
 from geoalchemy2.types import Geometry
-from sqlalchemy import Column, Integer, String
+from sqlalchemy import Column, Float, Integer, String
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from c2corg_api.models import Base, schema
 from c2corg_api.models.utils import copy_attributes
@@ -43,3 +44,37 @@ class Stoparea(Base, _StopareaMixin):
             if self.geom is not None
             else None,
         }
+
+
+class NavitiaMapStop(Base):
+    """A stop area of the regions of the public transport map.
+
+    All of them, unlike `stopareas` (those near an access waypoint): the
+    generator of the map (transport_tiles/) looks there for the Navitia ids of
+    the stops and lines of OpenStreetMap. Written by update_navitia_stopareas.
+    """
+
+    __tablename__ = 'navitia_map_stops'
+    __table_args__ = {'schema': schema}
+
+    navitia_id = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    # the Navitia coverage to ask the timetables to (fr-se, ch...)
+    region = Column(String, nullable=False)
+    lon = Column(Float, nullable=False)
+    lat = Column(Float, nullable=False)
+    line_ids = Column(ARRAY(String), nullable=False)
+
+
+class NavitiaMapLine(Base):
+    """A line of the stop areas of `navitia_map_stops`."""
+
+    __tablename__ = 'navitia_map_lines'
+    __table_args__ = {'schema': schema}
+
+    navitia_id = Column(String, primary_key=True)
+    code = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    network = Column(String, nullable=False)
+    mode = Column(String, nullable=False)
+    region = Column(String, nullable=False)

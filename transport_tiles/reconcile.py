@@ -78,6 +78,14 @@ def merge_lines(pieces):
     properties['rels'] = ','.join(
         sorted({r for piece in pieces for r in relations(piece)}, key=int)
     )
+    # the stops of all the pieces, those at the border once
+    positions = {
+        tuple(stop): stop
+        for piece in pieces
+        for stop in piece['properties'].get('stops', [])
+    }
+    if positions:
+        properties['stops'] = list(positions.values())
     geometry = unary_union([shape(piece['geometry']) for piece in pieces])
     if geometry.geom_type != 'LineString':
         geometry = linemerge(geometry)

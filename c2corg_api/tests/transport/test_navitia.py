@@ -2,10 +2,12 @@ import datetime
 import json
 import os
 from unittest import mock
+from urllib.parse import quote
 
 import pytest
 import requests
 
+from c2corg_api.httpexceptions import HTTPServiceUnavailable
 from c2corg_api.transport import navitia
 from c2corg_api.transport.navitia import DailyBudget, NavitiaError
 
@@ -64,6 +66,8 @@ class FakeNavitia:
 
     def __init__(self, stop_schedules=None, route_schedules=None, nearby=None):
         self.calls = []
+        # the ids Navitia does not have any more
+        self.gone = ()
         self.stop_schedules = stop_schedules or []
         self.route_schedules = route_schedules or []
         self.nearby = (
@@ -72,6 +76,8 @@ class FakeNavitia:
 
     def __call__(self, path, params=None):
         self.calls.append((path, params))
+        if any(quote(navitia_id) in path for navitia_id in self.gone):
+            raise NavitiaError(404, 'unknown_object')
         if path.startswith('/coord/') and path.endswith('/places_nearby'):
             return {'places_nearby': self.nearby}
         if path.startswith('/coord/'):
@@ -87,6 +93,12 @@ class FakeNavitia:
 
     def paths(self):
         return [path.split('/')[-1] for path, _ in self.calls]
+
+
+@pytest.fixture(autouse=True)
+def no_budget(monkeypatch):
+    """Nothing is counted in Redis."""
+    monkeypatch.setattr(navitia.navitia_views, 'consume_navitia_budget', lambda: None)
 
 
 @pytest.fixture
@@ -172,48 +184,81 @@ def test_next_day_with_a_departure():
     assert navitia.next_running_date({'stop_schedules': []}, DAY) is None
 
 
-def test_stop_timetable_makes_three_requests_then_none(fake):
+def stop_timetable(cached, **options):
+    options = {'region': 'fr-se', 'name': 'Gare', **options}
+    return navitia.stop_timetable(LON, LAT, DAY, cached, 'stop_area:KNOWN', **options)
+
+
+def test_stop_timetable_makes_one_request_then_none(fake):
     fake.stop_schedules = [stop_schedule('A', 'line:A', ['20261026T060500'])]
     cache = MemoryCache()
 
-    first = navitia.stop_timetable(LON, LAT, DAY, cache, name='Gare')
-    second = navitia.stop_timetable(LON, LAT, DAY, cache, name='Gare')
+    first = stop_timetable(cache)
+    second = stop_timetable(cache)
 
     assert first == second
-    assert first['stop_area']['id'] == 'stop_area:A'
+    assert first['stop_area']['id'] == 'stop_area:KNOWN'
     assert first['lines'][0]['departures'] == ['06:05']
     assert first['next_date'] is None
-    # region, stop areas around, timetable
-    assert fake.paths() == ['6.7738;46.0538', 'places_nearby', 'stop_schedules']
-    _, params = fake.calls[-1]
+    ((path, params),) = fake.calls
+    assert path == '/coverage/fr-se/stop_areas/stop_area%3AKNOWN/stop_schedules'
     assert params['data_freshness'] == 'base_schedule'
     assert params['from_datetime'] == '20261026T000000'
 
 
-def test_stop_timetable_of_a_known_stop_area_skips_the_search(fake):
+def test_a_stop_without_region_asks_for_it(fake):
+    stop_timetable(direct, region=None)
+
+    assert fake.paths() == ['6.7738;46.0538', 'stop_schedules']
+
+
+def test_a_stop_navitia_does_not_have_any_more_is_searched_once(fake):
+    fake.gone = ['stop_area:KNOWN']
     fake.stop_schedules = [stop_schedule('A', 'line:A', ['20261026T060500'])]
+    cache = MemoryCache()
 
-    result = navitia.stop_timetable(LON, LAT, DAY, direct, navitia_id='stop_area:KNOWN')
+    first = stop_timetable(cache)
+    second = stop_timetable(cache)
 
-    assert result['stop_area']['id'] == 'stop_area:KNOWN'
-    assert 'places_nearby' not in fake.paths()
-    assert '/stop_areas/stop_area%3AKNOWN/' in fake.calls[-1][0]
-
-
-def test_a_day_without_service_gives_the_next_one(fake):
-    fake.stop_schedules = [stop_schedule('A', 'line:A', [])]
-    fake.wide = [stop_schedule('A', 'line:A', ['20261102T060500'])]
-
-    result = navitia.stop_timetable(LON, LAT, DAY, direct, name='Gare')
-
-    assert result['next_date'] == '2026-11-02'
-    assert fake.paths().count('stop_schedules') == 2
+    assert first == second
+    assert first['stop_area']['id'] == 'stop_area:A'
+    assert fake.paths() == ['stop_schedules', 'places_nearby', 'stop_schedules']
 
 
-def test_no_stop_area_nearby(fake):
+def test_a_stop_that_is_gone_with_none_nearby(fake):
+    fake.gone = ['stop_area:KNOWN']
     fake.nearby = []
 
-    assert navitia.stop_timetable(LON, LAT, DAY, direct) is None
+    assert stop_timetable(direct) is None
+
+
+def test_the_next_day_of_service_is_only_searched_when_asked_for(fake):
+    fake.stop_schedules = [stop_schedule('A', 'line:A', [])]
+    fake.wide = [stop_schedule('A', 'line:A', ['20261102T060500'])]
+    cache = MemoryCache()
+
+    assert stop_timetable(cache)['next_date'] is None
+    assert fake.paths() == ['stop_schedules']
+
+    assert stop_timetable(cache, search_next=True)['next_date'] == '2026-11-02'
+    assert fake.paths() == ['stop_schedules'] * 2
+
+
+def test_the_next_day_is_not_searched_when_something_runs(fake):
+    fake.stop_schedules = [stop_schedule('A', 'line:A', ['20261026T060500'])]
+
+    assert stop_timetable(direct, search_next=True)['next_date'] is None
+    assert len(fake.calls) == 1
+
+
+def test_a_day_not_published_yet_has_no_departure(monkeypatch):
+    def too_far(path, params=None):
+        raise NavitiaError(404, 'date_out_of_bounds')
+
+    monkeypatch.setattr(navitia, 'get_json', too_far)
+
+    # not an id that is gone: nothing else is searched
+    assert stop_timetable(direct)['lines'] == []
 
 
 def test_line_is_found_by_its_number_among_the_nearby_stops(fake):
@@ -226,9 +271,11 @@ def test_line_is_found_by_its_number_among_the_nearby_stops(fake):
         stop_schedule('y02', 'line:Y02', ['20261026T060500']),
     ]
 
-    line = navitia.find_line(LON, LAT, 'Y02', 'Cars Région Haute-Savoie', DAY, direct)
+    line_id = navitia.find_line(
+        LON, LAT, 'Y02', 'Cars Région Haute-Savoie', DAY, 'fr-se', direct
+    )
 
-    assert line['line_id'] == 'line:Y02'
+    assert line_id == 'line:Y02'
     # the first stop is enough
     assert fake.paths().count('stop_schedules') == 1
 
@@ -241,16 +288,26 @@ def test_line_with_the_most_similar_network_wins(fake):
         stop_schedule('1', 'line:ours', ['20261026T060500'], network='Annecy Sibra'),
     ]
 
-    line = navitia.find_line(LON, LAT, '1', 'Sibra Annecy', DAY, direct)
+    line_id = navitia.find_line(LON, LAT, '1', 'Sibra Annecy', DAY, 'fr-se', direct)
 
-    assert line['line_id'] == 'line:ours'
+    assert line_id == 'line:ours'
 
 
 def test_line_not_known_by_navitia(fake):
     fake.stop_schedules = [stop_schedule('A', 'line:A', ['20261026T060500'])]
+    fake.gone = ['line:OLD']
 
-    assert navitia.find_line(LON, LAT, 'Z9', None, DAY, direct) is None
-    assert navitia.line_timetable(LON, LAT, 'Z9', None, DAY, direct) is None
+    assert navitia.find_line(LON, LAT, 'Z9', None, DAY, 'fr-se', direct) is None
+    assert line_timetable(direct, 'line:OLD', ref='Z9') is None
+    # without a number, nothing to look for
+    fake.calls = []
+    assert line_timetable(direct, 'line:OLD', ref=None) is None
+    assert fake.paths() == ['route_schedules']
+
+
+def line_timetable(cached, line_id='line:Y02', **options):
+    options = {'region': 'fr-se', 'ref': 'Y02', 'network': 'Cars', **options}
+    return navitia.line_timetable(LON, LAT, DAY, cached, line_id, **options)
 
 
 def route_schedule(direction, stops, columns):
@@ -307,8 +364,7 @@ def test_route_schedules_are_read_trip_by_trip():
     ]
 
 
-def test_line_timetable_is_cached_for_the_next_click(fake):
-    fake.stop_schedules = [stop_schedule('Y02', 'line:Y02', ['20261026T060500'])]
+def test_line_timetable_makes_one_request_then_none(fake):
     fake.route_schedules = [
         route_schedule(
             'Sixt',
@@ -318,18 +374,27 @@ def test_line_timetable_is_cached_for_the_next_click(fake):
     ]
     cache = MemoryCache()
 
-    first = navitia.line_timetable(LON, LAT, 'Y02', 'Cars', DAY, cache)
-    requests_made = len(fake.calls)
-    second = navitia.line_timetable(LON, LAT, 'Y02', 'Cars', DAY, cache)
+    first = line_timetable(cache)
+    second = line_timetable(cache)
 
     assert first == second
     assert first['line']['line_id'] == 'line:Y02'
     assert first['stop_area_ids'] == ['stop_area:A', 'stop_area:C']
     assert first['next_date'] is None
-    assert len(fake.calls) == requests_made
-    # region, stop areas around, line search, route schedules
+    assert [path for path, _ in fake.calls] == [
+        '/coverage/fr-se/lines/line%3AY02/route_schedules'
+    ]
+
+
+def test_a_line_navitia_does_not_have_any_more_is_searched_by_its_number(fake):
+    fake.gone = ['line:OLD']
+    fake.stop_schedules = [stop_schedule('Y02', 'line:Y02', ['20261026T060500'])]
+
+    found = line_timetable(direct, 'line:OLD')
+
+    assert found['line']['line_id'] == 'line:Y02'
     assert fake.paths() == [
-        '6.7738;46.0538',
+        'route_schedules',
         'places_nearby',
         'stop_schedules',
         'route_schedules',
@@ -337,7 +402,6 @@ def test_line_timetable_is_cached_for_the_next_click(fake):
 
 
 def test_line_without_trips_that_day_gives_the_next_day(fake):
-    fake.stop_schedules = [stop_schedule('Y02', 'line:Y02', [])]
     fake.route_schedules = [route_schedule('Sixt', [('A', 'Annemasse')], [[None]])]
 
     def wide_route_schedules(path, params=None):
@@ -350,7 +414,8 @@ def test_line_without_trips_that_day_gives_the_next_day(fake):
         return FakeNavitia.__call__(fake, path, params)
 
     with mock.patch.object(navitia, 'get_json', wide_route_schedules):
-        result = navitia.line_timetable(LON, LAT, 'Y02', None, DAY, direct)
+        assert line_timetable(direct)['next_date'] is None
+        result = line_timetable(direct, search_next=True)
 
     assert result['directions'][0]['trips'] == []
     assert result['next_date'] == '2026-11-02'
@@ -377,10 +442,34 @@ def test_daily_budget_is_ignored_when_unlimited_or_when_the_counter_is_down():
     DailyBudget(5, counter=broken).consume()
 
 
-def answer(status):
+def answer(status, body=None):
     response = mock.Mock(status_code=status, ok=status < 400)
-    response.json.return_value = {'ok': True}
+    response.json.return_value = body or {'ok': True}
     return response
+
+
+def test_the_reason_of_a_404_is_kept(monkeypatch):
+    monkeypatch.setenv('NAVITIA_API_KEY', 'key')
+    body = {'error': {'id': 'date_out_of_bounds', 'message': '...'}}
+    with mock.patch.object(requests, 'get', return_value=answer(404, body)):
+        with pytest.raises(NavitiaError, match='date_out_of_bounds'):
+            navitia.get_json('/x')
+
+
+def test_the_requests_count_in_the_budget_of_the_api(monkeypatch):
+    monkeypatch.setenv('NAVITIA_API_KEY', 'key')
+    refused = HTTPServiceUnavailable('navitia_budget_exceeded', {'Retry-After': '60'})
+    with (
+        mock.patch.object(requests, 'get') as get,
+        mock.patch.object(
+            navitia.navitia_views, 'consume_navitia_budget', side_effect=refused
+        ),
+    ):
+        with pytest.raises(NavitiaError) as error:
+            navitia.get_json('/x')
+    assert (error.value.status, error.value.code) == (503, 'navitia_budget_exceeded')
+    assert error.value.headers == {'Retry-After': '60'}
+    get.assert_not_called()
 
 
 @pytest.mark.parametrize(

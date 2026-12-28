@@ -29,7 +29,13 @@ where `NAVITIA_API_KEY`, `MAX_DISTANCE_WAYPOINT_TO_STOPAREA`, `WALKING_SPEED` an
 update_navitia_stopareas production.ini --limit 20 --dry-run   # try it: 20 waypoints, save nothing
 update_navitia_stopareas production.ini                        # all the access waypoints of France
 update_navitia_stopareas production.ini --area 14328           # Isère only (useful for local dev)
+update_navitia_stopareas production.ini --map-only             # only the stops and lines of the map (below)
+update_navitia_stopareas production.ini --map-only --map-coverages fr-se   # the same, one region (about 300 calls)
 ```
+
+The run on the whole of France also saves all the stops and lines of the regions of the public
+transport map (tables `navitia_map_stops` and `navitia_map_lines`), with their Navitia ids: the map
+is then made again from them, see [transport_tiles/README.md](transport_tiles/README.md).
 
 In production, run it after the yearly timetable change (mid-December) and once the summer lines are
 published (early July). Its Navitia calls are not counted in the daily budget of the API (below): it
@@ -219,6 +225,10 @@ When the calls cannot be counted (Redis unavailable), they are refused (503
 `navitia_budget_unavailable`): the cost comes first. The API logs a line containing
 `NAVITIA_BUDGET` at 80 % of the budget (warning), when the budget is reached and when Redis is
 unavailable (error): the Grafana alert counts these lines.
+
+The timetables of the public transport map (`/transport/...`) are counted too, and have a lower limit
+of their own, `TRANSPORT_MAX_NAVITIA_REQUESTS_PER_DAY` (default 1000 a day), so that they leave some
+for the searches. They are kept 7 days (`TRANSPORT_CACHE_SECONDS`).
 
 The stop area lookups made when an access waypoint is saved are counted too: refused, the
 waypoint is saved without them, and they are made again at its next save.

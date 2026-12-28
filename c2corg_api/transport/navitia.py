@@ -1,8 +1,10 @@
 """Planned timetables of the public transport, read from Navitia.
 
 Navitia is paid per request, so everything here is meant to be cached by the
-caller: the functions take a ``cached(kind, key, creator)`` callable, and the
-number of requests made in a day can be capped (``budget``).
+caller: the functions take a ``cached(kind, key, creator)`` callable. The map
+gives the Navitia id of a line or a stop (transport_tiles/match.py): a timetable
+is one request. The requests count in the daily budget of the API (see
+views/navitia.py), and in a lower one of the timetables (``budget``).
 
 Only the planned timetables are asked for (``data_freshness=base_schedule``):
 real time is not needed to know whether a line runs.
@@ -18,9 +20,12 @@ from urllib.parse import quote
 
 import requests
 
+from c2corg_api.httpexceptions import HTTPServiceUnavailable
+from c2corg_api.views import navitia as navitia_views
+
 log = logging.getLogger(__name__)
 
-BASE_URL = 'https://api.navitia.io/v1'
+BASE_URL = navitia_views.BASE_URL
 TIMEOUT = 20
 
 # a stop of the map and the stop area of Navitia are at most this far apart (meters)
@@ -37,13 +42,20 @@ ON_DEMAND_STOP_TIME = 'on_demand_transport'
 ON_DEMAND_TRIP_PREFIX = 'odt'
 
 
+# why Navitia answers 404: an id it does not have (any more), or a day beyond
+# the timetables published
+UNKNOWN_OBJECT = 'unknown_object'
+NO_TIMETABLE_YET = 'date_out_of_bounds'
+
+
 class NavitiaError(Exception):
     """A failure with a HTTP status and a short code, for the API to answer with."""
 
-    def __init__(self, status, code):
+    def __init__(self, status, code, headers=None):
         super().__init__(code)
         self.status = status
         self.code = code
+        self.headers = headers
 
 
 def paris_today():
@@ -55,7 +67,7 @@ class DailyBudget:
     """Caps the number of requests sent to Navitia each day.
 
     ``counter`` increments a number by day and returns the new value (see
-    views/transport.py, it lives in Redis). Without counter, nothing is capped.
+    web/transport.py, it lives in Redis). Without counter, nothing is capped.
     """
 
     def __init__(self, limit, counter=None, today=paris_today):
@@ -79,12 +91,35 @@ class DailyBudget:
 budget = DailyBudget(limit=0)
 
 
+def error_id(response):
+    """Return the id of the error of an answer of Navitia, if it has one."""
+    try:
+        return response.json()['error']['id']
+    except ValueError, KeyError, TypeError:
+        return None
+
+
+def get_schedules(path, params):
+    """Return an answer with timetables, empty for a day not published yet."""
+    try:
+        return get_json(path, params)
+    except NavitiaError as error:
+        if error.code != NO_TIMETABLE_YET:
+            raise
+        return {}
+
+
 def get_json(path, params=None):
     """One request to Navitia."""
     api_key = os.getenv('NAVITIA_API_KEY')
     if not api_key:
         raise NavitiaError(500, 'navitia_not_configured')
     budget.consume()
+    try:
+        # the budget of all the calls of the API, and the kill switch
+        navitia_views.consume_navitia_budget()
+    except HTTPServiceUnavailable as error:
+        raise NavitiaError(503, error.detail, error.headers) from error
     try:
         response = requests.get(
             BASE_URL + path,
@@ -96,7 +131,7 @@ def get_json(path, params=None):
         log.warning('Navitia request failed: %s', error)
         raise NavitiaError(504, 'navitia_unavailable') from error
     if response.status_code == 404:
-        raise NavitiaError(404, 'unknown_object')
+        raise NavitiaError(404, error_id(response) or UNKNOWN_OBJECT)
     if response.status_code == 400:
         raise NavitiaError(400, 'invalid_param')
     if not response.ok:
@@ -179,7 +214,7 @@ def pick_stop_area(candidates, name=None):
 
 
 def stop_schedules(region, stop_area_id, date, days=1, per_schedule=300):
-    return get_json(
+    return get_schedules(
         f'/coverage/{region}/stop_areas/{quote(stop_area_id)}/stop_schedules',
         {
             'from_datetime': navitia_date(date),
@@ -238,36 +273,66 @@ def next_running_date(data, after):
     return min(dates).isoformat() if dates else None
 
 
-def stop_timetable(lon, lat, date, cached, navitia_id=None, name=None):
-    """Departures of a stop on a day, or None if Navitia knows no stop there."""
-    region = region_of(lon, lat, cached)
-    if navitia_id:
-        stop_area = {'id': navitia_id, 'name': name, 'lon': lon, 'lat': lat}
-    else:
-        stop_area = pick_stop_area(
-            find_stop_areas(lon, lat, STOP_AREA_DISTANCE, 5, cached), name
-        )
-        if not stop_area:
-            return None
+def timetable_of(kind, navitia_id, region, date, cached, read, search):
+    """Return the timetable of a line or a stop known by its Navitia id.
+
+    One request, then none until it expires. Navitia may have changed its ids
+    since the last map: the line or the stop is then searched once, by
+    ``search`` (3 to 6 requests), and the answer kept under the former id.
+    """
 
     def create():
-        lines = parse_stop_schedules(
-            stop_schedules(region, stop_area['id'], date), date
-        )
-        next_date = None
-        if not any(line['departures'] for line in lines):
-            wide = stop_schedules(
-                region, stop_area['id'], date, days=SEARCH_DAYS, per_schedule=1
-            )
-            next_date = next_running_date(wide, date)
+        try:
+            return read(navitia_id)
+        except NavitiaError as error:
+            if error.code != UNKNOWN_OBJECT:
+                raise
+        found = search()
+        return read(found) if found else None
+
+    return cached(kind, f'{region}|{navitia_id}|{date}', create)
+
+
+def stop_timetable(
+    lon, lat, date, cached, navitia_id, region=None, name=None, search_next=False
+):
+    """Return the departures of a stop on a day, None if Navitia lost the stop.
+
+    ``search_next``: when nothing runs that day, search the next day of service
+    (one more request).
+    """
+    region = region or region_of(lon, lat, cached)
+
+    def read(stop_area_id):
         return {
-            'stop_area': stop_area,
+            'stop_area': {'id': stop_area_id, 'name': name, 'lon': lon, 'lat': lat},
             'date': date.isoformat(),
-            'lines': lines,
-            'next_date': next_date,
+            'lines': parse_stop_schedules(
+                stop_schedules(region, stop_area_id, date), date
+            ),
+            'next_date': None,
         }
 
-    return cached('stop', f'{region}|{stop_area["id"]}|{date}', create)
+    def search():
+        candidates = find_stop_areas(lon, lat, STOP_AREA_DISTANCE, 5, cached)
+        found = pick_stop_area(candidates, name)
+        return found and found['id']
+
+    timetable = timetable_of('stop', navitia_id, region, date, cached, read, search)
+    if not timetable or not search_next:
+        return timetable
+    if any(line['departures'] for line in timetable['lines']):
+        return timetable
+    stop_area_id = timetable['stop_area']['id']
+
+    def next_date():
+        wide = stop_schedules(
+            region, stop_area_id, date, days=SEARCH_DAYS, per_schedule=1
+        )
+        return next_running_date(wide, date)
+
+    key = f'{region}|{stop_area_id}|{date}'
+    return {**timetable, 'next_date': cached('stop_next', key, next_date)}
 
 
 def same_line(schedule, ref):
@@ -287,9 +352,8 @@ def network_overlap(left, right):
     return len(words(left) & words(right))
 
 
-def find_line(lon, lat, ref, network, date, cached):
-    """Find the Navitia line numbered `ref` that serves the area around a point."""
-    region = region_of(lon, lat, cached)
+def find_line(lon, lat, ref, network, date, region, cached):
+    """Find the id of the line numbered `ref` that serves the area of a point."""
     key = f'{region}|{lon:.3f};{lat:.3f}|{normalize(ref)}|{normalize(network)}'
 
     def create():
@@ -304,14 +368,12 @@ def find_line(lon, lat, ref, network, date, cached):
                 line = (schedule.get('route') or {}).get('line') or {}
                 score = network_overlap(network, info.get('network'))
                 if line.get('id') and (best is None or score > best[0]):
-                    best = (score, line['id'], info)
+                    best = (score, line['id'])
             if best:
                 break
-        if not best:
-            return None
-        return {'line_id': best[1], 'name': best[2].get('name')}
+        return best and best[1]
 
-    return cached('line', key, create)
+    return cached('line_id', key, create)
 
 
 def parse_route_schedules(data, date):
@@ -372,7 +434,7 @@ def parse_route_schedules(data, date):
 
 
 def route_schedules(region, line_id, date, days=1, per_schedule=300):
-    return get_json(
+    return get_schedules(
         f'/coverage/{region}/lines/{quote(line_id)}/route_schedules',
         {
             'from_datetime': navitia_date(date),
@@ -383,32 +445,52 @@ def route_schedules(region, line_id, date, days=1, per_schedule=300):
     )
 
 
-def line_timetable(lon, lat, ref, network, date, cached):
-    """Timetable of a line on a day, or None if Navitia does not know the line."""
-    line = find_line(lon, lat, ref, network, date, cached)
-    if not line:
-        return None
-    region = region_of(lon, lat, cached)
+def line_timetable(
+    lon,
+    lat,
+    date,
+    cached,
+    navitia_id,
+    region=None,
+    ref=None,
+    network=None,
+    search_next=False,
+):
+    """Return the timetable of a line on a day, None if Navitia lost the line.
 
-    def create():
+    ``search_next``: as for a stop.
+    """
+    region = region or region_of(lon, lat, cached)
+
+    def read(line_id):
         directions, stop_area_ids = parse_route_schedules(
-            route_schedules(region, line['line_id'], date), date
+            route_schedules(region, line_id, date), date
         )
-        next_date = None
-        if not any(direction['trips'] for direction in directions):
-            wide = route_schedules(
-                region, line['line_id'], date, days=SEARCH_DAYS, per_schedule=1
-            )
-            next_date = next_route_date(wide, date)
         return {
-            'line': line,
+            'line': {'line_id': line_id},
             'date': date.isoformat(),
             'directions': directions,
             'stop_area_ids': stop_area_ids,
-            'next_date': next_date,
+            'next_date': None,
         }
 
-    return cached('line_timetable', f'{region}|{line["line_id"]}|{date}', create)
+    def search():
+        # without a number, nothing to look for
+        return ref and find_line(lon, lat, ref, network, date, region, cached)
+
+    timetable = timetable_of('line', navitia_id, region, date, cached, read, search)
+    if not timetable or not search_next:
+        return timetable
+    if any(direction['trips'] for direction in timetable['directions']):
+        return timetable
+    line_id = timetable['line']['line_id']
+
+    def next_date():
+        wide = route_schedules(region, line_id, date, days=SEARCH_DAYS, per_schedule=1)
+        return next_route_date(wide, date)
+
+    key = f'{region}|{line_id}|{date}'
+    return {**timetable, 'next_date': cached('line_next', key, next_date)}
 
 
 def next_route_date(data, after):

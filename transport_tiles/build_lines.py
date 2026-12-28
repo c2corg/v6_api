@@ -38,6 +38,7 @@ LINE_MIN_ZOOM = {
 }
 STOP_MIN_ZOOM = 12
 COORD_PRECISION = 1e-6
+STOP_DECIMALS = 6
 # node ids read per pass over the extract, see read_geometries
 NODE_ID_WINDOW = 2_000_000_000
 
@@ -292,6 +293,16 @@ def build(path, today=None):
         for name in SCHEDULE_TAGS:
             if tag(name):
                 properties[name] = tag(name)[:MAX_TAG_LENGTH]
+        line_stops = {
+            stop_id: (position, name)
+            for route_id in route_ids
+            for stop_id, position, name in route_stops(routes[route_id], ways, nodes)
+        }
+        # for match.py, which removes them: not in the tiles
+        properties['stops'] = [
+            [round(coordinate, STOP_DECIMALS) for coordinate in position]
+            for position, _ in line_stops.values()
+        ]
         lines.append(
             {
                 'type': 'Feature',
@@ -301,20 +312,19 @@ def build(path, today=None):
         )
 
         label = tag('ref') or tag('name')
-        for route_id in route_ids:
-            for stop_id, position, name in route_stops(routes[route_id], ways, nodes):
-                stop = stops.setdefault(
-                    stop_id,
-                    {
-                        'position': position,
-                        'name': name,
-                        'lines': set(),
-                        'modes': set(),
-                    },
-                )
-                if label:
-                    stop['lines'].add(label)
-                stop['modes'].add(mode)
+        for stop_id, (position, name) in line_stops.items():
+            stop = stops.setdefault(
+                stop_id,
+                {
+                    'position': position,
+                    'name': name,
+                    'lines': set(),
+                    'modes': set(),
+                },
+            )
+            if label:
+                stop['lines'].add(label)
+            stop['modes'].add(mode)
 
     stop_features = [
         {
@@ -334,6 +344,8 @@ def build(path, today=None):
 
 def main(path, lines_path, stops_path):
     lines, stops = build(path)
+    if not lines or not stops:
+        sys.exit(f'{path}: no public transport line or stop')
     for target, features in ((lines_path, lines), (stops_path, stops)):
         with open(target, 'a', encoding='utf-8') as out:
             for feature in features:

@@ -1,57 +1,62 @@
 # Public transport tiles
 
-Builds `transport.pmtiles`: the public transport lines and stops drawn on the
-map, from OpenStreetMap (Geofabrik extracts) and the Navitia stop areas of the
-camptocamp database (`guidebook.stopareas`).
+Builds `transport.pmtiles`, the public transport lines and stops drawn on the map. A click on one of
+them shows its timetable.
 
-The tiles are a single static file, served from the S3 bucket. Nothing is
-served by the API: the map reads the file with HTTP range requests.
+- **OpenStreetMap** gives the drawing: where the lines go, where they stop (free).
+- **Navitia** gives the timetables (paid per call). They are asked by the API when someone clicks, and
+  kept 7 days.
+- This job links the two: it looks for the Navitia id of each line and stop of OpenStreetMap, and
+  writes it in the tiles. A click then costs **one** call to Navitia, none if someone looked at the
+  same line or stop, for the same day, in the last 7 days. What has no id has no timetable, and costs nothing.
 
-## What goes in the tiles
+## The steps
 
-* layer `lines`: one feature per line, both directions merged (by
-  `route_master`, or network + ref). Properties: `ref`, `name`, `network`,
-  `operator`, `colour`, `website`, `from`, `to`, `mode`, `rels` (OSM relation
-  ids), and, when OSM has them, `opening_hours`, `seasonal`, `interval`,
-  `service`.
-* layer `stops`: the platforms (or the stop positions) of the lines, with the
-  `lines` and `modes` that serve them. A stop area of the database within 30 m
-  of an OSM stop gives it its `navitia_id`; a stop area without any OSM stop
-  nearby is added with `source=navitia`.
-* lines that are closed, abandoned or not built yet are left out
-  (`disused=yes`, `abandoned=yes`, `state=proposed|construction|...`,
-  `start_date` in the future, `end_date` in the past), and so are the abandoned
-  or disused railways of a route.
+| Step | What it does | Calls Navitia | Downloads |
+|---|---|---|---|
+| `update_navitia_stopareas` (API) | saves the stops and lines of Navitia in the database | yes | |
+| `osm` | keeps the lines and stops of the OpenStreetMap extracts | | 2.4 GB |
+| `match` | gives them their Navitia id | | |
+| `tiles` | builds `transport.pmtiles`, and uploads it with `UPLOAD=1` | | |
 
-## Running it
+Run them twice a year, when the timetables change (mid-December, early July), Navitia first. Each step
+keeps its result in the volume `/work`: after a new Navitia import, `match tiles` is enough.
 
 ```sh
 docker build -t transport-tiles transport_tiles
-docker run --rm --memory 1g --cpus 1 \
-    -e REGIONS=rhone-alpes \
-    -e DATABASE_URL=postgresql://readonly:...@host/c2corg \
-    -v transport-work:/work -v "$PWD/out:/out" transport-tiles
+docker run --rm --memory 1g --cpus 1 -e DATABASE_URL=postgresql://user:password@host/c2corg \
+    -v transport-work:/work -v "$PWD/out:/out" transport-tiles              # all the steps
+docker run --rm ... transport-tiles match tiles                             # without downloading
+docker run --rm ... -e DRY_RUN=1 transport-tiles match                      # only print the share matched
+docker run --rm ... -e REGIONS=rhone-alpes transport-tiles                  # a trial on one region
 ```
 
-`REGIONS` lists ids of `regions.json` (all of them by default),
-`DATABASE_URL` enables the merge of the stop areas, `UPLOAD=1` pushes the file
-to S3 (`S3_ENDPOINT`, `S3_BUCKET`, `S3_KEY`, `S3_ACCESS_KEY_ID`,
-`S3_SECRET_ACCESS_KEY`). Tests: `docker run --rm transport-tiles python3 -m pytest tests`.
+With one region, import only its Navitia coverage, to pay less: `update_navitia_stopareas production.ini
+--map-only --map-coverages fr-se` (about 300 calls).
+
+The other variables (`FORCE`, `UPLOAD`...) are at the top of
+[run.sh](run.sh), those of the upload in [upload.py](upload.py). Tests:
+`docker run --rm --entrypoint python3 transport-tiles -m pytest tests`.
+
+A step that fails keeps its former result. `match` also refuses a result with 10 points fewer lines or
+stops matched than the last one: an incomplete import must not remove the timetables from the map.
+
+## What is in the tiles
+
+- `lines`: one feature per line, both directions together: `ref`, `name`, `network`, `operator`,
+  `colour`, `website`, `from`, `to`, `mode`, `rels` (OSM relations), and `opening_hours`, `seasonal`,
+  `interval`, `service` when OSM has them.
+- `stops`: `name`, and the `lines` and `modes` that serve them. The stops of Navitia near an access
+  waypoint that OSM does not have are added (`source=navitia`).
+- both: `navitia_id`, and `region`, the Navitia coverage to ask.
+
+Lines closed or not open yet are left out. How a line or a stop is matched: top of [match.py](match.py).
 
 ## Resources
 
-Measured on the Rhône-Alpes extract (531 MB), in a container limited to 1 GB
-of memory without swap and 1 CPU: 6 minutes, 1615 lines, 25255 stops, a 19 MB
-file. One extract is processed at a time, and deleted afterwards.
+Everything runs with 1 CPU and 1 GB of memory (the `osm` step uses all of it). Measured on Rhône-Alpes
+(531 MB extract): 1615 lines, 25255 stops, a 19 MB file, 6 minutes. For the six regions, by
+extrapolation: about 30 minutes and 85 MB; 60 MB of results per region of that size stay in `/work`.
 
-osmium-tool is not used on purpose: its `tags-filter`, like libosmium's
-`IdFilter`, keeps the ids it looks for in a bitmap with one 512 kB chunk per
-4 million ids. The ids of the nodes of the lines are scattered over the whole
-range (up to 13 billion), which takes over 1 GB. `build_lines.py` therefore
-reads the nodes in windows of ids (`NODE_ID_WINDOW`).
-
-## Known limits
-
-* a line crossing the border of two extracts is cut differently in each, and
-  is drawn twice;
-* tags are taken as they are in OpenStreetMap, nothing is completed.
+osmium-tool is not used on purpose: it needs over 1 GB for the ids of the nodes, scattered over a wide
+range. `build_lines.py` reads them in windows of ids (`NODE_ID_WINDOW`).

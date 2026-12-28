@@ -410,7 +410,7 @@ jobs:
             COMMIT_DATE=${{ steps.git_info.outputs.commit_date }}
 
   Docker-transport-tiles:
-    # image of the job that generates the public transport tiles, run by the workers
+    # image of the job that generates the public transport tiles
     needs: [test, transport-tiles]
     if: ${{ github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-latest

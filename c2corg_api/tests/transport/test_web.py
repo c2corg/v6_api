@@ -131,7 +131,7 @@ class TestTransportSchedules:
     def test_stop_schedules(self):
         response = self._get(
             f'/transport/stops/schedules?lon=1.11&lat=45.11&date={TODAY_ISO}'
-            '&navitia_id=stop_area:TEST:9101&lang=fr',
+            '&navitia_id=stop_area:TEST:9101&region=fr-se&lang=fr',
             stop_schedules=[
                 stop_schedule('B', 'line:B', []),
                 stop_schedule('A', 'line:A', ['0605', '1700']),
@@ -149,7 +149,7 @@ class TestTransportSchedules:
     def test_stop_schedules_with_what_the_stop_leads_to(self):
         body = self._get(
             f'/transport/stops/schedules?lon=1.12&lat=45.12&date={TODAY_ISO}'
-            '&navitia_id=stop_area:TEST:9101&lang=fr',
+            '&navitia_id=stop_area:TEST:9101&region=fr-se&lang=fr',
             stop_schedules=[stop_schedule('A', 'line:A', ['0605'])],
         ).json
 
@@ -166,57 +166,45 @@ class TestTransportSchedules:
         ]
         assert associations['outings'] == []
 
-    def test_stop_found_by_its_position(self):
-        calls = []
-        near = {
-            'id': 'stop_area:TEST:9101',
-            'distance': '12',
-            'stop_area': {
-                'id': 'stop_area:TEST:9101',
-                'name': 'Gare du lac',
-                'coord': {'lon': '1.13', 'lat': '45.13'},
-            },
-        }
+    def test_a_stop_navitia_does_not_have_any_more(self):
+        def gone(path, params=None):
+            if path.endswith('/places_nearby'):
+                return {'places_nearby': []}
+            raise navitia.NavitiaError(404, 'unknown_object')
 
-        body = self._get(
-            f'/transport/stops/schedules?lon=1.13&lat=45.13&date={TODAY_ISO}'
-            '&name=Gare du lac',
-            nearby=[near],
-            stop_schedules=[stop_schedule('A', 'line:A', ['0605'])],
-            calls=calls,
-        ).json
-
-        assert body['stop_area']['id'] == 'stop_area:TEST:9101'
-        assert body['associations']['waypoints'][0]['title'] == 'Parking du lac'
-        assert [call.split('/')[-1] for call in calls] == [
-            '1.13;45.13',
-            'places_nearby',
-            'stop_schedules',
-        ]
-
-    def test_unknown_stop(self):
-        response = self._get(
-            '/transport/stops/schedules?lon=1.14&lat=45.14', status=404, nearby=[]
-        )
+        with (
+            mock.patch.object(navitia, 'get_json', gone),
+            mock.patch.object(transport_web, 'cached', no_cache),
+        ):
+            response = self.app.get(
+                '/transport/stops/schedules?lon=1.14&lat=45.14'
+                '&navitia_id=stop_area:GONE&region=fr-se',
+                status=404,
+            )
 
         assert error_of(response) == 'unknown_stop'
+
+    def test_a_stop_without_navitia_id_is_not_searched(self):
+        self.app.get('/transport/stops/schedules?lon=1.14&lat=45.14', status=422)
+        self.app.get('/transport/lines/schedules?lon=1&lat=45&ref=A', status=422)
+
+    def test_the_next_day_of_service_is_searched_when_asked_for(self):
+        calls = []
+        url = (
+            f'/transport/stops/schedules?lon=1.18&lat=45.18&date={TODAY_ISO}'
+            '&navitia_id=stop_area:TEST:9101&region=fr-se'
+        )
+        answers = {'stop_schedules': [stop_schedule('A', 'line:A', [])]}
+
+        assert self._get(url, calls=calls, **answers).json['next_date'] is None
+        assert len(calls) == 1
+        self._get(url + '&search_next=true', calls=calls, **answers)
+        assert len(calls) == 3
 
     def test_line_schedules(self):
         body = self._get(
             f'/transport/lines/schedules?lon=1.15&lat=45.15&date={TODAY_ISO}'
-            '&ref=A&network=Network&lang=fr',
-            nearby=[
-                {
-                    'id': 'stop_area:TEST:9101',
-                    'distance': '300',
-                    'stop_area': {
-                        'id': 'stop_area:TEST:9101',
-                        'name': 'Gare du lac',
-                        'coord': {'lon': '1.15', 'lat': '45.15'},
-                    },
-                }
-            ],
-            stop_schedules=[stop_schedule('A', 'line:A', ['0605'])],
+            '&navitia_id=line:A&region=fr-se&ref=A&network=Network&lang=fr',
             route_schedules=[
                 route_schedule(
                     'Annemasse',
@@ -234,26 +222,33 @@ class TestTransportSchedules:
         ]
         assert body['associations']['routes'][0]['title'] == 'Tour du lac'
 
-    def test_line_without_number(self):
-        self._get('/transport/lines/schedules?lon=1.16&lat=45.16', status=422)
+    def test_a_line_navitia_does_not_have_any_more(self):
+        def gone(path, params=None):
+            if path.endswith('/places_nearby'):
+                return {'places_nearby': []}
+            raise navitia.NavitiaError(404, 'unknown_object')
 
-    def test_line_not_known_by_navitia(self):
-        response = self._get(
-            '/transport/lines/schedules?lon=1.17&lat=45.17&ref=Z9',
-            status=404,
-            nearby=[],
-        )
+        with (
+            mock.patch.object(navitia, 'get_json', gone),
+            mock.patch.object(transport_web, 'cached', no_cache),
+        ):
+            response = self.app.get(
+                '/transport/lines/schedules?lon=1.17&lat=45.17'
+                '&navitia_id=line:GONE&region=fr-se&ref=Z9',
+                status=404,
+            )
 
         assert error_of(response) == 'unknown_line'
 
     @pytest.mark.parametrize(
         'query',
         [
-            '',
-            '?lon=abc&lat=45',
-            '?lon=200&lat=45',
-            '?lon=1&lat=95',
-            '?lon=1&lat=45&lang=xx',
+            '?navitia_id=a',
+            '?navitia_id=a&lon=abc&lat=45',
+            '?navitia_id=a&lon=200&lat=45',
+            '?navitia_id=a&lon=1&lat=95',
+            '?navitia_id=a&lon=1&lat=45&lang=xx',
+            '?navitia_id=a&lon=1&lat=45&region=../fr',
         ],
     )
     def test_invalid_parameters(self, query):
@@ -265,13 +260,14 @@ class TestTransportSchedules:
     )
     def test_invalid_date(self, date):
         response = self.app.get(
-            f'/transport/stops/schedules?lon=1&lat=45&date={date}', status=400
+            f'/transport/stops/schedules?navitia_id=a&lon=1&lat=45&date={date}',
+            status=400,
         )
 
         assert response.json['errors'][0]['name'] == 'date'
 
     def test_errors_of_navitia_are_errors_of_the_api(self):
-        for status in (404, 429, 502, 504):
+        for status in (429, 502, 503, 504):
 
             def failing(path, params=None, status=status):
                 raise navitia.NavitiaError(status, 'failure')
@@ -281,7 +277,7 @@ class TestTransportSchedules:
                 mock.patch.object(transport_web, 'cached', no_cache),
             ):
                 response = self.app.get(
-                    f'/transport/stops/schedules?lon=1.{status}&lat=45.2',
+                    f'/transport/stops/schedules?navitia_id=a&lon=1.{status}&lat=45.2',
                     status=status,
                 )
             assert error_of(response) == 'failure'
@@ -300,7 +296,7 @@ class TestTransportSchedules:
 
         url = (
             f'/transport/stops/schedules?lon=1.31&lat=45.31&date={TODAY_ISO}'
-            '&navitia_id=stop_area:K:1'
+            '&navitia_id=stop_area:K:1&region=fr-se'
         )
         with (
             mock.patch.object(navitia, 'get_json', answers),
@@ -311,5 +307,5 @@ class TestTransportSchedules:
             second = self.app.get(url).json
 
         assert first['lines'] == second['lines']
-        assert requests_made == 2
+        assert requests_made == 1
         assert len(calls) == requests_made

@@ -28,8 +28,7 @@
       }
     ],
     "line": {
-      "line_id": "str",
-      "name": "str"
+      "line_id": "str"
     },
     "next_date": "null",
     "stop_area_ids": [
