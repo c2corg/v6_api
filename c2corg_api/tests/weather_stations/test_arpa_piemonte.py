@@ -1,6 +1,7 @@
 """The harvesters of ARPA Piemonte, on files cut from the real ones."""
 
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -93,6 +94,18 @@ def test_stations_kept():
     assert not {'PIE_107', 'PIE_127', 'VDA_4090', 'LIG_BOACM'} & set(kept)
 
 
+@pytest.mark.parametrize(
+    ('tipo', 'quota', 'kept'),
+    [('TP', 800, True), ('TP', 799, False), ('TP', 0, False), ('THV', 2000, False)],
+)
+def test_a_rain_gauge_is_kept(tipo, quota, kept):
+    listed = entries()
+    entry = next(e for e in listed if e['IDRETE_CODSTAZ'] == 'PIE_107')
+    entry |= {'TIPO': tipo, 'QUOTA': quota}
+    codes = [e['IDRETE_CODSTAZ'] for e in arpa.kept_stations(json.dumps(listed))]
+    assert ('PIE_107' in codes) is kept
+
+
 @pytest.mark.parametrize('quota', [None, '', 0.0])
 def test_a_station_without_altitude_is_kept(quota):
     listed = entries()
@@ -183,6 +196,8 @@ def test_a_halved_network_fails():
     arpa._check_not_halved(before, ['PIE_1', 'PIE_2', 'VDA_1'])
     with pytest.raises(ValueError, match='1 stations of PIE, 3 before'):
         arpa._check_not_halved(before, ['PIE_1', 'VDA_1'])
+    with pytest.raises(ValueError, match='1 snow stations of PIE, 3 before'):
+        arpa._check_not_halved(before, ['PIE_1', 'VDA_1'], 'snow ')
 
 
 # the times
@@ -478,7 +493,8 @@ def test_harvested_by_the_runner(harvest_session, clock):  # noqa: F811
         # the first run: the list only
         assert get.call_count == 1
         listed = sources(harvest_session)[list_id]
-        codes = listed.state['codes']
+        state = deepcopy(listed.state)
+        codes = state['codes']
         assert (listed.error_count, listed.last_error) == (0, None)
         clock.now += runner.SYNC_EVERY
         runner.harvest_tick(all_harvesters=harvesters, workers=1)
@@ -498,7 +514,7 @@ def test_harvested_by_the_runner(harvest_session, clock):  # noqa: F811
     runner.sync_sources(harvest_session, harvesters)
     found = sources(harvest_session)
     assert found[list_id].error_count == 1
-    assert found[list_id].state == {'codes': codes}
+    assert found[list_id].state == state
     assert not [s for s in found.values() if s.disabled_at]
 
 

@@ -21,7 +21,7 @@ from c2corg_api.avalanche_bulletins import region_polygons
 from c2corg_api.avalanche_bulletins.cache import CET
 from c2corg_api.httpexceptions import HTTPNotFound, HTTPServiceUnavailable
 from c2corg_api.models.weather_station import WeatherObservation, WeatherStation
-from c2corg_api.weather_stations.model import VARIABLES
+from c2corg_api.weather_stations.model import PLAUSIBLE, VARIABLES
 from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.answers import http_error
 from c2corg_api.web.db import request_session
@@ -47,12 +47,25 @@ EARTH_RADIUS = 6371008.8
 # new_snow comes with the hours it is measured over
 SERIES = (*VARIABLES[:3], 'new_snow_hours', *VARIABLES[3:])
 
+# the hours of the 24 h precipitation which may be missing: more, and the sum
+# would be too low to show
+MISSING_HOURS = 2
+# the feeds which give the precipitation of 24 h themselves, without hourly
+# values, and the field of `extra` it is in
+DAILY_PRECIPITATION = {'tirol': 'N24', 'meteoswiss': 'rre150d0'}
+
 # What is computed for the stations (one, or all with a null `:id`):
 # - the change of the snow depth over the 7 days before the latest trusted one:
 #   against the trusted value nearest to 7 days before it, within a day; without
 #   one (the sensor of ARPA has 3.5 days of history at its first harvest), the
 #   checked depths of the provider on both ends, as they are not quite those of
 #   the sensor;
+# - the change over about a day: against the trusted value nearest to 24 h
+#   before the latest one, between 18 and 36 h before it (an observer reads once
+#   a day, not at the same time each day);
+# - the precipitation of the 24 h up to the latest trusted hourly one, from the
+#   values an hour apart, `null` with too many missing or doubted; else the sum
+#   the provider gives (DAILY_PRECIPITATION), of its latest row;
 # - the micro-region it is in, of those valid on `:day`: the smallest one where
 #   two files overlap.
 _DERIVED_QUERY = text(
@@ -60,7 +73,9 @@ _DERIVED_QUERY = text(
     WITH stations AS (
         SELECT id, geom,
                (latest -> 'snow_depth' ->> 'value')::float8 AS depth,
-               (latest -> 'snow_depth' ->> 'time')::timestamptz AS at
+               (latest -> 'snow_depth' ->> 'time')::timestamptz AS at,
+               (latest -> 'precipitation_1h' ->> 'time')::timestamptz AS rain_at,
+               CAST(:daily AS jsonb) ->> provider AS daily_field
         FROM guidebook.weather_stations
         WHERE CAST(:id AS text) IS NULL OR id = :id
     )
@@ -69,6 +84,9 @@ _DERIVED_QUERY = text(
                s.depth - sensor.depth::float8,
                checked_now.depth::float8 - checked_before.depth::float8
            ) AS change,
+           s.depth - day_before.depth::float8 AS change_24h,
+           COALESCE(hourly.total, daily.total) AS precipitation,
+           COALESCE(hourly.time, daily.time) AS precipitation_at,
            region.region_id
     FROM stations s
     LEFT JOIN LATERAL (
@@ -101,6 +119,36 @@ _DERIVED_QUERY = text(
         LIMIT 1
     ) checked_now ON TRUE
     LEFT JOIN LATERAL (
+        SELECT o.snow_depth AS depth FROM guidebook.weather_observations o
+        WHERE o.station_id = s.id AND o.snow_depth IS NOT NULL
+          AND o.time BETWEEN s.at - interval '36 hours'
+                         AND s.at - interval '18 hours'
+          AND (o.suspect IS NULL OR NOT 'snow_depth' = ANY(o.suspect))
+        ORDER BY abs(extract(epoch FROM o.time - s.at) + 86400), o.time
+        LIMIT 1
+    ) day_before ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT sum(o.precipitation_1h::numeric)::float8 AS total,
+               s.rain_at AS time
+        FROM guidebook.weather_observations o
+        WHERE o.station_id = s.id AND o.precipitation_1h IS NOT NULL
+          AND o.time > s.rain_at - interval '24 hours' AND o.time <= s.rain_at
+          -- an hour apart: ARPA Piemonte gives the last hour every 30 minutes
+          AND mod(extract(epoch FROM s.rain_at - o.time), 3600) = 0
+          AND (o.suspect IS NULL OR NOT 'precipitation_1h' = ANY(o.suspect))
+        HAVING count(*) >= :hours
+    ) hourly ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT (o.extra ->> s.daily_field)::float8 AS total, o.time
+        FROM guidebook.weather_observations o
+        WHERE s.rain_at IS NULL AND s.daily_field IS NOT NULL
+          AND o.station_id = s.id
+          AND jsonb_typeof(o.extra -> s.daily_field) = 'number'
+          AND (o.extra ->> s.daily_field)::float8 BETWEEN 0 AND :most
+        ORDER BY o.time DESC
+        LIMIT 1
+    ) daily ON TRUE
+    LEFT JOIN LATERAL (
         SELECT r.region_id FROM guidebook.avalanche_regions r
         WHERE ST_Intersects(r.geom, s.geom)
           AND r.start_date <= :day AND (r.end_date IS NULL OR r.end_date > :day)
@@ -114,6 +162,67 @@ _DERIVED_QUERY = text(
         ORDER BY ST_Area(r.geom), r.region_id
         LIMIT 1
     ) region ON TRUE
+    """
+)
+
+# The stations of Météo-France which only repeat another: a patrol also sends
+# its observation under a second station (`-S-`, at another altitude), at
+# another hour. One is a repeat when each of its observations is found, with the
+# same values, among those of a station within 3 km, less than 6 h apart. Found
+# in the data, not by the name: one differing value, and both stations stay. A
+# suspect value is not compared: the station with the trusted one stays.
+# Three observations with a temperature and a humidity at least, so that two
+# snowless sites are not taken for one.
+_REPEATS_QUERY = text(
+    """
+    WITH stations AS (
+        SELECT id, ST_Transform(geom, 4326) AS geom
+        FROM guidebook.weather_stations
+        WHERE provider = 'meteofrance' AND kind = 'manual'
+    ), observed AS (
+        SELECT station_id, time, jsonb_strip_nulls(jsonb_build_object(
+                   'snow_depth', snow_depth, 'new_snow', new_snow,
+                   'new_snow_hours', new_snow_hours,
+                   'temperature', temperature, 'humidity', humidity,
+                   'temperature_min', temperature_min,
+                   'temperature_max', temperature_max,
+                   'wind_speed', wind_speed, 'wind_direction', wind_direction,
+                   'wind_gust', wind_gust,
+                   'wind_gust_direction', wind_gust_direction,
+                   'precipitation_1h', precipitation_1h))
+               -- a suspect value is not one: it cannot stand for another's
+               - COALESCE(suspect, '{}')::text[]
+               - CASE WHEN 'new_snow' = ANY(suspect)
+                      THEN 'new_snow_hours' ELSE '' END AS reading
+        FROM guidebook.weather_observations
+        WHERE station_id IN (SELECT id FROM stations)
+    ), sizes AS (
+        SELECT station_id, count(*) AS rows,
+               count(*) FILTER (
+                   WHERE reading ? 'temperature' AND reading ? 'humidity'
+               ) AS telling
+        FROM observed WHERE reading != '{}' GROUP BY station_id
+    )
+    SELECT copy.id
+    FROM stations copy
+    JOIN stations original ON original.id != copy.id
+        AND ST_DWithin(copy.geom::geography, original.geom::geography, 3000)
+    JOIN sizes c ON c.station_id = copy.id
+    JOIN sizes o ON o.station_id = original.id
+    -- the fuller one stays, the first id of two of the same size
+    WHERE c.telling >= 3
+      AND (o.rows > c.rows OR (o.rows = c.rows AND original.id < copy.id))
+      AND NOT EXISTS (
+          SELECT 1 FROM observed r
+          WHERE r.station_id = copy.id AND r.reading != '{}'
+            AND NOT EXISTS (
+                SELECT 1 FROM observed s
+                WHERE s.station_id = original.id
+                  AND s.time > r.time - interval '6 hours'
+                  AND s.time < r.time + interval '6 hours'
+                  AND s.reading @> r.reading
+            )
+      )
     """
 )
 
@@ -310,20 +419,37 @@ def _regions(session):
 
 def _derived(session, day, station_id=None):
     """Return the computed properties of the stations, by id."""
-    rows = session.execute(_DERIVED_QUERY, {'day': day, 'id': station_id})
+    rows = session.execute(
+        _DERIVED_QUERY,
+        {
+            'day': day,
+            'id': station_id,
+            'daily': json.dumps(DAILY_PRECIPITATION),
+            'hours': 24 - MISSING_HOURS,
+            'most': PLAUSIBLE['precipitation_1h'][1] * 24,
+        },
+    )
     return {
-        row.id: {
-            'snow_depth_change_7d': (
-                None if row.change is None else round(row.change, 1)
-            ),
-            'region': row.region_id,
-        }
+        row.id: (
+            {
+                'snow_depth_change_24h': _rounded(row.change_24h),
+                'snow_depth_change_7d': _rounded(row.change),
+                'precipitation_24h': _rounded(row.precipitation),
+                'region': row.region_id,
+            },
+            row.precipitation_at,
+        )
         for row in rows
     }
 
 
+def _rounded(value):
+    return None if value is None else round(value, 1)
+
+
 def _all_features(session, day):
     derived = _derived(session, day)
+    repeats = set(session.scalars(_REPEATS_QUERY))
     rows = session.execute(_station_query().order_by(WeatherStation.id))
     return [
         {
@@ -333,13 +459,26 @@ def _all_features(session, day):
                 'type': 'Point',
                 'coordinates': [round(lon, 5), round(lat, 5)],
             },
-            'properties': _properties(station, derived[station.id]),
+            'properties': _properties(station, *derived[station.id]),
         }
         for station, lon, lat in rows
+        if station.id not in repeats
     ]
 
 
-def _properties(station, derived):
+def _properties(station, derived, precipitation_at):
+    latest = {
+        name: {
+            'value': value['value'],
+            'time': _time(datetime.fromisoformat(value['time'])),
+        }
+        for name, value in station.latest.items()
+    }
+    last = station.last_observation
+    if (rain := derived['precipitation_24h']) is not None:
+        latest['precipitation_24h'] = {'value': rain, 'time': _time(precipitation_at)}
+        # a rain gauge read by an observer has nothing in `latest` but this
+        last = precipitation_at if last is None else max(last, precipitation_at)
     return {
         'id': station.id,
         'provider': station.provider,
@@ -353,16 +492,8 @@ def _properties(station, derived):
         'metadata_url': station.metadata_url,
         'attribution': station.attribution,
         'license': station.license,
-        'last_observation': (
-            _time(station.last_observation) if station.last_observation else None
-        ),
-        'latest': {
-            name: {
-                'value': value['value'],
-                'time': _time(datetime.fromisoformat(value['time'])),
-            }
-            for name, value in station.latest.items()
-        },
+        'last_observation': _time(last) if last else None,
+        'latest': latest,
         **derived,
     }
 
@@ -389,7 +520,9 @@ def _observations(session, station, days, day):
             None if doubted in (row.suspect or ()) else row[index] for row in rows
         ]
     return {
-        'station': _properties(station, _derived(session, day, station.id)[station.id]),
+        'station': _properties(
+            station, *_derived(session, day, station.id)[station.id]
+        ),
         'times': [_time(row.time) for row in rows],
         'series': series,
     }

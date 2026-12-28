@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from c2corg_api import caching
 from c2corg_api.avalanche_bulletins import region_polygons
 from c2corg_api.tests.contract import check_snapshot, contract
 from c2corg_api.web import avalanche_regions as views
@@ -115,6 +116,14 @@ class TestAvalancheRegions:
                 params={'bbox': '-1,-1,3,2'},
                 headers={'If-None-Match': header},
                 status=304,
+            )
+        # a new version of the code may name the regions otherwise
+        with patch.object(caching, 'CACHE_VERSION', 'next'):
+            browser.get(
+                '/avalanche/regions/polygons',
+                params={'bbox': '-1,-1,3,2'},
+                headers={'If-None-Match': etag},
+                status=200,
             )
 
 

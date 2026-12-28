@@ -87,6 +87,9 @@ def test_stations_selected():
         ('800', {'FF': '2.0'}, True),
         ('799', {'NEIGETOT': '3', 'FF': '2.0'}, False),
         ('1500', {'T': '2.0'}, False),
+        # a rain gauge
+        ('1500', {'RR1': '0.0'}, True),
+        ('', {'RR1': '0.0'}, False),
         # a snow station of an unknown elevation is kept, not a wind one
         ('', {'NEIGETOT': '3'}, True),
         ('', {'FF': '2.0'}, False),

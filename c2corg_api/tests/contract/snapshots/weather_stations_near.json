@@ -48,11 +48,13 @@
           "metadata_url": "str",
           "name": "str",
           "network": "null",
+          "precipitation_24h": "null",
           "provider": "str",
           "region": "null",
           "sensors": [
             "str"
           ],
+          "snow_depth_change_24h": "null",
           "snow_depth_change_7d": "null"
         },
         "type": "str"

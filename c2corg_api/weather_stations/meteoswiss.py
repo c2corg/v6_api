@@ -73,7 +73,7 @@ SENSORS = {
         'ure200s0': 'humidity',
         'rre150z0': 'precipitation',
     },
-    'nime': {'hto000d0': 'snow_depth'},
+    'nime': {'hto000d0': 'snow_depth', 'rre150d0': 'precipitation'},
 }
 TIME_FIELD = 'reference_timestamp'
 CODE_FIELD = 'station_abbr'
