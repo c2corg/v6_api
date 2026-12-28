@@ -73,6 +73,9 @@ services:
       # otherwise it allocates no index on a disk which is more than 90 % full
       - cluster.routing.allocation.disk.threshold_enabled=false
       - ES_JAVA_OPTS=-Xms384m -Xmx384m
+    # in memory (a few MB): on a slow disk, the creation of each index waits up to a minute for the fsyncs
+    tmpfs:
+      - /usr/share/elasticsearch/data:uid=1000,gid=1000,mode=0770,size=256m
     networks:
       tests:
         aliases: [elasticsearch]
