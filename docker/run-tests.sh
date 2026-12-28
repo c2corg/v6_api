@@ -2,14 +2,15 @@
 # Entrypoint of the `tests` service of docker-compose.test.yml: runs pytest with the given arguments.
 set -euo pipefail
 
-# On a copy of the checkout: the config files generated below do not overwrite those of the developer, and the
-# tests do not read thousands of files through a slow bind mount (Windows, macOS). Without .git (in a worktree, it
-# points to a path of the host), nor the database dumps.
-tar -C /src -cf - \
-  --exclude=./.git --exclude=./.venv --exclude=./venv --exclude=./.build --exclude=./.claude \
-  --exclude=./scripts/anonymize-database --exclude=./c2corg_api/tests/contract \
-  --exclude='./*.ini' --exclude=__pycache__ --exclude='*.egg-info' --exclude='*.dump' \
-  . | tar -C /workspace -xf -
+# On a copy of the checkout, kept in a volume: the config files generated below do not overwrite those of the
+# developer, and only the files changed since the last run are read through the bind mount (reading them all takes
+# minutes on a slow disk with Windows). Without .git (in a worktree, it points to a path of the host), nor the
+# database dumps.
+rsync --archive --delete \
+  --exclude=/.git --exclude=/.venv --exclude=/venv --exclude=/.build --exclude=/.claude \
+  --exclude=/scripts/anonymize-database --exclude=/c2corg_api/tests/contract \
+  --exclude='/*.ini' --exclude=__pycache__ --exclude='*.egg-info' --exclude='*.dump' \
+  /src/ /workspace/
 cd /workspace
 
 uv sync --frozen --quiet
