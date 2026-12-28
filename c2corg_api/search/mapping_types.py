@@ -6,8 +6,8 @@ from elasticsearch.dsl import Boolean, Date, Integer, Long, Text
 # `home`: of the listing of the images without search, see views.image
 meta_param_keys = ('pl', 'limit', 'offset', 'home')
 
-# the filter of the routes having an access waypoint near a public transport
-# stop (`rtp=true`): not a field of the index, see search_filters
+# the filter of the access waypoints near a public transport stop, and of the
+# routes having one (`rtp=true`): not a field of the index, see search_filters
 public_transport_param = 'rtp'
 
 # parameters used for the search service that can not be used as query fields

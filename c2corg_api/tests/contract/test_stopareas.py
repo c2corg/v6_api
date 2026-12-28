@@ -148,6 +148,13 @@ class TestReachable:
             documents.ids['routes']
         ]
 
+    def test_waypoints_listing_filter(self, session, browser, access_id):
+        """`/waypoints?rtp=true`: only the access waypoints near a stop."""
+        # the other waypoint linked to the stop area is not an access
+        reset_search_index(session)
+        waypoints = browser.get('/waypoints', params={'rtp': 'true', 'pl': 'en'})
+        assert [d['document_id'] for d in waypoints.json['documents']] == [access_id]
+
     @contract(REACHABLE_ROUTES, REACHABLE_WAYPOINTS)
     def test_invalid_parameters(self, browser):
         for path in ('/reachableroutes', '/reachablewaypoints'):

@@ -23,7 +23,7 @@ from c2corg_api.models import DBSession
 from c2corg_api.models.article import ARTICLE_TYPE
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
-from c2corg_api.models.waypoint import Waypoint
+from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.search import (
     LEVEL_STRICT,
@@ -113,12 +113,10 @@ def build_query(url_params, meta_params, doc_type, level=LEVEL_STRICT):
         if bbox_filter:
             search = search.filter(bbox_filter)
 
-    if doc_type == ROUTE_TYPE and url_params.get(public_transport_param) in (
-        'true',
-        'True',
-        '1',
-    ):
-        search = search.filter(create_public_transport_filter())
+    if doc_type in (ROUTE_TYPE, WAYPOINT_TYPE) and url_params.get(
+        public_transport_param
+    ) in ('true', 'True', '1'):
+        search = search.filter(create_public_transport_filter(doc_type))
 
     sort_keys = get_sort_keys(url_params.get('sort'), doc_type)
     if sort_keys:
@@ -187,14 +185,17 @@ def get_served_access_waypoint_ids():
     return sorted(waypoint_id for (waypoint_id,) in DBSession.execute(query))
 
 
-def create_public_transport_filter():
-    """Create the filter of the routes reachable by public transport.
+def create_public_transport_filter(doc_type):
+    """Create the filter of the documents reachable by public transport.
 
-    The routes having an access waypoint near a public transport stop, as the
-    "Accessible by public transport" box of a route: the index of the routes
-    has the ids of their waypoints.
+    The access waypoints near a public transport stop, or the routes having
+    one, as the "Accessible by public transport" box of a route: the index of
+    the routes has the ids of their waypoints.
     """
-    return Terms(waypoints=get_served_access_waypoint_ids())
+    waypoint_ids = get_served_access_waypoint_ids()
+    if doc_type == WAYPOINT_TYPE:
+        return Terms(id=waypoint_ids)
+    return Terms(waypoints=waypoint_ids)
 
 
 def create_filter(field_name, query_term, search_model):
