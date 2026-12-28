@@ -2,8 +2,8 @@
 
 data/tirol.geojson, 26 December 2026 (newest 20:50, UTC+1): Lämmerbichlalm
 (snow, 2020 m), Rastkogel Windstation and Schaufeljoch (wind), See im Paznaun
-(snow and precipitation, 1027 m), Kirchberg in Tirol (799 m), Prägraten (neither
-snow nor wind) and Villfurtalm (no date).
+(snow and precipitation, 1027 m), Kirchberg in Tirol (799 m), Prägraten (rain
+gauge only) and Villfurtalm (no date).
 """
 
 import json
@@ -22,7 +22,8 @@ LAMMERBICHL = '02cc5845-5c98-46fb-04e2-d9b2a7678a53'
 RASTKOGEL = '92aec241-eab0-9402-7dfc-c9a1972ed6d6'
 SCHAUFELJOCH = '028f3167-5aa0-3ca4-b63b-52e0621f3a32'
 PAZNAUN = '03c7082d-58b8-235e-8824-771427b02cc5'
-SELECTED = {LAMMERBICHL, RASTKOGEL, SCHAUFELJOCH, PAZNAUN}
+PRAEGRATEN = '034270c2-12eb-4d7c-6a54-510d9cd97a1c'
+SELECTED = {LAMMERBICHL, RASTKOGEL, SCHAUFELJOCH, PAZNAUN, PRAEGRATEN}
 
 
 @pytest.fixture(autouse=True)

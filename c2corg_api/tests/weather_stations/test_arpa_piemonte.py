@@ -93,6 +93,18 @@ def test_stations_kept():
     assert not {'PIE_107', 'PIE_127', 'VDA_4090', 'LIG_BOACM'} & set(kept)
 
 
+@pytest.mark.parametrize(
+    ('tipo', 'quota', 'kept'),
+    [('TP', 800, True), ('TP', 799, False), ('TP', 0, False), ('THV', 2000, False)],
+)
+def test_a_rain_gauge_is_kept(tipo, quota, kept):
+    listed = entries()
+    entry = next(e for e in listed if e['IDRETE_CODSTAZ'] == 'PIE_107')
+    entry |= {'TIPO': tipo, 'QUOTA': quota}
+    codes = [e['IDRETE_CODSTAZ'] for e in arpa.kept_stations(json.dumps(listed))]
+    assert ('PIE_107' in codes) is kept
+
+
 @pytest.mark.parametrize('quota', [None, '', 0.0])
 def test_a_station_without_altitude_is_kept(quota):
     listed = entries()

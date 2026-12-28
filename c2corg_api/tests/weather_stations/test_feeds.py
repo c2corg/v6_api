@@ -204,7 +204,9 @@ def test_a_later_window_does_not_destroy_the_first_hours(db_session):
 def test_kept():
     assert feeds.kept(800, ('snow_depth',))
     assert feeds.kept(2000, ('wind', 'temperature'))
-    assert not feeds.kept(2000, ('temperature', 'precipitation'))
+    assert feeds.kept(2000, ('temperature', 'precipitation'))
+    assert not feeds.kept(2000, ('temperature', 'humidity'))
+    assert not feeds.kept(None, ('precipitation',))
     assert not feeds.kept(799, ('snow_depth', 'wind'))
     assert feeds.kept(None, ('snow_depth',))
     assert not feeds.kept(None, ('wind',))

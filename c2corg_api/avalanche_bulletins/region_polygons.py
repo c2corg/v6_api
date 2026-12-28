@@ -53,6 +53,25 @@ NAME_LANGS = tuple(
     lang for lang in ('ca', 'de', 'en', 'es', 'fr', 'it', 'sl') if lang in default_langs
 )
 
+# names wrong upstream (micro-regions_names), replaced in every language; a new
+# one needs a migration for the rows already stored (the names files unchanged
+# are not stored again)
+NAME_OVERRIDES = {'FR-68': 'Luchonnais'}
+
+# the language spoken where a region is, by the start of its id, the first match:
+# its name stands for a missing translation. Switzerland has several: none
+LOCAL_LANGS = (
+    ('AD', 'ca'),
+    ('AT', 'de'),
+    ('DE-BY', 'de'),
+    ('ES-CT', 'ca'),
+    ('ES', 'es'),
+    ('FR', 'fr'),
+    ('IT-32-BZ', 'de'),
+    ('IT', 'it'),
+    ('SI', 'sl'),
+)
+
 # EAWS features without a start_date are valid since always
 DEFAULT_START = date(1900, 1, 1)
 
@@ -61,6 +80,29 @@ DEFAULT_START = date(1900, 1, 1)
 TOLERANCE_DEGREES = 0.0005
 
 LOCK = 'avalanche.regions'
+
+
+def region_name(region_id, names, lang):
+    """Return the name of a region to show in `lang`.
+
+    Its name in `lang`, unless it has none or only the English one: then the one
+    in its local language. Else the English one, else its id.
+    """
+    names = names or {}
+    english = names.get('en')
+    if not lang or lang == 'en':
+        return english or region_id
+    own = names.get(lang)
+    if own and own != english:
+        return own
+    local = next(
+        (code for prefix, code in LOCAL_LANGS if _is_in(region_id, prefix)), None
+    )
+    return names.get(local) or english or own or region_id
+
+
+def _is_in(region_id, prefix):
+    return region_id == prefix or region_id.startswith(f'{prefix}-')
 
 
 def regions_for_geometry(session, geometry, day):
@@ -127,12 +169,12 @@ def summaries(session, day, lang):
 
     `center`: a point inside the region, `bbox`: its box; WGS84.
     """
-    rows = session.execute(_SUMMARIES_QUERY, {'day': day, 'lang': lang}).mappings()
+    rows = session.execute(_SUMMARIES_QUERY, {'day': day}).mappings()
     return sorted(
         (
             {
                 'id': row['region_id'],
-                'name': row['name'],
+                'name': region_name(row['region_id'], row['names'], lang),
                 'country': row['country'],
                 'center': [round(row['lon'], 4), round(row['lat'], 4)],
                 'bbox': [
@@ -153,7 +195,6 @@ def feature_collection(session, day, bbox, simplified, lang):
             _FEATURES_QUERY[simplified],
             {
                 'day': day,
-                'lang': lang,
                 'minx': minx,
                 'miny': miny,
                 'maxx': maxx,
@@ -172,7 +213,7 @@ def feature_collection(session, day, bbox, simplified, lang):
                 'geometry': json.loads(row['geojson']),
                 'properties': {
                     'id': row['region_id'],
-                    'name': row['name'],
+                    'name': region_name(row['region_id'], row['names'], lang),
                     'country': row['country'],
                     # the coverage/provider registry is PR 3b/PR 1 (#2684, #2683)
                     'provider': None,
@@ -188,13 +229,13 @@ def feature_collection(session, day, bbox, simplified, lang):
 # one row by id: the latest polygon, if two were ever valid the same day
 _SUMMARIES_QUERY = text(
     """
-    SELECT region_id, country, name,
+    SELECT region_id, country, names,
            ST_X(point) AS lon, ST_Y(point) AS lat,
            ST_XMin(box) AS west, ST_YMin(box) AS south,
            ST_XMax(box) AS east, ST_YMax(box) AS north
     FROM (
         SELECT DISTINCT ON (region_id) region_id, country,
-               COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
+               names,
                ST_Transform(ST_PointOnSurface(geom), 4326) AS point,
                ST_Transform(ST_Envelope(geom), 4326) AS box
         FROM guidebook.avalanche_regions
@@ -233,8 +274,7 @@ _VERSION_QUERY = {
 _FEATURES_QUERY = {
     False: text(
         """
-        SELECT region_id, country, start_date, end_date,
-               COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
+        SELECT region_id, country, start_date, end_date, names,
                ST_AsGeoJSON(ST_Transform(geom, 4326), 5) AS geojson
         FROM guidebook.avalanche_regions
         WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
@@ -245,8 +285,7 @@ _FEATURES_QUERY = {
     ),
     True: text(
         """
-        SELECT region_id, country, start_date, end_date,
-               COALESCE(names ->> :lang, names ->> 'en', region_id) AS name,
+        SELECT region_id, country, start_date, end_date, names,
                ST_AsGeoJSON(ST_Transform(geom_simplified, 4326), 5) AS geojson
         FROM guidebook.avalanche_regions
         WHERE start_date <= :day AND (end_date IS NULL OR end_date > :day)
@@ -338,7 +377,7 @@ def _store_names(session, lang, content):
     if not isinstance(data, dict) or not data:
         raise ValueError(f'names {lang}: empty or invalid')
     ids = list(data.keys())
-    names = [str(value) for value in data.values()]
+    names = [NAME_OVERRIDES.get(i, str(value)) for i, value in data.items()]
     _lock_regions(session)
     session.execute(
         text(
@@ -382,7 +421,7 @@ def _harvested_names(session):
     ):
         lang = source_id.rpartition(':')[2]
         for region_id, name in by_region.items():
-            names[region_id][lang] = name
+            names[region_id][lang] = NAME_OVERRIDES.get(region_id, name)
     return names
 
 

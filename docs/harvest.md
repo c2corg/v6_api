@@ -368,7 +368,8 @@ Not a documented API: what does not look as expected fails the source, and the s
 - **Switch**: `harvest.weather.arpa_piemonte.enabled` (`harvest_weather_arpa_piemonte_enabled`), `false` in
   `env.default`, whatever `harvest.enabled`. No key.
 - **`weather.arpa_piemonte.stations`**: the list (`misureAnagrafica.json`), weekly. It keeps the stations with a snow
-  sensor from 800 m up (about 110) and their codes in the state of its source. A list with few snow stations, without
+  sensor or a rain gauge from 800 m up (about 110 with snow; the number with a rain gauge only is not known) and their
+  codes in the state of its source. A list with few snow stations, without
   one of the networks, or with half of a network gone, fails: nothing is disabled.
 - **`weather.arpa_piemonte.observations`**: one source by code (`PIE_001`), its file of the last 3.5 days (about
   19 kB) every 2 hours, 10 a minute. No source before the list is read: the first ones come at the sync after it.
@@ -397,7 +398,7 @@ the scheduler.
 | `weather.geosphere.stations` | `stations`: the metadata | weekly | 1 day |
 | `weather.geosphere.observations` | `data`: all the stations, one request | every 30 minutes | none |
 | `weather.meteotrentino.stations` | `list`: the stations | weekly | 1 day |
-| `weather.meteotrentino.observations` | a station of the list, 10 a minute | every hour (a day without snow nor wind) | none |
+| `weather.meteotrentino.observations` | a station of the list, 10 a minute | every hour (a day without snow, wind nor precipitation) | none |
 | `weather.meteotrentino.snow_plots` | `snow_plots`: 2 files | every 30 minutes from 7:00 to 12:00 (Trento), else 3 hours | 1 day |
 
 ## Read path and caching

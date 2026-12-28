@@ -37,11 +37,20 @@ class WeatherStationProperties(Inline):
     last_observation: datetime.datetime | None
     latest: dict[str, LatestValue] = Field(
         description='By variable (`snow_depth`, cm; `temperature`, °C; '
-        '`wind_speed`, m/s...), each with its own time.'
+        '`wind_speed`, m/s...), each with its own time. `precipitation_24h` (mm) '
+        'is there when the property of this name is not `null`.'
+    )
+    snow_depth_change_24h: float | None = Field(
+        description='cm: the latest trusted snow depth less the one of about a day '
+        'before it (18 to 36 h), `null` without.'
     )
     snow_depth_change_7d: float | None = Field(
         description='cm: the latest trusted snow depth less the one of 7 days '
         'before it (within a day), `null` without.'
+    )
+    precipitation_24h: float | None = Field(
+        description='mm: the precipitation of the 24 h up to '
+        '`latest.precipitation_24h.time`, `null` when unknown or incomplete.'
     )
     region: str | None = Field(
         description='The avalanche micro-region valid today the station is in '

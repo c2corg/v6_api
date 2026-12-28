@@ -57,7 +57,8 @@ NETWORKS = {
     ),
 }
 
-# the stations kept: a snow sensor (`N`), from this altitude up or unknown
+# the stations kept: a snow sensor (`N`), from this altitude up or unknown, and
+# a rain gauge (`P`), from this altitude up
 MIN_ELEVATION = 800
 # the list has 129 snow stations: far fewer is a broken list
 MIN_SNOW_STATIONS = 60
@@ -205,16 +206,18 @@ def kept_stations(content):
     snow = [entry for entry in entries if 'N' in entry['TIPO']]
     if len(snow) < MIN_SNOW_STATIONS:
         raise ValueError(f'the station list has {len(snow)} snow stations')
-    kept = [
-        entry
-        for entry in snow
-        if entry['IDRETE'] in NETWORKS
-        and ((elevation := _elevation(entry)) is None or elevation >= MIN_ELEVATION)
-    ]
+    kept = [entry for entry in entries if entry['IDRETE'] in NETWORKS and _kept(entry)]
     missing = set(NETWORKS) - {entry['IDRETE'] for entry in kept}
     if missing:
         raise ValueError(f'the station list has no station of {sorted(missing)}')
     return sorted(kept, key=lambda entry: entry['IDRETE_CODSTAZ'])
+
+
+def _kept(entry):
+    elevation = _elevation(entry)
+    if elevation is None:
+        return 'N' in entry['TIPO']
+    return elevation >= MIN_ELEVATION and ('N' in entry['TIPO'] or 'P' in entry['TIPO'])
 
 
 def _elevation(entry):

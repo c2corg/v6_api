@@ -17,6 +17,7 @@ from c2corg_api.avalanche_bulletins.region_polygons import (
     regions_for_geometry,
 )
 from c2corg_api.harvest import runner
+from c2corg_api.harvest.harvester import Payload
 from c2corg_api.models.avalanche_region import AvalancheRegion
 from c2corg_api.models.document import Document, DocumentGeometry
 from c2corg_api.models.harvest import HarvestSource
@@ -395,3 +396,62 @@ def test_regions_for_geometry_joins_documents_geometries(session):
         session, geom_detail, region_polygons.DEFAULT_START - datetime.timedelta(days=1)
     )
     assert ids_before == []
+
+
+@pytest.mark.parametrize(
+    ('region_id', 'names', 'lang', 'expected'),
+    [
+        ('AT-08-01', {'en': 'Mountains', 'de': 'Gebirge'}, 'fr', 'Gebirge'),
+        (
+            'AT-08-01',
+            {'en': 'Mountains', 'fr': 'Mountains', 'de': 'Gebirge'},
+            'fr',
+            'Gebirge',
+        ),
+        (
+            'AT-08-01',
+            {'en': 'Mountains', 'fr': 'Monts', 'de': 'Gebirge'},
+            'fr',
+            'Monts',
+        ),
+        ('AT-08-01', {'en': 'Mountains', 'de': 'Gebirge'}, 'en', 'Mountains'),
+        ('AT-08-01', {'en': 'Mountains', 'de': 'Gebirge'}, None, 'Mountains'),
+        ('AT-08-01', {'en': 'Mountains'}, 'fr', 'Mountains'),
+        ('DE-BY-11', {'en': 'Alps', 'de': 'Alpen'}, 'it', 'Alpen'),
+        (
+            'IT-32-BZ-01',
+            {'en': 'Group', 'de': 'Gruppe', 'it': 'Gruppo'},
+            'fr',
+            'Gruppe',
+        ),
+        (
+            'IT-32-TN-01',
+            {'en': 'Group', 'de': 'Gruppe', 'it': 'Gruppo'},
+            'fr',
+            'Gruppo',
+        ),
+        ('ES-CT-01', {'en': 'Aran', 'ca': 'Aran ca', 'es': 'Aran es'}, 'fr', 'Aran ca'),
+        ('ES-AR-01', {'en': 'North', 'es': 'Norte'}, 'de', 'Norte'),
+        ('SI-1', {'en': 'West', 'sl': 'Zahodne'}, 'fr', 'Zahodne'),
+        ('CH-1111', {'en': 'West', 'fr': 'West', 'de': 'Voralpen'}, 'fr', 'West'),
+        ('FR-68', {}, 'fr', 'FR-68'),
+    ],
+)
+def test_region_name(region_id, names, lang, expected):
+    assert region_polygons.region_name(region_id, names, lang) == expected
+
+
+def test_overridden_name(session):
+    harvester = region_polygons.RegionsHarvester()
+    harvester.store(
+        session, 'country:FR', Payload(collection(feature('FR-68', OLD_LEFT)))
+    )
+    stored = harvester.store(
+        session,
+        'names:fr',
+        Payload(json.dumps({'FR-68': 'Louchonnais'}).encode()),
+    )
+    assert stored.state == {'names': {'FR-68': 'Luchonnais'}}
+    [row] = regions(session, 'FR')
+    session.refresh(row)
+    assert row.names == {'fr': 'Luchonnais'}

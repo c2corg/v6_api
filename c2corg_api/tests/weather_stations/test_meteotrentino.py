@@ -143,10 +143,12 @@ def test_station_with_wind_only(db_session):
     assert observed(db_session, 'T0360')[HOUR].extra['unknown'] == 61
 
 
-def test_station_without_snow_nor_wind(db_session):
+def test_station_without_snow_wind_nor_rain_gauge(db_session):
     """Not stored, and asked again a day later only."""
     store_list(db_session)
-    stored = store_data(db_session, 'T0032')
+    head, _, tail = data_xml('T0032').partition(b'<precipitation_list>')
+    content = head + tail.partition(b'</precipitation_list>')[2]
+    stored = store_data(db_session, 'T0032', content)
     assert stored.state == {'nothing': NOW.isoformat()}
     assert found(db_session) == {}
     harvester = mt.MeteotrentinoObservationsHarvester()
