@@ -296,7 +296,9 @@ class TestSearchFilterParameters:
 
         for doc_type, search_model in search_documents.items():
             names = {p['name'] for p in search_filter_parameters(doc_type)}
-            assert names == set(search_model.queryable_fields), doc_type
+            # the public transport filter is not a field of the index
+            others = {'rtp'} if doc_type in ('r', 'w') else set()
+            assert names == set(search_model.queryable_fields) | others, doc_type
 
     def test_without_search_mapping(self):
         from c2corg_api.web.search_parameters import search_filter_parameters

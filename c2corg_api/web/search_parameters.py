@@ -72,8 +72,26 @@ def _fields(field):
     return ' and '.join(f'`{name}`' for name in names if name) or 'a field'
 
 
+def _public_transport_parameter():
+    # not a field of the index: see search_filters.create_public_transport_filter
+    from c2corg_api.search.mapping_types import public_transport_param
+
+    return {
+        'name': public_transport_param,
+        'in': 'query',
+        'required': False,
+        'description': '`true`: only the documents with an access waypoint near a '
+        'public transport stop (for a waypoint: itself, or a parent of a hut, a '
+        'climbing site...). It does not tell whether there is a service on a '
+        'given day.',
+        'schema': {'type': 'boolean'},
+    }
+
+
 def search_filter_parameters(doc_type):
     """Return the OpenAPI parameters of the search filters of a document type."""
+    from c2corg_api.models.route import ROUTE_TYPE
+    from c2corg_api.models.waypoint import WAYPOINT_TYPE
     from c2corg_api.search import search_documents
 
     search_model = search_documents.get(doc_type)
@@ -98,4 +116,6 @@ def search_filter_parameters(doc_type):
         if filter_examples:
             parameter['examples'] = filter_examples
         parameters.append(parameter)
+    if doc_type in (ROUTE_TYPE, WAYPOINT_TYPE):
+        parameters.append(_public_transport_parameter())
     return parameters
