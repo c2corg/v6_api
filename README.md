@@ -173,6 +173,13 @@ make test                                        # pytest -n 4
 pytest c2corg_api/tests/models/test_book.py      # one file
 ```
 
+Without the dev container nor the manual setup, `docker-compose.test.yml` runs them in containers of their own, from any checkout or git worktree (about 2.5 GB of memory):
+
+```sh
+docker compose -f docker-compose.test.yml run --rm tests c2corg_api/tests/models/test_book.py  # arguments of pytest
+docker compose -f docker-compose.test.yml down -v                                              # when done
+```
+
 - With `-n`, each [pytest-xdist](https://pytest-xdist.readthedocs.io/) worker uses its own database (`<test database>_gw0`, `_gw1`...), Elasticsearch index and Redis names, created on the first run. The test database user needs the right to create databases.
 - Write new tests as plain functions asking for the fixtures of `c2corg_api/tests/conftest.py` (`client`, `session`, `user_ids`, `tokens`, `settings`...) and the helpers of `c2corg_api.tests` (`auth_headers`, `send_json`...); the shared document scenarios are in `c2corg_api/tests/views/scenarios.py`. See #2610.
 - A warning fails the tests (`filterwarnings` in `pyproject.toml`): fix its cause rather than ignoring it. The only exceptions are listed, with their reason, in `filterwarnings`.

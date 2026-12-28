@@ -1,0 +1,103 @@
+# The unit tests in containers, with the versions of the CI (.github/workflows/ci.yml: bump them together):
+#
+#   docker compose -f docker-compose.test.yml run --rm tests c2corg_api/tests/models/test_book.py
+#   docker compose -f docker-compose.test.yml down -v
+#
+# The arguments are those of pytest (`-n 2`: the whole suite, about 8 minutes and 2.7 GB of memory). Nothing else is needed on the machine, not even Python.
+# It can run next to docker-compose.yml and from several git worktrees at once: no published port, and names and a
+# network of its own.
+services:
+  tests:
+    build:
+      dockerfile_inline: |
+        FROM python:3.15-slim-trixie
+        # git: for the tests of scripts/check_migrations
+        RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+        COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
+        WORKDIR /workspace
+    entrypoint: ["bash", "/src/docker/run-tests.sh"]
+    environment:
+      # never the key of a local .env
+      NAVITIA_API_KEY: test-key
+      CONTRACT_UPDATE:
+      PYTHONDONTWRITEBYTECODE: 1
+      UV_PROJECT_ENVIRONMENT: /opt/venv
+      UV_PYTHON_DOWNLOADS: never
+      # tests_venv keeps the packages
+      UV_NO_CACHE: 1
+      UV_COMPILE_BYTECODE: 1
+    volumes:
+      - .:/src:ro
+      # writable, for CONTRACT_UPDATE=1 (snapshots)
+      - ./c2corg_api/tests/contract:/workspace/c2corg_api/tests/contract
+      - tests_venv:/opt/venv
+    networks: [tests]
+    mem_limit: 2g
+    depends_on:
+      tests-postgresql:
+        condition: service_healthy
+      tests-elasticsearch:
+        condition: service_healthy
+      tests-redis:
+        condition: service_healthy
+
+  tests-postgresql:
+    image: postgis/postgis:18-3.6
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: test
+    # throwaway data: no need to survive a crash
+    command: ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "synchronous_commit=off"]
+    volumes:
+      - ./scripts/database/create_test_schema.sh:/docker-entrypoint-initdb.d/20_create_test_schema.sh:ro
+    networks:
+      tests:
+        aliases: [postgresql]
+    mem_limit: 512m
+    healthcheck:
+      # over TCP: the temporary server of the initialization only listens on the Unix socket
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  tests-elasticsearch:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.ml.enabled=false
+      - ingest.geoip.downloader.enabled=false
+      # otherwise it allocates no index on a disk which is more than 90 % full
+      - cluster.routing.allocation.disk.threshold_enabled=false
+      - ES_JAVA_OPTS=-Xms384m -Xmx384m
+    networks:
+      tests:
+        aliases: [elasticsearch]
+    mem_limit: 1280m
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=4s"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  tests-redis:
+    image: redis:8.12.2
+    networks:
+      tests:
+        aliases: [redis]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+networks:
+  tests:
+
+volumes:
+  # the Python packages, downloaded by the first run
+  tests_venv:
