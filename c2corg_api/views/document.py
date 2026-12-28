@@ -737,7 +737,8 @@ def itinevert_search_documents(request, meta_params):
     The routes of a search of /itinevert/reachable in cache (`itv`:
     `origin,date`), filtered and sorted with the other parameters:
     the routes whose time on site covers their duration, then the routes of
-    an unknown duration (which cannot be checked).
+    an unknown duration (which cannot be checked). `origin,date,oneway`: the
+    routes reached by the outbound, the return another day.
     """
     # imported here: the itinevert search imports the navitia views, which
     # import the route views, which import this module
@@ -748,12 +749,15 @@ def itinevert_search_documents(request, meta_params):
     parts = request.GET[ITINEVERT_PARAM].split(',')
     try:
         origin, day = parts[0], date.fromisoformat(parts[1])
+        if parts[2:] not in ([], ['oneway']):
+            raise ValueError
     except IndexError, ValueError:
-        raise HTTPBadRequest('invalid itv: origin,date') from None
+        raise HTTPBadRequest('invalid itv: origin,date[,oneway]') from None
+    one_way = parts[2:] == ['oneway']
     params = {k: v for k, v in request.GET.items() if k != ITINEVERT_PARAM}
 
     def search_documents(_, __):
-        fitting, unknown = cached_route_ids(origin, day)
+        fitting, unknown = cached_route_ids(origin, day, one_way)
         return _two_groups_page(params, meta_params, fitting, unknown)
 
     return search_documents

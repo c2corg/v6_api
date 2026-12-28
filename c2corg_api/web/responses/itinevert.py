@@ -53,10 +53,10 @@ class ReachableWaypoint(Inline):
 class ReachableRoute(Inline):
     id: int
     arrival: int
-    departure: int
+    departure: int | None = Field(description='Null for a one-way trip.')
     arrival_waypoint_id: int
-    departure_waypoint_id: int
-    time_on_site: int = Field(description='In minutes.')
+    departure_waypoint_id: int | None = Field(description='Null for a one-way trip.')
+    time_on_site: int | None = Field(description='In minutes; null for a one-way trip.')
     duration: int | None = Field(description='In minutes; null when unknown.')
 
 
@@ -74,13 +74,43 @@ class ItinevertReachable(ResponseModel):
     day_class: str
     computed_on: str = Field(description='The date the class of days was computed on.')
     waypoints: list[ReachableWaypoint]
-    routes: list[ReachableRoute] = Field(description='The longest time on site first.')
+    routes: list[ReachableRoute] = Field(
+        description='The longest time on site first; the earliest arrival first '
+        'for a one-way trip.'
+    )
+
+
+class CheckedSection(Inline):
+    type: str | None = Field(
+        description='Of Navitia: `public_transport`, `street_network`, '
+        '`transfer`, `crow_fly`...'
+    )
+    mode: str | None = Field(description='The mode of a walk (`walking`...).')
+    departure: int = Field(description='In minutes from the midnight.')
+    arrival: int = Field(description='In minutes from the midnight.')
+    from_name: str | None
+    to_name: str | None
+    line: str | None = Field(description='The code of the line.')
+    commercial_mode: str | None = Field(description='`TER`, `Bus`, `Car`...')
+    physical_mode: str | None
+    network: str | None
+    direction: str | None
+    color: str | None = Field(description='Of the line, hexadecimal without #.')
+    text_color: str | None
+    coordinates: list[list[float]] = Field(
+        description='The path, [lon, lat] (WGS84); from stop to stop for a '
+        'line without shape.'
+    )
 
 
 class CheckedJourney(Inline):
     arrival: int
     departure: int
     transfers: int
+    sections: list[CheckedSection] = Field(
+        description='The journey from the address to the stop of the access, '
+        'or back: the walk to the waypoint is in the times of the check.'
+    )
 
 
 class ItinevertCheck(ResponseModel):
@@ -102,3 +132,4 @@ class ItinevertCheck(ResponseModel):
     time_on_site: int | None = Field(description='In minutes.')
     outbound: CheckedJourney | None
     return_: CheckedJourney | None = Field(alias='return')
+    one_way: bool = Field(description='The outbound alone was checked.')

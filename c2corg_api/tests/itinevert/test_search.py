@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 
 from c2corg_api.httpexceptions import HTTPBadRequest, HTTPNotFound
-from c2corg_api.itinevert import search
+from c2corg_api.itinevert import reachability, search
 from c2corg_api.models.area import Area
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association
@@ -264,6 +264,39 @@ def test_reachable(client, access, fakes):
     assert fakes.call_count == calls + 2
 
 
+def test_reachable_one_way(client, access, fakes):
+    waypoint, route, _ = access
+    _propose_hub(client)
+    client.get('/itinevert/reachable', params=SEARCH, status=200)
+    calls = fakes.call_count
+    params = {**SEARCH, 'one_way': 'true'}
+    body = client.get('/itinevert/reachable', params=params, status=200).json
+    # from the same search: no call
+    assert fakes.call_count == calls
+    (found,) = [r for r in body['routes'] if r['id'] == route.document_id]
+    assert found == {
+        'id': route.document_id,
+        'arrival': 8 * 60 + 35,
+        'departure': None,
+        'arrival_waypoint_id': waypoint.document_id,
+        'departure_waypoint_id': None,
+        'time_on_site': None,
+        'duration': found['duration'],
+    }
+
+
+def test_route_arrival_by_any_access():
+    waypoints = {
+        1: reachability.Access(9 * 60, None),
+        2: reachability.Access(8 * 60, 17 * 60),
+        3: reachability.Access(None, 18 * 60),
+    }
+    best = reachability.route_arrival([1, 2, 3, 4], waypoints)
+    assert (best.arrival, best.arrival_waypoint_id) == (8 * 60, 2)
+    assert best.departure is None
+    assert reachability.route_arrival([3, 4], waypoints).arrival is None
+
+
 def test_reachable_invalid(client, fakes):
     # not a hub proposed
     client.get('/itinevert/reachable', params=SEARCH, status=400)
@@ -443,6 +476,21 @@ def test_route_listing_of_a_search(client, session, access, fakes):
     body = client.get('/routes', params={'itv': itv, 'act': 'skitouring'}).json
     assert body['total'] == 0
     client.get('/routes', params={'itv': 'stop_area:1'}, status=400)
+    client.get('/routes', params={'itv': f'{itv},return'}, status=400)
+
+
+def test_route_listing_of_a_one_way_search(client, session, access, fakes):
+    _, route, reverse = access
+    reset_search_index(session)
+    _propose_hub(client)
+    client.get('/itinevert/reachable', params=SEARCH, status=200)
+    calls = fakes.call_count
+    body = client.get('/routes', params={'itv': f'{ORIGIN},2026-12-05,oneway'}).json
+    assert sorted(d['document_id'] for d in body['documents']) == sorted(
+        [route.document_id, reverse.document_id]
+    )
+    # the same search: no call
+    assert fakes.call_count == calls
 
 
 def _check_params(waypoint, **more):
@@ -479,8 +527,19 @@ def test_check(client, access, fakes):
         'arrival': 8 * 60 + 35,
         'departure': 17 * 60 + 47,
         'time_on_site': 17 * 60 + 47 - (8 * 60 + 35),
-        'outbound': {'departure': 7 * 60 + 30, 'arrival': 8 * 60 + 27, 'transfers': 1},
-        'return': {'departure': 17 * 60 + 55, 'arrival': 19 * 60, 'transfers': 1},
+        'outbound': {
+            'departure': 7 * 60 + 30,
+            'arrival': 8 * 60 + 27,
+            'transfers': 1,
+            'sections': [],
+        },
+        'return': {
+            'departure': 17 * 60 + 55,
+            'arrival': 19 * 60,
+            'transfers': 1,
+            'sections': [],
+        },
+        'one_way': False,
     }
     # the two journeys, from and to the address
     assert fakes.call_count == calls + 2
@@ -534,14 +593,109 @@ def test_check_best_journeys(client, access, fakes):
         'departure': 7 * 60 + 45,
         'arrival': 9 * 60,
         'transfers': 2,
+        'sections': [],
     }
     assert body['return'] == {
         'departure': 18 * 60,
         'arrival': 20 * 60,
         'transfers': 3,
+        'sections': [],
     }
     assert body['arrival'] == 9 * 60 + 8
     assert body['departure'] == 18 * 60 - 8
+
+
+def test_check_one_way(client, access, fakes):
+    waypoint, _, _ = access
+    calls = fakes.call_count
+    params = _check_params(waypoint, one_way='true')
+    body = client.get('/itinevert/check', params=params, status=200).json
+    # the outbound alone: one call
+    assert fakes.call_count == calls + 1
+    assert body['one_way'] is True
+    assert body['arrival'] == 8 * 60 + 35
+    assert body['departure'] is None
+    assert body['time_on_site'] is None
+    assert body['return'] is None
+
+
+def test_check_sections(client, access, fakes):
+    waypoint, _, _ = access
+    outbound = {
+        **_check_journey('20261205T082700', '20261205T073000'),
+        'sections': [
+            {
+                'type': 'street_network',
+                'mode': 'walking',
+                'departure_date_time': '20261205T073000',
+                'arrival_date_time': '20261205T073600',
+                'from': {'name': 'Rue Lesdiguières'},
+                'to': {'name': 'Gare de Grenoble'},
+                'geojson': {'coordinates': [[5.7246, 45.1871], [5.714631, 45.191402]]},
+            },
+            {'type': 'waiting', 'duration': 240},
+            {
+                'type': 'public_transport',
+                'departure_date_time': '20261205T074000',
+                'arrival_date_time': '20261205T082700',
+                'from': {'name': 'Gare de Grenoble'},
+                'to': {'name': 'Arret'},
+                'display_informations': {
+                    'code': 'C',
+                    'commercial_mode': 'TER',
+                    'physical_mode': 'Train régional',
+                    'network': 'TER Auvergne-Rhône-Alpes',
+                    'direction': 'Chambéry',
+                    'color': '0055A4',
+                    'text_color': 'FFFFFF',
+                },
+                # a line without shape: from stop to stop
+                'geojson': {'coordinates': []},
+                'stop_date_times': [
+                    {'stop_point': {'coord': {'lon': '5.7146', 'lat': '45.1914'}}},
+                    {
+                        'stop_point': {
+                            'coord': {'lon': str(STOP[0]), 'lat': str(STOP[1])}
+                        }
+                    },
+                ],
+            },
+        ],
+    }
+
+    def with_sections(url, params=None, headers=None):
+        if (
+            url.endswith('/journeys')
+            and 'to' in params
+            and params['datetime_represents'] == 'departure'
+        ):
+            return {'journeys': [outbound]}
+        return _navitia(url, params, headers)
+
+    fakes.side_effect = with_sections
+    body = client.get('/itinevert/check', params=_check_params(waypoint)).json
+    walk, train = body['outbound']['sections']
+    assert walk == {
+        'type': 'street_network',
+        'mode': 'walking',
+        'departure': 7 * 60 + 30,
+        'arrival': 7 * 60 + 36,
+        'from_name': 'Rue Lesdiguières',
+        'to_name': 'Gare de Grenoble',
+        'line': None,
+        'commercial_mode': None,
+        'physical_mode': None,
+        'network': None,
+        'direction': None,
+        'color': None,
+        'text_color': None,
+        'coordinates': [[5.7246, 45.1871], [5.71463, 45.1914]],
+    }
+    assert train['line'] == 'C'
+    assert train['commercial_mode'] == 'TER'
+    assert train['color'] == '0055A4'
+    assert (train['departure'], train['arrival']) == (7 * 60 + 40, 8 * 60 + 27)
+    assert train['coordinates'] == [[5.7146, 45.1914], list(STOP)]
 
 
 def test_check_one_side_without_solution(client, access, fakes):

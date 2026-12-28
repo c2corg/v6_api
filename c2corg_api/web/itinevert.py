@@ -30,6 +30,10 @@ Insee = Annotated[
     Query(description='The INSEE code of the town, found from the position else.'),
 ]
 Day = Annotated[str, Query(description='The date, YYYY-MM-DD.')]
+OneWay = Annotated[
+    bool,
+    Query(description='A one-way trip: the return another day, or from elsewhere.'),
+]
 
 
 def include(app):
@@ -74,7 +78,7 @@ def _limited(view, bucket):
 # the hubs: one or two light Navitia calls; a search: two heavy ones
 _read_hubs = _limited(read_hubs, 'navitia')
 _read_reachable = _limited(read_reachable, 'navitia_job')
-# the check: two light calls
+# the check: two light calls, one for a one-way trip
 _read_check = _limited(read_check, 'navitia')
 
 
@@ -112,9 +116,10 @@ def reachable(
         str, Query(description='The stop area of a hub of /itinevert/hubs.')
     ],
     date: Day,
+    one_way: OneWay = False,
 ):
     """Return the waypoints and routes reachable from a hub on a date."""
-    validated = {'origin': origin, 'date': date}
+    validated = {'origin': origin, 'date': date, 'one_way': one_way}
     return serve_read(request, user, [typed_values(validated)], _read_reachable)
 
 
@@ -131,6 +136,7 @@ def check(
         int | None,
         Query(description='The access waypoint the return leaves from.'),
     ] = None,
+    one_way: OneWay = False,
 ):
     """Return the real arrival and departure at the access of a route."""
     validated = {
@@ -139,6 +145,7 @@ def check(
         'date': date,
         'waypoint': waypoint,
         'return_waypoint': return_waypoint,
+        'one_way': one_way,
     }
     return serve_read(request, user, [typed_values(validated)], _read_check)
 
