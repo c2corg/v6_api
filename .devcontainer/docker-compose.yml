@@ -65,7 +65,10 @@ services:
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
-      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+      # to save memory: neither machine learning nor GeoIP is used, and this heap is enough for the dev database
+      - xpack.ml.enabled=false
+      - ingest.geoip.downloader.enabled=false
+      - ES_JAVA_OPTS=-Xms384m -Xmx384m
     volumes:
       - es_data:/usr/share/elasticsearch/data
     healthcheck:
