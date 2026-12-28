@@ -14,6 +14,11 @@ from c2corg_api.web.responses.markdown import CookedMarkdowns
 
 log = logging.getLogger(__name__)
 
+# the documentation of the syntax (c2corg_api/markdown/README.md)
+MARKDOWN_DOC = (
+    'https://github.com/c2corg/v6_api/blob/master/c2corg_api/markdown/README.md'
+)
+
 
 def validate_markdowns(request, **kwargs):
     """Check that the body is a JSON object (of markdowns)."""
@@ -40,7 +45,8 @@ class Markdowns(RootModel[dict[str, Any]]):
             'the same keys, each text rendered as HTML. The values of '
             + ', '.join(f'`{key}`' for key in sorted(NOT_MARKDOWN_PROPERTY))
             + ', and the empty values, are answered as they are. A text '
-            f'longer than {MAX_MARKDOWN_LENGTH} characters is refused (400).',
+            f'longer than {MAX_MARKDOWN_LENGTH} characters is refused (400). '
+            f'The syntax: [The Markdown of camptocamp.org]({MARKDOWN_DOC}).',
             'examples': [{'lang': 'en', 'description': '**bold**'}],
         },
     )

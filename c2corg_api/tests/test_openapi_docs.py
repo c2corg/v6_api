@@ -156,6 +156,7 @@ class TestGuide:
         'Errors',
         'When a request fails',
         'Editing documents',
+        'Markdown',
         'Languages',
         'Pagination',
         'Caching',
