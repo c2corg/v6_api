@@ -169,7 +169,8 @@ _DERIVED_QUERY = text(
 # its observation under a second station (`-S-`, at another altitude), at
 # another hour. One is a repeat when each of its observations is found, with the
 # same values, among those of a station within 3 km, less than 6 h apart. Found
-# in the data, not by the name: one differing value, and both stations stay.
+# in the data, not by the name: one differing value, and both stations stay. A
+# suspect value is not compared: the station with the trusted one stays.
 # Three observations with a temperature and a humidity at least, so that two
 # snowless sites are not taken for one.
 _REPEATS_QUERY = text(
@@ -181,13 +182,18 @@ _REPEATS_QUERY = text(
     ), observed AS (
         SELECT station_id, time, jsonb_strip_nulls(jsonb_build_object(
                    'snow_depth', snow_depth, 'new_snow', new_snow,
+                   'new_snow_hours', new_snow_hours,
                    'temperature', temperature, 'humidity', humidity,
                    'temperature_min', temperature_min,
                    'temperature_max', temperature_max,
                    'wind_speed', wind_speed, 'wind_direction', wind_direction,
                    'wind_gust', wind_gust,
                    'wind_gust_direction', wind_gust_direction,
-                   'precipitation_1h', precipitation_1h)) AS reading
+                   'precipitation_1h', precipitation_1h))
+               -- a suspect value is not one: it cannot stand for another's
+               - COALESCE(suspect, '{}')::text[]
+               - CASE WHEN 'new_snow' = ANY(suspect)
+                      THEN 'new_snow_hours' ELSE '' END AS reading
         FROM guidebook.weather_observations
         WHERE station_id IN (SELECT id FROM stations)
     ), sizes AS (

@@ -398,7 +398,7 @@ the scheduler.
 | `weather.geosphere.stations` | `stations`: the metadata | weekly | 1 day |
 | `weather.geosphere.observations` | `data`: all the stations, one request | every 30 minutes | none |
 | `weather.meteotrentino.stations` | `list`: the stations | weekly | 1 day |
-| `weather.meteotrentino.observations` | a station of the list, 10 a minute | every hour (a day without snow, wind nor precipitation) | none |
+| `weather.meteotrentino.observations` | a station of the list, 10 a minute | every hour (every day for a station without a snow, wind nor rain sensor) | none |
 | `weather.meteotrentino.snow_plots` | `snow_plots`: 2 files | every 30 minutes from 7:00 to 12:00 (Trento), else 3 hours | 1 day |
 
 ## Read path and caching

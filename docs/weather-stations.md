@@ -52,7 +52,7 @@ Four properties are computed when reading, on both routes (`web.weather_stations
   before the latest one, between 18 and 36 h before it, so that a station read once a day at another hour has one.
 - `precipitation_24h` (mm, `null` when unknown or incomplete): the sum of the trusted `precipitation_1h` an hour apart
   over the 24 h up to the latest one, 22 of the 24 at least. For the feeds without hourly values, what they give for
-  24 h (Tirol `N24`, MeteoSwiss NIME `rre150d0`, of their latest row). South Tyrol gives only the amount since
+  24 h (Tirol `N24`, MeteoSwiss NIME `rre150d0`, of their latest row which has it). South Tyrol gives only the amount since
   midnight: `null`. When not `null`, `latest.precipitation_24h` holds it with the end of the 24 h, which counts for
   `last_observation`. It may be old: a reader shows or filters its age.
 
@@ -68,7 +68,7 @@ Four properties are computed when reading, on both routes (`web.weather_stations
 The list leaves out the **repeated stations** of Météo-France: a ski patrol also sends its observation under a second
 station (`-S-`, at another altitude), at another hour of the day. A manual station is left out when each of its stored
 observations is found, with the same values, among those of a manual station within 3 km and less than 6 h apart (three
-with a temperature and a humidity at least; the one with more observations stays). It is found in the data, not by the
+with a temperature and a humidity at least; the one with more observations stays). Suspect values are not compared. It is found in the data, not by the
 name: one value which differs, and both are listed. Nothing is deleted, and the series of a station left out can still
 be read by its id. Seen on 2026-12-28: 28 such stations. Which of the two altitudes is right is not known; the one kept
 is that of the fuller series.
@@ -296,7 +296,8 @@ A manual station has often the abbreviation of an automatic one of the same plac
   reading of `_t_now.csv`: it is asked for again at the next run.
 - Station `extra`: `station_canton`, `station_wigos_id`, `station_type_en`, `station_dataowner` (« MeteoSchweiz, SLF »
   for some), `station_data_since`, `station_height_barometer_masl`, `station_exposition_en`; `metadata_url`:
-  `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth` only.
+  `station_url_en`. `sensors`: the parameters of the inventory without an end; manual stations: `snow_depth`,
+  `precipitation` or both.
 
 ### ARPA Lombardia (`weather.arpa_lombardia.*`)
 

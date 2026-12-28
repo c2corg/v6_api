@@ -195,6 +195,8 @@ def test_a_halved_network_fails():
     arpa._check_not_halved(before, ['PIE_1', 'PIE_2', 'VDA_1'])
     with pytest.raises(ValueError, match='1 stations of PIE, 3 before'):
         arpa._check_not_halved(before, ['PIE_1', 'VDA_1'])
+    with pytest.raises(ValueError, match='1 snow stations of PIE, 3 before'):
+        arpa._check_not_halved(before, ['PIE_1', 'VDA_1'], 'snow ')
 
 
 # the times
@@ -510,7 +512,7 @@ def test_harvested_by_the_runner(harvest_session, clock):  # noqa: F811
     runner.sync_sources(harvest_session, harvesters)
     found = sources(harvest_session)
     assert found[list_id].error_count == 1
-    assert found[list_id].state == {'codes': codes}
+    assert found[list_id].state == listed.state
     assert not [s for s in found.values() if s.disabled_at]
 
 

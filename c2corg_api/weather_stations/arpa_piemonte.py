@@ -132,10 +132,14 @@ class ArpaPiemonteStationsHarvester(Harvester):
     def store(self, session, source, payload):
         stations = [station_of(entry) for entry in json.loads(payload.content)]
         codes = sorted(station.code for station in stations)
-        row = session.get(HarvestSource, self.source_id(source))
-        _check_not_halved((row.state or {}).get('codes', []), codes)
+        snow = sorted(s.code for s in stations if 'snow_depth' in s.sensors)
+        state = session.get(HarvestSource, self.source_id(source)).state or {}
+        _check_not_halved(state.get('codes', []), codes)
+        # apart: the rain gauges must not make up for the snow stations. A
+        # state without `snow` has snow stations only in `codes`
+        _check_not_halved(state.get('snow', state.get('codes', [])), snow, 'snow ')
         store.save_stations(session, stations)
-        return Stored(state={'codes': codes})
+        return Stored(state={'codes': codes, 'snow': snow})
 
 
 class ArpaPiemonteObservationsHarvester(Harvester):
@@ -226,13 +230,13 @@ def _elevation(entry):
     return round(float(quota)) if quota not in (None, '') and float(quota) else None
 
 
-def _check_not_halved(before, after):
+def _check_not_halved(before, after, kind=''):
     # a list cut short would disable the sources of what it no longer has
     counts = Counter(map(_network, after))
     for network, count in Counter(map(_network, before)).items():
         if network in NETWORKS and counts[network] * 2 < count:
             raise ValueError(
-                f'the station list has {counts[network]} stations of {network}, '
+                f'the station list has {counts[network]} {kind}stations of {network}, '
                 f'{count} before'
             )
 

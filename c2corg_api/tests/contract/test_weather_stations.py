@@ -475,6 +475,32 @@ def test_repeated_station(browser, session, copy, observations, listed):
 
 @pytest.mark.usefixtures('client')
 @contract(LIST)
+@pytest.mark.parametrize(
+    ('base', 'copy', 'listed'),
+    [
+        # the same amount of new snow over another period
+        ({'new_snow_hours': 6}, {'new_snow_hours': 3}, [BASE.id, COPY.id]),
+        # only the copy has a trusted depth
+        ({'suspect': frozenset({'snow_depth'})}, {}, [BASE.id, COPY.id]),
+        # a suspect value of the copy tells nothing more
+        ({}, {'suspect': frozenset({'snow_depth'})}, [BASE.id]),
+    ],
+)
+def test_repeat_compares_what_is_trusted(browser, session, base, copy, listed):
+    store.save_stations(session, [BASE, COPY])
+    hours = (24, 48, 72)
+    new_snow = {'new_snow': 3, 'new_snow_hours': 6}
+    store.save_observations(
+        session,
+        readings(BASE, (*hours, 96), **new_snow | base)
+        + readings(COPY, hours, **new_snow | copy),
+    )
+    session.flush()
+    assert ids(browser.get('/weather-stations')) == listed
+
+
+@pytest.mark.usefixtures('client')
+@contract(LIST)
 def test_repeat_sent_later(browser, session):
     store.save_stations(session, [BASE, COPY])
     store.save_observations(

@@ -135,7 +135,16 @@ def avalanche_region_polygons(
     try:
         with request_session() as session:
             data_version = version(session, day, box, simplified)
-            parts = ('polygons', day, box, simplified, lang, data_version)
+            # the version of the code too: the names are chosen by it
+            parts = (
+                caching.CACHE_VERSION,
+                'polygons',
+                day,
+                box,
+                simplified,
+                lang,
+                data_version,
+            )
             return _answer(
                 request,
                 response,
