@@ -5,14 +5,17 @@
     "departure": "int",
     "lat": "float",
     "lon": "float",
+    "one_way": "bool",
     "outbound": {
       "arrival": "int",
       "departure": "int",
+      "sections": [],
       "transfers": "int"
     },
     "return": {
       "arrival": "int",
       "departure": "int",
+      "sections": [],
       "transfers": "int"
     },
     "return_waypoint": "int",
