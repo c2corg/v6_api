@@ -354,7 +354,7 @@ jobs:
       - name: Build the image of the tiles generator
         run: docker build --tag transport-tiles transport_tiles
       - name: Test the generator
-        run: docker run --rm transport-tiles python3 -m pytest -q tests
+        run: docker run --rm --entrypoint python3 transport-tiles -m pytest -q tests
 
   Docker:
     # only publish if tests passed
