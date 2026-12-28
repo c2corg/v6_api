@@ -1,0 +1,43 @@
+{
+  "body": {
+    "features": [
+      {
+        "geometry": {
+          "coordinates": [
+            [
+              [
+                [
+                  "float"
+                ]
+              ]
+            ]
+          ],
+          "type": "str"
+        },
+        "id": "str",
+        "properties": {
+          "icao_class": "int",
+          "lower_datum": "int",
+          "lower_unit": "int",
+          "lower_value": "int",
+          "name": "str",
+          "openaip_id": "str",
+          "type": "int",
+          "upper_datum": "int",
+          "upper_unit": "int",
+          "upper_value": "int"
+        },
+        "type": "str"
+      }
+    ],
+    "type": "str"
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Cache-Control": "public, max-age=86400",
+    "Content-Type": "application/json",
+    "ETag": "<etag>"
+  },
+  "status": 200
+}

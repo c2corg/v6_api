@@ -1,3 +1,4 @@
+GET     /airspaces  [public]
 GET     /airspaces/tiles/{z}/{x}/{y}.mvt  [public]
 GET     /areas  [public]
 POST    /areas  [moderator]
