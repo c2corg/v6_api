@@ -493,8 +493,10 @@ def _merge_accesses(
     source_has_stops=True,
     target_has_stops=False,
 ):
-    """Merge waypoint1 into waypoint2; return the calls made to Navitia."""
+    """Merge waypoint1 into waypoint2; return the URLs called at Navitia."""
     docs.waypoint1.waypoint_type, docs.waypoint2.waypoint_type = types
+    # away from the source
+    docs.waypoint2.geometry.geom = 'SRID=3857;POINT(640000 5730000)'
     stop = Stoparea(
         navitia_id='stop:known', stoparea_name='Known', line='Bus 1', operator='Network'
     )
@@ -535,7 +537,7 @@ def _merge_accesses(
     assert _stops(session, docs.waypoint1) == (
         [('stop:known', 3)] if source_has_stops else []
     )
-    return get.call_count
+    return [call.args[0] for call in get.call_args_list]
 
 
 def _stops(session, waypoint):
@@ -548,10 +550,14 @@ def _stops(session, waypoint):
 
 
 def test_merge_access_searches_the_missing_stops(client, session, docs):
-    calls = _merge_accesses(client, session, docs, _navitia())
+    urls = _merge_accesses(client, session, docs, _navitia())
 
-    assert calls == 3
-    # those around the target, at its own distance
+    assert len(urls) == 3
+    # around the target, not the source
+    lon_lat = urls[0].removesuffix('/places_nearby').rsplit('/', 1)[1]
+    assert [float(value) for value in lon_lat.split(';')] == pytest.approx(
+        [5.7492, 45.6849], abs=1e-3
+    )
     assert _stops(session, docs.waypoint2) == [('stop:near-target', 0.67)]
 
 
@@ -565,7 +571,7 @@ def test_merge_access_searches_the_missing_stops(client, session, docs):
     ],
 )
 def test_merge_makes_no_useless_navitia_call(client, session, docs, case):
-    assert _merge_accesses(client, session, docs, _navitia(), **case) == 0
+    assert _merge_accesses(client, session, docs, _navitia(), **case) == []
     assert _stops(session, docs.waypoint2) == (
         [('stop:known', 3)] if case.get('target_has_stops') else []
     )
@@ -587,5 +593,5 @@ def test_merge_makes_no_useless_navitia_call(client, session, docs, case):
     ],
 )
 def test_merge_access_navitia_failure(client, session, docs, navitia):
-    assert _merge_accesses(client, session, docs, navitia) > 0
+    assert _merge_accesses(client, session, docs, navitia)
     assert _stops(session, docs.waypoint2) == []
