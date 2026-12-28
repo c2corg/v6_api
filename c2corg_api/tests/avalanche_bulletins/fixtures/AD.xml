@@ -1,0 +1,19 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<weather>
+  <provider>Meteo.ad</provider>
+  <date>12/17/2026</date>
+  <geopos>
+    <gp id="nord" name="nord">
+      <neige data="risc" idstate="0" />
+      <neige data="europeu" idstate="0" />
+    </gp>
+    <gp id="centre" name="centre">
+      <neige data="risc" idstate="0" />
+      <neige data="europeu" idstate="0" />
+    </gp>
+    <gp id="sud" name="sud">
+      <neige data="risc" idstate="0" />
+      <neige data="europeu" idstate="0" />
+    </gp>
+  </geopos>
+</weather>

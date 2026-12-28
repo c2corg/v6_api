@@ -11,19 +11,25 @@ from c2corg_api.models.common.associations import valid_associations
 from c2corg_api.models.document import Document
 from c2corg_api.models.feed import update_feed_association_update
 from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.participant_notification import (
+    schedule_participant_notification,
+)
 from c2corg_api.models.route import ROUTE_TYPE, Route
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
-from c2corg_api.models.waypoint import WAYPOINT_TYPE
+from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
 from c2corg_api.schemas.association import AssociationSchema, association_schema
 from c2corg_api.schemas.base import body_validator
 from c2corg_api.scripts.es import sync
 from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.resource import write
+from c2corg_api.views.route import update_pt_rating
 from c2corg_api.views.validation import (
     check_image_keeps_a_document,
     check_permission_for_association_removal,
     validate_association_permission,
 )
+from c2corg_api.web import examples
+from c2corg_api.web.responses import Empty
 
 
 def validate_association(request, **kwargs):
@@ -97,6 +103,8 @@ def add_association(request):
 
     DBSession.add(association)
     DBSession.add(association.get_log(request.authenticated_userid))
+    schedule_participant_notification(association, request.authenticated_userid)
+    _update_route_pt_rating(association)
 
     update_cache_version_associations(
         [
@@ -142,13 +150,14 @@ def remove_association(request):
         if association is None:
             raise HTTPBadRequest('association does not exist')
 
-    _check_required_associations(association)
+    _check_required_associations(association, _allows_orphan(request))
     check_permission_for_association_removal(request, association)
 
     log = association.get_log(request.authenticated_userid, is_creation=False)
 
     DBSession.delete(association)
     DBSession.add(log)
+    _update_route_pt_rating(association)
 
     update_cache_version_associations(
         [],
@@ -181,7 +190,16 @@ def _load(request, association_in):
     )
 
 
-def _check_required_associations(association):
+def _allows_orphan(request):
+    """Tell whether a moderator asked to leave the image orphan."""
+    # ?allow_orphan=true: the moderator confirmed, the image then shows in the
+    # orphan images tab (views.image_orphans); ignored for the other users
+    return request.params.get('allow_orphan') == 'true' and request.has_permission(
+        'moderator'
+    )
+
+
+def _check_required_associations(association, allow_orphan=False):
     if _is_main_waypoint_association(association):
         raise HTTPBadRequest(
             'as the main waypoint of the route, this waypoint can not be disassociated'
@@ -198,7 +216,8 @@ def _check_required_associations(association):
         raise HTTPBadRequest(
             'as the last user of the outing, this user can not be disassociated'
         )
-    check_image_keeps_a_document(association)
+    if not allow_orphan:
+        check_image_keeps_a_document(association)
 
 
 def _is_main_waypoint_association(association):
@@ -229,6 +248,28 @@ def _is_last_parent(association, parent_type, child_type):
     return not DBSession.query(child_has_other_parents).scalar()
 
 
+def _update_route_pt_rating(association):
+    """Update the public transportation rating of a route (un)linked to an access."""
+    # it is computed from the access waypoints of the route, as when the route
+    # is saved (views.route.update_linked_attributes)
+    if (association.parent_document_type, association.child_document_type) != (
+        WAYPOINT_TYPE,
+        ROUTE_TYPE,
+    ):
+        return
+    waypoint = DBSession.get(Waypoint, association.parent_document_id)
+    if waypoint.waypoint_type == 'access':
+        update_pt_rating(DBSession.get(Route, association.child_document_id))
+
+
 def notify_es_syncer_if_needed(association, request):
     if sync.requires_updates(association):
         notify_es_syncer(request.registry.queue_config)
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+add_association.response_schema = Empty
+remove_association.response_schema = Empty
+# the examples of their bodies, for the OpenAPI document (web.openapi)
+add_association.body_examples = examples.ASSOCIATION
+remove_association.body_examples = examples.ASSOCIATION

@@ -1,0 +1,17 @@
+{"IDRETE_CODSTAZ": "PIE_007", "ANAGRAFICA": {"IDRETE": "PIE", "CODSTAZ": "007", "DENOMINAZIONE": "Passo Del Moro", "LAT": 45.99694, "LON": 7.97639, "TIPO": "GHNPRTV", "ISTAT": "103039", "COMUNE": "Macugnaga", "PROVINCIA": "PROVINCIA DEL VERBANO CUSIO OS", "SIGLA_PROVINCIA": "VB", "REGIONE": "PIEMONTE", "QUOTA": 2820.0, "CORSO_ACQUA": "-", "ZERO_IDROMETRICO": "", "SOGLIA_PRE": "", "SOGLIA_GUARDIA": "", "SOGLIA_PERICOLO": "", "BACINO_PLUV": "TICINO", "NOTE_STAZ": "Pluviometro in anomalia, dati non disponibili", "IDRETE_CODSTAZ": "PIE_007"}, "DATI_STAT": {"T_LAST": -2.6, "T_LAST_DATA": "2026-12-24 20:30", "HS_LAST": 78.0, "HS_LAST_DATA": "2026-12-24 18:30"}, "DATI": {
+"DATA_ORA": ["2026-12-20 23:00", "2026-12-20 23:30", "2026-12-21 00:00", "2026-12-21 08:00", "2026-12-22 08:00", "2026-12-22 09:00", "2026-12-22 09:30", "2026-12-23 08:00", "2026-12-24 08:00", "2026-12-24 20:00", "2026-12-24 20:30", "2026-12-24 21:00"],
+"T": [-8.6, -8.4, -8.5, -9.4, -11.7, -11.5, -11.3, -10.8, -5.4, -2.5, -2.6, null],
+"RH": [95.0, 95.0, 95.0, 94.0, 92.0, 92.0, 92.0, 93.0, 92.0, 47.0, 49.0, null],
+"P_1H": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, null],
+"P_3H": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, null],
+"P_24H": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, null],
+"VV": [null, null, 1.1, 1.1, null, null, null, null, 39.6, 4.3, 0.0, null],
+"DD": [null, null, 86.0, 217.0, null, null, null, null, 227.0, 66.0, null, null],
+"VVR": [null, null, 3.2, 2.5, 1.8, 2.2, null, 3.2, 84.2, 32.0, null, null],
+"DDR": [null, null, 74.0, 197.0, 194.0, 201.0, null, 34.0, 247.0, 221.0, null, null],
+"HS": [82.0, 81.0, 80.0, 88.0, 65.0, null, null, null, null, null, null, null],
+"I": [null, null, null, null, null, null, null, null, null, null, null, null],
+"I_STATO": [null, null, null, null, null, null, null, null, null, null, null, null],
+"DATA_ORA_HS_V": ["2026-12-18 08:00", "2026-12-19 08:00", "2026-12-20 08:00", "2026-12-21 08:00", "2026-12-22 08:00", "2026-12-23 08:00", "2026-12-24 08:00"],
+"HS_V": [69.0, 69.0, 86.0, 89.0, 65.0, null, null]
+}}

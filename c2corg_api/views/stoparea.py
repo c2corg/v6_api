@@ -64,6 +64,6 @@ def read_stoparea_info(request):
             'stoparea_name': stoparea.stoparea_name,
             'line': stoparea.line,
             'operator': stoparea.operator,
-            'geom': str(stoparea.geom),
+            'geom': str(stoparea.geom) if stoparea.geom is not None else None,
         },
     }

@@ -1,0 +1,32 @@
+name: Add to project
+
+# Adds every new issue and pull request to the organization's overview project, where the open work of all the
+# camptocamp.org repositories is grouped by workstream: https://github.com/orgs/c2corg/projects/6
+#
+# ADD_TO_PROJECT_PAT: a fine-grained token owned by the c2corg organization, with the Projects permission (read and
+# write) and read access to the issues and pull requests of this repository. Until it is set, the step is skipped.
+#
+# Pull requests from forks and from Dependabot get no secrets: they are not added (add them by hand if needed).
+on:
+  issues:
+    types: [opened, reopened, transferred]
+  pull_request:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  add-to-project:
+    if: >-
+      github.event_name == 'issues' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ADD_TO_PROJECT_PAT: ${{ secrets.ADD_TO_PROJECT_PAT }}
+    steps:
+      - uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
+        if: env.ADD_TO_PROJECT_PAT != ''
+        with:
+          project-url: https://github.com/orgs/c2corg/projects/6
+          github-token: ${{ env.ADD_TO_PROJECT_PAT }}

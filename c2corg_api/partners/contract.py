@@ -6,9 +6,13 @@ endpoint, and compared with the shapes of the committed fixtures
 (`fixtures/<source>/shape.json`). Only what the adapter reads
 (`REQUIRED_PATHS`) can make the comparison fail; other differences are listed.
 
-`REQUIRED_PATHS` is also the allow-list of what a recording keeps: any other
-field (licensed texts, comments, photos, tracks...) is dropped before it is
-written, so a new free-text field of a partner never reaches the fixtures.
+An adapter can also list `OPTIONAL_PATHS` (same shape): fields it reads when the
+answer has them (the grades of a route depend on its activity), so a sample
+without them is no breakage; only a change of their type is one.
+
+Both are the allow-list of what a recording keeps: any other field (licensed
+texts, comments, photos, tracks...) is dropped before it is written, so a new
+free-text field of a partner never reaches the fixtures.
 
 A source that publishes HTML declares `REQUIRED_SELECTORS` instead (endpoint ->
 CSS selectors of every element it reads), with the same two roles: the
@@ -56,11 +60,15 @@ def endpoint_of(url: str, source: str | None = None) -> str:
     A file extension is dropped, and so is an id with what follows it
     (`sortie-30061-belle-descente.html` is the endpoint `sortie`). An adapter
     whose endpoints share a last segment names them in `ENDPOINTS` (URL path
-    suffix -> endpoint, e.g. gulliver `/front_page/comments`).
+    suffix -> endpoint, e.g. gulliver `/front_page/comments`; a suffix ending in
+    `/*` matches any last segment below it).
     """
     path = urlsplit(url).path.rstrip('/')
     for suffix, name in getattr(_adapter(source), 'ENDPOINTS', {}).items():
-        if path.endswith(suffix.rstrip('/')):
+        if suffix.endswith('/*'):  # any page right below a path
+            if path.rpartition('/')[0].endswith(suffix[:-2]):
+                return name
+        elif path.endswith(suffix.rstrip('/')):
             return name
     segment = path.rsplit('/', 1)[-1].lower()
     segment = re.sub(r'\.(?:php|html?|json)$', '', segment)
@@ -80,7 +88,10 @@ def read_paths(source: str, endpoint: str) -> list[str]:
     adapter = REGISTRY.get(source)
     if adapter is None:
         return []
-    return list(adapter.REQUIRED_PATHS.get(endpoint, ()))
+    optional = getattr(adapter, 'OPTIONAL_PATHS', {})
+    return list(adapter.REQUIRED_PATHS.get(endpoint, ())) + list(
+        optional.get(endpoint, ())
+    )
 
 
 def read_selectors(source: str, endpoint: str) -> list[str]:
@@ -621,4 +632,19 @@ def compare(adapter, expected: Mapping[str, Any], actual: Mapping[str, Any]) -> 
                         f'{label} changed type: {"|".join(sorted(old_types))}'
                         f' -> {"|".join(sorted(types))}'
                     )
+    for endpoint, paths in sorted(getattr(adapter, 'OPTIONAL_PATHS', {}).items()):
+        for path in paths:
+            if endpoint not in actual:
+                continue
+            status, types = lookup(actual[endpoint], path)
+            old_status, old_types = lookup(expected.get(endpoint, {}), path)
+            if (
+                status == 'ok'
+                and old_status == 'ok'
+                and not _compatible(old_types, types)
+            ):
+                report.problems.append(
+                    f'{endpoint}: {path} changed type: {"|".join(sorted(old_types))}'
+                    f' -> {"|".join(sorted(types))}'
+                )
     return report

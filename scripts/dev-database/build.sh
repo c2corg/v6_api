@@ -17,7 +17,7 @@ OUT=${2:?usage: build.sh <production dump> <output dump>}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ANONYMIZE_SQL=${ANONYMIZE_SQL:-$HERE/../anonymize-database/anonymize-data.sql}
 DB=c2corg # the anonymization script connects to this database
-SCHEMAS='guidebook|users|tracking|sympa|alembic'
+SCHEMAS='guidebook|users|tracking|alembic'
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 

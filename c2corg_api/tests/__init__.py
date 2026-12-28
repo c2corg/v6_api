@@ -5,6 +5,7 @@ import re
 import time
 from random import randint
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import jwt
 import pytest
@@ -18,13 +19,12 @@ from c2corg_api import caching as caching_common
 from c2corg_api.config import get_appsettings
 from c2corg_api.models import DBSession, commit_or_rollback
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
-from c2corg_api.models.sso import SsoExternalId, SsoKey
 from c2corg_api.models.user import User
 from c2corg_api.models.user_profile import UserProfile
 from c2corg_api.scripts import initializedb, initializees
 from c2corg_api.scripts.es.fill_index import fill_index
-from c2corg_api.search import configure_es_from_config
-from c2corg_api.security.roles import add_token, create_claims, hash_token
+from c2corg_api.search import configure_es_from_config, get_queue_config
+from c2corg_api.security.roles import add_token, create_claims
 
 load_dotenv()
 
@@ -49,13 +49,23 @@ def _isolate_worker(settings):
         'elasticsearch.index',
         # also the prefix of the rate limiting counters
         'redis.cache_key_prefix',
-        'redis.exchange',
-        'redis.queue_es_sync',
     ):
         settings[key] = f'{settings[key]}_{worker}'
 
 
+def _isolate_queue(settings):
+    """Give the run its own ES sync queue, deleted at its end."""
+    # The tests take the notifications of this queue, and empty it before
+    # each test: another run on the same Redis (another checkout, or the
+    # dev API, whose queue is the same in a common.ini) took or emptied its
+    # notifications, and the tests checking them failed at random.
+    run = uuid4().hex[:8]
+    for key in ('redis.exchange', 'redis.queue_es_sync'):
+        settings[key] = f'{settings[key]}_{run}'
+
+
 _isolate_worker(settings)
+_isolate_queue(settings)
 
 alembic_scripts_folder = os.path.realpath(
     os.path.join(curdir, '../../alembic_migration')
@@ -188,16 +198,26 @@ def post_json_with_contributor(
     return send_json(client, 'post', url, body, headers=headers, status=status).json
 
 
+def take_notification(queue_config):
+    """Take the next sync. notification for ES (None without one)."""
+    queue = queue_config.queue(queue_config.connection)
+    # acknowledged: one taken unacknowledged went back into the queue when
+    # its connection was closed, for a later test to find
+    return queue.get(no_ack=True)
+
+
 def assert_notified_es(queue_config):
     """Check that a sync. notification was sent for ES, and take it."""
-    queue = queue_config.queue(queue_config.connection)
-    assert queue.get() is not None, 'no sync. notification sent for ES'
+    assert take_notification(queue_config) is not None, (
+        'no sync. notification sent for ES'
+    )
 
 
 def assert_not_notified_es(queue_config):
     """Check that no sync. notification was sent for ES."""
-    queue = queue_config.queue(queue_config.connection)
-    assert queue.get() is None, 'unexpected sync. notification sent for ES'
+    assert take_notification(queue_config) is None, (
+        'unexpected sync. notification sent for ES'
+    )
 
 
 def sync_es_queue(session, queue_config):
@@ -372,19 +392,6 @@ def _add_global_test_data(session):
     for user in users:
         create_new_version(user.profile, user.id)
 
-    domain = 'www.somewhere.com'
-    sso_key = SsoKey(domain=domain, key=hash_token(domain))
-    session.add(sso_key)
-
-    sso_external_id = SsoExternalId(
-        domain=domain,
-        external_id='1',
-        user=contributor,
-        token='token',
-        expire=datetime.datetime.now(datetime.UTC),
-    )
-    session.add(sso_external_id)
-
     session.flush()
 
     key = settings['jwt.private_key']
@@ -465,9 +472,18 @@ def teardown_package():
         initializees.drop_index()
 
 
+def delete_queue():
+    """Delete the ES sync queue of the run (see _isolate_queue)."""
+    queue_config = get_queue_config(settings)
+    with queue_config.connection:
+        queue = queue_config.queue(queue_config.connection)
+        # declared: kombu deletes the queues of a channel by their bindings
+        queue.declare()
+        queue.delete()
+
+
 def reset_queue(queue_config):
-    queue = queue_config.queue(queue_config.connection)
-    while queue.get():
+    while take_notification(queue_config):
         pass
 
 

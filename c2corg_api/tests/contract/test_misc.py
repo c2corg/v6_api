@@ -45,6 +45,14 @@ class TestMisc:
         # one type only, paginated
         response = browser.get('/search', params={'q': 'Mont', 't': 'w', 'limit': 1})
         check_snapshot('search_one_type', response)
+        # the profiles, for an authenticated user only (checked against the
+        # response schema of /search, as every answer)
+        response = browser.get(
+            '/search', params={'q': 'contributor', 't': 'u'}, user='contributor'
+        )
+        assert list(response.json) == ['users']
+        anonymous = browser.get('/search', params={'q': 'contributor', 't': 'u'})
+        assert anonymous.json == {}
 
 
 @pytest.mark.usefixtures('client')
@@ -126,6 +134,45 @@ class TestFeeds:
         )
 
     @contract(('GET', '/profile-feed'))
+    def test_feed_with_participants_and_images(self, browser, documents, user_ids):
+        # an outing of two users, with an image: the change of the outing
+        # holds the other user (`participants`) and the image (`image1`)
+        outing = {
+            'activities': ['hiking'],
+            'date_start': '2016-02-01',
+            'date_end': '2016-02-01',
+            'locales': [{'lang': 'en', 'title': 'A day together'}],
+            'associations': {
+                'users': [
+                    {'document_id': user_ids['contributor']},
+                    {'document_id': user_ids['contributor2']},
+                ],
+                'routes': [{'document_id': documents.ids['routes']}],
+            },
+        }
+        outing_id = browser.create('outings', outing, user='contributor')
+        image = {
+            'filename': 'together.jpg',
+            'activities': ['hiking'],
+            'image_type': 'collaborative',
+            'locales': [{'lang': 'en', 'title': 'Together'}],
+            'associations': {'outings': [{'document_id': outing_id}]},
+        }
+        with patch(
+            'c2corg_api.views.image.requests.post', return_value=Mock(status_code=200)
+        ):
+            browser.post('/images/list', {'images': [image]}, user='contributor')
+        params = {'u': user_ids['contributor2'], 'limit': 1}
+        response = browser.get('/profile-feed', user='contributor', params=params)
+        check_snapshot('profile_feed_participants_images', response)
+        (change,) = response.json['feed']
+        assert change['document']['document_id'] == outing_id
+        assert [p['document_id'] for p in change['participants']] == [
+            user_ids['contributor2']
+        ]
+        assert change['image1']['type'] == 'i'
+
+    @contract(('GET', '/profile-feed'))
     def test_profile_feed_of_unknown_user(self, browser):
         response = browser.get('/profile-feed', params={'u': 9999999}, status=404)
         check_snapshot('profile_feed_unknown_user', response)
@@ -143,6 +190,10 @@ class TestSitemaps:
     def test_sitemaps(self, browser):
         check_snapshot('sitemaps', browser.get('/sitemaps'))
         check_snapshot('sitemaps_waypoints', browser.get('/sitemaps/w/0'))
+        # the routes have the prefix of their title
+        routes = browser.get('/sitemaps/r/0')
+        check_snapshot('sitemaps_routes', routes)
+        assert all('title_prefix' in page for page in routes.json['pages'])
 
     @contract(('GET', '/sitemaps.xml'), ('GET', '/sitemaps.xml/{doc_type}/{i}.xml'))
     def test_sitemaps_xml(self, browser):

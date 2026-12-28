@@ -4,7 +4,7 @@ from httmock import HTTMock
 from c2corg_api.markdown import get_text_references, parse_code
 from c2corg_api.models import DBSession
 from c2corg_api.models.document_link import DocumentLink
-from c2corg_api.scripts.images.rebuild_embeds import rebuild_image_embeds
+from c2corg_api.scripts.rebuild_text_references import rebuild_text_references
 from c2corg_api.tests import auth_headers
 from c2corg_api.tests.views.test_document_delete import docs  # noqa: F401
 from c2corg_api.tests.views.test_document_trash import (  # noqa: F401
@@ -67,9 +67,13 @@ def _broken(client, query=''):
             '[m](https://m.camptocamp.org/outings/8?x=1)',
             [('routes', 6, True), ('summits', 7, True), ('outings', 8, True)],
         ),
-        # not links to a document: a bare URL is not a link, a list, the forum
+        # an address written alone is a link too, www. included
         (
-            'https://www.camptocamp.org/routes/9 '
+            'https://www.camptocamp.org/routes/9 www.camptocamp.org/waypoints/10.',
+            [('routes', 9, True), ('waypoints', 10, True)],
+        ),
+        # not links to a document: a list, the forum, another site
+        (
             '[l](https://www.camptocamp.org/routes#a=1) '
             '[f](https://forum.camptocamp.org/t/10) '
             '[o](https://www.camptocamp.org.example.com/routes/11)',
@@ -123,7 +127,7 @@ def test_rebuild(session, docs):  # noqa: F811
     DBSession.query(DocumentLink).delete()
     DBSession.flush()
 
-    _, _, links, _ = rebuild_image_embeds(DBSession, batch_size=1)
+    _, _, links, _ = rebuild_text_references(DBSession, batch_size=1)
 
     assert links == 1
     assert _links(session, docs.route1.document_id) == [(3, 'waypoints', False)]
@@ -230,6 +234,7 @@ def test_orphan_images_linked_from(client, session, user_ids, docs):  # noqa: F8
             'document_id': docs.route1.document_id,
             'document_type': 'r',
             'title': docs.route1.locales[0].title,
+            'title_prefix': docs.route1.locales[0].title_prefix,
             'langs': [docs.route1.locales[0].lang],
         }
     ]
@@ -251,8 +256,8 @@ def test_personal_image_linked_elsewhere_kept(client, session, outing_images, do
 
 
 def test_parse_code_link_type_resolver():
-    def resolver(document_id):
-        return {3: 'waypoints'}.get(document_id)
+    # picklable, as it goes to a child process that parses
+    resolver = {3: 'waypoints'}.get
 
     html = parse_code('[[summits/3|a]] [[routes/4|b]]', link_type_resolver=resolver)
 

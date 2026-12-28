@@ -1,5 +1,6 @@
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     Date,
     DateTime,
@@ -40,7 +41,7 @@ class AvalancheBulletin(Base):
     main_date = Column(Date, nullable=False)
     region_ids = Column(ARRAY(Text), nullable=False)
     # the regions and all the regions holding them, to find the bulletins of
-    # a region with the GIN index (avalanche_bulletins.store.region_keys)
+    # a region with the GIN index (avalanche_bulletins.region_ids.region_keys)
     region_keys = Column(ARRAY(Text), nullable=False)
     caaml = Column(JSONB, nullable=False)
     source_id = Column(
@@ -88,12 +89,17 @@ class AvalancheBulletinRegion(Base):
 
     region_id = Column(Text, primary_key=True)
     main_date = Column(Date, primary_key=True)
-    # the region and the regions holding it (store.region_keys)
+    # the region and the regions holding it (region_ids.region_keys)
     region_keys = Column(ARRAY(Text), nullable=False)
     bulletin = Column(
         BigInteger,
         ForeignKey(schema + '.avalanche_bulletins.id', ondelete='SET NULL'),
     )
+    # the validity of the bulletin this day is from (store._save_region); null
+    # for the rows a pruned bulletin left without one to backfill from (never
+    # written by store.save: only a migration backfill can leave them so)
+    valid_start = Column(DateTime(timezone=True))
+    valid_end = Column(DateTime(timezone=True))
     max_rating = Column(SmallInteger)
     # below and above elevation_bound (meters or 'treeline') when the
     # ratings have one bound, both the rating of the day without; null with
@@ -105,8 +111,12 @@ class AvalancheBulletinRegion(Base):
     bands = Column(JSONB, nullable=False)
     problems = Column(ARRAY(Text), nullable=False)
     aspects = Column(ARRAY(Text), nullable=False)
+    # how the danger evolves after this day (store.day_trend): 'decreasing',
+    # 'steady', 'increasing', null without and on the days of a bulletin of
+    # several days but its last one
+    trend = Column(Text)
     publication_time = Column(DateTime(timezone=True), nullable=False)
-    # the last change: in the key of the cache (store.ratings_version)
+    # the last change: in the key of the cache (days.version)
     updated_at = Column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -120,5 +130,47 @@ class AvalancheBulletinRegion(Base):
         Index('ix_guidebook_avalanche_bulletin_regions_bulletin', 'bulletin'),
         # with region_keys (GIN), the days of a period
         Index('ix_guidebook_avalanche_bulletin_regions_main_date', 'main_date'),
+        {'schema': schema},
+    )
+
+
+class AvalancheRegionSnow(Base):
+    """The snow of a region on a day, as figures, from its bulletins."""
+
+    # Kept forever, as the danger. The day is the one the snow fell or was
+    # measured, not the day a bulletin is valid for. Two independent groups
+    # (avalanche_bulletins.snow), each with the time of its publication, null
+    # without the group: the new snow, and the depth with the limits of the
+    # snow cover. Centimetres and meters.
+
+    __tablename__ = 'avalanche_region_snow'
+
+    region_id = Column(Text, primary_key=True)
+    day = Column(Date, primary_key=True)
+    # the region and the regions holding it (region_ids.region_keys)
+    region_keys = Column(ARRAY(Text), nullable=False)
+    # [{elevation, min, max}], by ascending elevation
+    new_snow = Column(JSONB(none_as_null=True))
+    # the day was not over, or not yet reported, when published
+    new_snow_forecast = Column(Boolean)
+    new_snow_publication_time = Column(DateTime(timezone=True))
+    # [{elevation, north, south}], by ascending elevation
+    depth = Column(JSONB(none_as_null=True))
+    # the lower limit of the continuous snow cover
+    limit_north = Column(SmallInteger)
+    limit_south = Column(SmallInteger)
+    cover_publication_time = Column(DateTime(timezone=True))
+    # the last change of the figures: in the key of the cache (days.version)
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index(
+            'ix_guidebook_avalanche_region_snow_region_keys',
+            'region_keys',
+            postgresql_using='gin',
+        ),
+        Index('ix_guidebook_avalanche_region_snow_day', 'day'),
         {'schema': schema},
     )

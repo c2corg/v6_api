@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql.expression import and_, asc, over
 from sqlalchemy.sql.functions import func
@@ -48,15 +48,23 @@ class DocumentVersion(Base):
 
     lang = Column(String(2), ForeignKey(schema + '.langs.lang'), nullable=False)
 
+    # The archive foreign keys are indexed: deleting a document deletes its
+    # archive rows, and each deleted row is checked against this table.
     document_archive_id = Column(
-        Integer, ForeignKey(schema + '.documents_archives.id'), nullable=False
+        Integer,
+        ForeignKey(schema + '.documents_archives.id'),
+        nullable=False,
+        index=True,
     )
     document_archive = relationship(
         ArchiveDocument, primaryjoin=document_archive_id == ArchiveDocument.id
     )
 
     document_locales_archive_id = Column(
-        Integer, ForeignKey(schema + '.documents_locales_archives.id'), nullable=False
+        Integer,
+        ForeignKey(schema + '.documents_locales_archives.id'),
+        nullable=False,
+        index=True,
     )
     document_locales_archive = relationship(
         ArchiveDocumentLocale,
@@ -64,7 +72,7 @@ class DocumentVersion(Base):
     )
 
     document_geometry_archive_id = Column(
-        Integer, ForeignKey(schema + '.documents_geometries_archives.id')
+        Integer, ForeignKey(schema + '.documents_geometries_archives.id'), index=True
     )
     document_geometry_archive = relationship(
         ArchiveDocumentGeometry,
@@ -79,6 +87,16 @@ class DocumentVersion(Base):
     )
 
     masked = Column(Boolean, nullable=False, server_default='false', default=False)
+
+
+# The document changes in some languages (GET /documents/changes?l=...),
+# newest first: the changes of a rare language are found without walking the
+# whole history back.
+Index(
+    'ix_guidebook_documents_versions_lang_history_metadata_id',
+    DocumentVersion.__table__.c.lang,
+    DocumentVersion.__table__.c.history_metadata_id,
+)
 
 
 def get_creators(document_ids):

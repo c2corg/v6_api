@@ -20,9 +20,9 @@ def origin(settings):
     return settings['cors.allowed_origins'].split()[0]
 
 
-def assert_cors(response, origin):
+def assert_cors(response, origin, exposed='Content-Type'):
     assert response.headers['Access-Control-Allow-Origin'] == origin
-    assert response.headers['Access-Control-Expose-Headers'] == 'Content-Type'
+    assert response.headers['Access-Control-Expose-Headers'] == exposed
 
 
 def test_invalid_token(client, origin):
@@ -48,7 +48,9 @@ def test_rate_limited(client, session, user_ids, origin):
     headers['Origin'] = origin
     with patch('c2corg_api.emails.email_service.EmailService._send_email'):
         response = client.post_json('/waypoints', WAYPOINT, headers=headers, status=429)
-    assert_cors(response, origin)
+    # when the window of the account ends, readable by a browser client
+    assert 290 <= int(response.headers['Retry-After']) <= 300
+    assert_cors(response, origin, 'Content-Type, Retry-After')
 
 
 def test_unexpected_error(client, origin):

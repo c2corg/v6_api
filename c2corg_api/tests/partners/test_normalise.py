@@ -248,3 +248,42 @@ def test_local_date_strings(value, expected):
 )
 def test_to_int(value, expected):
     assert normalise.to_int(value) == expected
+
+
+def test_route_facts_flat_c2c_vocabulary():
+    facts = normalise.route_facts(
+        {
+            'elevation_max': 3000,
+            'height_diff_up': 1200,
+            'orientations': ['N', 'NE', 'zz'],
+            'ski_rating': '3.2',
+            'ski_rating_min': '2.1',
+            'global_rating': 'AD',
+            'grades_raw': {'grade_mtb_up': ' MC+ ', 'empty': ' ', 'number': 3},
+            'start': {'name': 'Parking', 'elevation': 1800},
+            'summits': [{'name': 'Pic Test', 'elevation': 3000}, {'elevation': 1}],
+            'unknown': 'dropped',
+        }
+    )
+    assert facts == {
+        'elevation_max': 3000,
+        'height_diff_up': 1200,
+        'orientations': ['N', 'NE'],
+        'ski_rating': '3.2',
+        'ski_rating_min': '2.1',
+        'global_rating': 'AD',
+        'grades_raw': {'grade_mtb_up': 'MC+'},
+        'start': {'name': 'Parking', 'elevation': 1800},
+        'summits': [{'name': 'Pic Test', 'elevation': 3000}],
+    }
+
+
+def test_route_facts_easiest_rating_needs_the_hardest():
+    assert normalise.route_facts({'ski_rating_min': '2.1'}) is None
+
+
+@pytest.mark.parametrize(
+    'facts', [None, {}, [], 'x', {'unknown': 1}, {'ski_rating': 'zz'}]
+)
+def test_route_facts_nothing_left(facts):
+    assert normalise.route_facts(facts) is None

@@ -1,8 +1,9 @@
 import pytest
 
 from c2corg_api.models.association import Association
+from c2corg_api.models.document import DocumentGeometry
 from c2corg_api.models.route import ROUTE_TYPE
-from c2corg_api.models.waypoint import WAYPOINT_TYPE
+from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint, WaypointLocale
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.tests import invalid_parameters
 from c2corg_api.tests.contract import check_snapshot, contract
@@ -140,6 +141,52 @@ class TestReachable:
         ids = [d['document_id'] for d in waypoints.json['documents']]
         assert access_id in ids
 
+    def test_routes_listing_filter(self, session, browser, documents):
+        """`/routes?rtp=true`: the routes reachable by public transport."""
+        reset_search_index(session)
+        routes = browser.get('/routes', params={'rtp': 'true', 'pl': 'en'})
+        assert [d['document_id'] for d in routes.json['documents']] == [
+            documents.ids['routes']
+        ]
+
+    def test_waypoints_listing_filter(self, session, browser, access_id):
+        """`/waypoints?rtp=true`: the access waypoints near a stop, their huts."""
+
+        def add_waypoint(waypoint_type, parent_id=None):
+            # not through the API: it limits how many documents a user saves
+            waypoint = Waypoint(
+                waypoint_type=waypoint_type,
+                elevation=2000,
+                geometry=DocumentGeometry(geom='SRID=3857;POINT(635956 5723604)'),
+                locales=[WaypointLocale(lang='en', title=waypoint_type)],
+            )
+            session.add(waypoint)
+            session.flush()
+            if parent_id:
+                session.add(
+                    Association(
+                        parent_document_id=parent_id,
+                        parent_document_type=WAYPOINT_TYPE,
+                        child_document_id=waypoint.document_id,
+                        child_document_type=WAYPOINT_TYPE,
+                    )
+                )
+            return waypoint.document_id
+
+        hut_id = add_waypoint('hut', access_id)
+        # not reachable: a type without the public transport box, a hut without
+        # access, a hut whose access has no stop
+        add_waypoint('summit', access_id)
+        add_waypoint('hut')
+        add_waypoint('hut', add_waypoint('access'))
+        session.flush()
+
+        # the other waypoint linked to the stop area is not an access
+        reset_search_index(session)
+        waypoints = browser.get('/waypoints', params={'rtp': 'true', 'pl': 'en'})
+        ids = {d['document_id'] for d in waypoints.json['documents']}
+        assert ids == {access_id, hut_id}
+
     @contract(REACHABLE_ROUTES, REACHABLE_WAYPOINTS)
     def test_invalid_parameters(self, browser):
         for path in ('/reachableroutes', '/reachablewaypoints'):
@@ -149,3 +196,12 @@ class TestReachable:
                 'limit',
                 'pl',
             ]
+
+
+@pytest.mark.usefixtures('stoparea_link')
+def test_routes_listing_filter_access_only(session, browser, documents):
+    """A stop near a waypoint that is not an access does not count."""
+    reset_search_index(session)
+    routes = browser.get('/routes', params={'rtp': 'true', 'pl': 'en'})
+    assert routes.json['documents'] == []
+    assert routes.json['total'] == 0

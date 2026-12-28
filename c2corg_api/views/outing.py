@@ -30,6 +30,7 @@ from c2corg_api.views.document import (
     read_document,
 )
 from c2corg_api.views.document_info import document_info
+from c2corg_api.views.document_preview import document_preview
 from c2corg_api.views.document_schemas import (
     outing_documents_config,
     outing_schema_adaptor,
@@ -193,6 +194,10 @@ def _set_author(outing):
 
 def get_outing_info(request):
     return document_info(request, outing_documents_config)
+
+
+def get_outing_preview(request):
+    return document_preview(request, outing_documents_config)
 
 
 def set_default_geometry(linked_routes, outing, user_id):

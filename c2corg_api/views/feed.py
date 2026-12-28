@@ -291,6 +291,14 @@ def load_feed(changes, lang):
     if not changes:
         return {'feed': []}
 
+    # the next page starts after the last change read, even if it is left
+    # out below: a page whose changes are all left out is not the end
+    last_change = changes[-1]
+    pagination_token = (
+        f'{last_change.change_id}'
+        f',{urllib_parse.quote_plus(last_change.time.isoformat())}'
+    )
+
     documents_to_load = get_documents_to_load(changes)
     documents = load_documents(documents_to_load, lang)
 
@@ -298,15 +306,6 @@ def load_feed(changes, lang):
     changes = [
         c for c in changes if documents.get(c.user_id) and documents.get(c.document_id)
     ]
-
-    if not changes:
-        return {'feed': []}
-
-    last_change = changes[-1]
-    pagination_token = (
-        f'{last_change.change_id}'
-        f',{urllib_parse.quote_plus(last_change.time.isoformat())}'
-    )
 
     return {
         'feed': [

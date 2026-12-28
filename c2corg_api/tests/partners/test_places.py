@@ -54,6 +54,52 @@ def test_short_key_drops_generic_words(name, short):
     assert places.keys(name)[1] == short
 
 
+@pytest.mark.parametrize(
+    ('gulliver', 'put_right'),
+    [
+        ('Giradili (Punta)', 'Punta Giradili'),
+        ('Entrelor (Testa di)', 'Testa di Entrelor'),
+        ('Aigle (Pitre de l’)', "Pitre de l'Aigle"),
+        ('Dard (Pointe du)', 'Pointe du Dard'),
+        ('Serena (Col) da Crévacol', 'Col Serena da Crévacol'),
+        ('Giradili (Punta) – Wolfgang Gullich', 'Punta Giradili – Wolfgang Gullich'),
+    ],
+)
+def test_unreverse_the_gulliver_order(gulliver, put_right):
+    assert places.unreverse(gulliver) == put_right
+    assert places.full_key(gulliver) == places.full_key(put_right)
+
+
+@pytest.mark.parametrize(
+    'name',
+    [
+        'Sella Vittorio (Rifugio) da Valnontey',
+        'Oule (Calanques de l’)',
+        'Pyramiden Spitze (Tirol)',
+        'Pointe de Tcholeire (2440 m)',
+        'Mont (Col de la Croix Chabaud)',
+        'Pointe de la Galise',
+    ],
+)
+def test_unreverse_leaves_other_names(name):
+    assert places.unreverse(name) == name
+    assert places.reversed_summit(name) is None
+
+
+def test_reversed_summit_is_the_head_only():
+    assert places.reversed_summit('Giradili (Punta) – Wolfgang Gullich') == (
+        'Punta Giradili'
+    )
+
+
+def test_saint_is_spelled_out():
+    assert places.full_key('Pointe St-Jacques') == places.full_key(
+        'Pointe Saint Jacques'
+    )
+    assert places.full_key('Ste Foy') == places.full_key('Sainte-Foy')
+    assert places.full_key('Stein') != places.full_key('Saintein')
+
+
 def test_different_names_stay_apart():
     assert places.full_key('Grand Combin') != places.full_key('Combin')
     assert places.full_key('Pointe de la Galise') != places.full_key('Galise')

@@ -18,10 +18,16 @@ from c2corg_api.web.errors import error_response
 
 # the headers a client may send and read (cors_policy['headers'])
 SUPPORTED_HEADERS = ['Content-Type']
+# also readable, on the answers that carry them: when to retry a 429 or a 503
+RETRY_HEADERS = ['Retry-After']
 
 
 def origin_allowed(origin):
-    return any(fnmatch.fnmatchcase(origin, o) for o in cors_policy['origins'])
+    # the configured origins, and the origin of the API's own documentation
+    # (/docs, web.openapi), whose "Try it out" sends an Origin on its writes
+    return origin in cors_policy.get('docs_origins', ()) or any(
+        fnmatch.fnmatchcase(origin, o) for o in cors_policy['origins']
+    )
 
 
 def _route_methods(app, path):
@@ -49,10 +55,12 @@ class CorsMiddleware(BaseHTTPMiddleware):
             if origin and origin_allowed(origin):
                 response.headers['Access-Control-Allow-Origin'] = origin
         if not preflight:
-            # also on the 404 of a preflight to an unknown path
-            response.headers['Access-Control-Expose-Headers'] = ', '.join(
-                SUPPORTED_HEADERS
-            )
+            # also on the 404 of a preflight to an unknown path; Retry-After
+            # on the answers that carry it (429, 503), as the proxy does
+            exposed = SUPPORTED_HEADERS + [
+                h for h in RETRY_HEADERS if h.lower() in response.headers
+            ]
+            response.headers['Access-Control-Expose-Headers'] = ', '.join(exposed)
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         if request.method == 'HEAD':
             # the headers of the GET answer, without its body

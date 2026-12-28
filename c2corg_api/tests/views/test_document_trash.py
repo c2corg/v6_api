@@ -1,6 +1,7 @@
 import datetime
 import json
 from collections import Counter
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 import pytest
@@ -10,6 +11,11 @@ from sqlalchemy.sql.expression import literal_column
 from sqlalchemy.sql.functions import func
 
 from c2corg_api.models import Base
+from c2corg_api.models.cache_version import (
+    continue_cache_versions,
+    get_cache_versions,
+    update_cache_version,
+)
 from c2corg_api.models.deleted_document import RETENTION, DeletedDocument
 from c2corg_api.models.document import (
     ArchiveDocument,
@@ -20,6 +26,8 @@ from c2corg_api.models.document import (
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
 from c2corg_api.models.document_topic import DocumentTopic
 from c2corg_api.models.es_sync import ESDeletedDocument, ESDeletedLocale
+from c2corg_api.models.image_duplicate import DismissedImageDuplicate
+from c2corg_api.models.missing_access import DismissedMissingAccess
 from c2corg_api.models.route import ArchiveRoute
 from c2corg_api.models.waypoint import WaypointLocale
 from c2corg_api.tests import auth_headers
@@ -30,7 +38,7 @@ from c2corg_api.tests.views.test_document_delete import (  # noqa: F401
     docs,
 )
 from c2corg_api.views.document import update_version
-from c2corg_api.views.document_trash import forget_user
+from c2corg_api.views.document_trash import _history, forget_user
 
 # the tables a deletion and a restoring change besides the documents
 NOT_COMPARED = {
@@ -170,6 +178,83 @@ def test_restore_merged_documents(client, session, docs):  # noqa: F811
 
     session.expire_all()
     assert session.get(Document, merged_id).redirects_to == docs.outing1.document_id
+
+
+def test_restore_not_served_from_the_cache(client, session, docs):  # noqa: F811
+    # the texts it had before are still in the cache, and in the browsers
+    document_id = docs.book1.document_id
+    locale = docs.book1.locales[0]
+    url = f'/books/{document_id}?l={locale.lang}'
+    title = locale.title
+    etags = []
+    for text in [*(f'Removed by a moderator {i}' for i in range(6)), title]:
+        # not with the ORM: it would be a version of the text without archive
+        session.query(DocumentLocale).filter(
+            DocumentLocale.document_id == document_id,
+            DocumentLocale.lang == locale.lang,
+        ).update({DocumentLocale.title: text}, synchronize_session=False)
+        update_cache_version(docs.book1)
+        etags.append(client.get(url, status=200).headers['ETag'])
+
+    _delete(client, document_id)
+    _restore(client, _entry(session, document_id).id)
+
+    for etag in etags:
+        response = client.get(url, headers={'If-None-Match': etag}, status=200)
+        assert response.json['locales'][0]['title'] == title
+
+
+def test_deleted_document_gone_until_restored(client, session, docs):  # noqa: F811
+    # a deleted document answers 410 Gone, in every form the UI reads it in, and a
+    # document that never existed 404; restored, it is there again
+    document_id = docs.route3.document_id
+    urls = [
+        f'/routes/{document_id}',
+        f'/routes/{document_id}?l=fr',
+        f'/routes/{document_id}?cook=fr',
+    ]
+    _delete(client, document_id)
+
+    for url in urls:
+        response = client.get(url, status=410)
+        assert response.json['errors'][0]['description'] == 'document deleted'
+    client.get('/routes/9999999', status=404)
+    client.get('/routes/9999999?cook=fr', status=404)
+
+    _restore(client, _entry(session, document_id).id)
+
+    for url in urls:
+        client.get(url, status=200)
+
+
+@pytest.mark.parametrize('kept_before', [False, True])
+def test_restore_continues_the_cache_versions(client, session, docs, kept_before):  # noqa: F811
+    # outing1b redirects to outing1: deleted and restored with it
+    ids = [docs.outing1.document_id, docs.outing1b.document_id]
+    update_cache_version(docs.outing1)
+    # restored twice at once: the time alone would give the same version
+    for _ in range(2):
+        former = get_cache_versions(ids)
+        _delete(client, ids[0])
+        entry = _entry(session, ids[0])
+        if kept_before:
+            entry.snapshot = {
+                k: v for k, v in entry.snapshot.items() if k != 'cache_versions'
+            }
+            session.flush()
+        _restore(client, entry.id)
+        versions = get_cache_versions(ids)
+        assert all(versions[id] > former[id] for id in ids)
+        if kept_before:
+            break
+
+
+def test_cache_version_never_lowered(session, docs):  # noqa: F811
+    document_id = docs.book1.document_id
+    continue_cache_versions([document_id], {document_id: 100})
+    update_cache_version(docs.book1)
+    continue_cache_versions([document_id], {document_id: 100})
+    assert get_cache_versions([document_id]) == {document_id: 102}
 
 
 def test_restore_former_main_waypoint(client, session, user_ids, docs):  # noqa: F811
@@ -346,6 +431,8 @@ def test_list_and_details(client, session, docs):  # noqa: F811
     assert outing['lang'] is None
     assert outing['deleted_by']['forum_username'] == 'moderator'
     assert outing['author']['forum_username'] == 'contributor'
+    assert outing['deleted_by']['moderator'] is True
+    assert outing['author']['moderator'] is False
     assert outing['created_at'] is not None
     assert outing['fields'] == {
         'date_start': '2016-01-01',
@@ -442,12 +529,14 @@ def test_list_filters(client, session, user_ids, docs):  # noqa: F811
     _delete(client, docs.waypoint3.document_id, 'fr')
     _delete(client, docs.outing1.document_id)
     contributor, moderator = user_ids['contributor'], user_ids['moderator']
-    # deleted before
+    today = datetime.datetime.now(datetime.UTC).date()
+    # deleted two days ago: relative to today, the listing hides the entries
+    # older than RETENTION
+    before = today - datetime.timedelta(days=2)
     _entry(session, docs.article1.document_id).deleted_at = datetime.datetime(
-        2026, 11, 2, 12, tzinfo=datetime.UTC
+        before.year, before.month, before.day, 12, tzinfo=datetime.UTC
     )
     session.flush()
-    today = datetime.datetime.now(datetime.UTC).date()
 
     def listed(query):
         body = client.get(
@@ -463,11 +552,12 @@ def test_list_filters(client, session, user_ids, docs):  # noqa: F811
     ]
     assert listed(f'deleted_by={contributor}') == []
     assert len(listed(f'deleted_by={moderator}')) == 3
-    assert listed('deleted_since=2026-11-01&deleted_until=2026-11-02') == [
+    day_before = before - datetime.timedelta(days=1)
+    assert listed(f'deleted_since={day_before}&deleted_until={before}') == [
         (docs.article1.document_id, None)
     ]
     assert len(listed(f'deleted_since={today}')) == 2
-    assert listed('deleted_until=2026-11-01') == []
+    assert listed(f'deleted_until={day_before}') == []
 
     for query in ('type=q', 'author=me', 'deleted_since=yesterday'):
         client.get('/documents/deleted?' + query, headers=_moderator(), status=422)
@@ -559,7 +649,6 @@ def test_versions_after_restore(client, session, docs):  # noqa: F811
 
 
 def test_delete_without_keeping(client, session, settings, queue_config, docs):  # noqa: F811
-    from types import SimpleNamespace
 
     from c2corg_api.views.document_delete import _delete as delete
 
@@ -572,6 +661,33 @@ def test_delete_without_keeping(client, session, settings, queue_config, docs): 
 
     assert not _exists(session, document_id)
     assert _entry(session, document_id) is None
+
+
+def test_history_of_versions_written_together():
+    # the versions written in one transaction share its date: the first one
+    # written is the author, whatever the order of the kept rows
+    written_at = '2026-12-22T10:00:00+00:00'
+    entry = SimpleNamespace(
+        document_id=1,
+        lang=None,
+        snapshot={
+            'tables': {
+                DocumentVersion.__table__.fullname: [
+                    {'document_id': 1, 'lang': 'en', 'history_metadata_id': 8},
+                    {'document_id': 1, 'lang': 'en', 'history_metadata_id': 7},
+                ],
+                HistoryMetaData.__table__.fullname: [
+                    {'id': 8, 'user_id': 2, 'written_at': written_at},
+                    {'id': 7, 'user_id': 4, 'written_at': written_at},
+                ],
+            }
+        },
+    )
+
+    history = _history(entry)
+
+    assert history['author_id'] == 4
+    assert history['last_edited_by_id'] == 2
 
 
 def test_forget_user_alone(client, session, user_ids, docs):  # noqa: F811
@@ -619,6 +735,39 @@ def test_forget_user_others_untouched(client, session, user_ids, docs):  # noqa:
     assert forget_user(user_ids['moderator'], user_ids['contributor']) == (0, 0)
 
     assert _entry(session, docs.outing1.document_id) is not None
+
+
+def test_forget_user_who_dismissed(client, session, user_ids, docs):  # noqa: F811
+    """The decisions of a moderator are kept without their author."""
+    moderator = user_ids['moderator']
+    image_id = docs.image1.document_id
+    other_id = docs.article1.document_id
+    session.add_all(
+        [
+            DismissedImageDuplicate(
+                image1_id=min(image_id, other_id),
+                image2_id=max(image_id, other_id),
+                dismissed_by=moderator,
+            ),
+            DismissedMissingAccess(
+                document_id=image_id, reason='By boat', dismissed_by=moderator
+            ),
+        ]
+    )
+    session.flush()
+    _image_service.calls = []
+    with HTTMock(_image_service):
+        _delete(client, image_id)
+
+    assert forget_user(moderator, user_ids['contributor2']) == (0, 1)
+
+    session.expire_all()
+    tables = _entry(session, image_id).snapshot['tables']
+    (pair,) = tables['guidebook.dismissed_image_duplicates']
+    (dismissed,) = tables['guidebook.dismissed_missing_accesses']
+    assert pair['dismissed_by'] is None
+    assert dismissed['dismissed_by'] is None
+    assert dismissed['reason'] == 'By boat'
 
 
 def test_merge_user_accounts(client, session, user_ids, queue_config, docs):  # noqa: F811
@@ -774,7 +923,6 @@ def test_no_image_deleted_without_keeping(
     outing_images,
     docs,  # noqa: F811
 ):
-    from types import SimpleNamespace
 
     from c2corg_api.views.document_delete import _delete as delete
 
@@ -855,6 +1003,7 @@ def test_images_of_deletion_texts(client, session, docs):  # noqa: F811
         'document_id': route_id,
         'document_type': 'r',
         'title': docs.route1.locales[0].title,
+        'title_prefix': docs.route1.locales[0].title_prefix,
         'langs': [docs.route1.locales[0].lang],
     }
     assert body['embedded_in'] == [route1]

@@ -17,11 +17,11 @@ File names are snake case: `sorties_j2_c1_l200.json`, `routes_id57949.json`,
 `manifest.json`:
 
 ```json
-{"source": "gulliver", "recorded_at": "2026-11-24", "synthetic": true,
- "note": "built from DATA_SOURCES.md 1.3; site behind a Cloudflare challenge from the sandbox",
- "entries": [{"url": "https://www.gulliver.it/wp-json/gulliver/mobile/commentglobal",
-              "params": {"page": "1"}, "status": 200,
-              "content_type": "application/json", "file": "commentglobal_page1.json"}]}
+{"source": "gulliver", "recorded_at": "2026-11-27", "synthetic": false,
+ "note": "Report and route pages of the live site",
+ "entries": [{"url": "https://www.gulliver.it/wp-json/gulliver/front_page/comments",
+              "params": {"sorting": "id"}, "status": 200,
+              "content_type": "application/json", "file": "comments_sortingid.json"}]}
 ```
 
 Matching: same scheme, host and path, and every param of the entry (compared
@@ -47,8 +47,8 @@ c2corg_api.partners shapes` to see what changed.
 
 | Source | From the dev sandbox | Fixtures in M1 |
 |---|---|---|
-| skitour.fr | reachable with an API key (`cle` header, `SKITOUR_API_KEY` or `SKITOUR_API_KEY_FILE`) | recorded 2026-11-25 (`skitour/`, `synthetic: false`) |
-| gulliver.it | 403 Cloudflare "Just a moment..." JS challenge from cloud addresses; reachable from a home connection (camptocamp User-Agent) | recorded 2026-11-27 (`gulliver/`, texts redacted, authors pseudonymised) + `gulliver_synthetic/` |
+| skitour.fr | reachable with an API key (`cle` header, `SKITOUR_API_KEY`) | recorded 2026-11-25 (`skitour/`, `synthetic: false`) |
+| gulliver.it | 403 Cloudflare "Just a moment..." JS challenge from cloud addresses; reachable from a home connection (camptocamp User-Agent) | public pages recorded 2026-12-24 (`gulliver/`, trimmed to the selectors, texts redacted, authors pseudonymised) + `gulliver_synthetic/` |
 | gipfelbuch.ch | reachable | recorded 2026-11-25 (HTML, trimmed to the selectors of the adapter) |
 | bivouak.net | reachable | lists and detail pages recorded 2026-11-25, RSS feed 2026-11-27 (HTML and RSS, trimmed to the selectors of the adapter, 3 cards per list and 10 feed items: `RECORD_LIMITS`) |
 | skitourenportal.eu | reachable without `www` | recorded 2026-11-25 (HTML, trimmed to the selectors, authors pseudonymised) |
@@ -77,9 +77,10 @@ directories so that `record skitour` never overwrites them.
 
 `skitour/` is a real recording (2026-11-25, `python -m c2corg_api.partners record
 skitour`, 1 request, trimmed to `REQUIRED_PATHS`: no `recit`, `cond`, `photos`,
-`participants`, `topos`, `gpx`; the `cle` header is never recorded). Real format:
+`participants`, `encoded`; of the GPX file of an outing only its link, `gpx`; the `cle` header is never recorded). Real format:
 every value is a string, `date` an epoch at 00:00 Paris time, coordinates
-`lat`/`lng`, the start point `depart`, `sommets` may be missing or null.
+`lat`/`lng`, the start point `depart`, `sommets` may be missing or null (the ids of the summits and of the start are
+not read, so not kept).
 The author pseudos are replaced by `user1`, `user2`... (`PSEUDONYMISE_PATHS`); the titles are what the adapter reads.
 
 `skitour_synthetic/` (`synthetic: true`, note starts with `SYNTHETIC EDGE CASES`)
@@ -100,17 +101,30 @@ assertions of `test_bivouak.py` on counts and ids change with it.
 
 ## gulliver: real recording and synthetic edge cases
 
-`gulliver/` is a real recording (2026-11-27, `python -m c2corg_api.partners record gulliver --since 2026-09-20`,
-44 requests): the 5 pages of `commentglobal`, the front page fragment (`comments_sortingid.json`: the JSON with its
-HTML trimmed to the report links), 14 reports read with `comments?id=` and the 24 routes of the ski reports. The texts
-are `[text N chars]`, the authors `user1`, `user2`...; of the tracks only the GPX links are kept. The early `--since`
-makes the recording hold every report the front page links to, so that the job of the demo (which asks 16 days back)
-finds them all; `shapes --offline` replays it with the default 7 days. `challenge_403.html` is a Cloudflare page kept
-by hand for the block tests (also used by the bivouak tests).
+`gulliver/` holds real pages of the site, trimmed to `REQUIRED_SELECTORS`: the pages of 40 reports and of 30 of their
+routes (2 listed reports kept on each), read on 2026-12-24. The reports are among those of a recording of the mobile API the adapter used before (2026-11-27,
+the `recorded_at` of the manifest; that API answers 403 since December 2026), and the two front page fragments
+(`comments_sortingid.json`, `comments_sortingdate.json`) were rebuilt from the report links of that recording. The
+authors are `user1`, `user2`..., the free texts `[text N chars]`. `python -m c2corg_api.partners record gulliver`
+refreshes them with the reports of the day, so the assertions of `test_gulliver.py` and of the end-to-end test on counts
+and ids change with it. A recording drops the `data-id` of the block of a report, which a report asked alone is checked
+against: the test adds it back. `challenge_403.html` is a Cloudflare page kept by hand for the block tests (also used by
+the bivouak tests).
+
+The eight `route_id<id>.html` are route pages of every kind of activity (MTB, hiking, climbing, mountaineering, via
+ferrata, ice...), trimmed the same way, for the fields a ski route does not have. They are not in the manifest:
+`test_gulliver.py` reads them directly.
 
 `gulliver_synthetic/` (`synthetic: true`, note starts with `SYNTHETIC EDGE CASES`) is hand-written in the same format
-for what the recording does not hold: a steep grade, an empty route skeleton, unsafe GPX links, broken items, a failing
-route, an empty report detail. It is only used by `tests/partners/test_gulliver.py`; never re-record it.
+for what the recording does not hold: a steep grade, a removed route and report, unsafe GPX links, a page that is not a
+report, a failing route, an unmapped activity, an old link. It is only used by `tests/partners/test_gulliver.py`; never
+re-record it.
+
+## skitour_tracks: synthetic GPX files
+
+`skitour_tracks/` (`synthetic: true`) is the same for skitour.fr: made-up loops at the GPX links
+(`https://skitour.fr/sorties/gpx/<id>.gpx`) of the three newest outings with a GPX of the `skitour/` recording, one of
+them with a fake author, time and heart rate. The real files of the authors are never committed.
 
 ## gulliver_tracks: synthetic GPX files
 

@@ -53,12 +53,7 @@
         "lift_access": "null",
         "locales": [
           {
-            "access": {
-              "any_of": [
-                "\"null\"",
-                "\"str\""
-              ]
-            },
+            "access": "null",
             "access_period": "null",
             "description": "null",
             "external_resources": "null",

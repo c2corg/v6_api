@@ -1,6 +1,7 @@
 """current_user() accepts and rejects the same tokens as the view routes."""
 
 import datetime
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -34,14 +35,17 @@ class Users:
 
 
 @pytest.fixture
-def users(client, user_ids) -> Users:
-    """Add the probe route (once) and return the ids of the users."""
+def users(client, user_ids) -> Iterator[Users]:
+    """Add the probe route and return the ids of the users."""
+    # removed after the test: the application is shared by the whole run
     fastapi_app = client.app
-    if not any(getattr(r, 'path', None) == PROBE for r in fastapi_app.router.routes):
-        fastapi_app.add_api_route(PROBE, whoami, methods=['GET'])
+    fastapi_app.add_api_route(PROBE, whoami, methods=['GET'])
     contributor = user_ids['contributor']
     moderator = user_ids['moderator']
-    return Users(contributor=contributor, moderator=moderator)
+    yield Users(contributor=contributor, moderator=moderator)
+    fastapi_app.router.routes[:] = [
+        r for r in fastapi_app.router.routes if getattr(r, 'path', '') != PROBE
+    ]
 
 
 def _add_token(session, value, user_id, expire):

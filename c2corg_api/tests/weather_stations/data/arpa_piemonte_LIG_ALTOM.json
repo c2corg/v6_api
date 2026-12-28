@@ -1,0 +1,15 @@
+{"IDRETE_CODSTAZ": "LIG_ALTOM", "ANAGRAFICA": {"IDRETE": "LIG", "CODSTAZ": "ALTOM", "DENOMINAZIONE": "Alto - Madonna Del Lago", "LAT": 44.12275, "LON": 7.99653, "TIPO": "THPN", "ISTAT": "004005", "COMUNE": "Alto", "PROVINCIA": "Cuneo", "SIGLA_PROVINCIA": "CN", "REGIONE": "PIEMONTE", "QUOTA": 1095.0, "CORSO_ACQUA": "Pennavaira", "ZERO_IDROMETRICO": "", "SOGLIA_PRE": "", "SOGLIA_GUARDIA": "", "SOGLIA_PERICOLO": "", "BACINO_PLUV": "Centa", "NOTE_STAZ": "", "IDRETE_CODSTAZ": "LIG_ALTOM"}, "DATI_STAT": {"T_LAST": 13.7, "T_LAST_DATA": "2026-12-24 20:30", "HS_LAST": 0.0, "HS_LAST_DATA": "2026-12-24 20:30"}, "DATI": {
+"DATA_ORA": ["2026-12-21 00:00", "2026-12-21 00:30", "2026-12-21 01:00", "2026-12-24 20:00", "2026-12-24 20:30"],
+"T": [3.3, 3.1, 3.3, 14.0, 13.7],
+"RH": [99.0, 100.0, 99.0, 19.0, 21.0],
+"P_1H": [0.0, 0.0, 0.0, 0.0, 0.0],
+"P_3H": [0.0, 0.0, 0.0, 0.0, 0.0],
+"P_24H": [38.0, 31.2, 19.6, 0.0, 0.0],
+"VV": [null, null, null, null, null],
+"DD": [null, null, null, null, null],
+"VVR": [null, null, null, null, null],
+"DDR": [null, null, null, null, null],
+"HS": [1.0, 1.0, 1.0, 0.0, 0.0],
+"I": [null, null, null, null, null],
+"I_STATO": [4.0, 4.0, 4.0, 4.0, 4.0]
+}}

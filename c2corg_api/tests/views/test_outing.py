@@ -522,12 +522,15 @@ def test_get_sort_numeric_enum(client, session, docs):
     assert response_ids == outing_ids
 
 
-def test_get_sort_error(client, session, docs):
-    """Test failure of request (status 500) if an unknown
-    keyword is used.
-    """
+def test_get_sort_unknown_key_ignored(client, session, docs):
+    """Test that an unknown sort key is ignored."""
     reset_search_index(session)
-    client.get(OUTINGS.prefix + '?sort=-elevation_axess', status=500)
+    response = client.get(OUTINGS.prefix + '?sort=-elevation_axess', status=200)
+    response_ids = {d['document_id'] for d in response.json['documents']}
+    outing_ids = {
+        d.document_id for d in [docs.outing, docs.outing2, docs.outing3, docs.outing4]
+    }
+    assert response_ids == outing_ids
 
 
 def test_get_version_without_activity(client, session, docs):
@@ -1419,6 +1422,55 @@ def test_put_keep_default_geom_same_track(client, user_ids, docs):
     body = client.get(url, headers=headers, status=200).json
     assert body['elevation_max'] == 1700
     _assert_default_geometry(body, x=635000, y=5723000)
+
+
+def test_put_new_elevations_only(client, user_ids, docs):
+    """Tests that a track which only got new elevations is saved, and that
+    one sent without them keeps the stored ones.
+    """
+    headers = auth_headers(username='moderator')
+    url = OUTINGS.prefix + '/' + str(docs.outing.document_id)
+
+    def put_track(positions):
+        outing = client.get(url, headers=headers, status=200).json
+        track = {'type': 'LineString', 'coordinates': positions}
+        body = _put_geometry_body(
+            docs,
+            user_ids,
+            {
+                'version': outing['geometry']['version'],
+                'geom_detail': json.dumps(track),
+                # moved by hand: kept with an unchanged track in 2D
+                'geom': '{"type": "Point", "coordinates": [635000, 5723000]}',
+            },
+        )
+        body['document']['version'] = outing['version']
+        body['document']['locales'][0]['version'] = outing['locales'][0]['version']
+        send_json(client, 'put', url, body, headers=headers, status=200)
+
+        saved = client.get(url, headers=headers, status=200).json
+        _assert_default_geometry(saved, x=635000, y=5723000)
+        geometry = saved['geometry']
+        return (geometry['version'], json.loads(geometry['geom_detail']))
+
+    version, track = put_track([[635956, 5723604, 0], [635966, 5723644, 0]])
+    assert [position[2] for position in track['coordinates']] == [0, 0]
+
+    new_version, track = put_track([[635956, 5723604, 1500], [635966, 5723644, 1520]])
+    assert new_version == version + 1
+    assert [position[2] for position in track['coordinates']] == [1500, 1520]
+
+    last_version, track = put_track([[635956, 5723604], [635966, 5723644]])
+    assert last_version == new_version
+    assert [position[2] for position in track['coordinates']] == [1500, 1520]
+
+    # new elevations sent without the times of the stored track
+    put_track([[635956, 5723604, 1500, 1000], [635966, 5723644, 1520, 1040]])
+    _, track = put_track([[635956, 5723604, 1600], [635966, 5723644, 1620]])
+    assert track['coordinates'] == [
+        [635956, 5723604, 1600, 1000],
+        [635966, 5723644, 1620, 1040],
+    ]
 
 
 def test_put_new_track_updates_default_geom(client, session, user_ids, docs):

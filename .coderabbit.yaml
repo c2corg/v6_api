@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+inheritance: true
+reviews:
+  path_filters:
+    # recorded and hand-written pages of the partner sites: nothing to review, and past the file limit
+    - "!c2corg_api/tests/**/fixtures/**"
+    - "!c2corg_api/tests/**/backfill_fixtures/**"

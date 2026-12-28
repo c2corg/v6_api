@@ -91,7 +91,7 @@ def test_out_of_range_outing_is_a_422():
             'type': 'less_than_equal',
             'loc': ['body', 'height_diff_up'],
             'msg': 'Greater than maximum value 32767',
-            'input': 35000,
+            # no `input`: the values sent are not answered back
             'ctx': {'le': 32767},
         }
     ]

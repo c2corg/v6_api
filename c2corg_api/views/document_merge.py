@@ -1,20 +1,24 @@
+import logging
+
 from sqlalchemy import not_
-from sqlalchemy.sql.expression import and_, or_
+from sqlalchemy.sql.expression import and_, exists, or_, select
 from sqlalchemy.sql.functions import func
 
+from c2corg_api import process_new_waypoint
 from c2corg_api.models import DBSession
 from c2corg_api.models.association import Association, AssociationLog
 from c2corg_api.models.cache_version import (
     update_cache_version_direct,
     update_cache_version_full,
 )
-from c2corg_api.models.document import Document, UpdateType
+from c2corg_api.models.document import Document, DocumentGeometry, UpdateType
 from c2corg_api.models.favourite import Favourite, FavouriteLog
 from c2corg_api.models.feed import DocumentChange
 from c2corg_api.models.image import IMAGE_TYPE
 from c2corg_api.models.route import Route
 from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.models.waypoint import WAYPOINT_TYPE, Waypoint
+from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 from c2corg_api.schemas.base import Schema, body_validator
 from c2corg_api.schemas.types import Int
 from c2corg_api.search.notify_sync import notify_es_syncer
@@ -23,6 +27,9 @@ from c2corg_api.views.document_unmerge import keep_merge
 from c2corg_api.views.image import delete_all_files_for_image
 from c2corg_api.views.resource import write
 from c2corg_api.views.waypoint import update_linked_route_titles
+from c2corg_api.web.responses import Empty
+
+log = logging.getLogger(__name__)
 
 
 class MergeSchema(Schema):
@@ -128,6 +135,8 @@ def merge_documents(request):
     - Update the cache version of the source document.
     - Update the cache version of the target document and its associations.
     - Removes the feed entries of the source document.
+    - The public transport stops of a target access waypoint without any are
+      searched, when the source has some.
 
 
     Request:
@@ -142,6 +151,10 @@ def merge_documents(request):
     source_document_id = request.validated['source_document_id']
     target_document_id = request.validated['target_document_id']
     source_doc = DBSession.get(Document, source_document_id)
+
+    # first: the merge locks no row while Navitia answers
+    if source_doc.type == WAYPOINT_TYPE:
+        _search_missing_stopareas(source_document_id, target_document_id)
 
     # kept before anything changes, to undo the merge
     keep_merge(request, source_document_id, target_document_id, source_doc.type)
@@ -185,6 +198,46 @@ def merge_documents(request):
     notify_es_syncer(request.registry.queue_config)
 
     return {}
+
+
+def _search_missing_stopareas(source_document_id, target_document_id):
+    """Search the stops of a target access waypoint without any.
+
+    The stops of the source are not copied, their walking distances are those
+    of its position. They are left: no document leads to them any more, and
+    the source has them again if the merge is undone.
+    """
+    # The calls to Navitia are paid. The merge does not move the target: the
+    # stops it already has are still right. And when the source has none
+    # either, the routes it brings lose nothing.
+    target_type = DBSession.execute(
+        select(Waypoint.waypoint_type).where(Waypoint.document_id == target_document_id)
+    ).scalar()
+    if (
+        target_type != 'access'
+        or not _has_stopareas(source_document_id)
+        or _has_stopareas(target_document_id)
+    ):
+        return
+    geometry = DBSession.get(DocumentGeometry, target_document_id)
+    if geometry is None:
+        return
+    # whatever goes wrong with Navitia, the documents are merged. The savepoint
+    # keeps the transaction usable after a failed statement
+    try:
+        with DBSession.begin_nested():
+            process_new_waypoint(None, DBSession.connection(), geometry)
+    except Exception:
+        log.exception(
+            'Public transports of waypoint %d not searched after a merge',
+            target_document_id,
+        )
+
+
+def _has_stopareas(waypoint_id):
+    return DBSession.query(
+        exists().where(WaypointStoparea.waypoint_id == waypoint_id)
+    ).scalar()
 
 
 def _redirect_merged_documents(source_document_id, target_document_id):
@@ -356,3 +409,7 @@ def _remove_feed_entry(source_document_id):
     DBSession.query(DocumentChange).filter(
         DocumentChange.document_id == source_document_id
     ).delete()
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+merge_documents.response_schema = Empty

@@ -76,5 +76,6 @@ def account_not_validated(e):
 
 
 def http_error(e):
-    """Answer an HTTP error as Pyramid did: its title and detail."""
-    return error_response([('body', e.title, e.detail)], e.code)
+    """Answer an HTTP error as Pyramid did: its title, detail and headers."""
+    # e.g. the Retry-After of a 503
+    return error_response([('body', e.title, e.detail)], e.code, e.headers or None)

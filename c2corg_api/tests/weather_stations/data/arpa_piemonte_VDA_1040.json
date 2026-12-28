@@ -1,0 +1,15 @@
+{"IDRETE_CODSTAZ": "VDA_1040", "ANAGRAFICA": {"IDRETE": "VDA", "CODSTAZ": "1040", "DENOMINAZIONE": "Bionaz - Place Moulin", "LAT": 45.8997, "LON": 7.49137, "TIPO": "THPVN", "ISTAT": "02007010", "COMUNE": "Bionaz", "PROVINCIA": "Aosta", "SIGLA_PROVINCIA": "AO", "REGIONE": "Valle d'Aosta", "QUOTA": 1979.0, "CORSO_ACQUA": "", "ZERO_IDROMETRICO": "", "SOGLIA_PRE": "", "SOGLIA_GUARDIA": "", "SOGLIA_PERICOLO": "", "BACINO_PLUV": "torrente Buthier", "NOTE_STAZ": "", "IDRETE_CODSTAZ": "VDA_1040"}, "DATI_STAT": {"T_LAST": 5.2, "T_LAST_DATA": "2026-12-24 19:30", "HS_LAST": 21.0, "HS_LAST_DATA": "2026-12-24 19:30"}, "DATI": {
+"DATA_ORA": ["2026-12-21 00:00", "2026-12-21 00:30", "2026-12-24 06:30", "2026-12-24 07:00", "2026-12-24 07:30", "2026-12-24 19:30", "2026-12-24 20:00"],
+"T": [-3.8, -4.0, 4.4, 3.6, 3.2, 5.2, null],
+"RH": [79.0, 78.0, 57.0, 64.0, 67.0, 34.0, null],
+"P_1H": [0.0, 0.0, null, null, null, 0.7, 0.3],
+"P_3H": [0.0, 0.0, 0.0, 0.0, 0.0, 1.1, 1.1],
+"P_24H": [0.0, 0.0, 0.0, 0.0, 0.0, 1.1, 1.1],
+"VV": [6.4, 6.6, 18.0, 4.9, 0.6, 24.5, null],
+"DD": [47.0, 48.0, 108.0, 100.0, 82.0, 107.0, null],
+"VVR": [9.4, 9.7, 47.5, 18.0, 16.2, 52.6, null],
+"DDR": [53.0, 70.0, 107.0, 102.0, 275.0, 107.0, null],
+"HS": [34.0, 34.0, 22.0, 22.0, 22.0, 21.0, null],
+"I": [null, null, null, null, null, null, null],
+"I_STATO": [4.0, 4.0, 4.0, 4.0, 4.0, 4.0, 4.0]
+}}

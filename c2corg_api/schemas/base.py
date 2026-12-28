@@ -45,9 +45,15 @@ class Schema(BaseModel):
 def validation_errors(error):
     """Return the errors of the body, as FastAPI answers them."""
     # as FastAPI's validation of a body: in the body, without the url of
-    # pydantic's documentation, and in JSON (ctx may hold an exception)
+    # pydantic's documentation, and in JSON (ctx may hold an exception); but
+    # without the values sent (`input`): the error of a missing key holds the
+    # whole body (a password with it), and a number out of the range of JSON
+    # (`1e1000`, read as inf) would fail the answer
     return jsonable_encoder(
-        [{**e, 'loc': ('body', *e['loc'])} for e in error.errors(include_url=False)]
+        [
+            {**{k: v for k, v in e.items() if k != 'input'}, 'loc': ('body', *e['loc'])}
+            for e in error.errors(include_url=False)
+        ]
     )
 
 

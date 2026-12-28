@@ -42,7 +42,11 @@ from c2corg_api.models import Base, DBSession
 from c2corg_api.models.area import Area
 from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.association import Association, AssociationLog
-from c2corg_api.models.cache_version import update_cache_version_full
+from c2corg_api.models.cache_version import (
+    continue_cache_versions,
+    get_cache_versions,
+    update_cache_version_full,
+)
 from c2corg_api.models.common.attributes import default_langs
 from c2corg_api.models.common.document_types import (
     ARTICLE_TYPE,
@@ -69,6 +73,7 @@ from c2corg_api.models.favourite import Favourite, FavouriteLog
 from c2corg_api.models.feed import DocumentChange, update_langs_of_changes
 from c2corg_api.models.image import Image
 from c2corg_api.models.image_duplicate import DismissedImageDuplicate
+from c2corg_api.models.missing_access import DismissedMissingAccess
 from c2corg_api.models.route import ArchiveRoute
 from c2corg_api.models.topo_map_association import TopoMapAssociation
 from c2corg_api.models.user import User
@@ -77,6 +82,7 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.forum import hide_topics
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses.moderation import Restored
 
 # the version of the snapshot format
 FORMAT = 1
@@ -100,6 +106,7 @@ OPTIONAL_TABLES = {
         DocumentChange.__table__,
         DocumentTopic.__table__,
         DismissedImageDuplicate.__table__,
+        DismissedMissingAccess.__table__,
     )
 }
 
@@ -122,6 +129,8 @@ class Snapshot:
         # the personal images deleted with the document (see
         # views.document_delete.personal_images_deleted_with)
         self.deleted_images = []
+        # the versions of the documents in the cache: {document id: version}
+        self.cache_versions = {}
 
     def capture(self, model, condition):
         """Keep the rows of the table of a model that match a condition."""
@@ -157,6 +166,7 @@ class Snapshot:
             'main_waypoint_of': {str(k): v for k, v in self.main_waypoint_of.items()},
             'redirects_of': {str(k): v for k, v in self.redirects_of.items()},
             'deleted_images': self.deleted_images,
+            'cache_versions': {str(k): v for k, v in self.cache_versions.items()},
         }
 
 
@@ -202,6 +212,9 @@ def keep_deleted_document(request, document_id, document_type, image_ids=()):
         for image_id in image_ids:
             _capture_document(snapshot, image_id, IMAGE_TYPE, redirecting=False)
     snapshot.deleted_images = list(image_ids)
+    snapshot.cache_versions = get_cache_versions(
+        [row['document_id'] for row in snapshot.tables['guidebook.documents']]
+    )
     _add_entry(request, snapshot, document_id, document_type, None)
     hide_topics(request, _topic_ids(snapshot.as_json()), hidden=True)
 
@@ -318,6 +331,7 @@ def _capture_document(snapshot, document_id, document_type, redirecting):
     snapshot.capture(AreaAssociation, of_document)
     snapshot.capture(Favourite, of_document)
     snapshot.capture(FavouriteLog, of_document)
+    snapshot.capture(DismissedMissingAccess, of_document)
     if document_type == IMAGE_TYPE:
         snapshot.capture(
             DismissedImageDuplicate,
@@ -427,9 +441,12 @@ def restore(request, entry):
     DBSession.expire_all()
     document = DBSession.get(Document, document_id)
     if entry.lang is None:
+        restored_ids = [row['document_id'] for row in tables['guidebook.documents']]
+        # the entries kept before have no `cache_versions`
+        versions = entry.snapshot.get('cache_versions', {})
+        continue_cache_versions(restored_ids, {int(k): v for k, v in versions.items()})
         # a deletion not yet synced would remove the document from the index
         # after it is restored
-        restored_ids = [row['document_id'] for row in tables['guidebook.documents']]
         DBSession.query(ESDeletedDocument).filter(
             ESDeletedDocument.document_id.in_(restored_ids)
         ).delete(synchronize_session=False)
@@ -743,14 +760,16 @@ def _history(entry):
         and (entry.lang is None or row['lang'] == entry.lang)
     ]
     ids = {row['history_metadata_id'] for row in version_rows}
-    changes = sorted(
-        (
-            (datetime.fromisoformat(row['written_at']), row['user_id'])
+    # by date, then by id: the versions written in one transaction share its
+    # date (now()), the id gives their order
+    changes = [
+        (written_at, user_id)
+        for written_at, _, user_id in sorted(
+            (datetime.fromisoformat(row['written_at']), row['id'], row['user_id'])
             for row in _rows(entry, HistoryMetaData)
             if row['id'] in ids
-        ),
-        key=lambda change: change[0],
-    )
+        )
+    ]
     first, last = (changes[0], changes[-1]) if changes else ((None, None),) * 2
     return {
         'author_id': first[1],
@@ -794,12 +813,18 @@ def _users(ids):
     ids = {user_id for user_id in ids if user_id is not None}
     if not ids:
         return {}
-    rows = DBSession.query(User.id, User.name, User.forum_username).filter(
-        User.id.in_(ids)
-    )
+    rows = DBSession.query(
+        User.id, User.name, User.forum_username, User.moderator
+    ).filter(User.id.in_(ids))
+    # moderator: the broom shown by the UI next to the name
     return {
-        user_id: {'user_id': user_id, 'name': name, 'forum_username': forum_username}
-        for user_id, name, forum_username in rows
+        user_id: {
+            'user_id': user_id,
+            'name': name,
+            'forum_username': forum_username,
+            'moderator': moderator,
+        }
+        for user_id, name, forum_username, moderator in rows
     }
 
 
@@ -808,7 +833,8 @@ def _user(users, user_id):
         return None
     # a user removed since: only the id
     return users.get(
-        user_id, {'user_id': user_id, 'name': None, 'forum_username': None}
+        user_id,
+        {'user_id': user_id, 'name': None, 'forum_username': None, 'moderator': False},
     )
 
 
@@ -1020,6 +1046,13 @@ _USER_COLUMNS = {
     DocumentChange.__table__.fullname: ('user_id',),
 }
 
+# the kept decisions of the moderators: they lose their author with the account,
+# as in their tables (ON DELETE SET NULL)
+_DISMISSED_TABLES = (
+    DismissedImageDuplicate.__table__.fullname,
+    DismissedMissingAccess.__table__.fullname,
+)
+
 
 def _kept_user_ids(entry):
     tables = entry.snapshot['tables']
@@ -1029,6 +1062,8 @@ def _kept_user_ids(entry):
         for row in tables.get(name, [])
         for column in columns
     }
+    for name in _DISMISSED_TABLES:
+        ids.update(row['dismissed_by'] for row in tables.get(name, []))
     for row in tables.get(DocumentChange.__table__.fullname, []):
         ids.update(int(i) for i in _kept_value(row['user_ids']) or [])
     for name in (Association.__table__.fullname, AssociationLog.__table__.fullname):
@@ -1045,6 +1080,10 @@ def _replace_user(tables, user_id, target_user_id):
             for column in columns:
                 if row[column] == user_id:
                     row[column] = target_user_id
+    for name in _DISMISSED_TABLES:
+        for row in tables.get(name, []):
+            if row['dismissed_by'] == user_id:
+                row['dismissed_by'] = None
     for row in tables.get(DocumentChange.__table__.fullname, []):
         ids = [int(i) for i in _kept_value(row['user_ids']) or []]
         if user_id in ids:
@@ -1061,3 +1100,7 @@ def _replace_user(tables, user_id, target_user_id):
                     and row[f'{side}_document_id'] == user_id
                 ):
                     row[f'{side}_document_id'] = target_user_id
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+restore_deleted_document.response_schema = Restored

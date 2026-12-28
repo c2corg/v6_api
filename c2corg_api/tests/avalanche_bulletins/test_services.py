@@ -44,6 +44,11 @@ def test_massif_of(region_id, massif):
         ('IT-32-TN', 'IT-32-TN'),
         ('AT-07-14-01', 'AT-07'),
         ('SI-1', 'SI'),
+        ('CH-11', 'CH'),
+        ('ES-CT-L-04', None),
+        # held by several services: none of them
+        ('AT', None),
+        ('IT-32', None),
         ('IT-3', None),
         ('CHX-1', None),
         ('FR-03', None),
@@ -96,7 +101,7 @@ def test_provider_and_day_added_when_missing():
     [slf, _] = [_normalized(b, service) for b in caaml('CH_fr.json')['bulletins']]
     assert slf['source']['provider'] == {
         'name': 'SLF',
-        'website': 'https://www.slf.ch',
+        'website': 'https://whiterisk.ch/en/conditions',
     }
     assert slf['customData']['ALBINA'] == {'mainDate': '2026-11-22'}
     # kept when given

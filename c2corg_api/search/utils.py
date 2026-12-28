@@ -1,6 +1,8 @@
 import logging
 import re
 
+from c2corg_api.markdown.wikilinks import WIKILINK_RE
+
 log = logging.getLogger(__name__)
 
 BBCODE_TAGS = [
@@ -56,3 +58,21 @@ def strip_bbcodes(s):
 
 def get_title(title, title_prefix):
     return title_prefix + ' : ' + title if title_prefix else title
+
+
+# the targets of the Markdown links and the bare URLs are not text to search
+_MARKDOWN_LINK = re.compile(r'!?\[([^\]]*)\]\([^)]*\)')
+_URL = re.compile(r'(?:https?://|www\.)\S+')
+# [[routes/123/fr/slug|label]]: only the label is text
+_WIKILINK = re.compile(WIKILINK_RE)
+
+
+def to_plain_text(*texts):
+    """Return the texts as one, without bbcodes, Markdown and wiki links and URLs."""
+    plain = (strip_bbcodes(text) for text in texts if text)
+    return ' '.join(
+        _URL.sub(
+            ' ', _MARKDOWN_LINK.sub(r'\1', _WIKILINK.sub(r'\g<label>', text))
+        ).strip()
+        for text in plain
+    ).strip()

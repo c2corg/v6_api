@@ -1,0 +1,8 @@
+Bonjour
+
+%(name)s vous a ajouté(e) au rapport d'incident / accident « %(title)s » sur Camptocamp.org :
+%(url)s%(comments)s
+
+Si vous n'avez pas été impliqué(e) dans cet incident, vous pouvez vous en retirer en modifiant le rapport.
+
+L'équipe Camptocamp.org

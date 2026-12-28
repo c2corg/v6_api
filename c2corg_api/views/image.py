@@ -1,7 +1,9 @@
 import functools
 import os
+import re
 
 import requests
+from sqlalchemy import and_, exists
 
 from c2corg_api.httpexceptions import (
     HTTPBadRequest,
@@ -11,6 +13,7 @@ from c2corg_api.httpexceptions import (
     HTTPNotFound,
 )
 from c2corg_api.models import DBSession
+from c2corg_api.models.association import Association
 from c2corg_api.models.common.fields_image import fields_image
 from c2corg_api.models.document import ArchiveDocumentLocale
 from c2corg_api.models.document_history import has_been_created_by
@@ -21,6 +24,7 @@ from c2corg_api.models.image import (
     Image,
     get_image_filenames,
 )
+from c2corg_api.models.user_profile import USERPROFILE_TYPE
 from c2corg_api.schemas.base import body_validator
 from c2corg_api.schemas.image import (
     ImageCreateSchema,
@@ -40,6 +44,7 @@ from c2corg_api.views.document import (
     validate_document,
 )
 from c2corg_api.views.document_info import document_info
+from c2corg_api.views.document_preview import document_preview
 from c2corg_api.views.document_schemas import image_documents_config
 from c2corg_api.views.document_version import document_version
 from c2corg_api.views.resource import write
@@ -48,47 +53,84 @@ from c2corg_api.views.validation import (
     validate_associations_in,
     validate_id,
 )
+from c2corg_api.web.responses.document_writes import ImagesCreated
 
 # Let browsers cache the redirect to the media server: the image filename
 # for a given document id is stable, so the target rarely changes.
 PROXY_CACHE_CONTROL = 'public, max-age=86400'
 
 
-def check_filename_unique(image, request, updating):
-    """Check that filename is unique."""
+# A thumbnail key of the image service: <seconds>_<random><suffix>.<ext>, the
+# suffixes in capitals (BI, MI, SI). Deleting an image deletes its file and
+# the thumbnails named after it: a thumbnail of another image taken as the
+# file of an image would be deleted with it.
+THUMBNAIL_KEY = re.compile(r'^\d+_\d+[A-Z]+\.')
+
+
+def is_thumbnail_key(filename):
+    """Tell if a filename is the key of a thumbnail on the image service."""
+    return THUMBNAIL_KEY.match(filename) is not None
+
+
+def check_filename_unique(image, request):
+    """Check that the filename of a new image is used by no other image."""
+    # The image service names a file at its upload, and the client sends the
+    # name. Another image's file, current or kept by an older version (e.g.
+    # before a rotation), would be deleted with the new image.
     if 'filename' not in image:
         return
-    sql = DBSession.query(Image).filter(Image.filename == image['filename'])
-    if updating:
-        sql = sql.filter(Image.document_id != image['document_id'])
-    if sql.count() > 0:
+    filename = image['filename']
+    if is_thumbnail_key(filename):
+        request.errors.add('body', 'filename', 'Invalid filename')
+        return
+    used = (
+        DBSession.query(Image.document_id).filter(Image.filename == filename).first()
+        or DBSession.query(ArchiveImage.id)
+        .filter(ArchiveImage.filename == filename)
+        .first()
+    )
+    if used is not None:
         request.errors.add('body', 'filename', 'Unique')
 
 
-def make_validator_filename_unique(updating):
-    if updating:
-
-        def f(request, **kwargs):
-            image = request.validated
-            check_filename_unique(image, request, updating=True)
-    else:
-
-        def f(request, **kwargs):
-            image = request.validated
-            check_filename_unique(image, request, updating=False)
-
-    return f
+def validate_filename_update(request, **kwargs):
+    """Check that a new filename of an image is used by no other image."""
+    # "Upload a new version" of the edit form sends the file the image service
+    # just named. An older file of the same image (e.g. before a rotation) is
+    # allowed, another image's file would be deleted with this one.
+    document = request.validated.get('document') or {}
+    if 'filename' not in document or 'document_id' not in document:
+        return
+    document_id = document['document_id']
+    filename = document['filename']
+    image = DBSession.get(Image, document_id)
+    if image is None or image.filename == filename:
+        return
+    if is_thumbnail_key(filename):
+        request.errors.add('body', 'document.filename', 'Invalid filename')
+        return
+    used = (
+        DBSession.query(Image.document_id)
+        .filter(Image.filename == filename, Image.document_id != document_id)
+        .first()
+        or DBSession.query(ArchiveImage.id)
+        .filter(
+            ArchiveImage.filename == filename,
+            ArchiveImage.document_id != document_id,
+        )
+        .first()
+    )
+    if used is not None:
+        request.errors.add('body', 'document.filename', 'Unique')
 
 
 base_validate_image_create = make_validator_create(fields_image.get('required'))
 base_validate_image_update = make_validator_update(fields_image.get('required'))
-validate_filename_create = make_validator_filename_unique(updating=False)
-validate_filename_update = make_validator_filename_unique(updating=True)
 
 
 def validate_image_create(request, **kwargs):
     base_validate_image_create(request, **kwargs)
-    validate_filename_create(request, **kwargs)
+    check_filename_unique(request.validated, request)
 
 
 def validate_image_update(request, **kwargs):
@@ -110,7 +152,7 @@ def validate_list_image_create(request, **kwargs):
 
     for image in request.validated['images']:
         validate_document(image, request, fields_image.get('required'), updating=False)
-        check_filename_unique(image, request, updating=False)
+        check_filename_unique(image, request)
 
 
 def validate_list_associations_create(request, **kwargs):
@@ -135,16 +177,9 @@ def insert_image(request, document_in):
 
 
 def before_image_update(request, document, document_in):
-    """Check filename updates and publish them on the image backend.
-
-    Callback sent to update_document()
-    check update of filename, and publish on image backend if needed.
-    """
-    old_filename = document.filename
-    new_filename = document_in.filename
-
-    if old_filename != new_filename:
-        publish_image_in_backend(request, new_filename)
+    """Publish the new file of an image on the image backend."""
+    if document.filename != document_in.filename:
+        publish_image_in_backend(request, document_in.filename)
 
 
 def image_backend_endpoint(settings, action):
@@ -184,6 +219,22 @@ def delete_all_files_for_image(document_id, request):
         .all()
     )
     filenames = [f for (f,) in filenames_result]
+    # the files another image uses too, current or in an older version, stay
+    shared = {
+        f
+        for (f,) in DBSession.query(Image.filename).filter(
+            Image.filename.in_(filenames), Image.document_id != document_id
+        )
+    } | {
+        f
+        for (f,) in DBSession.query(ArchiveImage.filename).filter(
+            ArchiveImage.filename.in_(filenames),
+            ArchiveImage.document_id != document_id,
+        )
+    }
+    filenames = [f for f in filenames if f not in shared]
+    if not filenames:
+        return
 
     settings = request.registry.settings
     url = image_backend_endpoint(settings, 'delete')
@@ -279,8 +330,29 @@ def update_image(request):
 # only `collection_post`: it posts a list of images
 
 
+# `home=true`: the images of the gallery of the home page, without the images
+# of the user profiles (with a search, `home` is not a search parameter: it
+# changes nothing)
+HOME_PARAM = 'home'
+
+
 def list_images(request):
-    return collection_get(request, IMAGE_TYPE, image_documents_config)
+    listing_filter = None
+    if request.GET.get(HOME_PARAM) in ('true', 'True', '1'):
+        listing_filter = ('home', _not_of_a_profile())
+    return collection_get(
+        request, IMAGE_TYPE, image_documents_config, listing_filter=listing_filter
+    )
+
+
+def _not_of_a_profile():
+    """Return the condition of the images not associated to a user profile."""
+    return ~exists().where(
+        and_(
+            Association.child_document_id == Image.document_id,
+            Association.parent_document_type == USERPROFILE_TYPE,
+        )
+    )
 
 
 def get_image(request):
@@ -317,6 +389,10 @@ def get_image_info(request):
     return document_info(request, image_documents_config)
 
 
+def get_image_preview(request):
+    return document_preview(request, image_documents_config)
+
+
 def validate_size(request, **kwargs):
     """Check if size is one of the available sizes."""
     size = request.GET.get('size', None)
@@ -350,7 +426,8 @@ def redirect_to_image(request):
     else:
         base, ext = os.path.splitext(filename)
         if extension is None:
-            ext = '.jpg' if ext == '.svg' else ext
+            # the base thumbnails of an SVG or of an AVIF original are JPEG
+            ext = '.jpg' if ext in ('.svg', '.avif') else ext
         else:
             ext = '.' + extension
         location = f'{image_url}{base}{size}{ext}'
@@ -366,3 +443,7 @@ def get_image_version(request):
     return document_version(
         request, ArchiveImage, IMAGE_TYPE, ArchiveDocumentLocale, image_schema
     )
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+create_images.response_schema = ImagesCreated

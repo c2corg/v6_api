@@ -1,5 +1,6 @@
 from sqlalchemy import exists, func
 
+from c2corg_api.httpexceptions import HTTPNotFound
 from c2corg_api.models import DBSession
 from c2corg_api.models.stoparea import Stoparea
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
@@ -22,8 +23,7 @@ def get_waypoint_stoparea_info(request):
     )
 
     if not waypoint_stoparea:
-        request.response.status = 404
-        return {'error': 'Waypoint Stoparea not found'}
+        raise HTTPNotFound('Waypoint Stoparea not found')
 
     return {
         'waypoint_stoparea_id': waypoint_stoparea.waypoint_stoparea_id,

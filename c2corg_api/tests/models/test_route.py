@@ -1,9 +1,10 @@
 import json
 
 import pytest
+from geomet import wkb
 
 from c2corg_api.ext.wkb import geojson_from_wkbelement, wkbelement_from_geojson
-from c2corg_api.models.document import DocumentGeometry
+from c2corg_api.models.document import ArchiveDocumentGeometry, DocumentGeometry
 from c2corg_api.models.route import Route, RouteLocale
 from c2corg_api.tests import assert_coordinates_equal
 
@@ -41,8 +42,8 @@ def test_to_archive():
 
 @pytest.mark.usefixtures('db_connection')
 def test_geometry_update():
-    """Check that geometries are only compared in 2D when updating a
-    document.
+    """Check that a track is updated for new positions or elevations, and
+    that one sent without elevations keeps the stored ones.
     """
     geom1 = wkbelement_from_geojson(
         json.loads(
@@ -60,7 +61,7 @@ def test_geometry_update():
     geom2 = wkbelement_from_geojson(
         json.loads(
             '{"type": "LineString", "coordinates": '
-            + '[[635956, 5723604, 9999], [635966, 5723644, 9999]]}'
+            + '[[635956, 5723604], [635966, 5723644]]}'
         ),
         3857,
     )
@@ -71,6 +72,21 @@ def test_geometry_update():
     )
     route_db.update(route_in)
     assert route_db.geometry.geom_detail is geom1
+
+    geom4 = wkbelement_from_geojson(
+        json.loads(
+            '{"type": "LineString", "coordinates": '
+            + '[[635956, 5723604, 9999], [635966, 5723644, 9999]]}'
+        ),
+        3857,
+    )
+    route_in = Route(
+        document_id=1,
+        activities=['hiking'],
+        geometry=DocumentGeometry(geom=None, geom_detail=geom4),
+    )
+    route_db.update(route_in)
+    assert route_db.geometry.geom_detail is geom4
 
     geom3 = wkbelement_from_geojson(
         json.loads(
@@ -85,8 +101,50 @@ def test_geometry_update():
         geometry=DocumentGeometry(geom=None, geom_detail=geom3),
     )
     route_db.update(route_in)
-    assert route_db.geometry.geom_detail is not geom1
     assert route_db.geometry.geom_detail is geom3
+
+
+def _track(positions):
+    track = {'type': 'LineString', 'coordinates': positions}
+    return wkbelement_from_geojson(track, 3857)
+
+
+def _positions(geometry):
+    return wkb.loads(bytes(geometry.geom_detail.data))['coordinates']
+
+
+@pytest.mark.usefixtures('db_connection')
+def test_geometry_update_keeps_omitted_values():
+    """Check that new elevations sent without times keep the stored times,
+    and that the horizontal tolerance alone does not update a track.
+    """
+    stored = _track([[0, 0, 1200, 1000], [10, 40, 1210, 1040]])
+    geometry = DocumentGeometry(document_id=1, geom=None, geom_detail=stored)
+    route = Route(document_id=1, activities=['hiking'], geometry=geometry)
+
+    def update(positions):
+        geometry_in = DocumentGeometry(geom=None, geom_detail=_track(positions))
+        route.update(Route(document_id=1, activities=['hiking'], geometry=geometry_in))
+
+    update([[0.6, 0], [10.6, 40]])
+    assert route.geometry.geom_detail is stored
+
+    update([[0, 0, 1500], [10, 40, 0]])
+    assert _positions(route.geometry) == [[0, 0, 1500, 1000], [10, 40, 0, 1040]]
+
+
+@pytest.mark.usefixtures('db_connection')
+def test_geometry_revert_removes_added_values():
+    """Check that reverting to an archived track also removes the values it
+    did not have.
+    """
+    stored = _track([[0, 0, 1200], [10, 40, 1210]])
+    geometry = DocumentGeometry(document_id=1, geom=None, geom_detail=stored)
+    archive = ArchiveDocumentGeometry(geom=None, geom_detail=_track([[0, 0], [10, 40]]))
+
+    assert not geometry.almost_equals(archive)
+    geometry.update(archive)
+    assert _positions(geometry) == [[0, 0], [10, 40]]
 
 
 def test_simplify(session):

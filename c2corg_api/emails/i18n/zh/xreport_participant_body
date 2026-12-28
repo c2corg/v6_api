@@ -1,0 +1,8 @@
+你好
+
+%(name)s 在 Camptocamp.org 上把你添加到了事故报告 « %(title)s »：
+%(url)s%(comments)s
+
+如果你与这次事故无关，可以编辑该报告把自己移除。
+
+Camptocamp.org 团队

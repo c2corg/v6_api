@@ -13,6 +13,10 @@ sqlalchemy.pool_size=5
 # extra connections opened above `pool_size` during bursts, closed again
 # when they are given back to the pool (10 is SQLAlchemy's default)
 sqlalchemy.max_overflow=10
+# close a connection of the pool once it is an hour old: each PostgreSQL
+# backend keeps the memory of its caches until it exits, so connections that
+# stay open for days slowly use up the memory of the database server
+sqlalchemy.pool_recycle=3600
 
 # requests a uvicorn worker serves at once (c2corg_api.asgi), the others
 # wait for one of them to end: more overloads the database and
@@ -20,12 +24,20 @@ sqlalchemy.max_overflow=10
 server.threads = {server_threads}
 
 # serve the OpenAPI document of the routes with typed parameters at
-# /openapi.json (#2512)
-# api.openapi = false
+# /openapi.json, with Swagger UI at /docs and ReDoc at /redoc (#2512, #2878)
+api.openapi = {api_openapi}
+# the public URL of the API in the document (its `servers`), where the "Try it
+# out" of Swagger UI sends the requests, e.g. https://api.camptocamp.org;
+# empty: the server that serves the document
+api.openapi.server_url = {api_openapi_server_url}
 
 elasticsearch.host = {elasticsearch_host}
 elasticsearch.port = {elasticsearch_port}
 elasticsearch.index = {elasticsearch_index}
+# empty user: no authentication
+elasticsearch.scheme = {elasticsearch_scheme}
+elasticsearch.user = {elasticsearch_user}
+elasticsearch.passwd = {elasticsearch_passwd}
 elasticsearch.pool = 50
 
 # batch size for fill_index
@@ -45,7 +57,6 @@ redis.db_jobs = {redis_db_jobs}
 # queue configuration
 redis.exchange = {redis_exchange}
 redis.queue_es_sync = {redis_queue_es}
-redis.queue_pool = 20
 
 # cache configuration
 redis.cache_key_prefix = {redis_cache_key_prefix}
@@ -64,6 +75,11 @@ redis.cache_status_refresh_period = {redis_cache_status_refresh_period}
 
 cache_version = {version}
 cache_version_timestamp = False
+# shown by /health next to the version (the commit): git describe --tags
+# --always and the committer date (ISO 8601) of the commit, given by the CI
+# Docker build (see docker/Dockerfile), empty elsewhere
+version.describe = {git_describe}
+version.commit_date = {commit_date}
 
 # User id to use for anonymous contributions in the guidebook
 guidebook.anonymous_user_account = {guidebook_anonymous_user_account}
@@ -93,6 +109,13 @@ harvest.enabled = {harvest_enabled}
 # for one harvester, else (empty) as harvest.enabled
 harvest.avalanche.meteofrance.enabled = {harvest_meteofrance_enabled}
 harvest.avalanche.caaml.enabled = {harvest_caaml_enabled}
+harvest.avalanche.pyavacore.enabled = {harvest_pyavacore_enabled}
+# on by default (env.default), whatever harvest.enabled, like the partner
+# outings below: the EAWS micro-region polygons (#2684)
+harvest.avalanche.regions.enabled = {harvest_regions_enabled}
+# the status and restrictions of the FFVL sites, for the paragliding
+# take-offs and landings linked to them (#2806)
+harvest.restrictions.ffvl.enabled = {harvest_restrictions_ffvl_enabled}
 
 # partner outings harvester (see jobs/harvest_partner_outings.py): the
 # harvesters `partners.<source>` of c2corg_api.harvest. On or off as switched
@@ -106,6 +129,49 @@ harvest.partners.bivouak.enabled = {harvest_partners_bivouak_enabled}
 harvest.partners.gipfelbuch.enabled = {harvest_partners_gipfelbuch_enabled}
 harvest.partners.skitourenportal.enabled = {harvest_partners_skitourenportal_enabled}
 harvest.partners.onice.enabled = {harvest_partners_onice_enabled}
+# openAIP airspaces: off unless switched on here (off in env.default), whatever
+# harvest.enabled. The secret (OPENAIP_API_KEY) is read from the environment,
+# never from here
+harvest.openaip.airspaces.enabled = {harvest_openaip_airspaces_enabled}
+# the weather stations of Météo-France (docs/weather-stations.md): off unless
+# switched on here (off in env.default), whatever harvest.enabled
+harvest.weather.meteofrance.enabled = {harvest_weather_meteofrance_enabled}
+# weather stations of ARPA Piemonte: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.arpa_piemonte.enabled = {harvest_weather_arpa_piemonte_enabled}
+# the weather stations of the SLF: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.slf.enabled = {harvest_weather_slf_enabled}
+# the weather stations of MeteoSwiss: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.meteoswiss.enabled = {harvest_weather_meteoswiss_enabled}
+# the weather stations of ARPA Lombardia: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.arpa_lombardia.enabled = {harvest_weather_arpa_lombardia_enabled}
+# the weather stations of the Province of Bolzano: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.bolzano.enabled = {harvest_weather_bolzano_enabled}
+# the stations and snow plots of Meteotrentino: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.meteotrentino.enabled = {harvest_weather_meteotrentino_enabled}
+# the weather stations of Land Tirol: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.tirol.enabled = {harvest_weather_tirol_enabled}
+# the weather stations of GeoSphere Austria: off unless switched on here (off in
+# env.default), whatever harvest.enabled
+harvest.weather.geosphere.enabled = {harvest_weather_geosphere_enabled}
+# a smaller harvest, for a test environment (docs/weather-stations.md); empty:
+# every station, and the observations of 30 days
+weather_stations.meteofrance.departments = {weather_meteofrance_departments}
+weather_stations.arpa_piemonte.stations = {weather_arpa_piemonte_stations}
+weather_stations.slf.stations = {weather_slf_stations}
+weather_stations.meteoswiss.stations = {weather_meteoswiss_stations}
+weather_stations.arpa_lombardia.stations = {weather_arpa_lombardia_stations}
+weather_stations.bolzano.stations = {weather_bolzano_stations}
+weather_stations.meteotrentino.stations = {weather_meteotrentino_stations}
+weather_stations.tirol.stations = {weather_tirol_stations}
+weather_stations.geosphere.stations = {weather_geosphere_stations}
+weather_stations.retention_days = {weather_retention_days}
 # minutes between two runs of a source, and the base of its backoff
 partners.interval_minutes = {partners_interval}
 # days a partner outing is kept; empty or 0 (the default): forever
@@ -127,6 +193,19 @@ partners.tracks_interval_seconds = {partners_tracks_interval}
 link_checker.enabled = {link_checker_enabled}
 # requests per run (every 10 min, robots.txt included)
 link_checker.requests_per_run = {link_checker_requests_per_run}
+# links whose archived copy (Wayback Machine) is looked up per run, about 3
+# requests each, 5 s apart (0: none)
+link_checker.archive_lookups_per_run = {link_checker_archive_lookups_per_run}
+
+# the scheduler asks the sites of the videos linked by the texts what they say
+# of them (title, author, thumbnail: c2corg_api.linkcheck.video)
+video_checker.enabled = {video_checker_enabled}
+# videos asked per run (every 10 min), one request each
+video_checker.requests_per_run = {video_checker_requests_per_run}
+
+# the scheduler keeps the suggestions of internal links up to date
+# (c2corg_api.linksuggest): a full run monthly, the edits every 10 min
+link_suggestions.enabled = {link_suggestions_enabled}
 
 ui.url = {ui_url}
 
@@ -172,6 +251,11 @@ image_backend.url = {image_backend_url}
 image_backend.secret_key = {image_backend_secret_key}
 image_url = {image_url}
 
+# markdown parsing in child processes (per API process), each parsing killed
+# after the timeout (seconds); 0 processes: in the API process, no limit
+markdown.processes = {markdown_processes}
+markdown.timeout = {markdown_timeout}
+
 # Rate limiting settings
 # Window timespan in seconds:
 rate_limiting.window_span = {rate_limiting_window_span}
@@ -181,6 +265,8 @@ rate_limiting.limit_moderator = {rate_limiting_limit_moderator}
 rate_limiting.limit_robot = {rate_limiting_limit_robot}
 # Max number of times a user can be rate limited before being blocked:
 rate_limiting.max_times = {rate_limiting_max_times}
+# Seconds without being rate limited after which that count starts again from 0:
+rate_limiting.max_times_reset_after = {rate_limiting_max_times_reset_after}
 # Email address rate limiting alert messages are sent to
 rate_limiting.alert_address = {rate_limiting_alert_address}
 
@@ -193,3 +279,10 @@ rate_limiting.alert_address = {rate_limiting_alert_address}
 rate_limiting.anonymous_window_span = {rate_limiting_anonymous_window_span}
 # Max number of attempts allowed per IP and per bucket during a window:
 rate_limiting.anonymous_limit = {rate_limiting_anonymous_limit}
+# Failed logins of an account, from any address, before its logins are
+# refused until the end of the window (seconds):
+rate_limiting.login_failures_window_span = {rate_limiting_login_failures_window_span}
+rate_limiting.login_failures_limit = {rate_limiting_login_failures_limit}
+# Password reset emails to an account during a window (seconds):
+rate_limiting.account_recovery_window_span = {rate_limiting_account_recovery_window_span}
+rate_limiting.account_recovery_limit = {rate_limiting_account_recovery_limit}

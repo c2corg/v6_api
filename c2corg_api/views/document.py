@@ -17,6 +17,7 @@ from c2corg_api.httpexceptions import (
     HTTPBadRequest,
     HTTPConflict,
     HTTPForbidden,
+    HTTPGone,
     HTTPNotFound,
 )
 from c2corg_api.models import DBSession
@@ -39,11 +40,14 @@ from c2corg_api.models.document import (
     set_available_langs,
 )
 from c2corg_api.models.document_history import DocumentVersion, HistoryMetaData
+from c2corg_api.models.es_sync import ESDeletedDocument
 from c2corg_api.models.feed import (
     update_feed_document_create,
     update_feed_document_update,
 )
+from c2corg_api.models.hidden_fields import clear_hidden_fields
 from c2corg_api.models.outing import OUTING_TYPE
+from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.topo_map import MAP_TYPE
 from c2corg_api.models.topo_map_association import get_maps, update_maps_for_document
 from c2corg_api.schemas.area import area_listing_schema
@@ -58,7 +62,11 @@ from c2corg_api.views.document_listings import (
 )
 from c2corg_api.views.forum import rename_topics, topic_texts
 from c2corg_api.views.license import get_license
-from c2corg_api.views.markdown import update_text_references
+from c2corg_api.views.markdown import (
+    check_text_lengths,
+    update_field_links,
+    update_text_references,
+)
 from c2corg_api.views.validation import (
     association_permission_checker,
     association_permission_removal_checker,
@@ -67,6 +75,9 @@ from c2corg_api.views.validation import (
 )
 
 log = logging.getLogger(__name__)
+
+# the routes reachable by public transport (see itinevert_search_documents)
+ITINEVERT_PARAM = 'itv'
 
 # the maximum number of documents that can be returned in a request (the map
 # of the waypoints asks for that many in its view)
@@ -81,6 +92,16 @@ NUM_RECENT_OUTINGS = 10
 
 # page offset limit by ElasticSearch
 ES_MAX_RESULT_WINDOW = 10000
+
+
+def raise_not_found(document_id):
+    """Raise the error of a missing document: 410 Gone if it was deleted, else 404."""
+    # es_deleted_documents keeps every deleted document id, and loses it when the
+    # document is restored: a page of a deleted document is then dropped by the
+    # search engines instead of retried as a broken link
+    if DBSession.get(ESDeletedDocument, document_id) is not None:
+        raise HTTPGone('document deleted')
+    raise HTTPNotFound('document not found')
 
 
 def get_document_for_cooking(clazz, document_id, lang, clazz_locale=None):
@@ -100,7 +121,7 @@ def get_document_for_cooking(clazz, document_id, lang, clazz_locale=None):
     document = document_query.first()
 
     if not document:
-        raise HTTPNotFound('document not found')
+        raise_not_found(document_id)
 
     set_best_locale([document], lang)
 
@@ -114,6 +135,7 @@ def update_document(
     before_update=None,
     after_update=None,
     manage_versions=None,
+    after_associations=None,
 ):
     user_id = request.authenticated_userid
 
@@ -128,6 +150,7 @@ def update_document(
 
     # update the document with the input document
     document.update(document_in)
+    clear_hidden_fields(document)
 
     if manage_versions:
         manage_versions(document, old_versions)
@@ -178,6 +201,10 @@ def update_document(
             check_association_add=check_association_add,
             check_association_remove=check_association_remove,
         )
+        # before the cache versions, as `after_update`: the rows are locked in
+        # the same order as when an association is changed alone
+        if after_associations and (added_associations or removed_associations):
+            after_associations(document)
 
     if update_types or associations:
         # update search index
@@ -216,7 +243,8 @@ def create_new_version(document, user_id, written_at=None):
     DBSession.add(meta_data)
     DBSession.add_all(versions)
     DBSession.flush()
-    update_text_references(document.locales)
+    update_text_references(document.locales, user_id)
+    update_field_links([document], user_id)
 
 
 def update_version(document, user_id, comment, update_types, changed_langs):
@@ -257,8 +285,11 @@ def update_version(document, user_id, comment, update_types, changed_langs):
     DBSession.flush()
     # the locales whose text changed (none for a merge, a protection...)
     update_text_references(
-        locale for locale in document.locales if locale.lang in changed_langs
+        (locale for locale in document.locales if locale.lang in changed_langs),
+        user_id,
     )
+    # the address fields (the site of a hut...): kept as they are when unchanged
+    update_field_links([document], user_id)
 
 
 def add_unchanged_version(document, user_id, comment, langs):
@@ -282,10 +313,13 @@ def add_unchanged_version(document, user_id, comment, langs):
     DBSession.add(meta_data)
     DBSession.add_all(versions)
     DBSession.flush()
-    # a restored locale lost its embeds with its row
+    # a restored locale lost its embeds with its row (its links were not
+    # added now: no date)
     update_text_references(
-        locale for locale in document.locales if locale.lang in langs
+        (locale for locale in document.locales if locale.lang in langs),
+        record_new=False,
     )
+    update_field_links([document], record_new=False)
 
 
 def _get_document_archive(document, update_types):
@@ -439,11 +473,22 @@ def make_validator_update(fields, type_field=None, valid_type_values=None):
 
 
 def create_document(
-    request, schema, before_add=None, after_add=None, allow_anonymous=False
+    request,
+    schema,
+    before_add=None,
+    after_add=None,
+    allow_anonymous=False,
+    after_associations=None,
 ):
     """Create the document of a request; return its id."""
     document = insert_document(
-        request, request.validated, schema, before_add, after_add, allow_anonymous
+        request,
+        request.validated,
+        schema,
+        before_add,
+        after_add,
+        allow_anonymous,
+        after_associations,
     )
     return {'document_id': document.document_id}
 
@@ -455,6 +500,7 @@ def insert_document(
     before_add=None,
     after_add=None,
     allow_anonymous=False,
+    after_associations=None,
 ):
     """Insert a document with its version, areas, maps and associations."""
     if (
@@ -466,8 +512,10 @@ def insert_document(
     else:
         user_id = request.authenticated_userid
 
+    check_text_lengths(document_in)
     document = schema.objectify(document_in)
     document.document_id = None
+    clear_hidden_fields(document)
 
     if before_add:
         before_add(document, user_id)
@@ -497,6 +545,8 @@ def insert_document(
             user_id,
             check_association=check_association,
         )
+        if after_associations:
+            after_associations(document)
         update_cache_version_associations(added_associations, [], document.document_id)
 
     update_feed_document_create(document, user_id)
@@ -506,10 +556,17 @@ def insert_document(
 
 
 def put_document(
-    request, clazz, schema, clazz_locale=None, before_update=None, after_update=None
+    request,
+    clazz,
+    schema,
+    clazz_locale=None,
+    before_update=None,
+    after_update=None,
+    after_associations=None,
 ):
     """Update the document of a request, if its versions are current."""
     id = request.validated['id']
+    check_text_lengths(request.validated['document'])
     document_in = schema.objectify(request.validated['document'])
     check_document_id(id, document_in.document_id)
 
@@ -523,7 +580,14 @@ def put_document(
 
     check_versions(document, document_in)
 
-    update_document(document, document_in, request, before_update, after_update)
+    update_document(
+        document,
+        document_in,
+        request,
+        before_update,
+        after_update,
+        after_associations=after_associations,
+    )
 
     return {}
 
@@ -534,7 +598,7 @@ def get_document(clazz, id, clazz_locale=None, lang=None):
     Get a document with either a single locale (if `lang is given)
     or with all locales.
     If no document exists for the given id, a `HTTPNotFound` exception is
-    raised.
+    raised (`HTTPGone` for a deleted document).
     """
     if not lang:
         document_query = (
@@ -587,7 +651,7 @@ def get_document(clazz, id, clazz_locale=None, lang=None):
                 DBSession.expunge(document)
 
     if not document:
-        raise HTTPNotFound('document not found')
+        raise_not_found(id)
 
     return document
 
@@ -627,8 +691,13 @@ def check_versions(document, document_in):
 
 
 # TODO: remove doc_type, it's in documents_config
-def collection_get(request, doc_type, documents_config):
-    """Return a page of the documents of a type, searched or from the database."""
+def collection_get(request, doc_type, documents_config, listing_filter=None):
+    """Return a page of the documents of a type, searched or from the database.
+
+    `listing_filter`: for the listing without search parameters only (not
+    the search), a `(name, condition)` on its documents, see
+    `search_documents_paginated`.
+    """
     validated = request.validated
     meta_params = {
         'offset': validated.get('offset', 0),
@@ -642,26 +711,99 @@ def collection_get(request, doc_type, documents_config):
         # https://www.elastic.co/guide/en/elasticsearch/reference/master/search-request-from-size.html
         raise HTTPBadRequest('offset + limit greater than 10000')
 
-    if advanced_search.contains_search_params(request.GET):
+    if ITINEVERT_PARAM in request.GET and doc_type == ROUTE_TYPE:
+        # the routes reachable by public transport, of a search in cache
+        search_documents = itinevert_search_documents(request, meta_params)
+    elif advanced_search.contains_search_params(request.GET):
         # search with ElasticSearch
         search_documents = advanced_search.get_search_documents(
             request.GET, meta_params, doc_type
         )
     else:
         # if no search parameters, directly load documents from the db
-        search_documents = partial(search_documents_paginated, meta_params, doc_type)
+        search_documents = partial(
+            search_documents_paginated,
+            meta_params,
+            doc_type,
+            listing_filter=listing_filter,
+        )
 
     return get_documents(documents_config, meta_params, search_documents)
 
 
-def search_documents_paginated(meta_params, doc_type, base_query, base_total_query):
-    """Return a batch of document ids with the given `offset` and `limit`."""
+def itinevert_search_documents(request, meta_params):
+    """Return a function searching the routes reachable by public transport.
+
+    The routes of a search of /itinevert/reachable in cache (`itv`:
+    `origin,date`), filtered and sorted with the other parameters:
+    the routes whose time on site covers their duration, then the routes of
+    an unknown duration (which cannot be checked). `origin,date,oneway`: the
+    routes reached by the outbound, the return another day.
+    """
+    # imported here: the itinevert search imports the navitia views, which
+    # import the route views, which import this module
+    from datetime import date
+
+    from c2corg_api.itinevert.search import cached_route_ids
+
+    parts = request.GET[ITINEVERT_PARAM].split(',')
+    try:
+        origin, day = parts[0], date.fromisoformat(parts[1])
+        if parts[2:] not in ([], ['oneway']):
+            raise ValueError
+    except IndexError, ValueError:
+        raise HTTPBadRequest('invalid itv: origin,date[,oneway]') from None
+    one_way = parts[2:] == ['oneway']
+    params = {k: v for k, v in request.GET.items() if k != ITINEVERT_PARAM}
+
+    def search_documents(_, __):
+        fitting, unknown = cached_route_ids(origin, day, one_way)
+        return _two_groups_page(params, meta_params, fitting, unknown)
+
+    return search_documents
+
+
+def _two_groups_page(params, meta_params, first_ids, then_ids):
+    """Return a page of two groups of documents, filtered and sorted in ES.
+
+    The documents of the second group come after all the ones of the first.
+    """
+    offset, limit = meta_params['offset'], meta_params['limit']
+
+    def page(ids, page_offset, page_limit):
+        if not ids:
+            return [], 0
+        return advanced_search.get_filtered_docs_page(
+            params,
+            {**meta_params, 'offset': page_offset, 'limit': page_limit},
+            ids,
+            ROUTE_TYPE,
+        )
+
+    first, first_total = page(first_ids, offset, limit)
+    then, then_total = page(then_ids, max(0, offset - first_total), limit - len(first))
+    return [*first, *then], first_total + then_total
+
+
+def search_documents_paginated(
+    meta_params, doc_type, base_query, base_total_query, listing_filter=None
+):
+    """Return a batch of document ids with the given `offset` and `limit`.
+
+    `listing_filter`: a `(name, condition)` the documents must meet; the name
+    tells the cached total of the filtered listing from the others.
+    """
     # The total of a listing without search parameters only depends on the
     # document type. Counting reads the whole table (about 1 s for the
     # images, asked by every home page), so it is cached for a few minutes:
     # a slightly stale total only changes the number of pages.
     offset = meta_params['offset']
     limit = meta_params['limit']
+    filter_name = 'all'
+    if listing_filter is not None:
+        filter_name, condition = listing_filter
+        base_query = base_query.filter(condition)
+        base_total_query = base_total_query.filter(condition)
     documents = (
         base_query.options(
             load_only(Document.document_id, Document.type, Document.version)
@@ -672,7 +814,7 @@ def search_documents_paginated(meta_params, doc_type, base_query, base_total_que
     )
     total = get_or_create(
         cache_listing_total,
-        f'{doc_type}-{caching.CACHE_VERSION}',
+        f'{doc_type}-{filter_name}-{caching.CACHE_VERSION}',
         base_total_query.count,
         expiration_time=LISTING_TOTAL_EXPIRATION,
     )

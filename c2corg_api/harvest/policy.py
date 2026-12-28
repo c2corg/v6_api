@@ -75,8 +75,14 @@ def next_run(policy, now, last_publication=None, error_count=0, rand=0.0):
             when = min(when, following)
     if error_count:
         backoff = policy.backoff_min * 2 ** min(error_count - 1, 16)
+        retry = now + timedelta(minutes=min(backoff, policy.backoff_max))
+        longer = when > now + timedelta(minutes=policy.backoff_max)
+        if longer and not policy.windows:
+            # a source without windows harvested more rarely than backoff_max (a
+            # weekly one) is retried by the backoff, not left failed for a week
+            when = retry
         # errors never bring the next fetch closer
-        when = max(when, now + timedelta(minutes=min(backoff, policy.backoff_max)))
+        when = max(when, retry)
     return when + jitter
 
 

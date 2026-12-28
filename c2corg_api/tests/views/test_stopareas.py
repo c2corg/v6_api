@@ -94,6 +94,8 @@ def test_get_info_stoparea_found(client):
     assert result['attributes']['stoparea_name'] == 'Stop Area 1'
     assert result['attributes']['line'] == 'line1'
     assert result['attributes']['operator'] == 'operator1'
+    # without geometry: null, not the text 'None'
+    assert result['attributes']['geom'] is None
 
 
 def test_get_info_stoparea_lang_not_found(client):

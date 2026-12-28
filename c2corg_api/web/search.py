@@ -25,10 +25,13 @@ from c2corg_api.views.topo_map import topo_map_documents_config
 from c2corg_api.views.user_profile import user_profile_documents_config
 from c2corg_api.views.waypoint import waypoint_documents_config
 from c2corg_api.views.xreport import xreport_documents_config
+from c2corg_api.web import examples
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.auth import CurrentUser, current_user
 from c2corg_api.web.db import request_session
 from c2corg_api.web.handlers import validate_query
 from c2corg_api.web.params import Lang, Limit
+from c2corg_api.web.responses.search import SearchResults
 
 # the result keys and the document types, in the order of the answer
 SEARCH_TYPES = [
@@ -51,8 +54,8 @@ def include(app):
         search_documents,
         methods=['GET', 'HEAD'],
         operation_id='search',
-        summary='The documents of all (or some) types matching a word.',
-        tags=['search'],
+        summary='Search the documents of all (or some) types',
+        tags=[tags.DOCUMENTS],
     )
 
 
@@ -63,7 +66,8 @@ def search_documents(
         Limit | None,
         Query(
             description=f'The results per document type: {SEARCH_LIMIT_DEFAULT} '
-            f'by default, {SEARCH_LIMIT_MAX} at most.'
+            f'by default, {SEARCH_LIMIT_MAX} at most.',
+            openapi_examples=examples.query_examples('limit'),
         ),
     ] = None,
     lang: Annotated[
@@ -72,15 +76,23 @@ def search_documents(
             alias='pl',
             description='Matches in this language first; the documents in the '
             'other languages are still returned.',
+            openapi_examples=examples.query_examples('pl'),
         ),
     ] = None,
-    q: Annotated[str | None, Query(description='The word.')] = None,
+    q: Annotated[
+        str | None,
+        Query(
+            description='The word.',
+            openapi_examples=examples.query_examples('q', 'search'),
+        ),
+    ] = None,
     t: Annotated[
         str | None,
         Query(
             description='The document types to search, comma separated (e.g. '
             '`w,r`): all by default; the profiles (`u`) for an authenticated '
-            'user only.'
+            'user only.',
+            openapi_examples=examples.query_examples('t'),
         ),
     ] = None,
 ):
@@ -105,5 +117,6 @@ def search_documents(
         return search.search_for_types(search_types, q, limit, lang)
 
 
-# described in the OpenAPI document (see web.openapi)
+# described in the OpenAPI document (see web.openapi), with its answer
 search_documents.described = True
+search_documents.response_schema = SearchResults

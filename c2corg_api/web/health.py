@@ -11,10 +11,12 @@ from fastapi import Request, Response
 from c2corg_api.caching import cache_document_detail
 from c2corg_api.harvest import runner
 from c2corg_api.models import es_sync
-from c2corg_api.search import elasticsearch_config
+from c2corg_api.search import elasticsearch_config, index_pattern, sync_status
+from c2corg_api.web import openapi_tags as tags
 from c2corg_api.web.cors import origin_allowed
 from c2corg_api.web.db import request_session
 from c2corg_api.web.errors import error_response
+from c2corg_api.web.responses.health import Health
 
 log = logging.getLogger(__name__)
 
@@ -31,8 +33,22 @@ def include(app):
         health,
         methods=['GET', 'HEAD'],
         operation_id='health',
-        tags=['health'],
+        summary='Get the version of the API and its status',
+        tags=[tags.SERVICE],
+        # the same answer: PostgreSQL does not answer, the maintenance mode
+        responses={
+            500: _health('PostgreSQL does not answer.'),
+            404: _health('In maintenance mode: out of the pool of the load balancer.'),
+        },
     )
+
+
+def _health(description):
+    schema = {'$ref': '#/components/schemas/Health'}
+    return {
+        'description': description,
+        'content': {'application/json': {'schema': schema}},
+    }
 
 
 def health(request: Request, response: Response):
@@ -44,7 +60,7 @@ def health(request: Request, response: Response):
     if origin and not origin_allowed(origin):
         # as the other routes (see web.checks.validate_origin)
         return error_response([('header', 'Origin', f'{origin} not allowed')])
-    status = {'version': request.app.state.settings.get('cache_version')}
+    status = _version_status(request.app.state.settings)
     with request_session() as session:
         if not _add_database_status(status, session):
             response.status_code = 500
@@ -56,18 +72,26 @@ def health(request: Request, response: Response):
     return status
 
 
+def _version_status(settings):
+    # version: the commit SHA, also the cache key (cache_version); describe
+    # (git describe --tags --always) and commit_date (the committer date, ISO
+    # 8601) tell where it sits relative to the releases and how recent it is.
+    # The CI Docker job passes them as build arguments; empty elsewhere.
+    return {
+        'version': settings.get('cache_version'),
+        'describe': settings.get('version.describe') or '',
+        'commit_date': settings.get('version.commit_date') or '',
+    }
+
+
 def _add_database_status(status, session):
-    last_es_syncer_run = None
     success = False
     try:
-        last_es_syncer_run, _ = es_sync.get_status(session)
+        es_sync.get_status(session)
         success = True
     except Exception:
-        log.exception('Getting last es syncer run failed')
+        log.exception('Querying PostgreSQL failed')
     status['pg'] = 'ok' if success else 'error'
-    status['last_es_syncer_run'] = (
-        last_es_syncer_run.isoformat() if last_es_syncer_run else ''
-    )
     return success
 
 
@@ -87,19 +111,29 @@ def _add_es_status(status):
     # PostgreSQL, only the search is degraded, and every API shares the same ES
     # cluster, so the load balancer would take them all out of its pool
     es_docs = None
+    last_es_syncer_run = None
     success = False
     try:
         client = elasticsearch_config['client']
-        index = elasticsearch_config['index']
-        stats = client.indices.stats(index, metric='docs')
-        # '_all' sums the indices behind the name: once the name is an alias
-        # (reindex_es), stats['indices'] is keyed by the real index, not by it
+        # one index per document type; '_all' sums the indices behind the
+        # pattern (and behind an alias, once reindex_es made the names aliases)
+        stats = client.indices.stats(index=index_pattern(), metric='docs')
         es_docs = stats['_all']['total']['docs']['count']
         success = True
     except Exception:
         log.exception('Getting indexed docs count failed')
     status['es'] = 'ok' if success else 'error'
     status['es_indexed_docs'] = es_docs
+    if success:
+        # the sync progress is kept in the indices (search/sync_status.py); not
+        # knowing it does not make the search less available
+        try:
+            last_es_syncer_run = sync_status.get_last_update()
+        except Exception:
+            log.exception('Getting the sync progress of the indices failed')
+    status['last_es_syncer_run'] = (
+        last_es_syncer_run.isoformat() if last_es_syncer_run else ''
+    )
 
 
 def _add_redis_status(status):
@@ -128,3 +162,5 @@ def _add_maintenance_mode_status(status):
 
 # described in the OpenAPI document (see web.openapi)
 health.described = True
+# its answer (web.responses)
+health.response_schema = Health

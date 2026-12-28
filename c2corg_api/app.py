@@ -13,8 +13,13 @@ from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 
+from c2corg_api.views import cors_policy
 from c2corg_api.web import (
+    airspaces,
     avalanche_bulletins,
+    avalanche_days,
+    avalanche_regions,
+    backfill_partner_outings,
     document_actions,
     document_map,
     documents,
@@ -22,11 +27,14 @@ from c2corg_api.web import (
     feeds,
     health,
     history,
+    itinevert,
     misc,
     navitia,
     openapi,
     params,
     partner_outings,
+    pwned_passwords,
+    route_crowding,
     route_suggestions,
     search,
     sitemaps,
@@ -34,6 +42,8 @@ from c2corg_api.web import (
     transport,
     user_actions,
     users,
+    videos,
+    weather_stations,
 )
 from c2corg_api.web.auth import TokenValidationMiddleware
 from c2corg_api.web.checks import Refused, refused_response
@@ -127,15 +137,27 @@ def create_fastapi_app(settings, registry=None):
     document_map.include(app)
     stopareas.include(app)
     route_suggestions.include(app)
+    route_crowding.include(app)
     misc.include(app)
     users.include(app)
     navitia.include(app)
+    itinevert.include(app)
     avalanche_bulletins.include(app)
+    avalanche_days.include(app)
+    avalanche_regions.include(app)
+    airspaces.include(app)
+    weather_stations.include(app)
+    videos.include(app)
+    pwned_passwords.include(app)
     partner_outings.include(app)
     transport.include(app)
+    # TEMPORARY (backfill of the partner outings): delete with the backfill_* files
+    backfill_partner_outings.include(app)
     user_actions.include(app)
     favourites.include(app)
     document_actions.include(app)
+    # reset, not keep: the origin of the docs of a previous app
+    cors_policy['docs_origins'] = ()
     if openapi.enabled(settings):
         openapi.include(app)
     return app

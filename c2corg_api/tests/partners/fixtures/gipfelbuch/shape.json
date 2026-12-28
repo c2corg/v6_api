@@ -33,13 +33,16 @@
   "#map-container-inner": "str"
  },
  "2355428.html": {
-  "#map-container-inner": "str"
+  "#map-container-inner": "str",
+  ".page-title h2 a[href^=\"/routen/\"]": "str"
  },
  "2355522.html": {
-  "#map-container-inner": "str"
+  "#map-container-inner": "str",
+  ".page-title h2 a[href^=\"/routen/\"]": "str"
  },
  "2355569.html": {
-  "#map-container-inner": "str"
+  "#map-container-inner": "str",
+  ".page-title h2 a[href^=\"/routen/\"]": "str"
  },
  "2355583.html": {
   "#map-container-inner": "str"
@@ -49,6 +52,7 @@
   "article.list-item[id^=\"conditions\"] .information .date": "str",
   "article.list-item[id^=\"conditions\"] .main-icon i[data-tooltip]": "str",
   "article.list-item[id^=\"conditions\"] .main-title .main": "str",
+  "article.list-item[id^=\"conditions\"] .main-title .main + div": "str",
   "article.list-item[id^=\"conditions\"] .regions div": "str"
  }
 }

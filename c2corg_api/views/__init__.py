@@ -20,7 +20,7 @@ from c2corg_api.models.document_history import get_creators
 from c2corg_api.models.outing import OUTING_TYPE
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.user import AccountNotValidated as AccountNotValidated
-from c2corg_api.views.markdown import cook
+from c2corg_api.views.markdown import cook, credited_fields
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +112,8 @@ def to_json_dict(
         'creator',
         'img_count',
         'hut_category',
+        # the harvested restrictions of a take-off or landing (#2806)
+        'restrictions',
     ]
     for attr in special_attributes:
         if hasattr(obj, attr):
@@ -128,6 +130,9 @@ def to_json_dict(
 
     if cook_locale:
         obj_dict['cooked'] = cook(obj_dict['locales'][0])
+        # the address fields (the site of a hut...): whether the search
+        # engines may credit their link, as for the links of the texts
+        obj_dict.update(credited_fields(obj_dict, getattr(obj, 'type', None)))
 
     if with_special_geometry_attrs and obj.type in (ROUTE_TYPE, OUTING_TYPE):
         geometry_special_attributes = ['has_geom_detail']

@@ -246,3 +246,91 @@ def test_blocked(_send_email, client, session, settings, user_ids, clock, limits
         ),
     )
     writer.update(status=403)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_rate_limited_count_resets(
+    _send_email, client, session, settings, user_ids, clock, limits
+):
+    """Check the count of rate limited windows starts again after a quiet time."""
+    reset_after = int(settings['rate_limiting.max_times_reset_after'])
+    user = session.get(User, user_ids['contributor'])
+    writer = _Writer(client, 'contributor')
+    writer.create()
+
+    def exceed_limit():
+        _wait(clock, limits)
+        for _ in range(limits.limit):
+            writer.update()
+        writer.update(status=429)
+        session.refresh(user)
+
+    # rate limited as many times as allowed: not blocked yet
+    for n in range(limits.max_times):
+        exceed_limit()
+        assert user.ratelimit_times == n + 1
+    assert not user.blocked
+
+    # a quiet time long enough: the count starts again
+    clock.advance(reset_after)
+    exceed_limit()
+    assert user.ratelimit_times == 1
+    assert not user.blocked
+
+    # windows close to each other still add up and block the user
+    for n in range(1, limits.max_times + 1):
+        exceed_limit()
+        assert user.ratelimit_times == n + 1
+    assert user.blocked
+
+
+@pytest.fixture
+def favourites_limit(settings, user_ids):
+    """Set a low limit of the favourites writes, from an empty counter."""
+    from c2corg_api.security.rate_limiting import (
+        _get_anonymous_rate_limit_redis_client,
+        _key,
+    )
+
+    # the counter is in Redis, which keeps it from a run to the next
+    key = _key(settings, 'favourites', user_ids['contributor'])
+    _get_anonymous_rate_limit_redis_client().delete(key)
+    with patch.dict(settings, {'rate_limiting.favourites_limit': '40'}):
+        yield 40
+    _get_anonymous_rate_limit_redis_client().delete(key)
+
+
+@patch('c2corg_api.emails.email_service.EmailService._send_email')
+def test_favourites_out_of_the_write_quota(
+    _send_email, client, session, user_ids, clock, limits, favourites_limit
+):
+    """Check the writes of the favourites have their own limit, which never blocks."""
+    assert favourites_limit > limits.limit * (limits.max_times + 1)
+    user = session.get(User, user_ids['contributor'])
+    writer = _Writer(client, 'contributor')
+    writer.create()
+    session.refresh(user)
+    remaining = user.ratelimit_remaining
+    body = {'document_id': writer.document['document_id']}
+    headers = auth_headers(username='contributor')
+
+    # more than the write quota, in one window: the quota is untouched
+    for _ in range(favourites_limit):
+        send_json(client, 'post', '/favourites/remove', body, headers=headers)
+    session.refresh(user)
+    assert user.ratelimit_remaining == remaining
+    assert user.ratelimit_times == 0
+
+    # over the limit of the favourites: refused, without counting towards a block
+    response = send_json(
+        client, 'post', '/favourites/remove', body, headers=headers, status=429
+    )
+    # the end of the window of the favourites
+    assert 0 < int(response.headers['Retry-After']) <= 900
+    session.refresh(user)
+    assert user.ratelimit_times == 0
+    assert not user.blocked
+    _send_email.assert_not_called()
+
+    # the other writes still work
+    writer.update()

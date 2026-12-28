@@ -12,13 +12,20 @@ from typing import Annotated, Any
 from fastapi import Path
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from pydantic import BeforeValidator, WithJsonSchema
+from pydantic import AfterValidator, BeforeValidator, WithJsonSchema
 from pydantic_core import PydanticCustomError
 
 from c2corg_api.models.common import document_types
-from c2corg_api.models.common.attributes import default_langs, image_types
+from c2corg_api.models.common.attributes import (
+    default_langs,
+    image_types,
+    quality_types,
+)
 from c2corg_api.views.validation import parse_datetime, parse_int_safe
 from c2corg_api.web.errors import error_response
+
+# the largest integer of PostgreSQL
+MAX_ID = 2**31 - 1
 
 
 def _id(name):
@@ -64,11 +71,16 @@ Lang = Annotated[
     WithJsonSchema({'type': 'string', 'enum': list(default_langs)}),
 ]
 
+# from 0: a negative one reached the database or Elasticsearch (500)
 Offset = Annotated[
-    int, BeforeValidator(_int('offset')), WithJsonSchema({'type': 'integer'})
+    int,
+    BeforeValidator(_id('offset')),
+    WithJsonSchema({'type': 'integer', 'minimum': 0}),
 ]
 Limit = Annotated[
-    int, BeforeValidator(_int('limit')), WithJsonSchema({'type': 'integer'})
+    int,
+    BeforeValidator(_id('limit')),
+    WithJsonSchema({'type': 'integer', 'minimum': 0}),
 ]
 
 
@@ -103,6 +115,63 @@ def positive(name):
         BeforeValidator(parse),
         WithJsonSchema({'type': 'integer', 'minimum': 1}),
     ]
+
+
+def comma_list(name, allowed):
+    """Return the type of a list of values, comma separated (`r,w`), `invalid <name>`.
+
+    An empty value is no value (no filter); the values are given once each,
+    in their order.
+    """
+
+    def parse(value):
+        values = [v for v in value.split(',') if v]
+        if any(v not in allowed for v in values):
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return list(dict.fromkeys(values)) or None
+
+    return Annotated[
+        str,
+        AfterValidator(parse),
+        WithJsonSchema({'type': 'string'}),
+    ]
+
+
+def id_list(name, most):
+    """Return the type of a list of ids, comma separated (`1,2`), `invalid <name>`.
+
+    An empty value is no value; the ids are given once each, `most` at most.
+    """
+
+    def parse(value):
+        ids = [_id(name)(v) for v in value.split(',') if v]
+        # a larger one is not an id: the database would refuse it
+        if len(ids) > most or any(i > MAX_ID for i in ids):
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return list(dict.fromkeys(ids)) or None
+
+    return Annotated[str, AfterValidator(parse), WithJsonSchema({'type': 'string'})]
+
+
+def quality_range(name):
+    """Return the type of a range of qualities (`medium,great`), `invalid <name>`.
+
+    As the `qa` filter of the document lists: from the first quality to the
+    second one, or to the best one without a second; the qualities of the
+    range once checked (`medium,fine,great`). An empty value is no value.
+    """
+
+    def parse(value):
+        values = value.split(',') if value else []
+        if len(values) > 2 or any(v not in quality_types for v in values):
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        if not values:
+            return None
+        first = quality_types.index(values[0])
+        last = quality_types.index(values[1]) if len(values) == 2 else None
+        return quality_types[first : None if last is None else last + 1]
+
+    return Annotated[str, AfterValidator(parse), WithJsonSchema({'type': 'string'})]
 
 
 def _doc_type(value):
@@ -169,6 +238,22 @@ def finite(name):
     """Return the type of a finite number parameter, `invalid <name>` if not."""
     return Annotated[
         float, BeforeValidator(_finite(name)), WithJsonSchema({'type': 'number'})
+    ]
+
+
+def within(name, most):
+    """Return the type of a number from -most to most, `invalid <name>` if not."""
+
+    def parse(value):
+        value = _finite(name)(value)
+        if abs(value) > most:
+            raise PydanticCustomError('c2corg', f'invalid {name}')
+        return value
+
+    return Annotated[
+        float,
+        BeforeValidator(parse),
+        WithJsonSchema({'type': 'number', 'minimum': -most, 'maximum': most}),
     ]
 
 

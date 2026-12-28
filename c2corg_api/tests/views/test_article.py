@@ -21,6 +21,7 @@ from c2corg_api.tests import assert_required, auth_headers, send_json
 from c2corg_api.tests.search import reset_search_index
 from c2corg_api.tests.views import scenarios
 from c2corg_api.tests.views.scenarios import DocType
+from c2corg_api.views import markdown as views_markdown
 from c2corg_api.views.document import create_new_version
 
 ARTICLES = DocType(
@@ -828,3 +829,58 @@ def test_get_outings_most_recent_first(client, session, user_ids, docs):
         outing_recent.document_id,
         outing_old.document_id,
     ]
+
+
+@pytest.fixture
+def short_texts(monkeypatch):
+    # the longest markdown text taken, lowered for the tests
+    monkeypatch.setattr(views_markdown, 'MAX_MARKDOWN_LENGTH', 100)
+
+
+def _article_body(description):
+    return {
+        'categories': ['site_info'],
+        'activities': ['hiking'],
+        'article_type': 'collab',
+        'locales': [{'lang': 'en', 'title': 'Long', 'description': description}],
+    }
+
+
+def test_post_text_too_long(client, short_texts):
+    headers = auth_headers('moderator')
+    body = _article_body('a' * 101)
+    res = send_json(client, 'post', '/articles', body, headers=headers, status=400)
+    assert 'locales.description: longer than 100 characters' in res.text
+
+    body = _article_body('a' * 100)
+    send_json(client, 'post', '/articles', body, headers=headers, status=200)
+
+
+def test_put_text_too_long(client, docs, short_texts):
+    body = {
+        'message': 'Update',
+        'document': {
+            'document_id': docs.article1.document_id,
+            'version': docs.article1.version,
+            'categories': ['site_info'],
+            'activities': ['hiking'],
+            'article_type': 'collab',
+            'locales': [
+                {
+                    'lang': 'en',
+                    'title': 'Long',
+                    'description': 'a' * 101,
+                    'version': docs.locale_en.version,
+                }
+            ],
+        },
+    }
+    res = send_json(
+        client,
+        'put',
+        f'/articles/{docs.article1.document_id}',
+        body,
+        headers=auth_headers('moderator'),
+        status=400,
+    )
+    assert 'locales.description: longer than 100 characters' in res.text

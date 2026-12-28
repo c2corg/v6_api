@@ -1,0 +1,8 @@
+Hola
+
+%(name)s le ha añadido a la salida "%(title)s" (%(date)s) en Camptocamp.org:
+%(url)s%(comments)s
+
+Si no participó en esta salida, puede quitarse de ella editándola.
+
+El equipo Camptocamp.org

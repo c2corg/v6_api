@@ -7,6 +7,12 @@ class TestIfNoneMatch:
         assert parse_if_none_match('W/"12"') == ('12',)
         assert parse_if_none_match('"a", W/"b"') == ('a', 'b')
 
+    def test_list_without_spaces(self):
+        assert parse_if_none_match('"a",W/"b","c"') == ('a', 'b', 'c')
+
+    def test_comma_in_a_tag(self):
+        assert parse_if_none_match('"a,b", "c"') == ('a,b', 'c')
+
     def test_unquoted_value(self):
         assert parse_if_none_match('12') == ('12',)
 

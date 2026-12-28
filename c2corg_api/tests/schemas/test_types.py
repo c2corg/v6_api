@@ -21,6 +21,7 @@ from c2corg_api.schemas.types import (
     Str,
     email_check,
     function_check,
+    url_check,
 )
 
 
@@ -236,3 +237,34 @@ class TestGeometry:
         assert _error({'point': line}, 'point') == (
             "Invalid geometry type. Expected: ['POINT']. Got: LINESTRING."
         )
+
+
+def test_url_check_refuses_other_schemes():
+    """Test that a URL field refuses the schemes other than http(s)."""
+    # as browsers read them: spaces and control characters ignored
+    for value in (
+        'javascript:alert(1)',
+        ' JaVaScRiPt:x',
+        'java\tscript:x',
+        'java\nscript:x',
+        '\x01javascript:x',
+        'data:text/html,x',
+        'vbscript:x',
+        'mailto:a@example.org',
+    ):
+        assert url_check(value) == 'Only http and https URLs', value
+
+
+def test_url_check_keeps_http_and_texts():
+    """Test that a URL field keeps http(s) URLs and values without scheme."""
+    # the values of the production that have no scheme: domains, addresses, texts
+    for value in (
+        'http://example.org',
+        'HTTPS://example.org/a?b',
+        '  https://example.org',
+        'www.example.org/page',
+        'someone@example.org',
+        'in renovation',
+        '[a link](https://example.org)',
+    ):
+        assert url_check(value) is None, value

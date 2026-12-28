@@ -4,11 +4,23 @@
 
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Text, and_, func, literal, select, text, tuple_, update
+from sqlalchemy import (
+    Text,
+    and_,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
-from c2corg_api.avalanche_bulletins import weather
+from c2corg_api.avalanche_bulletins import snow, weather
 from c2corg_api.avalanche_bulletins.cache import CET, STALE_AFTER, main_date
+from c2corg_api.avalanche_bulletins.region_ids import region_keys
 from c2corg_api.models.avalanche_bulletin import (
     AvalancheBulletin,
     AvalancheBulletinRegion,
@@ -16,6 +28,7 @@ from c2corg_api.models.avalanche_bulletin import (
 
 RATINGS = {'low': 1, 'moderate': 2, 'considerable': 3, 'high': 4, 'very_high': 5}
 ASPECTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+TRENDS = ('decreasing', 'steady', 'increasing')
 
 # the publications superseded the same day are kept this long
 SUPERSEDED_RETENTION = timedelta(days=7)
@@ -75,24 +88,105 @@ def save(session, provider, lang, bulletins, source_id=None):
                 row['publication_time'],
                 region_weather,
             )
+        save_snow(session, row, bulletin, region_weather)
         if id is None:
             continue
         new = True
         danger = summary(bulletin)
+        days = main_dates(row['valid_start'], row['valid_end'], row['main_date'])
         for region_id in row['region_ids']:
-            _save_region(session, region_id, row, id, danger)
+            for day in days:
+                _save_region(
+                    session,
+                    region_id,
+                    {**row, 'main_date': day},
+                    id,
+                    {
+                        **danger,
+                        'trend': day_trend(
+                            bulletin.get('tendency'), day, row['main_date']
+                        ),
+                    },
+                )
+        # A correction can drop regions as well as days. Remove only rows this
+        # publication still owns; leave any later publication untouched.
+        dropped = session.execute(
+            delete(AvalancheBulletinRegion)
+            .where(
+                AvalancheBulletinRegion.bulletin == id,
+                or_(
+                    AvalancheBulletinRegion.region_id.not_in(row['region_ids']),
+                    AvalancheBulletinRegion.main_date.not_in(days),
+                ),
+            )
+            .returning(
+                AvalancheBulletinRegion.region_id, AvalancheBulletinRegion.main_date
+            )
+        ).all()
+        for region_id, day in dropped:
+            _restore_region(session, region_id, day, id)
     return new
 
 
-def region_keys(region_id):
-    """Return a region id and the ids of the regions holding it."""
-    # AT-07-14-01: AT-07-14, AT-07, AT; the micro-regions of SLF nest by
-    # digit too: CH-4231 is in CH-423, CH-42, CH-4
-    parts = region_id.split('-')
-    keys = ['-'.join(parts[:i]) for i in range(1, len(parts) + 1)]
-    if parts[0] == 'CH' and len(parts) == 2:
-        keys += [f'CH-{parts[1][:i]}' for i in range(1, len(parts[1]))]
-    return sorted(keys)
+def save_snow(session, row, bulletin, region_weather=None):
+    """Store the snow figures of a publication (`row`, as `_row`)."""
+    # Météo-France gives its figures in the bulletin, SLF in its weather
+    custom = bulletin.get('customData') or {}
+    new, cover = snow.from_meteofrance(
+        custom.get('MeteoFrance'), row['publication_time']
+    )
+    new.update(snow.from_weather(region_weather, row['publication_time']))
+    snow.save(session, row['region_ids'], row['publication_time'], new, cover)
+
+
+def day_trend(tendency, day, main_day):
+    """Return the trend of the danger after a day of a bulletin (None without).
+
+    `tendency`: the CAAML one of the bulletin, a list, an object or None; the
+    first `tendencyType` of it. A bulletin of several days (main_dates) tells
+    the trend after its last one, `main_day`, only.
+    """
+    if day != main_day:
+        return None
+    if isinstance(tendency, dict):
+        tendency = [tendency]
+    found = next(
+        (
+            t['tendencyType']
+            for t in tendency or []
+            if isinstance(t, dict) and t.get('tendencyType')
+        ),
+        None,
+    )
+    return found if found in TRENDS else None
+
+
+def main_dates(valid_start, valid_end, day):
+    """Return every day a bulletin's validity covers, `day` last.
+
+    One rule for every service (as pyAvaCore's `main_dates()`): the first day
+    is the one after its start from 15:00 CET (an overnight bulletin, French
+    BRA, SLF, ALBINA, is for tomorrow; one published in the morning, as
+    Czechia, is for today), one more for each further full day of validity
+    (a multi-day bulletin: ICGC, Romania...), until less than a day is left.
+    `day` (`avalanche_bulletins.main_date`, from `customData.ALBINA.mainDate`
+    or the fallback of a service without one, unchanged by this) is always
+    the last: a provider whose day is not the end of this computed run (none
+    of the current ones) gets `day` alone, unaffected.
+    """
+    start = valid_start.astimezone(CET)
+    end = valid_end.astimezone(CET)
+    current = start + timedelta(days=1) if start.hour >= 15 else start
+    days = []
+    while True:
+        days.append(current.date())
+        remaining = end - current
+        current += timedelta(days=1)
+        if remaining < timedelta(days=1):
+            break
+        if remaining < timedelta(days=2) and current.hour <= 12:
+            break
+    return days if days and days[-1] == day else [day]
 
 
 def summary(bulletin):
@@ -186,17 +280,6 @@ def version(session, region_id, day):
     return f'{count}:{last_id}:{updated.isoformat()}' if count else None
 
 
-def ratings_version(session, region_id, date_from, date_to):
-    """Return what changes with the danger of a region over days."""
-    count, last = session.execute(
-        select(func.count(), func.max(AvalancheBulletinRegion.updated_at)).where(
-            AvalancheBulletinRegion.region_keys.contains([region_id]),
-            AvalancheBulletinRegion.main_date.between(date_from, date_to),
-        )
-    ).one()
-    return f'{count}:{last.isoformat()}' if count else 'none'
-
-
 def for_region_and_date(session, region_id, day, lang):
     """Return the bulletins covering a region on a day, as CAAML (or [])."""
     rows = session.execute(
@@ -215,47 +298,6 @@ def for_region_and_date(session, region_id, day, lang):
     return _latest(rows, region_id, lang)
 
 
-def ratings(session, region_id, date_from, date_to):
-    """Return the danger of a region and its sub-regions each day of a period.
-
-    By day (both dates included, the days without bulletin left out): the
-    highest rating of the regions, for a chart of the region, and the danger
-    of each (micro-)region covered.
-    """
-    found = session.scalars(
-        select(AvalancheBulletinRegion)
-        .where(
-            AvalancheBulletinRegion.region_keys.contains([region_id]),
-            AvalancheBulletinRegion.main_date.between(date_from, date_to),
-        )
-        .order_by(AvalancheBulletinRegion.main_date, AvalancheBulletinRegion.region_id)
-    )
-    days = {}
-    for row in found:
-        days.setdefault(row.main_date, []).append(
-            {
-                'regionId': row.region_id,
-                'maxRating': row.max_rating,
-                'ratingLow': row.rating_low,
-                'ratingHigh': row.rating_high,
-                'elevationBound': row.elevation_bound,
-                'bands': row.bands,
-                'problems': row.problems,
-                'aspects': row.aspects,
-            }
-        )
-    return [
-        {
-            'date': day.isoformat(),
-            'maxRating': max(
-                (r['maxRating'] for r in regions if r['maxRating']), default=None
-            ),
-            'regions': regions,
-        }
-        for day, regions in days.items()
-    ]
-
-
 def prune_superseded(session, now=None):
     """Delete the publications superseded the same day, after a week."""
     # superseded: each of its regions is in a later publication of the
@@ -265,19 +307,30 @@ def prune_superseded(session, now=None):
     return session.execute(
         text(
             """
-            DELETE FROM guidebook.avalanche_bulletins b
-            WHERE b.publication_time < :before
-            AND NOT EXISTS (
-                SELECT 1 FROM unnest(b.region_ids) AS r(region_id)
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM guidebook.avalanche_bulletins n
-                    WHERE n.provider = b.provider
-                    AND n.lang = b.lang
-                    AND n.main_date = b.main_date
-                    AND n.publication_time > b.publication_time
-                    AND n.region_ids @> ARRAY[r.region_id]
+            WITH superseded AS (
+                SELECT b.id FROM guidebook.avalanche_bulletins b
+                WHERE b.publication_time < :before
+                AND NOT EXISTS (
+                    SELECT 1 FROM unnest(b.region_ids) AS r(region_id)
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM guidebook.avalanche_bulletins n
+                        WHERE n.provider = b.provider
+                        AND n.lang = b.lang
+                        AND n.main_date = b.main_date
+                        AND n.publication_time > b.publication_time
+                        AND n.region_ids @> ARRAY[r.region_id]
+                    )
                 )
+            ),
+            -- touched before the FK cascade nulls `bulletin` below: a
+            -- cached `groupId` (days._danger) expires with it
+            touched AS (
+                UPDATE guidebook.avalanche_bulletin_regions r
+                SET updated_at = clock_timestamp()
+                WHERE r.bulletin IN (SELECT id FROM superseded)
             )
+            DELETE FROM guidebook.avalanche_bulletins b
+            WHERE b.id IN (SELECT id FROM superseded)
             """
         ),
         {'before': now - SUPERSEDED_RETENTION},
@@ -355,6 +408,42 @@ def _row(provider, lang, bulletin, source_id):
     }
 
 
+def _restore_region(session, region_id, day, excluded_id):
+    # The rating of a region a correction dropped: the latest of the other
+    # publications still covering it that day, if any. Locked: a concurrent
+    # correction of that publication waits for this transaction (then drops
+    # the restored row with its own), or has committed before we read it. Two
+    # corrections restoring from each other's publication can deadlock:
+    # PostgreSQL aborts one, which the harvest retries.
+    others = session.scalars(
+        select(AvalancheBulletin)
+        .with_for_update(of=AvalancheBulletin)
+        .where(
+            AvalancheBulletin.id != excluded_id,
+            AvalancheBulletin.region_ids.contains([region_id]),
+            AvalancheBulletin.main_date >= day,
+        )
+        .order_by(AvalancheBulletin.publication_time.desc(), AvalancheBulletin.id)
+    )
+    for other in others:
+        if day in main_dates(other.valid_start, other.valid_end, other.main_date):
+            row = {
+                'main_date': day,
+                'valid_start': other.valid_start,
+                'valid_end': other.valid_end,
+                'publication_time': other.publication_time,
+            }
+            trend = day_trend(other.caaml.get('tendency'), day, other.main_date)
+            _save_region(
+                session,
+                region_id,
+                row,
+                other.id,
+                {**summary(other.caaml), 'trend': trend},
+            )
+            return
+
+
 def _save_region(session, region_id, row, bulletin_id, danger):
     # the latest publication of the day wins, and a publication changed at
     # the same time
@@ -364,17 +453,26 @@ def _save_region(session, region_id, row, bulletin_id, danger):
         region_keys=region_keys(region_id),
         main_date=row['main_date'],
         bulletin=bulletin_id,
+        valid_start=row['valid_start'],
+        valid_end=row['valid_end'],
         publication_time=row['publication_time'],
         **danger,
     )
     excluded = insertion.excluded
-    compared = ('publication_time', *danger)
+    compared = ('publication_time', 'valid_start', 'valid_end', *danger)
     session.execute(
         insertion.on_conflict_do_update(
             index_elements=['region_id', 'main_date'],
             set_={
                 name: excluded[name]
-                for name in ('bulletin', 'publication_time', 'updated_at', *danger)
+                for name in (
+                    'bulletin',
+                    'publication_time',
+                    'valid_start',
+                    'valid_end',
+                    'updated_at',
+                    *danger,
+                )
             },
             # the other languages of the publication: no change
             where=and_(

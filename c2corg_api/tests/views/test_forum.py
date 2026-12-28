@@ -9,7 +9,7 @@ from requests.exceptions import ConnectionError
 
 from c2corg_api.models.association import Association
 from c2corg_api.models.cache_version import CacheVersion
-from c2corg_api.models.common.document_types import OUTING_TYPE
+from c2corg_api.models.common.document_types import OUTING_TYPE, XREPORT_TYPE
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.document_topic import DocumentTopic
 from c2corg_api.models.feed import update_feed_document_create
@@ -388,6 +388,40 @@ def test_post_participants_watch(watch_topic_mock, create_post_mock, client, doc
         client,
         '/forum/topics',
         {'document_id': docs.outing.document_id, 'lang': 'en'},
+        status=200,
+    )
+    watch_topic_mock.assert_has_calls(
+        [call('contributor', 10), call('contributor2', 10)], any_order=True
+    )
+    assert watch_topic_mock.call_count == 2
+
+
+@patch('pydiscourse.client.DiscourseClient.create_post', return_value={'topic_id': 10})
+@patch('c2corg_api.security.discourse_client.APIDiscourseClient.watch_topic')
+def test_post_xreport_participants_watch(
+    watch_topic_mock, create_post_mock, client, session, user_ids
+):
+    """The users of an xreport watch its new topic, as those of an outing."""
+    xreport = Xreport(
+        event_activity='skitouring',
+        locales=[XreportLocale(lang='en', title='Fall')],
+    )
+    session.add(xreport)
+    session.flush()
+    for user_id in (user_ids['contributor'], user_ids['contributor2']):
+        session.add(
+            Association(
+                parent_document_id=user_id,
+                parent_document_type=USERPROFILE_TYPE,
+                child_document_id=xreport.document_id,
+                child_document_type=XREPORT_TYPE,
+            )
+        )
+    session.flush()
+    post_json_with_contributor(
+        client,
+        '/forum/topics',
+        {'document_id': xreport.document_id, 'lang': 'en'},
         status=200,
     )
     watch_topic_mock.assert_has_calls(

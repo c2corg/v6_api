@@ -6,7 +6,6 @@
           "suffix": "str",
           "value": "str"
         },
-        "input": "int",
         "loc": [
           {
             "any_of": [

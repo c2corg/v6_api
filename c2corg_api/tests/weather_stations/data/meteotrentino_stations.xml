@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ArrayOfPointOfMeasureInfo xmlns="http://www.meteotrentino.it/">
+  <pointOfMeasureInfo>
+    <code>T0405</code>
+    <name>Ala (Maso Le Pozze)</name>
+    <shortname>SM Ala Maso Le Pozze</shortname>
+    <elevation>170</elevation>
+    <latitude>45.786137</latitude>
+    <longitude>11.023828</longitude>
+    <east>657311.5</east>
+    <north>5072278</north>
+    <startdate>2012-05-17</startdate>
+    <enddate />
+  </pointOfMeasureInfo>
+  <pointOfMeasureInfo>
+    <code>T0155</code>
+    <name>Brentonico (Diga Di Pra' Da Stua)</name>
+    <shortname>Pra' Da Stua Diga</shortname>
+    <elevation>1045</elevation>
+    <latitude>45.77223</latitude>
+    <longitude>10.904538</longitude>
+    <east>648076</east>
+    <north>5070505</north>
+    <startdate>1975-01-01</startdate>
+    <enddate>2003-12-31</enddate>
+  </pointOfMeasureInfo>
+  <pointOfMeasureInfo>
+    <code>T0032</code>
+    <name>Lavarone (Chiesa)</name>
+    <shortname>SM Lavarone</shortname>
+    <elevation>1155</elevation>
+    <latitude>45.940308</latitude>
+    <longitude>11.253721</longitude>
+    <east>674697</east>
+    <north>5089885</north>
+    <startdate>1921-01-01</startdate>
+    <enddate />
+  </pointOfMeasureInfo>
+  <pointOfMeasureInfo>
+    <code>T0071</code>
+    <name>Mezzana</name>
+    <shortname>SM Mezzana</shortname>
+    <elevation>905</elevation>
+    <latitude>46.313313</latitude>
+    <longitude>10.795904</longitude>
+    <east>638273</east>
+    <north>5130427</north>
+    <startdate>1921-01-01</startdate>
+    <enddate />
+  </pointOfMeasureInfo>
+  <pointOfMeasureInfo>
+    <code>T0360</code>
+    <name>Passo Tonale</name>
+    <shortname>SM Passo Tonale</shortname>
+    <elevation>1875</elevation>
+    <latitude>46.262564</latitude>
+    <longitude>10.596825</longitude>
+    <east>623059</east>
+    <north>5124460</north>
+    <startdate>1987-11-27</startdate>
+    <enddate />
+  </pointOfMeasureInfo>
+</ArrayOfPointOfMeasureInfo>

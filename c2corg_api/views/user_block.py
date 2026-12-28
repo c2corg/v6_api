@@ -10,6 +10,7 @@ from c2corg_api.views.document_listings import get_documents_for_ids
 from c2corg_api.views.document_schemas import user_profile_documents_config
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_body_user_id
+from c2corg_api.web.responses import Empty
 
 log = logging.getLogger(__name__)
 
@@ -132,3 +133,8 @@ def read_blocked_users(request):
     ).get('documents')
 
     return {'blocked': blocked_users}
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+block_user.response_schema = Empty
+unblock_user.response_schema = Empty

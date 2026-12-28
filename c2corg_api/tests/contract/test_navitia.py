@@ -164,6 +164,18 @@ class TestIsochrones:
             }
 
     @contract(ISOCHRONE_ROUTES, ISOCHRONE_WAYPOINTS)
+    def test_no_isochrone(self, browser):
+        # Navitia found no isochrone: an empty string, and no document
+        for kind in ('routes', 'waypoints'):
+            with fake_navitia(200, {'isochrones': []}):
+                response = browser.get(
+                    f'/navitia/isochronesreachable{kind}',
+                    params=ISOCHRONE_PARAMS,
+                )
+            check_snapshot('navitia_isochrone_none', response)
+            assert response.json == {'documents': [], 'total': 0, 'isochron_geom': ''}
+
+    @contract(ISOCHRONE_ROUTES, ISOCHRONE_WAYPOINTS)
     def test_errors(self, browser):
         for kind in ('routes', 'waypoints'):
             url = f'/navitia/isochronesreachable{kind}'
@@ -218,9 +230,23 @@ class TestJobs:
             failed = browser.get(url + 'failed-job')
             check_snapshot('navitia_job_result_error', failed)
             assert failed.json == {'status': 'error', 'message': 'no_solution'}
-            unknown = browser.get(url + 'no-such-job')
+            unknown = browser.get(url + 'no-such-job', status=404)
             check_snapshot('navitia_job_result_unknown', unknown)
-            assert unknown.json == {'error': 'unknown_job_id'}
+            assert unknown.json['errors'][0]['description'] == 'unknown_job_id'
+
+    @contract(*RESULT)
+    def test_result_of_a_running_job(self, browser, jobs):
+        jobs.store('running-job', status='running')
+        jobs.store('odd-job', status='paused')
+        for kind in ('routes', 'waypoints'):
+            url = f'/navitia/journeyreachable{kind}/result/'
+            running = browser.get(url + 'running-job')
+            check_snapshot('navitia_job_result_running', running)
+            assert running.json == {'status': 'running'}
+            # a status the API does not write
+            odd = browser.get(url + 'odd-job')
+            check_snapshot('navitia_job_result_unknown_status', odd)
+            assert odd.json == {'status': 'error', 'message': 'unknown_status'}
 
     @contract(*PROGRESS)
     def test_progress(self, browser, jobs):

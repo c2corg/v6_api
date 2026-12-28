@@ -251,6 +251,7 @@
             },
             "locales": [
               {
+                "conditions": "null",
                 "lang": "str",
                 "summary": "null",
                 "title": "str",
@@ -327,6 +328,7 @@
     "protected": "bool",
     "quality": "str",
     "type": "str",
+    "url_credited": "bool",
     "version": "int",
     "waypoint_type": "str"
   },

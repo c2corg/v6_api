@@ -2,7 +2,7 @@
 
 import datetime
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -38,6 +38,51 @@ class RateLimit:
     min_interval_s: float
     max_requests_per_run: int
     timeout_s: float
+
+
+@dataclass(frozen=True, slots=True)
+class HarvestedRoute:
+    """The route (itinerary, "topo") an outing followed, as its partner names it.
+
+    Only for the sites that give a route its own identity: a skitour.fr topo, a
+    gulliver.it itinerary, a bivouak.net topo, a gipfelbuch.ch route. The outing
+    names it (an entry `{id, title, url?}` of `partner_outings.routes`) and the
+    job stores it as a row of `partner_routes` (jobs/partner_routes.py), which
+    the API serves as a route. `external_id` identifies the route within the
+    source: the id of the site, or (when the site gives it none where we read
+    it) a key made of its names (`name:...`, see the adapter).
+    """
+
+    external_id: str  # <= 128 chars
+    title: str  # plain text, <= 300 chars
+    # The route page on the partner site, only for a source whose
+    # `route_url(external_id)` cannot build it (the job stores it then, and
+    # drops it otherwise).
+    url: str | None = None
+    # What the partner says of the route itself, in c2c's vocabulary (a flat dict
+    # keyed by the c2c route fields: see `normalise.route_facts`); None when the
+    # adapter did not read the route page, in which case the stored facts stay.
+    facts: Mapping[str, Any] | None = None
+
+
+PlaceRole = Literal['summit', 'start', 'end', 'hut']
+
+
+@dataclass(frozen=True, slots=True)
+class HarvestedPlace:
+    """A place an outing goes through, as its partner gives it (skitour.fr).
+
+    The job links it to a c2c waypoint (`partner_outing_waypoints`, see
+    jobs/partner_waypoints.py): a `summit` by its name, altitude and point, a
+    `start` by its point alone (the nearest c2c access waypoint). `end` and
+    `hut` have no producer yet. The place itself is not stored.
+    """
+
+    role: PlaceRole
+    name: str | None = None
+    elevation: int | None = None
+    lon: float | None = None  # WGS 84
+    lat: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +126,21 @@ class HarvestedOuting:
     # alpha-2) and `region` against the areas. Adapters fill what they know.
     summit_name: str | None = None
     country: str | None = None
+    # The route(s) the outing followed, the main one first. Tri-state (the outing is
+    # re-read and can change): None (default) = not read this run, the stored routes
+    # stay; () = read, none named, they are cleared. Sites with no route concept
+    # leave None.
+    routes: tuple[HarvestedRoute, ...] | None = None
+    # The places the outing went through, in their order. Tri-state as `routes`:
+    # None (the default) = the adapter gives no places: the job derives them
+    # from the hints above (`summit_name` + `elevation_max` + the point of a
+    # `summit` or `start`), and when there is none either, keeps the stored
+    # links; () = read, the outing names none: the stored links are deleted.
+    places: tuple[HarvestedPlace, ...] | None = None
+
+
+def _none_stored(external_ids):
+    return set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +154,9 @@ class FetchContext:
     lookups: LookupCache
     # e.g. {'SKITOUR_API_KEY': '...'}; a missing key means SourceDisabled
     secrets: Mapping[str, str]
+    # which of these ids are outings of the source already stored: given to the
+    # backfill, which then asks the site nothing about them
+    stored: Callable[[Collection[str]], set[str]] = _none_stored
 
     def __post_init__(self):
         if self.now.tzinfo is None or self.now.utcoffset() is None:

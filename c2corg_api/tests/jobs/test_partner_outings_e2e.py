@@ -21,6 +21,7 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.outing import Outing, OutingLocale
 from c2corg_api.models.partner_outing import PartnerOuting, PartnerSource
+from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 
 UTC = datetime.UTC
 # gulliver was recorded on 2026-11-27, skitour on 2026-11-25: harvesting later
@@ -60,18 +61,17 @@ SKITOUR_PARIS_DAY = {
     ).date()
     for item in SKITOUR_ITEMS
 }
-# gulliver: the first run asks from 16 days before (`since` 2026-11-11 on the
-# day of the recording): 124 reports, 34 with the start point of their route
-# (the ski routes are looked up first, 24 a run), 18 of them in the Aosta box
-GULLIVER_COUNT = 124
-# the default window of the listing (14 days) leaves out the oldest (2026-11-14)
-GULLIVER_LISTED = GULLIVER_COUNT - 1
+# gulliver: the 40 reports the front page of the recording links to, 32 with the
+# start point of their route (the ski routes are looked up first, 30 a run), 10
+# of them in the Aosta box
+GULLIVER_COUNT = 40
+# all within the default window of the listing (14 days), the oldest included
+GULLIVER_LISTED = GULLIVER_COUNT
 GULLIVER_IN_AOSTA = {
-    *('350455', '350456', '350457', '350475', '350484', '350485', '350510'),
-    *('350536', '350577', '350594', '350596', '350599', '350600', '350609'),
-    *('350610', '350625', '350635', '350643'),
+    *('350586', '350594', '350596', '350599', '350600', '350609', '350610'),
+    *('350625', '350635', '350643'),
 }
-GULLIVER_STEEP = {'350448', '350609', '350634'}
+GULLIVER_STEEP = {'350609', '350634'}
 
 
 def mercator(lon, lat):
@@ -114,6 +114,19 @@ def make_outing(session, title, day, area_id, activities):
     return outing.document_id
 
 
+def make_waypoint(session, title, kind, elevation, lon, lat):
+    x, y = mercator(lon, lat)
+    waypoint = Waypoint(
+        waypoint_type=kind,
+        elevation=elevation,
+        locales=[WaypointLocale(lang='fr', title=title)],
+        geometry=DocumentGeometry(geom=f'SRID=3857;POINT({x} {y})'),
+    )
+    session.add(waypoint)
+    session.flush()
+    return waypoint.document_id
+
+
 @pytest.fixture
 def world(session, db_connection):
     """Two areas around the fixtures, two c2c outings, then the harvest."""
@@ -133,9 +146,24 @@ def world(session, db_connection):
         aosta,
         ['hiking'],
     )
+    # what skitour.fr says of 188899: its summit and its start. The summit is
+    # looked for in the country of the outing: a country area (the id of
+    # partners/regions/countries.json) around the two places only
+    country = Area(
+        document_id=14274,
+        area_type='country',
+        locales=[DocumentLocale(lang='fr', title='France')],
+    )
+    country.geometry = DocumentGeometry(geom_detail=box(6.33, 45.42, 6.37, 45.44))
+    session.add(country)
+    session.flush()
+    roc_rouge = make_waypoint(session, 'Roc Rouge', 'summit', 2375, 6.3402, 45.435)
+    parking = make_waypoint(session, 'Parking', 'access', None, 6.3598, 45.4231)
     session.commit()
     job.harvest_partner_outings(SETTINGS, now=NOW)
     return {
+        'roc_rouge': roc_rouge,
+        'parking': parking,
         'vanoise': vanoise,
         'aosta': aosta,
         'c2c_skiing': f'c2c:{c2c_skiing}',
@@ -180,11 +208,12 @@ def test_dates_are_shifted_to_the_days_before_today(client, db_connection, world
 
     partner_days = days('skitour') | days('gulliver')
     # the newest skitour outings are of the day before the recording (the API
-    # dates them at 00:00 and lists them the day after), so yesterday here;
-    # gulliver has a report of the day of its recording, so today
+    # dates them at 00:00 and lists them the day after), so yesterday here; the
+    # newest gulliver reports too: the one the front page dates the day of the
+    # recording is of the day before by its own page, which counts
     yesterday = TODAY - datetime.timedelta(days=1)
     assert max(days('skitour')) == yesterday.isoformat()
-    assert max(days('gulliver')) == TODAY.isoformat()
+    assert max(days('gulliver')) == yesterday.isoformat()
     assert min(partner_days) >= (TODAY - datetime.timedelta(days=14)).isoformat()
     by_id = {item['id']: item for item in answer['items']}
     # skitour: recorded on 2026-11-25 (the epochs are Paris midnights), harvested
@@ -220,7 +249,30 @@ def test_items_carry_credit_rating_and_areas(client, world):
     assert by_id['gulliver:350553']['gpx_url'] == (
         'https://www.gulliver.it/wp-content/uploads/2026/11/2026-11-22-10-05-42.gpx'
     )
-    assert by_id['skitour:188880']['gpx_url'] is None
+    # skitour.fr lists the GPX of some outings too
+    assert by_id['skitour:188880']['gpx_url'] == (
+        'https://skitour.fr/sorties/gpx/188880.gpx'
+    )
+
+
+def test_skitour_outings_are_linked_to_the_waypoints_they_pass_by(client, world):
+    answer = listing(client)
+    by_id = {item['id']: item for item in answer['items']}
+    # the summit and the start of 188899, as the listing names them
+    assert by_id['skitour:188899']['waypoints'] == [
+        {'document_id': world['roc_rouge'], 'role': 'summit', 'position': 0},
+        {'document_id': world['parking'], 'role': 'start', 'position': 0},
+    ]
+    # an outing that goes through none of them
+    assert by_id['skitour:188895']['waypoints'] == []
+    assert by_id[world['c2c_skiing']]['waypoints'] == []
+    # the filter: the outings that go through the waypoint, any role
+    assert 'skitour:188899' in ids(listing(client, w=world['roc_rouge']))
+    assert 'skitour:188899' in ids(listing(client, w=world['parking']))
+    assert all(
+        by_id[i]['source'] != 'gulliver'
+        for i in ids(listing(client, w=world['roc_rouge']))
+    )
 
 
 def test_texts_are_stored_never_served(client, session, world):
@@ -229,7 +281,7 @@ def test_texts_are_stored_never_served(client, session, world):
         .filter_by(source='gulliver', external_id='350645')
         .one()
     )
-    assert row.texts['narrative'] == '[text 491 chars]'
+    assert row.texts['narrative'] == '[text 195 chars] [text 58 chars] [text 189 chars]'
     answer = client.get('/partner-outings', status=200)
     assert '[text ' not in answer.text
     assert all('texts' not in item for item in answer.json['items'])
@@ -245,14 +297,17 @@ def test_areas_are_assigned_by_the_point(db_connection, session, world):
         assert rows[('skitour', ext)] == [world['vanoise']]
     for ext in GULLIVER_IN_AOSTA:
         assert rows[('gulliver', ext)] == [world['aosta']]
-    # points in Lauziere or Ecrins: not in a test area
-    assert rows[('skitour', '188899')] == []
+    # points in Lauziere or Ecrins: not in a test area (188899 is in the small
+    # country area of the waypoints, `world`)
+    assert rows[('skitour', '188899')] == [14274]
     assert rows[('skitour', '188888')] == []
     assert all(
-        rows[('skitour', ext)] == [] for ext in SKITOUR_IN_WINDOW - SKITOUR_IN_VANOISE
+        rows[('skitour', ext)] == []
+        for ext in SKITOUR_IN_WINDOW - SKITOUR_IN_VANOISE - {'188899'}
     )
-    # no point at all
-    assert rows[('gulliver', '350553')] == []
+    # no point (its route is not read yet): the region of the report page still
+    # gives the country
+    assert rows[('gulliver', '350553')] == [14270]
 
 
 def test_area_filter(client, world):
@@ -289,8 +344,8 @@ def test_other_filters(client, world):
     gulliver_steep = {f'gulliver:{ext}' for ext in GULLIVER_STEEP}
     assert set(ids(steep)) == {'skitour:188878', *gulliver_steep}
 
-    # ski rating 4.1 and more: the 4.3 of skitour, the skisteep 4.1 and the two
-    # OS (4.1-5.6) of gulliver
+    # ski rating 4.1 and more: the 4.3 of skitour and the two OS (4.1-5.6) of
+    # gulliver
     rated = listing(client, trat='4.1,', sources='skitour,gulliver')
     assert set(ids(rated)) == {'skitour:188878', *gulliver_steep}
 
@@ -328,12 +383,7 @@ def test_sources_are_degraded_on_purpose(client, world):
     assert sources['gulliver']['status'] == 'ok'
     assert sources['gulliver']['status_detail'] is None
     assert sources['gulliver']['last_fetched'] == GULLIVER_COUNT
-    assert sources['gulliver']['last_skipped'] == {
-        'duplicate': 37,
-        'too_old': 2,
-        'route_lookup_deferred': 90,
-        'unmapped_activity:cycle': 1,
-    }
+    assert sources['gulliver']['last_skipped'] == {'route_lookup_deferred': 8}
     for name in ('skitour', 'gulliver'):
         assert sources[name]['last_success_at'] == NOW.isoformat()
     for source in sources.values():
@@ -359,7 +409,7 @@ def test_health_lists_the_partners(client, world):
     for name in ('partners.skitour', 'partners.gulliver'):
         assert harvest[name]['sources'] == 1
         assert harvest[name]['failing'] == 0
-        assert harvest[name]['last_success']
+        assert harvest[name]['last_run']
     assert 'partners' not in response.json
 
 

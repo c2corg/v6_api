@@ -1,0 +1,36 @@
+{
+  "body": {
+    "regions": [
+      {
+        "bbox": [
+          "float"
+        ],
+        "center": [
+          "float"
+        ],
+        "country": "str",
+        "hasPdf": "bool",
+        "id": "str",
+        "name": "str",
+        "service": {
+          "any_of": [
+            "\"null\"",
+            "{\"coverage\": \"str\", \"id\": \"str\", \"name\": \"str\", \"url\": \"str\"}"
+          ],
+          "coverage": "str",
+          "id": "str",
+          "name": "str",
+          "url": "str"
+        }
+      }
+    ]
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Cache-Control": "public, max-age=3600",
+    "Content-Type": "application/json",
+    "ETag": "<etag>"
+  },
+  "status": 200
+}

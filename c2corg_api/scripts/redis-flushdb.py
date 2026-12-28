@@ -36,8 +36,11 @@ def main(argv=sys.argv):
     log.info(f'Cache Redis: {redis_url}')
 
     # we don't really need a connection pool here, but the `from_url`
-    # function is convenient
-    redis_pool = ConnectionPool.from_url(redis_url, max_connections=1)
+    # function is convenient. No socket timeout: redis-py 8 defaults to 5 s,
+    # and FLUSHDB on a full cache can take longer.
+    redis_pool = ConnectionPool.from_url(
+        redis_url, max_connections=1, socket_timeout=None
+    )
 
     # remove all keys from the database
     r = Redis(connection_pool=redis_pool)

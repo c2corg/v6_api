@@ -1,4 +1,4 @@
-from elasticsearch_dsl import Date
+from elasticsearch.dsl import Date
 
 from c2corg_api.models.common.sortable_search_attributes import (
     sortable_climbing_ratings,
@@ -19,7 +19,7 @@ from c2corg_api.models.common.sortable_search_attributes import (
     sortable_via_ferrata_ratings,
 )
 from c2corg_api.models.outing import OUTING_TYPE, Outing
-from c2corg_api.search.mapping import BaseMeta, SearchDocument
+from c2corg_api.search.mapping import BaseMeta, SearchDocument, context_field
 from c2corg_api.search.mapping_types import (
     QBoolean,
     QDateRange,
@@ -36,8 +36,14 @@ class SearchOuting(SearchDocument):
     class Meta(BaseMeta):
         doc_type = OUTING_TYPE
 
+    # what the document is about besides its title, see search/context.py
+    context = context_field()
+    context_kind = context_field()
+
     date_start = Date()
     date_end = Date()
+    # the number of days, the first and the last included: the trips
+    days = QInteger('odays', range=True)
 
     # array of waypoint ids
     waypoints = QLong('w', is_id=True)
@@ -173,6 +179,13 @@ class SearchOuting(SearchDocument):
     ]
 
     @staticmethod
+    def days_of(document):
+        """Return the number of days of an outing, None without its dates."""
+        if document.date_start is None or document.date_end is None:
+            return None
+        return max((document.date_end - document.date_start).days + 1, 1)
+
+    @staticmethod
     def to_search_document(document, index):
         search_document = SearchDocument.to_search_document(document, index)
 
@@ -181,6 +194,7 @@ class SearchOuting(SearchDocument):
 
         SearchDocument.copy_fields(search_document, document, SearchOuting.FIELDS)
         search_document['has_track'] = SearchDocument.has_track(document)
+        search_document['days'] = SearchOuting.days_of(document)
 
         SearchDocument.copy_enum_range_fields(
             search_document, document, SearchOuting.ENUM_RANGE_FIELDS, SearchOuting

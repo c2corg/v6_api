@@ -12,6 +12,7 @@ from c2corg_api.models.area_association import AreaAssociation
 from c2corg_api.models.article import Article
 from c2corg_api.models.association import Association, AssociationLog
 from c2corg_api.models.book import Book
+from c2corg_api.models.cache_version import CacheVersion, update_cache_version
 from c2corg_api.models.common.attributes import activities, quality_types
 from c2corg_api.models.document import DocumentGeometry, DocumentLocale
 from c2corg_api.models.document_history import DocumentVersion
@@ -38,6 +39,12 @@ from c2corg_api.tests.search import reset_search_index
 from c2corg_api.tests.views import scenarios
 from c2corg_api.tests.views.scenarios import DocType
 from c2corg_api.views.document import create_new_version
+from c2corg_api.views.document_listings import get_documents_for_ids
+from c2corg_api.views.document_schemas import (
+    RECENT_OUTING_CONDITIONS_MAX_LENGTH,
+    outing_documents_config,
+    truncate_text,
+)
 from c2corg_api.views.route import (
     _find_starting_and_ending_points,
     _pt_rating,
@@ -514,6 +521,8 @@ def test_get(client, docs):
         'public_transport'
     )
     assert 'type' in recent_outings['documents'][0]
+    # no conditions given
+    assert recent_outings['documents'][0]['locales'][0]['conditions'] is None
 
     # the licence of the route and of each associated document
     lang = body['locales'][0]['lang']
@@ -537,6 +546,115 @@ def test_get(client, docs):
     assert topo_map.get('locales')[0].get('title') == 'Belley'
     # no licence on the maps embedded in a document
     assert 'license' not in topo_map
+
+
+def _recent_outing_locale(client, route_id, headers=None):
+    response = client.get(f'/routes/{route_id}?l=en', headers=headers or {})
+    outing = response.json['associations']['recent_outings']['documents'][0]
+    return response, outing['locales'][0]
+
+
+def test_get_recent_outings_conditions(client, session, docs):
+    locale = docs.outing1.locales[0]
+    locale.conditions = 'Hard snow in the couloir, **crampons** useful.'
+    session.flush()
+    update_cache_version(docs.outing1)
+
+    _, outing_locale = _recent_outing_locale(client, docs.route.document_id)
+    assert outing_locale['title'] == locale.title
+    assert outing_locale['conditions'] == (
+        'Hard snow in the couloir, **crampons** useful.'
+    )
+
+
+def test_get_recent_outings_conditions_truncated(client, session, docs):
+    docs.outing1.locales[0].conditions = 'word ' * 200
+    session.flush()
+    update_cache_version(docs.outing1)
+
+    _, outing_locale = _recent_outing_locale(client, docs.route.document_id)
+    conditions = outing_locale['conditions']
+    assert conditions.endswith('word…')
+    assert len(conditions) <= RECENT_OUTING_CONDITIONS_MAX_LENGTH + 1
+    assert conditions[:-1].split(' ') == ['word'] * 100
+
+
+def test_get_recent_outings_conditions_empty(client, session, docs):
+    docs.outing1.locales[0].conditions = '  \n '
+    session.flush()
+    update_cache_version(docs.outing1)
+
+    _, outing_locale = _recent_outing_locale(client, docs.route.document_id)
+    assert outing_locale['conditions'] is None
+
+
+def test_get_recent_outings_conditions_etag(client, session, docs):
+    """The route changes (ETag) when the conditions of an outing change."""
+    response, outing_locale = _recent_outing_locale(client, docs.route.document_id)
+    assert outing_locale['conditions'] is None
+    etag = response.headers.get('ETag')
+    assert etag is not None
+
+    # unchanged: not modified
+    client.get(
+        f'/routes/{docs.route.document_id}?l=en',
+        headers={'If-None-Match': etag},
+        status=304,
+    )
+
+    docs.outing1.locales[0].conditions = 'Powder'
+    session.flush()
+    # as done when the outing is updated (`put_document`)
+    update_cache_version(docs.outing1)
+
+    response, outing_locale = _recent_outing_locale(
+        client, docs.route.document_id, headers={'If-None-Match': etag}
+    )
+    assert response.status_code == 200
+    assert response.headers.get('ETag') != etag
+    assert outing_locale['conditions'] == 'Powder'
+
+
+def test_outings_listing_without_conditions(client, session, docs):
+    """Only `recent_outings` of routes and waypoints carry the conditions."""
+    docs.outing1.locales[0].conditions = 'Powder'
+    session.flush()
+    update_cache_version(docs.outing1)
+
+    _, outing_locale = _recent_outing_locale(client, docs.route.document_id)
+    assert outing_locale['conditions'] == 'Powder'
+
+    # the config of the `/outings` listing (and of the other associations)
+    listing = get_documents_for_ids(
+        [docs.outing1.document_id], 'en', outing_documents_config
+    )
+    assert listing['documents'][0]['document_id'] == docs.outing1.document_id
+    assert 'conditions' not in listing['documents'][0]['locales'][0]
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        (None, None),
+        ('', None),
+        ('  \n', None),
+        (' short ', ' short'),
+        # the indentation is markdown: kept, also when truncated
+        ('    code block', '    code…'),
+        ('  abcdefghijkl', '  abcdefgh…'),
+        ('a' * 10, 'a' * 10),
+        ('abc def ghi', 'abc def…'),
+        ('abc def\nghi', 'abc def…'),
+        # any unicode whitespace is a word boundary (here a non-breaking space)
+        ('abc\u00a0defghij', 'abc…'),
+        # cut right before a space: the last word is complete
+        ('abc defgh ijk', 'abc defgh…'),
+        # a single word longer than the limit
+        ('abcdefghijkl', 'abcdefghij…'),
+    ],
+)
+def test_truncate_text(text, expected):
+    assert truncate_text(text, 10) == expected
 
 
 def test_get_empty_geom_detail(client, session, docs):
@@ -1269,6 +1387,100 @@ def test_put_success_all(client, session, docs):
     assert archive_locale.gear == 'paraglider'
 
 
+def test_rating_of_the_accesses_saved_with_the_route(client, session, docs):
+    """The accesses (un)linked by a save count at once, changed alone too."""
+    access = {'document_id': docs.waypoint_tc.document_id}
+    summit = {'document_id': docs.waypoint.document_id}
+    route = {
+        'main_waypoint_id': docs.waypoint.document_id,
+        'activities': ['hiking'],
+        'route_types': ['return_same_way'],
+        'geometry': {
+            'geom_detail': '{"type": "LineString", "coordinates": '
+            '[[635956, 5723604], [635966, 5723644]]}'
+        },
+        'locales': [{'lang': 'en', 'title': 'Loop'}],
+    }
+
+    def create(*waypoints):
+        body = {**route, 'associations': {'waypoints': list(waypoints)}}
+        headers = auth_headers(username='contributor')
+        response = client.post_json('/routes', body, headers=headers, status=200)
+        return response.json['document_id']
+
+    def read(route_id):
+        session.expire_all()
+        return client.get(f'/routes/{route_id}', status=200).json
+
+    assert read(create(summit, access))['public_transportation_rating'] == (
+        'poor service'
+    )
+
+    route_id = create(summit)
+    assert read(route_id)['public_transportation_rating'] == 'unknown service'
+    version = session.get(CacheVersion, route_id).version
+
+    for waypoints, username, rating in (
+        ([summit, access], 'contributor', 'poor service'),
+        ([summit], 'moderator', 'unknown service'),
+    ):
+        document = read(route_id)
+        document['associations'] = {'waypoints': waypoints}
+        client.put_json(
+            f'/routes/{route_id}',
+            {'message': 'Access', 'document': document},
+            headers=auth_headers(username=username),
+            status=200,
+        )
+        assert read(route_id)['public_transportation_rating'] == rating
+        # a cached answer has the former rating
+        assert session.get(CacheVersion, route_id).version > version
+        version = session.get(CacheVersion, route_id).version
+
+
+def test_rating_not_written_without_a_change_of_links(client, session, docs):
+    """A save that changes no link does not overwrite the rating."""
+    headers = auth_headers(username='contributor')
+    body = {
+        'main_waypoint_id': docs.waypoint.document_id,
+        'activities': ['hiking'],
+        'route_types': ['return_same_way'],
+        'geometry': {
+            'geom_detail': '{"type": "LineString", "coordinates": '
+            '[[635956, 5723604], [635966, 5723644]]}'
+        },
+        'locales': [{'lang': 'en', 'title': 'Loop'}],
+        'associations': {
+            'waypoints': [
+                {'document_id': docs.waypoint.document_id},
+                {'document_id': docs.waypoint_tc.document_id},
+            ]
+        },
+    }
+    response = client.post_json('/routes', body, headers=headers, status=200)
+    route_id = response.json['document_id']
+    session.query(Route).filter(Route.document_id == route_id).update(
+        {Route.public_transportation_rating: 'good service'}
+    )
+    # not the answer cached before
+    session.get(CacheVersion, route_id).version += 1
+    session.flush()
+    session.expire_all()
+    document = client.get(f'/routes/{route_id}', status=200).json
+    assert document['public_transportation_rating'] == 'good service'
+    version = session.get(CacheVersion, route_id).version
+    client.put_json(
+        f'/routes/{route_id}',
+        {'message': 'Nothing', 'document': document},
+        headers=headers,
+        status=200,
+    )
+    session.expire_all()
+    route = session.get(Route, route_id)
+    assert route.public_transportation_rating == 'good service'
+    assert session.get(CacheVersion, route_id).version == version
+
+
 def test_put_success_figures_only(client, session, docs):
     body = {
         'message': 'Changing figures',
@@ -1803,7 +2015,14 @@ def test_update_all_routes(client, session, docs):
     session.refresh(docs.route)
     assert docs.route.public_transportation_rating == 'poor service'
 
-    # Test case 3: Moderators can, without waypoints_extrapolation
+    # Test case 3: waypoint_extrapolation=false turns the extrapolation off:
+    # without it, the route has no starting or ending point
+    client.post(prefix + '?waypoint_extrapolation=false', headers=headers, status=200)
+    session.flush()
+    session.refresh(docs.route)
+    assert docs.route.public_transportation_rating == 'unknown service'
+
+    # Test case 4: Moderators can, without waypoints_extrapolation
     docs.route.route_types = ['traverse']
     session.flush()
     client.post(prefix + '?waypoint_extrapolation=false', headers=headers, status=200)

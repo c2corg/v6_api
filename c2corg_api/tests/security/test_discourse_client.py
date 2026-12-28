@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
 
@@ -78,6 +79,62 @@ def _error_response(status_code):
     response = MagicMock(ok=False, status_code=status_code, reason='error')
     response.json.side_effect = ValueError
     return response
+
+
+class TestSyncSso:
+    """Update the forum account of a user, never create it."""
+
+    @staticmethod
+    def _user():
+        return SimpleNamespace(
+            id=5, name='Name', email='user@test', forum_username='forumuser'
+        )
+
+    @patch('pydiscourse.client.requests.request')
+    def test_no_forum_account(self, request):
+        """Send nothing when the forum has no account: sync_sso would create it."""
+        request.return_value = _error_response(404)
+        client = APIDiscourseClient(SETTINGS)
+
+        assert client.sync_sso(self._user()) is None
+        assert request.call_count == 1
+        assert request.call_args.args[0] == 'GET'
+        assert 5 not in client.discourse_userid_cache
+
+    @patch('pydiscourse.client.requests.request')
+    def test_existing_account(self, request):
+        """Sync an existing forum account, and remember its id."""
+        request.side_effect = [
+            _ok_response({'user': {'id': 42}}),
+            _ok_response({'id': 42}),
+        ]
+        client = APIDiscourseClient(SETTINGS)
+
+        assert client.sync_sso(self._user()) == {'id': 42}
+        assert [c.args[0] for c in request.call_args_list] == ['GET', 'POST']
+        sync_url = 'http://discourse.test/admin/users/sync_sso'
+        assert request.call_args.args[1].startswith(sync_url)
+        assert client.discourse_userid_cache[5] == 42
+
+    @patch('pydiscourse.client.requests.request')
+    def test_known_forum_id_skips_the_lookup(self, request):
+        """Do not look the account up when its id is already known."""
+        request.return_value = _ok_response({'id': 42})
+        client = APIDiscourseClient(SETTINGS)
+        client.discourse_userid_cache[5] = 42
+
+        client.sync_sso(self._user())
+
+        assert request.call_count == 1
+        assert request.call_args.args[0] == 'POST'
+
+    @patch('pydiscourse.client.requests.request')
+    def test_forum_down(self, request):
+        """Raise any other error of the lookup."""
+        request.return_value = _error_response(502)
+        with pytest.raises(DiscourseError):
+            APIDiscourseClient(SETTINGS).sync_sso(self._user())
+        assert request.call_count == 1
 
 
 class TestIsModerator:

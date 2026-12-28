@@ -37,6 +37,7 @@ from c2corg_api.search.advanced_search import (
 from c2corg_api.views import to_json_dict
 from c2corg_api.views.document import (
     LIMIT_DEFAULT,
+    LIMIT_MAX,
     NUM_RECENT_OUTINGS,
     collection_get,
     create_document,
@@ -48,8 +49,9 @@ from c2corg_api.views.document import (
 from c2corg_api.views.document_associations import get_first_column
 from c2corg_api.views.document_info import document_info
 from c2corg_api.views.document_listings import get_documents_for_ids
+from c2corg_api.views.document_preview import document_preview
 from c2corg_api.views.document_schemas import (
-    outing_documents_config,
+    recent_outing_documents_config,
     route_documents_config,
     waypoint_documents_config,
     waypoint_schema_adaptor,
@@ -61,6 +63,7 @@ from c2corg_api.views.validation import (
     validate_associations,
     validate_id,
 )
+from c2corg_api.waypoint_restrictions.read import set_restrictions
 
 log = logging.getLogger(__name__)
 
@@ -284,6 +287,8 @@ def get_waypoint(request):
 def set_custom_associations(waypoint, lang):
     set_recent_outings(waypoint, lang)
     set_linked_routes(waypoint, lang)
+    # not an association, but read, as them, only outside the editing view
+    set_restrictions(waypoint)
 
 
 def set_recent_outings(waypoint, lang):
@@ -333,7 +338,7 @@ def set_recent_outings(waypoint, lang):
     )
 
     waypoint.associations['recent_outings'] = get_documents_for_ids(
-        recent_outing_ids, lang, outing_documents_config, total
+        recent_outing_ids, lang, recent_outing_documents_config, total
     )
 
 
@@ -437,6 +442,10 @@ def get_waypoint_info(request):
     return document_info(request, waypoint_documents_config)
 
 
+def get_waypoint_preview(request):
+    return document_preview(request, waypoint_documents_config)
+
+
 def list_reachable_waypoints(request):
     """Return the reachable waypoints and their total.
 
@@ -449,7 +458,9 @@ def list_reachable_waypoints(request):
 
     meta_params = {
         'offset': validated.get('offset', 0),
-        'limit': validated.get('limit', LIMIT_DEFAULT),
+        # capped as the other listings: each page loads its waypoints and their
+        # associations from the database
+        'limit': min(validated.get('limit', LIMIT_DEFAULT), LIMIT_MAX),
         'lang': validated.get('lang'),
     }
 

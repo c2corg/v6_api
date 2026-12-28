@@ -15,6 +15,7 @@ Upon these features, other custom tags are added:
 * custom headers `## Approach # 10 mn`
 * ptag (hard new line) `[p]`
 * video `[video]https://youtube.com/123[/video]`
+* layout blocks, each marker alone on its line: `[cards]`…`[/cards]` (one card per line), `[columns]`…`[column]`…`[/columns]`, `[tabs]` `[tab=Label]`…`[/tabs]`, and the modules of a page `[module=search]` (see layout.py)
 
 ## Sanitizer
 

@@ -283,11 +283,20 @@ def test_status(harvest_session, clock):
         'fake': {
             'sources': 2,
             'failing': 1,
-            'last_success': clock.now.isoformat(),
+            'last_run': clock.now.isoformat(),
+            'errors': ['fake:b'],
         }
     }
     # a harvester of another version of the code
     assert runner.status(harvest_session) == {}
+
+
+def test_status_caps_failing_source_ids(harvest_session, clock):
+    harvester = FakeHarvester({f's{i:02d}': RuntimeError('down') for i in range(25)})
+    tick(harvester)
+    fake = runner.status(harvest_session, ['fake'])['fake']
+    assert fake['failing'] == 25
+    assert fake['errors'] == [f'fake:s{i:02d}' for i in range(20)]
 
 
 @pytest.mark.parametrize(
@@ -343,6 +352,13 @@ def test_enabled_by_group(settings, enabled):
     ],
 )
 def test_scheduled_when_on(settings, switches, on):
+    # only the switches of the case: test.ini's own (from the environment's
+    # common.ini: partners, regions... on in a dev one) would turn it on too
+    settings = {
+        key: value
+        for key, value in settings.items()
+        if not (key.startswith('harvest.') and key.endswith('.enabled'))
+    }
     scheduler = Mock()
     with patch('c2corg_api.jobs.BackgroundScheduler', return_value=scheduler):
         configure_scheduler_from_config({**settings, **switches})
@@ -363,7 +379,35 @@ def test_enabled_harvesters():
             }
         )
     ]
-    assert names == ['avalanche.caaml']
+    # avalanche.regions follows harvest.enabled (no switch of its own here):
+    # its own-switch default of #2684 is set in common.ini.in/env.default,
+    # not in this code; restrictions.ffvl (#2806), openaip.airspaces,
+    # weather.meteofrance and weather.arpa_piemonte (off in env.default) too
+    assert names == [
+        'avalanche.caaml',
+        'avalanche.pyavacore',
+        'avalanche.regions',
+        'restrictions.ffvl',
+        'openaip.airspaces',
+        'weather.meteofrance',
+        'weather.arpa_piemonte.stations',
+        'weather.arpa_piemonte.observations',
+        'weather.arpa_piemonte.archive',
+        'weather.slf.imis',
+        'weather.slf.study_plot',
+        'weather.meteoswiss.stations',
+        'weather.meteoswiss.smn',
+        'weather.meteoswiss.nime',
+        'weather.arpa_lombardia.stations',
+        'weather.arpa_lombardia.observations',
+        'weather.bolzano',
+        'weather.meteotrentino.stations',
+        'weather.meteotrentino.observations',
+        'weather.meteotrentino.snow_plots',
+        'weather.tirol',
+        'weather.geosphere.stations',
+        'weather.geosphere.observations',
+    ]
 
 
 def test_harvest_now(harvest_session, clock):
@@ -382,7 +426,12 @@ def test_health(client, harvest_session, clock, monkeypatch):
     monkeypatch.setattr(runner, 'harvesters', lambda: [harvester])
     tick(harvester)
     assert client.get('/health').json['harvest'] == {
-        'fake': {'sources': 1, 'failing': 0, 'last_success': clock.now.isoformat()}
+        'fake': {
+            'sources': 1,
+            'failing': 0,
+            'last_run': clock.now.isoformat(),
+            'errors': [],
+        }
     }
 
 

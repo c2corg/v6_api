@@ -36,6 +36,7 @@ from c2corg_api.views.document_trash import _user, _users
 from c2corg_api.views.image_embeds import document_locales, title_fields
 from c2corg_api.views.image_orphans import _created, _iso
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.moderation import DismissedDuplicates
 
 LIMIT_DEFAULT = 30
 LIMIT_MAX = 100
@@ -413,3 +414,7 @@ def dismiss_duplicate_images(request):
         .on_conflict_do_nothing()
     )
     return {'dismissed': len(pairs)}
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+dismiss_duplicate_images.response_schema = DismissedDuplicates

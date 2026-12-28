@@ -160,7 +160,8 @@ class TestDocumentDelete:
             user='contributor',
         )
         check_snapshot('documents_delete', response)
-        browser.get(documents.url('outings'), status=404)
+        # a deleted document answers 410 Gone
+        browser.get(documents.url('outings'), status=410)
 
     @contract(('DELETE', '/documents/delete/{id}'))
     def test_delete_refused(self, browser, documents):

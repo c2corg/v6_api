@@ -1,0 +1,8 @@
+你好
+
+%(name)s 在 Camptocamp.org 上把你添加到了出行记录 « %(title)s »（%(date)s）：
+%(url)s%(comments)s
+
+如果你没有参加这次出行，可以编辑该记录把自己移除。
+
+Camptocamp.org 团队

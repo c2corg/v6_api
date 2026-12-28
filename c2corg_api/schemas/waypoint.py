@@ -1,5 +1,7 @@
 """Schemas of the waypoints."""
 
+from pydantic import field_validator
+
 from c2corg_api.models.common import attributes as a
 from c2corg_api.models.waypoint import Waypoint, WaypointLocale
 from c2corg_api.schemas.base import ModelSchema, create_schema, update_schema
@@ -10,7 +12,7 @@ from c2corg_api.schemas.document import (
     document_children,
     geometry_schema,
 )
-from c2corg_api.schemas.types import Bool, Map, OneOf, Seq, SmallInt, Str
+from c2corg_api.schemas.types import Bool, Map, OneOf, Seq, SmallInt, Str, url_check
 
 WaypointGeometrySchema = geometry_schema(['POINT'])
 
@@ -50,7 +52,7 @@ class WaypointSchema(DocumentSchema):
     rock_types: Seq(OneOf(a.rock_types)) = None
     orientations: Seq(OneOf(a.orientation_types)) = None
     best_periods: Seq(OneOf(a.months)) = None
-    url: Str(255) = None
+    url: Str(255, checks=(url_check,)) = None
     maps_info: Str(300) = None
     phone: Str(50) = None
     lift_access: Bool = None
@@ -71,6 +73,14 @@ class WaypointSchema(DocumentSchema):
     slackline_types: Seq(OneOf(a.slackline_types)) = None
     slackline_length_min: SmallInt = None
     slackline_length_max: SmallInt = None
+
+    @field_validator('best_periods')
+    @classmethod
+    def _sort_best_periods(cls, value):
+        """Store the months in calendar order, whatever the order sent."""
+        if value is None:
+            return value
+        return sorted(value, key=a.months.index)
 
 
 WaypointCreateSchema = create_schema(WaypointSchema, AssociationsSchema)

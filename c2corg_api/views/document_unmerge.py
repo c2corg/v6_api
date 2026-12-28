@@ -43,6 +43,7 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.document_trash import Snapshot, _insert, _user, _users
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id
+from c2corg_api.web.responses.moderation import Unmerged
 
 # the version of the snapshot format
 FORMAT = 1
@@ -596,3 +597,7 @@ def unmerge_document(request):
          'skipped': {'associations': 1}, 'missing_files': []}
     """
     return unmerge(request, get_entry(request.validated['id']))
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+unmerge_document.response_schema = Unmerged

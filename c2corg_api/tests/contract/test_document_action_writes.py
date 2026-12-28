@@ -90,12 +90,27 @@ DELETED_DOCUMENT_ROUTES = [
     ('GET', '/images/orphans'),
     ('GET', '/images/broken-embeds'),
     ('GET', '/documents/broken-links'),
+    ('GET', '/documents/site-addresses'),
+    ('POST', '/documents/site-addresses/rewrite'),
     ('GET', '/images/duplicates'),
     ('POST', '/images/duplicates/dismiss'),
     ('GET', '/documents/external-links'),
+    ('GET', '/documents/external-links/{id}'),
     ('POST', '/documents/external-links/review'),
     ('POST', '/documents/external-links/review-host'),
     ('POST', '/documents/external-links/recheck'),
+    ('POST', '/documents/external-links/replace'),
+    ('POST', '/documents/external-links/archive'),
+    ('GET', '/documents/link-suggestions'),
+    ('GET', '/documents/link-suggestions/{id}'),
+    ('GET', '/documents/link-suggestions/stats'),
+    ('POST', '/documents/link-suggestions/apply'),
+    ('POST', '/documents/link-suggestions/dismiss'),
+    ('POST', '/documents/link-suggestions/undo'),
+    ('POST', '/documents/link-suggestions/name'),
+    ('GET', '/documents/missing-access'),
+    ('POST', '/documents/missing-access/dismiss'),
+    ('POST', '/documents/missing-access/restore'),
 ]
 
 
@@ -148,6 +163,13 @@ def test_external_links(browser):
     check_snapshot('documents_external_links', response)
 
 
+@contract(('GET', '/documents/external-links/{id}'))
+def test_document_external_links(browser):
+    # a document without links to mark (or none)
+    response = browser.get('/documents/external-links/9999999', user='moderator')
+    check_snapshot('documents_external_links_document', response)
+
+
 @contract(
     ('POST', '/documents/external-links/review'),
     ('POST', '/documents/external-links/recheck'),
@@ -174,6 +196,29 @@ def test_external_host_unknown(browser):
     check_snapshot('documents_external_links_unknown_host', response)
 
 
+@contract(('GET', '/documents/site-addresses'))
+def test_site_addresses(browser):
+    response = browser.get('/documents/site-addresses', user='moderator')
+    check_snapshot('documents_site_addresses', response)
+
+
+@contract(('POST', '/documents/site-addresses/rewrite'))
+def test_site_addresses_rewrite_unknown(browser):
+    response = browser.post(
+        '/documents/site-addresses/rewrite',
+        {'document_id': 9999999},
+        user='moderator',
+        status=400,
+    )
+    check_snapshot('documents_site_addresses_rewrite_unknown', response)
+
+
+@contract(('GET', '/documents/link/{id}'))
+def test_document_link_unknown(browser):
+    response = browser.get('/documents/link/9999999', status=404)
+    check_snapshot('documents_link_unknown', response)
+
+
 @contract(('GET', '/images/duplicates'))
 def test_duplicate_images(browser):
     response = browser.get('/images/duplicates', user='moderator')
@@ -189,6 +234,32 @@ def test_dismiss_duplicate_images_unknown(browser):
         status=400,
     )
     check_snapshot('images_duplicates_dismiss_unknown', response)
+
+
+@contract(('GET', '/documents/missing-access'))
+def test_missing_accesses(browser):
+    response = browser.get('/documents/missing-access', user='moderator')
+    check_snapshot('documents_missing_access', response)
+
+
+@contract(('GET', '/documents/access-suggestions'))
+def test_access_suggestions(browser):
+    url = '/documents/access-suggestions'
+    response = browser.get(url + '?lon=5.71&lat=45.64', user='contributor')
+    check_snapshot('documents_access_suggestions', response)
+    response = browser.get(url, status=403)
+    check_snapshot('documents_access_suggestions_anonymous', response)
+
+
+@contract(('POST', '/documents/missing-access/dismiss'))
+def test_dismiss_missing_access_unknown(browser):
+    response = browser.post(
+        '/documents/missing-access/dismiss',
+        {'document_id': 9999999},
+        user='moderator',
+        status=400,
+    )
+    check_snapshot('documents_missing_access_dismiss_unknown', response)
 
 
 @contract(('POST', '/images/rotate'))

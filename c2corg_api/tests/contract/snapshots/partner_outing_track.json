@@ -15,7 +15,7 @@
       "attribution": "str",
       "author": "str",
       "gpx_url": "str",
-      "licence": "null",
+      "licence": "str",
       "point_count": "int",
       "simplified": "bool",
       "source": "str",

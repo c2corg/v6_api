@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lastData xmlns="http://www.meteotrentino.it/">
+  <temperature_list>
+    <air_temperature UM="°C">
+      <date>2026-12-26T16:45:00+01</date>
+      <value>2.1</value>
+    </air_temperature>
+    <air_temperature UM="°C">
+      <date>2026-12-26T17:00:00+01</date>
+      <value>2.3</value>
+    </air_temperature>
+    <air_temperature UM="°C">
+      <date>2026-12-26T17:15:00+01</date>
+      <value>1.2</value>
+    </air_temperature>
+    <air_temperature UM="°C">
+      <date>2026-12-26T17:30:00+01</date>
+      <value>2</value>
+    </air_temperature>
+    <air_temperature UM="°C">
+      <date>2026-12-26T17:45:00+01</date>
+      <value>2.2</value>
+    </air_temperature>
+    <air_temperature UM="°C">
+      <date>2026-12-26T18:00:00+01</date>
+      <value>0.9</value>
+    </air_temperature>
+    <air_temperature UM="°C">
+      <date>2026-12-26T18:15:00+01</date>
+      <value>0.7</value>
+    </air_temperature>
+  </temperature_list>
+  <precipitation_list>
+    <precipitation UM="mm">
+      <date>2026-12-26T16:45:00+01</date>
+      <value>0</value>
+    </precipitation>
+    <precipitation UM="mm">
+      <date>2026-12-26T17:00:00+01</date>
+      <value>0</value>
+    </precipitation>
+    <precipitation UM="mm">
+      <date>2026-12-26T17:15:00+01</date>
+      <value>0</value>
+    </precipitation>
+    <precipitation UM="mm">
+      <date>2026-12-26T17:30:00+01</date>
+      <value>0</value>
+    </precipitation>
+    <precipitation UM="mm">
+      <date>2026-12-26T17:45:00+01</date>
+      <value>0</value>
+    </precipitation>
+    <precipitation UM="mm">
+      <date>2026-12-26T18:00:00+01</date>
+      <value>0</value>
+    </precipitation>
+    <precipitation UM="mm">
+      <date>2026-12-26T18:15:00+01</date>
+      <value>0</value>
+    </precipitation>
+  </precipitation_list>
+  <wind_list>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T16:45:00+01</date>
+      <speed_value>1.7</speed_value>
+      <windgust>3.1</windgust>
+      <direction_value>235</direction_value>
+    </wind10m>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T17:00:00+01</date>
+      <speed_value>1.4</speed_value>
+      <windgust>2.3</windgust>
+      <direction_value>222</direction_value>
+    </wind10m>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T17:15:00+01</date>
+      <speed_value>1.8</speed_value>
+      <windgust>2.9</windgust>
+      <direction_value>249</direction_value>
+    </wind10m>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T17:30:00+01</date>
+      <speed_value>1.2</speed_value>
+      <windgust>1.9</windgust>
+      <direction_value>214</direction_value>
+    </wind10m>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T17:45:00+01</date>
+      <speed_value>0.6</speed_value>
+      <windgust>1.6</windgust>
+      <direction_value>201</direction_value>
+    </wind10m>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T18:00:00+01</date>
+      <speed_value>0.4</speed_value>
+      <windgust>1</windgust>
+      <direction_value>223</direction_value>
+    </wind10m>
+    <wind10m UM_speed="m/s" UM_windgust="m/s" UM_direction="gN">
+      <date>2026-12-26T18:15:00+01</date>
+      <speed_value>0.5</speed_value>
+      <windgust>1.1</windgust>
+      <direction_value>260</direction_value>
+    </wind10m>
+  </wind_list>
+  <global_radiation_list>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T16:45:00+01</date>
+      <value>0</value>
+    </global_radiation>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T17:00:00+01</date>
+      <value>0</value>
+    </global_radiation>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T17:15:00+01</date>
+      <value>0</value>
+    </global_radiation>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T17:30:00+01</date>
+      <value>0</value>
+    </global_radiation>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T17:45:00+01</date>
+      <value>0</value>
+    </global_radiation>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T18:00:00+01</date>
+      <value>0</value>
+    </global_radiation>
+    <global_radiation UM="W/mq">
+      <date>2026-12-26T18:15:00+01</date>
+      <value>0</value>
+    </global_radiation>
+  </global_radiation_list>
+  <relative_humidity_list>
+    <relative_humidity UM="%">
+      <date>2026-12-26T16:45:00+01</date>
+      <value>95</value>
+    </relative_humidity>
+    <relative_humidity UM="%">
+      <date>2026-12-26T17:00:00+01</date>
+      <value>90</value>
+    </relative_humidity>
+    <relative_humidity UM="%">
+      <date>2026-12-26T17:15:00+01</date>
+      <value>92</value>
+    </relative_humidity>
+    <relative_humidity UM="%">
+      <date>2026-12-26T17:30:00+01</date>
+      <value>94</value>
+    </relative_humidity>
+    <relative_humidity UM="%">
+      <date>2026-12-26T17:45:00+01</date>
+      <value>90</value>
+    </relative_humidity>
+    <relative_humidity UM="%">
+      <date>2026-12-26T18:00:00+01</date>
+      <value>92</value>
+    </relative_humidity>
+    <relative_humidity UM="%">
+      <date>2026-12-26T18:15:00+01</date>
+      <value>93</value>
+    </relative_humidity>
+  </relative_humidity_list>
+  <snow_depth_list />
+</lastData>

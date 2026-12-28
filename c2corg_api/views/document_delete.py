@@ -69,6 +69,7 @@ from c2corg_api.views.image_embeds import (
 )
 from c2corg_api.views.resource import write
 from c2corg_api.views.validation import validate_id, validate_lang
+from c2corg_api.web.responses import Empty
 
 
 def validate_document_type(request, **kwargs):
@@ -814,3 +815,8 @@ def update_deleted_locales_list(document_id, document_type, lang):
     DBSession.add(
         ESDeletedLocale(document_id=document_id, type=document_type, lang=lang)
     )
+
+
+# their answers, for the OpenAPI document (web.openapi.document_responses)
+delete_document.response_schema = Empty
+delete_document_locale.response_schema = Empty

@@ -27,6 +27,8 @@ DOCUMENT_TYPES = [
 ]
 # the types with an /{id}/{lang}/info route
 WITH_INFO = DOCUMENT_TYPES
+# the types with an /{id}/{lang}/preview route
+WITH_PREVIEW = ['articles', 'books', 'images', 'outings', 'routes', 'waypoints']
 # the types with an /{id}/{lang}/{version_id} route
 WITH_VERSION = [t for t in DOCUMENT_TYPES if t not in ('maps', 'profiles')]
 
@@ -148,6 +150,37 @@ class TestDocumentGet:
             f'{prefix}_info',
             browser.get(documents.url(prefix, '/en/info')),
         )
+
+    @contract(*_routes('GET', '/{prefix}/{{id}}/{{lang}}/preview', WITH_PREVIEW))
+    @pytest.mark.parametrize('prefix', WITH_PREVIEW)
+    def test_preview(self, prefix, browser, documents):
+        check_snapshot(
+            f'{prefix}_preview',
+            browser.get(documents.url(prefix, '/en/preview')),
+        )
+
+    @contract(('POST', '/documents/merge'), ('GET', '/articles/{id}/{lang}/info'))
+    def test_info_of_a_redirected_document(self, browser, documents):
+        source = browser.create(
+            'articles',
+            {
+                'categories': ['site_info'],
+                'activities': ['hiking'],
+                'article_type': 'collab',
+                'locales': [{'lang': 'en', 'title': 'Duplicate'}],
+            },
+        )
+        body = {
+            'source_document_id': source,
+            'target_document_id': documents.ids['articles'],
+        }
+        browser.post('/documents/merge', body, user='moderator')
+        response = browser.get(f'/articles/{source}/en/info')
+        check_snapshot('articles_info_redirected', response)
+        assert response.json == {
+            'redirects_to': documents.ids['articles'],
+            'available_langs': ['en'],
+        }
 
     @contract(
         *_routes('GET', '/{prefix}/{{id}}/{{lang}}/{{version_id}}', WITH_VERSION),

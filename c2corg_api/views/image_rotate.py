@@ -26,6 +26,7 @@ from c2corg_api.search.notify_sync import notify_es_syncer
 from c2corg_api.views.document import update_version
 from c2corg_api.views.image import image_backend_endpoint
 from c2corg_api.views.resource import write
+from c2corg_api.web.responses.moderation import RotatedImage
 
 
 class RotateSchema(Schema):
@@ -89,3 +90,7 @@ def rotate_image(request):
     update_cache_version(image)
     notify_es_syncer(request.registry.queue_config)
     return {'filename': image.filename}
+
+
+# its answer, for the OpenAPI document (web.openapi.document_responses)
+rotate_image.response_schema = RotatedImage

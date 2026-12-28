@@ -44,9 +44,15 @@ def _check(status='ok', review=None, last_ok_at=NOW, **kwargs):
         (_check('dead', 'genuine'), 'trusted', False),
         (_check('failing'), 'trusted', False),
         (_check('parked'), None, False),
-        (_check('suspect', 'genuine'), None, False),
+        # a changed page reviewed genuine since: credited (not of a parked one)
+        (_check('suspect', 'genuine'), None, True),
+        (_check('suspect'), 'trusted', False),
+        (_check('parked', 'genuine'), None, False),
         # taken over: never
         (_check('ok', 'taken_over'), 'trusted', False),
+        # not the right page any more (checked by hand): never, even of a trusted site
+        (_check('unchecked', 'gone', last_ok_at=None), 'trusted', False),
+        (_check('ok', 'gone'), None, False),
         (None, 'trusted', True),
         (None, None, False),
     ],
@@ -174,3 +180,30 @@ def test_reviews_render_again(client, session, docs):  # noqa: F811
     cooked = cook({'lang': 'fr', 'description': docs.route1.locales[0].description})
     assert '<a href="http://a.example/y">b</a>' in cooked['description']
     assert 'href="http://a.example/x" rel="nofollow ugc"' in cooked['description']
+
+
+def test_offsite_genuine_turning_spam(session, docs, monkeypatch):  # noqa: F811
+    _write(session, docs.route1, '[a](http://a.example/x)')
+    _add(
+        session,
+        'http://a.example/x',
+        status='offsite',
+        last_ok_at=None,
+        review='genuine',
+        first_title='Topo du Vercors',
+    )
+    check = session.get(LinkCheck, 'http://a.example/x')
+    host = session.get(LinkHost, 'a.example')
+    host.robots_fetched_at = datetime.now(UTC)
+    assert rel.is_credited(check, None, datetime.now(UTC))
+    # the other site now a casino: suspect, the review cleared, no more credit
+    spam = f.Answer(
+        url=check.url,
+        urls=[check.url, 'http://b.example/'],
+        http_status=200,
+        title='Best online casino 2026',
+    )
+    monkeypatch.setattr(checker, 'fetch', lambda url, read_body=True: spam)
+    checker.check_link(session, check, host, datetime.now(UTC))
+    assert (check.status, check.review) == (c.SUSPECT, None)
+    assert not rel.is_credited(check, None, datetime.now(UTC))

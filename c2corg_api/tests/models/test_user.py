@@ -1,7 +1,13 @@
 import bcrypt
 import pytest
 
-from c2corg_api.models.user import PasswordUtil, Purpose, User
+from c2corg_api.models.user import (
+    NONCE_FORMAT,
+    PasswordUtil,
+    Purpose,
+    User,
+    hash_nonce,
+)
 from c2corg_api.models.user_profile import UserProfile
 
 # 80 bytes in UTF-8: above bcrypt's 72-byte limit, with multi-byte
@@ -85,3 +91,14 @@ def test_last_modified(session):
     session.refresh(user)
 
     assert user.last_modified is not None
+
+
+def test_update_nonce_stores_its_hash():
+    tony = User(email_validated=True)
+    nonce = tony.update_validation_nonce(Purpose.new_password, 1)
+
+    assert NONCE_FORMAT.fullmatch(nonce)
+    assert tony.validation_nonce == hash_nonce(nonce)
+    assert tony.validation_nonce.startswith('newpass_sha256_')
+    assert not NONCE_FORMAT.fullmatch(tony.validation_nonce)
+    assert tony.validate_nonce_purpose(Purpose.new_password)

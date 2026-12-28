@@ -11,10 +11,19 @@ from c2corg_api.models.partner_outing import (
     SOURCE_STATUSES,
     PartnerLookup,
     PartnerOuting,
+    PartnerRoute,
+    PartnerRouteWaypoint,
     PartnerSource,
 )
+from c2corg_api.models.waypoint import Waypoint
 
-TABLES = ('partner_outings', 'partner_sources', 'partner_lookups')
+TABLES = (
+    'partner_outings',
+    'partner_sources',
+    'partner_lookups',
+    'partner_routes',
+    'partner_route_waypoints',
+)
 
 
 def _outing(**kwargs):
@@ -230,3 +239,104 @@ def test_orm_matches_migrated_database(db_connection, table_name):
         c['name']
         for c in inspector.get_check_constraints(table_name, schema='guidebook')
     } == {c.name for c in model_table.constraints if isinstance(c, sa.CheckConstraint)}
+
+
+def _route(**kwargs):
+    values = {
+        'source': 'skitour',
+        'external_id': '700',
+        'title': 'Pic Test',
+        'title_date': datetime.date(2026, 2, 14),
+        'activities': ['skitouring'],
+    }
+    values.update(kwargs)
+    return PartnerRoute(**values)
+
+
+def test_route_round_trip(session):
+    session.add(_route(facts={'elevation_max': 3000}, area_ids=[1, 2]))
+    session.flush()
+    session.expire_all()
+
+    route = session.query(PartnerRoute).one()
+    assert route.facts == {'elevation_max': 3000}
+    assert route.area_ids == [1, 2]
+    assert route.first_seen_at is not None
+    assert route.facts_fetched_at is None
+
+
+def test_route_source_external_id_is_unique(session):
+    session.add(_route())
+    session.flush()
+    session.add(_route(title='Other'))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_route_geom_quality_check(session):
+    session.add(_route(geom_quality='nowhere'))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def _waypoint(session):
+    waypoint = Waypoint(waypoint_type='summit', elevation=3000)
+    session.add(waypoint)
+    session.flush()
+    return waypoint.document_id
+
+
+def test_route_waypoint_links(session):
+    route = _route()
+    session.add(route)
+    document_id = _waypoint(session)
+    session.flush()
+    session.add_all(
+        [
+            PartnerRouteWaypoint(
+                route_id=route.id, document_id=document_id, role=role, method=method
+            )
+            for role, method in (('summit', 'name'), ('start', 'outing'))
+        ]
+    )
+    session.flush()
+    assert session.query(PartnerRouteWaypoint).count() == 2
+
+    # the same waypoint with the same role only once
+    session.add(
+        PartnerRouteWaypoint(
+            route_id=route.id, document_id=document_id, role='summit', method='geom'
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_route_waypoint_method_check(session):
+    route = _route()
+    session.add(route)
+    document_id = _waypoint(session)
+    session.flush()
+    session.add(
+        PartnerRouteWaypoint(
+            route_id=route.id, document_id=document_id, role='summit', method='magic'
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_route_waypoints_go_with_the_route(session):
+    route = _route()
+    session.add(route)
+    document_id = _waypoint(session)
+    session.flush()
+    session.add(
+        PartnerRouteWaypoint(
+            route_id=route.id, document_id=document_id, role='summit', method='name'
+        )
+    )
+    session.flush()
+    session.delete(route)
+    session.flush()
+    assert session.query(PartnerRouteWaypoint).count() == 0

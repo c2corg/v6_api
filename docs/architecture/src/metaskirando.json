@@ -204,26 +204,9 @@
       "id": "p_gulliver",
       "type": "external",
       "label": "gulliver.it",
-      "sublabel": "WordPress REST wp-json/gulliver",
-      "tag": "≤45 req · 2 s · Cloudflare",
-      "explanation": "mobile/commentglobal?page=1..5, then front_page/comments?sorting=id (HTML fragment of the 50 newest reports) for the reports the paging misses, read with mobile/comments?id= (≤15 a run); mobile/routes?id= (≤24 new a run, cached) gives the start point. Behind a Cloudflare challenge: blocked from datacenter addresses.",
-      "sources": [
-        {
-          "path": "c2corg_api/partners/sources/gulliver.py",
-          "line": 1,
-          "end_line": 30
-        },
-        {
-          "path": "c2corg_api/partners/sources/gulliver.py",
-          "line": 53,
-          "end_line": 64
-        },
-        {
-          "path": "c2corg_api/partners/sources/gulliver.py",
-          "line": 344,
-          "end_line": 355
-        }
-      ],
+      "sublabel": "public HTML pages",
+      "tag": "≤112 req · 2 s · Cloudflare",
+      "explanation": "front_page/comments?sorting=id and sorting=date (two HTML fragments of the home page), then report pages (≤80 a run: the new ones, and those read again 1.5, 3, 8 and 25 days later) and new route pages (≤30 a run, cached: start point, elevations, grades). Behind a Cloudflare challenge: blocked from datacenter addresses.",
       "pos": [
         240,
         1000
@@ -446,7 +429,7 @@
       "type": "database",
       "label": "partner_outings",
       "sublabel": "texts never served · kept forever",
-      "explanation": "One row per (source, external_id), upserted. texts (narrative, conditions...) are stored for later uses and never returned by the API. Kept forever unless partners.retention_days is set.",
+      "explanation": "One row per (source, external_id), upserted. texts (narrative, conditions...) are stored for later uses and never returned by the API. routes (JSONB) keeps the partner routes each outing names, from which GET /partner-routes derives its answer at request time (no routes table); partner_outing_waypoints links an outing to the c2c waypoints it goes through (summit, start, ...). Kept forever unless partners.retention_days is set.",
       "sources": [
         {
           "path": "c2corg_api/models/partner_outing.py",
@@ -499,7 +482,7 @@
       "type": "backend",
       "label": "harvest_tracks",
       "sublabel": "2nd phase · ≤3 files, 10 s",
-      "explanation": "After an ok or degraded run of a source that declares TRACK_LICENCE (gulliver.it, CC BY-NC-ND): the newest outings with a gpx_url and no track, with a transport and budget of their own. Failures never change the source status.",
+      "explanation": "After an ok or degraded run of a source that declares TRACK_LICENCE (gulliver.it and skitour.fr, CC BY-NC-ND): the newest outings with a gpx_url and no track, with a transport and budget of their own. Failures never change the source status.",
       "sources": [
         {
           "path": "c2corg_api/jobs/partner_tracks.py",
@@ -529,8 +512,8 @@
     {
       "id": "p_gpx",
       "type": "external",
-      "label": "gulliver.it GPX files",
-      "sublabel": "public https .gpx on gulliver.it",
+      "label": "GPX files",
+      "sublabel": "gulliver.it · skitour.fr · .gpx",
       "sources": [
         {
           "path": "c2corg_api/partners/sources/gulliver.py",
@@ -610,7 +593,7 @@
       "type": "backend",
       "label": "GET /partner-outings",
       "sublabel": "UNION ALL c2c · Redis 120 s",
-      "explanation": "Partner rows (selected columns: never texts) and the c2c outings of the same window in one UNION ALL, so order, paging and total are those of the union; at most 31 days, 14 by default.",
+      "explanation": "Partner rows (selected columns: never texts) and the c2c outings of the same window in one UNION ALL, so order, paging and total are those of the union. The default window is 14 days; the date span of a listing is 31 days at most, and up to 366 days with w, for_route or for_waypoint (when the id resolves). for_route and for_waypoint (exclusive) label each item with a relation: route, summit or nearby; the partner outings of the route or waypoint are added wherever they are.",
       "sources": [
         {
           "path": "c2corg_api/web/partner_outings.py",
@@ -915,7 +898,7 @@
       "title": "Integration points",
       "items": [
         "skitour.fr: JSON API skitour.fr/api/sorties, header cle = SKITOUR_API_KEY (else disabled), ≤10 requests, 1.1 s apart; coordinates in the answer",
-        "gulliver.it: WordPress REST wp-json/gulliver: mobile/commentglobal pages 1-5, mobile/comments?id= (≤15), mobile/routes?id= (≤24 new, cached), plus the HTML fragment front_page/comments?sorting=id; ≤45 requests, 2 s; Cloudflare blocks cloud addresses",
+        "gulliver.it: public pages: the front_page/comments?sorting=id|date HTML fragments, then report pages (≤80) and new route pages (≤30, cached); ≤112 requests, 2 s; Cloudflare blocks cloud addresses",
         "bivouak.net: HTML topos/liste_des_sorties.php?id_sport=1|2|8|4|16, then sortie pages for data-lat/data-lng (≤10 new); ≤15 requests, 10 s (robots.txt)",
         "gipfelbuch.ch: HTML /verhaeltnisse/uebersicht, then a report page per new summit for its map (≤15); ≤18 requests, 2 s",
         "skitourenportal.eu: HTML portal pages of 5 Austrian states, 2 pages each: table + map markers; ≤12 requests, 3 s",

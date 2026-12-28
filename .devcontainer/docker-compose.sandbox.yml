@@ -5,11 +5,16 @@
 #     -f .devcontainer/docker-compose.sandbox.yml up -d --build --wait
 #
 # - raising RLIMIT_NOFILE is refused by the sandbox ("error setting rlimit type 7")
-# - the egress proxy re-signs TLS: the app container must trust its CA bundle
-#   (CCR_CA_BUNDLE, default /root/.ccr/ca-bundle.crt) to install the dependencies
+# - the egress proxy re-signs TLS: its CA bundle (CCR_CA_BUNDLE, default /root/.ccr/ca-bundle.crt)
+#   must be trusted by the app container, to install the dependencies, and by the build of the
+#   Elasticsearch image, to download the analysis-icu plugin (a build secret: see
+#   docker/Dockerfile.elasticsearch)
 services:
   elasticsearch:
     ulimits: !reset {}
+    build:
+      secrets:
+        - ca_bundle
   app:
     ulimits: !reset {}
     volumes:
@@ -20,3 +25,7 @@ services:
       PIP_CERT: /etc/ssl/ccr-ca-bundle.crt
       CURL_CA_BUNDLE: /etc/ssl/ccr-ca-bundle.crt
       NODE_EXTRA_CA_CERTS: /etc/ssl/ccr-ca-bundle.crt
+
+secrets:
+  ca_bundle:
+    file: ${CCR_CA_BUNDLE:-/root/.ccr/ca-bundle.crt}

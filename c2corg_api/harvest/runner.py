@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg, insert
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -49,18 +49,74 @@ def harvesters(settings=None):
     """Return all the harvesters.
 
     `settings`: the .ini settings, for the harvesters configured by them (the
-    partner outings: transport, retention, interval); None for their names.
+    partner outings: transport, retention, interval; the weather stations:
+    which ones, retention); None for their names.
     """
+    from c2corg_api.airspaces.openaip import OpenAipAirspacesHarvester
     from c2corg_api.avalanche_bulletins.harvesters import (
         CaamlHarvester,
         MeteoFranceHarvester,
     )
+    from c2corg_api.avalanche_bulletins.pyavacore import PyAvaCoreHarvester
+    from c2corg_api.avalanche_bulletins.region_polygons import RegionsHarvester
     from c2corg_api.jobs.harvest_partner_outings import partner_harvesters
+    from c2corg_api.waypoint_restrictions.ffvl import FfvlRestrictionsHarvester
+    from c2corg_api.weather_stations.arpa_lombardia import (
+        ArpaLombardiaObservationsHarvester,
+        ArpaLombardiaStationsHarvester,
+    )
+    from c2corg_api.weather_stations.arpa_piemonte import (
+        ArpaPiemonteObservationsHarvester,
+        ArpaPiemonteStationsHarvester,
+    )
+    from c2corg_api.weather_stations.arpa_piemonte_archive import (
+        ArpaPiemonteArchiveHarvester,
+    )
+    from c2corg_api.weather_stations.bolzano import BolzanoHarvester
+    from c2corg_api.weather_stations.geosphere import (
+        GeoSphereObservationsHarvester,
+        GeoSphereStationsHarvester,
+    )
+    from c2corg_api.weather_stations.meteofrance import MeteoFranceStationsHarvester
+    from c2corg_api.weather_stations.meteoswiss import (
+        MeteoSwissNimeHarvester,
+        MeteoSwissSmnHarvester,
+        MeteoSwissStationsHarvester,
+    )
+    from c2corg_api.weather_stations.meteotrentino import (
+        MeteotrentinoObservationsHarvester,
+        MeteotrentinoSnowPlotsHarvester,
+        MeteotrentinoStationsHarvester,
+    )
+    from c2corg_api.weather_stations.slf import SlfImisHarvester, SlfStudyPlotHarvester
+    from c2corg_api.weather_stations.tirol import TirolHarvester
 
     return [
         MeteoFranceHarvester(),
         CaamlHarvester(),
+        PyAvaCoreHarvester(),
+        RegionsHarvester(),
+        FfvlRestrictionsHarvester(),
+        OpenAipAirspacesHarvester(),
+        MeteoFranceStationsHarvester(settings),
         *partner_harvesters(settings or {}),
+        ArpaPiemonteStationsHarvester(),
+        ArpaPiemonteObservationsHarvester(settings),
+        ArpaPiemonteArchiveHarvester(settings),
+        SlfImisHarvester(settings),
+        SlfStudyPlotHarvester(settings),
+        MeteoSwissStationsHarvester(),
+        MeteoSwissSmnHarvester(settings),
+        MeteoSwissNimeHarvester(settings),
+        ArpaLombardiaStationsHarvester(),
+        ArpaLombardiaObservationsHarvester(settings),
+        BolzanoHarvester(settings),
+        MeteotrentinoStationsHarvester(),
+        MeteotrentinoObservationsHarvester(settings),
+        MeteotrentinoSnowPlotsHarvester(settings),
+        TirolHarvester(settings),
+        GeoSphereStationsHarvester(),
+        GeoSphereObservationsHarvester(settings),
     ]
 
 
@@ -272,16 +328,27 @@ def prune_payloads(all_harvesters=None):
         session.commit()
 
 
+STATUS_MAX_ERRORS = 20
+
+
 def status(session, names=None):
-    """Return the state of each harvester, for the health check."""
+    """Return the state of each harvester, for the health check.
+
+    Include the first `STATUS_MAX_ERRORS` failing source ids, not their
+    internal error messages (which can contain upstream or database data).
+    """
     # the enabled sources of the harvesters of this code (not of an older one)
     names = names or [h.name for h in harvesters()]
+    failed = HarvestSource.error_count > 0
     rows = session.execute(
         select(
             HarvestSource.harvester,
             func.count(),
-            func.count().filter(HarvestSource.error_count > 0),
+            func.count().filter(failed),
             func.max(HarvestSource.last_success),
+            array_agg(aggregate_order_by(HarvestSource.id, HarvestSource.id)).filter(
+                failed
+            )[1:STATUS_MAX_ERRORS],
         )
         .where(HarvestSource.harvester.in_(names), HarvestSource.disabled_at.is_(None))
         .group_by(HarvestSource.harvester)
@@ -290,9 +357,10 @@ def status(session, names=None):
         name: {
             'sources': count,
             'failing': failing,
-            'last_success': last_success.isoformat() if last_success else None,
+            'last_run': last_success.isoformat() if last_success else None,
+            'errors': errors or [],
         }
-        for name, count, failing, last_success in rows
+        for name, count, failing, last_success, errors in rows
     }
 
 

@@ -168,7 +168,9 @@ def test_get_info(client, docs):
 def test_get_info_not_found(client):
     """Test getting info for a waypoint-stoparea that doesn't exist."""
     response = client.get('/waypoints_stopareas/999999/en/info', status=404)
-    assert response.json_body == {'error': 'Waypoint Stoparea not found'}
+    assert response.json_body['errors'][0]['description'] == (
+        'Waypoint Stoparea not found'
+    )
 
 
 def test_get_info_lang_not_found(client):
