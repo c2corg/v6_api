@@ -1,12 +1,11 @@
 """The suggestions of internal links, for the moderators (c2corg_api.linksuggest).
 
 The job keeps guidebook.link_suggestions: in the texts of the collaborative
-documents, the names of waypoints and routes without a link (add), the
-documents linked twice (remove), the links probably meant for another
-document (retarget). The moderators list them by text, see those of a
-document with its texts (to apply them in the editor), dismiss them, set how
-a name is suggested, and read the measures of the rules. See
-docs/link-suggestions.md.
+documents, the names of waypoints and routes without a link (add, at each
+mention), the links probably meant for another document (retarget). The
+moderators list them by text, see those of a document with its texts (to
+apply them in the editor), dismiss them, set how a name is suggested, and
+read the measures of the rules. See docs/link-suggestions.md.
 """
 
 import re
@@ -14,14 +13,16 @@ from bisect import bisect_left
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, tuple_
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from c2corg_api.httpexceptions import HTTPConflict
 from c2corg_api.linksuggest import load, matching
-from c2corg_api.linksuggest.analyse import ADD, BLOCK, CHECK, HIGH
+from c2corg_api.linksuggest.analyse import ADD, BLOCK, CHECK, HIGH, choose_main
 from c2corg_api.linksuggest.comments import UNDO, comment
 from c2corg_api.linksuggest.names import (
     NOT_TEXT_RE,
+    SITE_URL_RE,
     SOURCE_TYPES,
     TARGET_TYPES,
     TEXT_FIELDS,
@@ -38,6 +39,7 @@ from c2corg_api.linksuggest.runs import (
     CHECK_DISMISSED,
     CHECK_MIN_DECISIONS,
     _analysed,
+    decided_texts,
     lock_decisions,
     mark_level,
     name_levels,
@@ -86,7 +88,7 @@ from c2corg_api.web.responses.link_suggestions import (
     LinkSuggestionUndone,
 )
 
-ACTIONS = ('add', 'remove', 'retarget')
+ACTIONS = ('add', 'retarget')
 LEVELS = (HIGH, CHECK)
 # the characters shown around a suggestion in the list
 EXCERPT_CHARS = 60
@@ -151,8 +153,23 @@ def _texts(keys):
     }
 
 
-def _suggestion(row, texts, titles, with_excerpt=True):
-    version, fields = texts.get((row.document_id, row.lang), (None, {}))
+def _links(texts):
+    """Return the links of texts: {(document_id, lang): {id: [[field, start, end]]}}."""
+    result = {}
+    for key, (_, fields) in texts.items():
+        links = result[key] = {}
+        for field, text in fields.items():
+            for pattern in (WIKILINK_RE, SITE_URL_RE):
+                for m in pattern.finditer(text or ''):
+                    links.setdefault(int(m.group('id')), []).append(
+                        [field, m.start(), m.end()]
+                    )
+    return result
+
+
+def _suggestion(row, texts, links, titles, with_excerpt=True):
+    key = (row.document_id, row.lang)
+    version, fields = texts.get(key, (None, {}))
     result = {
         'id': row.id,
         'action': row.action,
@@ -166,7 +183,9 @@ def _suggestion(row, texts, titles, with_excerpt=True):
         'associated': row.associated,
         'distance_km': row.distance_km,
         'capitalized': row.capitalized,
-        'mentions': row.mentions,
+        'main': row.main,
+        # where the document to link is linked already, in the text now
+        'links': links.get(key, {}).get(row.target_id, []),
         'target': _titled(row.target_id, titles),
         'current_target': (
             _titled(row.current_target_id, titles) if row.current_target_id else None
@@ -312,9 +331,12 @@ def list_link_suggestions(validated):
         | {r.target_id for r in rows}
         | {r.current_target_id for r in rows}
     )
+    links = _links(texts)
     by_locale = {key: [] for key in keys}
     for row in rows:
-        by_locale[(row.document_id, row.lang)].append(_suggestion(row, texts, titles))
+        by_locale[(row.document_id, row.lang)].append(
+            _suggestion(row, texts, links, titles)
+        )
     return {
         'total': total,
         'ranges': _ranges(validated) if not offset else None,
@@ -356,6 +378,7 @@ def list_document_link_suggestions(document_id):
         | {r.target_id for r in rows}
         | {r.current_target_id for r in rows}
     )
+    links = _links(texts)
     locales = {}
     for row in rows:
         locale = locales.get(row.lang)
@@ -368,7 +391,7 @@ def list_document_link_suggestions(document_id):
                 'suggestions': [],
             }
         locale['suggestions'].append(
-            _suggestion(row, texts, titles, with_excerpt=False)
+            _suggestion(row, texts, links, titles, with_excerpt=False)
         )
     return {
         'document': _titled(document_id, titles),
@@ -427,7 +450,6 @@ def restore_of(suggestion):
         'associated': suggestion.associated,
         'distance_km': suggestion.distance_km,
         'capitalized': suggestion.capitalized,
-        'mentions': suggestion.mentions,
         'locale_version': suggestion.locale_version,
         # its locale: one deleted and written again starts at version 1 again
         'locale': DBSession.execute(
@@ -445,7 +467,10 @@ def restore_of(suggestion):
     json=True,
 )
 def dismiss_link_suggestion(request):
-    """Dismiss a suggestion: the pair is not suggested again."""
+    """Dismiss a suggestion: its document is not suggested again in this text.
+
+    At none of its mentions: the suggestions of the others go with it.
+    """
     # `POST` `/documents/link-suggestions/dismiss` {'id': 1, 'reason': ...}
     lock_decisions(DBSession)
     suggestion = DBSession.get(LinkSuggestion, request.validated['id'])
@@ -454,6 +479,11 @@ def dismiss_link_suggestion(request):
         raise HTTPConflict('The suggestion changed, load the list again.')
     texts = _texts({(suggestion.document_id, suggestion.lang)})
     _, fields = texts.get((suggestion.document_id, suggestion.lang), (None, {}))
+    others = [
+        other
+        for other in _others(suggestion.document_id, suggestion.lang, [suggestion.id])
+        if (other.action, other.target_id) == (suggestion.action, suggestion.target_id)
+    ]
     already = DBSession.execute(
         select(LinkSuggestionDecision.id).where(
             LinkSuggestionDecision.document_id == suggestion.document_id,
@@ -471,8 +501,23 @@ def dismiss_link_suggestion(request):
             reason=request.validated.get('reason'),
             text=fields.get(suggestion.field),
         )
+        decision.restore = {
+            **decision.restore,
+            'others': [
+                {
+                    **restore_of(other),
+                    'matched': other.matched,
+                    'key': other.key,
+                    'rule': other.rule,
+                    'level': other.level,
+                    'current_target_id': other.current_target_id,
+                }
+                for other in others
+            ],
+        }
         DBSession.add(decision)
-    DBSession.delete(suggestion)
+    for gone in (suggestion, *others):
+        DBSession.delete(gone)
     DBSession.flush()
     return {
         'id': request.validated['id'],
@@ -510,6 +555,11 @@ def set_link_suggestion_name(request):
         override.action = action
         override.user_id = request.authenticated_userid
         override.set_at = datetime.now(UTC)
+    # the documents this name suggests, by text: another name of one of them may
+    # be its main mention now
+    pairs = set()
+    if action in (BLOCK, CHECK):
+        pairs = _pairs_of_name(key)
     if action == BLOCK:
         # set aside at once (the job does not suggest it again)
         DBSession.execute(
@@ -526,7 +576,32 @@ def set_link_suggestion_name(request):
         )
         mark_level(DBSession, key, CHECK)
     DBSession.flush()
+    _set_mains(pairs)
     return {'key': key, 'action': action}
+
+
+def _pairs_of_name(key):
+    """Return the pairs (document_id, lang, target_id) a name is suggested for.
+
+    Those suggested under another name too: the others have no other mention left
+    to choose.
+    """
+    s, other = LinkSuggestion, aliased(LinkSuggestion)
+    return {
+        tuple(row)
+        for row in DBSession.execute(
+            select(s.document_id, s.lang, s.target_id)
+            .join(
+                other,
+                (other.document_id == s.document_id)
+                & (other.lang == s.lang)
+                & (other.target_id == s.target_id)
+                & (other.action == s.action),
+            )
+            .where(s.key == key, s.action == 'add', other.key != key)
+            .distinct()
+        )
+    }
 
 
 # the path of a link to a document type, in the texts
@@ -600,10 +675,6 @@ def _validate_apply(request, **kwargs):
         if any(moved) and suggestion.action != 'add':
             request.errors.add('body', 'items', f'{item["id"]}: other words: add only')
         if item.get('target_id') is not None:
-            if suggestion.action == 'remove':
-                request.errors.add(
-                    'body', 'items', f'{item["id"]}: no target to remove'
-                )
             if (
                 suggestion.action == 'retarget'
                 and item['target_id'] == suggestion.current_target_id
@@ -616,7 +687,7 @@ def _validate_apply(request, **kwargs):
                 request.errors.add(
                     'body', 'items', f'{item["id"]}: not a waypoint nor a route'
                 )
-        elif suggestion.action != 'remove':
+        else:
             # the target suggested, merged since the run (or the undo) wrote it
             target = DBSession.get(Document, suggestion.target_id)
             if target is None or target.redirects_to:
@@ -629,32 +700,8 @@ def _link(target_type, target_id, words):
     return f'[[{LINK_PATHS[target_type]}/{target_id}|{words}]]'
 
 
-def _removals(suggestion, locale):
-    """Return the edits of a duplicate: every link it removes, kept as words."""
-    ranges = suggestion.mentions or [
-        [suggestion.field, suggestion.start_pos, suggestion.end_pos]
-    ]
-    result = []
-    for field, start, end in ranges:
-        text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
-        link = next(
-            (
-                m
-                for m in WIKILINK_RE.finditer(text or '')
-                if (m.start(), m.end()) == (start, end)
-            ),
-            None,
-        )
-        if link is None or int(link.group('id')) != suggestion.target_id:
-            raise HTTPConflict('the text changed: reload it')
-        result.append((field, start, end, link.group('label')))
-    return result
-
-
 def _change(suggestion, item, locale, targets):
-    """Return ([(field, start, end, new text)], outcome) for a suggestion, or raise."""
-    if suggestion.action == 'remove':
-        return _removals(suggestion, locale), APPLIED
+    """Return ((field, start, end, new text), outcome) for a suggestion, or raise."""
     corrected = False
     target_id = suggestion.target_id
     if item.get('target_id') is not None and item['target_id'] != target_id:
@@ -691,7 +738,7 @@ def _change(suggestion, item, locale, targets):
         if link is None or link.group('label') != suggestion.matched:
             raise HTTPConflict('the text changed: reload it')
         new = _link(targets[target_id], target_id, link.group('label'))
-    return [(field, start, end, new)], CORRECTED if corrected else APPLIED
+    return (field, start, end, new), CORRECTED if corrected else APPLIED
 
 
 def _write_text(request, document, locale, changes, counts):
@@ -750,6 +797,11 @@ def _shifts(changes):
     }
 
 
+def _moved(shifts, start):
+    """Return a position after the shifts [(start, end, length added)] of its field."""
+    return start + sum(d for _, end, d in shifts if end <= start)
+
+
 def _follow(suggestions, edits, before, after):
     """Move the suggestions of the version `before` to the version `after`.
 
@@ -760,28 +812,32 @@ def _follow(suggestions, edits, before, after):
     def touched(f, a, b):
         return any(c < b and a < e for c, e, _ in edits.get(f, []))
 
-    def moved(f, a):
-        return a + sum(d for _, e, d in edits.get(f, []) if e <= a)
-
     for suggestion in suggestions:
         if suggestion.locale_version != before:
             continue
         if touched(suggestion.field, suggestion.start_pos, suggestion.end_pos):
             continue  # its words changed: stale until the next run
-        if suggestion.action == 'remove' and any(
-            touched(*m) for m in suggestion.mentions
-        ):
-            continue  # one of the links to remove changed: stale
-        shift = moved(suggestion.field, suggestion.start_pos) - suggestion.start_pos
-        suggestion.start_pos += shift
-        suggestion.end_pos += shift
-        # the other mentions of a name, but those now in a link written
-        suggestion.mentions = [
-            [f, moved(f, a), b + moved(f, a) - a]
-            for f, a, b in suggestion.mentions
-            if not touched(f, a, b)
-        ]
+        start = _moved(edits.get(suggestion.field, []), suggestion.start_pos)
+        suggestion.end_pos += start - suggestion.start_pos
+        suggestion.start_pos = start
         suggestion.locale_version = after
+
+
+def _linked_in(locale):
+    """Return the ids of the documents linked in a locale."""
+    return {
+        target_id
+        for field in ALL_TEXT_FIELDS
+        for target_id in linked_targets(getattr(locale, field, None) or '')
+    }
+
+
+def _mark_linked(suggestions, locale, ids):
+    """Update `linked` of the links to add to documents linked or unlinked now."""
+    linked = _linked_in(locale)
+    for suggestion in suggestions:
+        if suggestion.action == 'add' and suggestion.target_id in ids:
+            suggestion.linked = suggestion.target_id in linked
 
 
 def _others(document_id, lang, done=()):
@@ -802,7 +858,8 @@ def _answer(document_id, lang, suggestions):
         | {r.target_id for r in suggestions}
         | {r.current_target_id for r in suggestions}
     )
-    return [_suggestion(r, texts, titles) for r in suggestions]
+    links = _links(texts)
+    return [_suggestion(r, texts, links, titles) for r in suggestions]
 
 
 @write(
@@ -848,27 +905,25 @@ def apply_link_suggestions(request):
     outcomes = {}
     written = {}
     for suggestion in suggestions:
-        edits, outcomes[suggestion.id] = _change(
+        (field, start, end, new), outcomes[suggestion.id] = _change(
             suggestion, items[suggestion.id], locale, targets
         )
-        for field, start, end, new in edits:
-            changes.setdefault(field, []).append((start, end, new))
-        if suggestion.action != 'remove':
-            # the link written, to undo it: its field and words (a retarget:
-            # and the link replaced, with its language or section)
-            field, start, end, _ = edits[0]
-            original = getattr(locale, field)[start:end]
-            written[suggestion.id] = (
-                [field, original]
-                if suggestion.action == 'add'
-                else [field, suggestion.matched, original]
-            )
+        changes.setdefault(field, []).append((start, end, new))
+        # the link written, to undo it: its place, its field and words (a
+        # retarget: and the link replaced, with its language or section)
+        original = getattr(locale, field)[start:end]
+        written[suggestion.id] = (
+            start,
+            [field, original]
+            if suggestion.action == 'add'
+            else [field, suggestion.matched, original],
+        )
+    shifts = _shifts(changes)
 
-    # the links written or removed, by action
+    # the links written, by action
     counts = {}
     for suggestion in suggestions:
-        n = len(suggestion.mentions or [0]) if suggestion.action == 'remove' else 1
-        counts[suggestion.action] = counts.get(suggestion.action, 0) + n
+        counts[suggestion.action] = counts.get(suggestion.action, 0) + 1
     user_id = request.authenticated_userid
     before = locale.version
     texts_before, versions, text_comment, update_types = _write_text(
@@ -889,12 +944,13 @@ def apply_link_suggestions(request):
             ),
         )
         decision.version_id = versions['to']
-        if suggestion.id in written:
-            decision.restore = {
-                **decision.restore,
-                'link': written[suggestion.id],
-                'after': locale.version,
-            }
+        start, link = written[suggestion.id]
+        decision.restore = {
+            **decision.restore,
+            'link': link,
+            'at': _moved(shifts[link[0]], start),
+            'after': locale.version,
+        }
         if outcome == CORRECTED:
             corrected += 1
             # the target as suggested stays: the one linked instead apart
@@ -909,26 +965,24 @@ def apply_link_suggestions(request):
 
     # the rest of the text stays usable: its positions follow the new text
     remaining = _others(document.document_id, lang, set(items))
-    # the documents linked by this apply: an ADD to one of them is done, a
-    # retarget to one would link it twice (stale until the next run)
-    linked_now = {
-        items[s.id].get('target_id') or s.target_id
+    # but the other mentions of a document replaced by another one: not this
+    # one here, the moderator said (`excluded_pairs`)
+    replaced = {
+        (s.action, s.target_id)
         for s in suggestions
-        if s.action != 'remove'
+        if (items[s.id].get('target_id') or s.target_id) != s.target_id
     }
     for suggestion in list(remaining):
-        if (
-            suggestion.locale_version == validated['version']
-            and suggestion.target_id in linked_now
-            and suggestion.action == 'add'
-        ):
+        if (suggestion.action, suggestion.target_id) in replaced:
             remaining.remove(suggestion)
             DBSession.delete(suggestion)
-    _follow(
-        [s for s in remaining if s.target_id not in linked_now],
-        _shifts(changes),
-        validated['version'],
-        locale.version,
+    _follow(remaining, shifts, validated['version'], locale.version)
+    # the other mentions of the documents linked, or replaced by a retarget
+    _mark_linked(
+        remaining,
+        locale,
+        {items[s.id].get('target_id') or s.target_id for s in suggestions}
+        | {s.current_target_id for s in suggestions},
     )
     _published(request, document, update_types)
     return {
@@ -1031,38 +1085,40 @@ def _plain_links(text):
     ]
 
 
-def _level_now(decision):
+def _level_now(action, key, before):
     """Return the level of a suggestion put back, as the name is set now.
 
     A moderator may have set the name aside or lowered it since the decision
     (an add): None when set aside, else the level to check, or as it was.
     """
-    if decision.action != 'add':
-        return decision.level
-    override = DBSession.get(LinkSuggestionKeyOverride, decision.key)
+    if action != 'add':
+        return before
+    override = DBSession.get(LinkSuggestionKeyOverride, key)
     if override is not None:
         level = None if override.action == ALLOW else override.action
     else:
         # as the feedback set it at the last run, or a moderator since
         level = DBSession.execute(
             select(LinkSuggestionKeyLevel.level).where(
-                LinkSuggestionKeyLevel.key == decision.key
+                LinkSuggestionKeyLevel.key == key
             )
         ).scalar_one_or_none()
     if level == BLOCK:
         return None
-    return CHECK if level == CHECK else decision.level
+    return CHECK if level == CHECK else before
 
 
 def _carry(locale, before, changes, texts_before):
     """Carry the links applied on the text at `before` to the version now.
 
     The version now is written by an apply or an undo: a link applied stays
-    to undo unless that write touched a link like it (same document, same
-    words), maybe its own (a duplicate removed). An edit by anyone else
+    to undo, its place moved with the text, unless that write touched it (a
+    decision without its place, of a former version: a link like it, of the
+    same document and words). An edit by anyone else
     breaks the chain: undo refuses then, the link found may be a
     contributor's at the same words.
     """
+    shifts = _shifts(changes)
     d = LinkSuggestionDecision
     for decision in DBSession.execute(
         select(d).where(
@@ -1078,43 +1134,140 @@ def _carry(locale, before, changes, texts_before):
             continue
         field, words = restore['link'][:2]
         linked = decision.corrected_target_id or decision.target_id
+        at = restore.get('at')
         touched = any(
             start < m.end() and m.start() < end
             for m in _plain_links(texts_before.get(field) or '')
-            if int(m.group('id')) == linked and m.group('label') == words
+            if int(m.group('id')) == linked
+            and m.group('label') == words
+            and at in (None, m.start())
             for start, end, _ in changes.get(field, ())
         )
         if not touched:
             decision.restore = {**restore, 'after': locale.version}
+            if at is not None:
+                decision.restore['at'] = _moved(shifts.get(field, []), at)
 
 
 def _put_back(decision, locale, near=None):
-    """Put the suggestion of a decision undone back, as it is in the text now.
+    """Put the suggestions of a decision undone back, as they are in the text now.
 
-    At its place if the text is the one it was made on; else at the same words
+    At their places if the text is the one it was made on, those of the other
+    mentions dismissed with it too; else the one decided only, at the same words
     (add: outside a link; retarget: the link to the document linked then) the
-    nearest to `near`, its other mentions left to the next run. Return the
-    suggestion, or None: not in the text any more, or suggested again
-    meanwhile, or its name set aside since, or its document merged since
-    (the next run decides).
+    nearest to `near`, the others left to the next run. Return that one, or
+    None: not in the text any more, or suggested again or dismissed meanwhile,
+    or its name set aside since, or its document merged since (the next run
+    decides).
     """
-    level = _level_now(decision)
-    if level is None:
+    if decision.action not in ACTIONS:
+        return None  # a duplicate link to remove: not suggested any more
+    # merged since: apply as suggested would link the retired id
+    target = DBSession.get(Document, decision.target_id)
+    if (
+        target is None
+        or target.redirects_to
+        or target.type not in TARGET_TYPES
+        or _dismissed(decision)
+    ):
         return None
-    if decision.target_id is not None:
-        # merged since: apply as suggested would link the retired id (a
-        # duplicate removed may be of any type: an article, an image...)
-        target = DBSession.get(Document, decision.target_id)
-        if (
-            target is None
-            or target.redirects_to
-            or (decision.action != 'remove' and target.type not in TARGET_TYPES)
-        ):
-            return None
     restore = decision.restore
-    field = restore['field']
+    same_text = (
+        near is None
+        and restore['locale_version'] == locale.version
+        and restore.get('locale') == locale.id
+    )
+    first = {
+        **restore,
+        'matched': decision.matched,
+        'key': decision.key,
+        'rule': decision.rule,
+        'level': decision.level,
+        'current_target_id': decision.current_target_id,
+    }
+    result = _put_one_back(decision, first, locale, near, same_text)
+    if same_text:
+        for other in restore.get('others', ()):
+            _put_one_back(decision, other, locale, None, same_text)
+    if decision.action == 'add':
+        _set_mains({(locale.document_id, locale.lang, decision.target_id)})
+    return result
+
+
+def _set_mains(pairs):
+    """Choose the main mention of documents again, as the job does.
+
+    pairs: {(document_id, lang, target_id)}. The mentions left are not those the
+    job chose among: one put back by an undo, or a name set aside or lowered.
+    """
+    if not pairs:
+        return
+    DBSession.flush()
+    s = LinkSuggestion
+    mentions = {}
+    for suggestion in DBSession.execute(
+        select(s).where(
+            tuple_(s.document_id, s.lang, s.target_id).in_(pairs), s.action == 'add'
+        ),
+        execution_options={'populate_existing': True},
+    ).scalars():
+        pair = (suggestion.document_id, suggestion.lang, suggestion.target_id)
+        mentions.setdefault(pair, []).append(suggestion)
+    texts = _texts({(document_id, lang) for document_id, lang, _ in mentions})
+    for (document_id, lang, _), found in mentions.items():
+        _, fields = texts.get((document_id, lang), (None, {}))
+        found.sort(key=lambda m: (_FIELD_ORDER.index(m.field), m.start_pos))
+        main = choose_main(
+            [
+                (m.field, m.start_pos, m.end_pos, fields.get(m.field) or '', m)
+                for m in found
+            ]
+        )
+        for m in found:
+            m.main = m is main
+    DBSession.flush()
+
+
+def _dismissed(decision):
+    """Tell whether the document of a decision is dismissed in its text."""
+    d = LinkSuggestionDecision
+    return (
+        DBSession.execute(
+            select(d.id).where(
+                d.document_id == decision.document_id,
+                d.lang == decision.lang,
+                d.action == decision.action,
+                d.target_id == decision.target_id,
+                d.outcome == DISMISSED,
+            )
+        ).first()
+        is not None
+    )
+
+
+def _put_one_back(decision, saved, locale, near, same_text):
+    """Put one suggestion back (see `_put_back`); return it, or None."""
+    level = _level_now(decision.action, saved['key'], saved['level'])
+    field = saved['field']
     text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
-    if text is None:
+    if level is None or text is None:
+        return None
+    matched = saved['matched']
+    at = saved['start'] if near is None else near
+    place = (saved['start'], saved['end'])
+    if decision.action == 'add':
+        # dismissed under former rules, maybe: not in a quote...
+        if not same_text or not _in_plain_text(text)(*place):
+            place = _words_at(text, matched, at)
+    elif not same_text:
+        found = [
+            (abs(m.start() - at), m.start(), m.end())
+            for m in _plain_links(text)
+            if int(m.group('id')) == saved['current_target_id']
+            and m.group('label') == matched
+        ]
+        place = min(found)[1:] if found else None
+    if place is None:
         return None
     s = LinkSuggestion
     if DBSession.execute(
@@ -1122,57 +1275,10 @@ def _put_back(decision, locale, near=None):
             s.document_id == decision.document_id,
             s.lang == decision.lang,
             s.action == decision.action,
-            s.target_id == decision.target_id,
+            s.field == field,
+            s.start_pos == place[0],
         )
     ).first():
-        return None
-    if decision.action == 'add' and any(
-        decision.target_id in linked_targets(getattr(locale, f, None) or '')
-        for f in ALL_TEXT_FIELDS
-    ):
-        return None  # linked meanwhile
-    mentions = []
-    if (
-        near is None
-        and restore['locale_version'] == locale.version
-        and restore.get('locale') == locale.id
-    ):
-        place, mentions = (restore['start'], restore['end']), restore['mentions']
-        if decision.action == 'add':
-            # dismissed under former rules, maybe: not in a quote...
-            plain = {
-                f: _in_plain_text(getattr(locale, f, None) or '')
-                for f in {field, *(m[0] for m in mentions)}
-            }
-            mentions = [m for m in mentions if plain[m[0]](m[1], m[2])]
-            if not plain[field](*place):
-                place = _words_at(text, decision.matched, place[0])
-                # else the same words in another field
-                same = [
-                    m
-                    for m in mentions
-                    if getattr(locale, m[0])[m[1] : m[2]] == decision.matched
-                ]
-                if place is None and same:
-                    field, *place = same[0]
-                if place is not None:
-                    mentions = [m for m in mentions if m != [field, *place]]
-    elif decision.action == 'add':
-        place = _words_at(
-            text, decision.matched, restore['start'] if near is None else near
-        )
-    elif decision.action == 'retarget':
-        at = restore['start'] if near is None else near
-        found = [
-            (abs(m.start() - at), m.start(), m.end())
-            for m in _plain_links(text)
-            if int(m.group('id')) == decision.current_target_id
-            and m.group('label') == decision.matched
-        ]
-        place = min(found)[1:] if found else None
-    else:
-        place = None  # links removed: their places are for the next run
-    if place is None:
         return None
     suggestion = LinkSuggestion(
         document_id=decision.document_id,
@@ -1182,18 +1288,21 @@ def _put_back(decision, locale, near=None):
         field=field,
         start_pos=place[0],
         end_pos=place[1],
-        matched=decision.matched,
-        key=decision.key,
+        matched=matched,
+        key=saved['key'],
         target_id=decision.target_id,
-        current_target_id=decision.current_target_id,
-        rule=decision.rule,
+        current_target_id=saved['current_target_id'],
+        rule=saved['rule'],
         level=level,
-        associated=restore['associated'],
-        distance_km=restore['distance_km'],
-        capitalized=restore['capitalized'],
-        mentions=mentions,
+        associated=saved['associated'],
+        distance_km=saved['distance_km'],
+        capitalized=saved['capitalized'],
+        linked=decision.action == 'add' and decision.target_id in _linked_in(locale),
+        # chosen among all the mentions once they are back (_set_main)
+        main=decision.action != 'add',
     )
     DBSession.add(suggestion)
+    DBSession.flush()
     return suggestion
 
 
@@ -1269,11 +1378,16 @@ def undo_link_suggestion(request):
         field, words, *replaced = decision.restore['link']
         linked = decision.corrected_target_id or decision.target_id
         text = getattr(locale, field, None) if field in ALL_TEXT_FIELDS else None
-        # not a link in code: a contributor may have quoted it there
+        # not a link in code: a contributor may have quoted it there; the one
+        # written (its place unknown in a decision of a former version: the
+        # only one)
+        at = decision.restore.get('at')
         links = [
             m
             for m in _plain_links(text or '')
-            if int(m.group('id')) == linked and m.group('label') == words
+            if int(m.group('id')) == linked
+            and m.group('label') == words
+            and at in (None, m.start())
         ]
         if len(links) != 1:
             raise HTTPConflict('the link changed: undo it from the history')
@@ -1299,19 +1413,8 @@ def undo_link_suggestion(request):
             request, document, locale, changes, {UNDO: 1}
         )
         others = _others(document.document_id, lang)
-        if decision.action == 'retarget':
-            # linked again: an ADD of it is done (one of an older version too:
-            # the next run would take it for a link written by a contributor),
-            # a retarget to it stale, as after an apply
-            for suggestion in list(others):
-                if (
-                    suggestion.target_id == decision.current_target_id
-                    and suggestion.action == 'add'
-                ):
-                    others.remove(suggestion)
-                    DBSession.delete(suggestion)
-            others = [s for s in others if s.target_id != decision.current_target_id]
         _follow(others, _shifts(changes), before, locale.version)
+        _mark_linked(others, locale, {linked, decision.current_target_id})
         DBSession.delete(decision)
         DBSession.flush()
         _carry(locale, before, changes, texts_before)
@@ -1406,7 +1509,7 @@ def link_suggestion_stats(days=STATS_DAYS, now=None):
             and measures['reverted'] == 0
         )
 
-    dismissed = func.count().filter(d.outcome == DISMISSED)
+    decided, dismissed = decided_texts(d)
     overrides = dict(
         DBSession.execute(
             select(LinkSuggestionKeyOverride.key, LinkSuggestionKeyOverride.action)
@@ -1414,7 +1517,7 @@ def link_suggestion_stats(days=STATS_DAYS, now=None):
     )
     names = []
     for key, total, n_dismissed in DBSession.execute(
-        select(d.key, func.count(), dismissed)
+        select(d.key, decided, dismissed)
         .where(d.action == 'add')
         .group_by(d.key)
         .having(dismissed > 0)
@@ -1625,7 +1728,6 @@ def match_link_suggestions(validated):
                 'end': r['end_pos'],
                 # the words written (stored rows cut them at 250 characters)
                 'matched': fields[r['field']][r['start_pos'] : r['end_pos']],
-                'mentions': r['mentions'],
                 'target': target(r['target_id']),
             }
             for r in rows

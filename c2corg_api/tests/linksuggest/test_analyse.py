@@ -7,7 +7,6 @@ from c2corg_api.linksuggest.analyse import (
     BLOCK,
     CHECK,
     HIGH,
-    REMOVE,
     RETARGET,
     analyse_locale,
     context,
@@ -82,7 +81,8 @@ def test_associated_full_name():
 def test_already_linked():
     index = route_index(summit('Aiguille du Midi'))
     text = "Monter à l'[[waypoints/10|Aiguille]] puis à l'Aiguille du Midi."
-    assert adds(suggest(index, text)) == []
+    (s,) = suggest(index, text)
+    assert (s.matched, s.linked, s.main) == ('Aiguille du Midi', True, True)
 
 
 def test_near_and_far():
@@ -218,23 +218,46 @@ def test_route_titles():
     assert set(target_keys(index.targets[11])) == {'mont blanc face n'}
 
 
-def test_one_link_per_document_not_in_headings_nor_summary():
+def test_every_mention_the_main_one_not_in_headings_nor_summary():
     index = route_index(summit('Aiguille du Midi'))
     fields = {
         'summary': "Belle course à l'Aiguille du Midi.",
         'description': "## Aiguille du Midi\nDepuis l'Aiguille du Midi, descendre. "
         "Revenir à l'Aiguille du Midi.",
     }
-    (s,) = analyse_locale(index, {}, 1, 'fr', fields)
-    assert (s.field, fields['description'][s.start : s.end]) == (
-        'description',
-        'Aiguille du Midi',
+    found = analyse_locale(index, {}, 1, 'fr', fields)
+    assert [s.field for s in found] == ['summary'] + ['description'] * 3
+    assert all(
+        fields[s.field][s.start : s.end] == 'Aiguille du Midi' and not s.linked
+        for s in found
     )
-    assert s.start > fields['description'].index('\n')
-    assert len(s.mentions) == 3
+    assert [s.main for s in found] == [False, False, True, False]
     # only in the summary: there
     (s,) = analyse_locale(index, {}, 1, 'fr', {'summary': fields['summary']})
-    assert s.field == 'summary'
+    assert s.main
+
+
+def test_mentions_of_a_document_linked_already():
+    index = route_index(summit('Aiguille du Midi'))
+    for link in (
+        '[[waypoints/10|Aiguille du Midi]]',
+        '[le sommet](https://www.camptocamp.org/waypoints/10)',
+    ):
+        text = f"Voir l'Aiguille du Midi. Puis {link}. Revenir à l'Aiguille du Midi."
+        found = suggest(index, text)
+        assert [(s.action, s.target_id, s.linked) for s in found] == [
+            (ADD, 10, True)
+        ] * 2
+
+
+def test_main_mention_is_a_high_one():
+    index = route_index(summit('Pointe de la Galise'))
+    text = 'Vue sur la Galise. Monter à la Pointe de la Galise.'
+    found = suggest(index, text)
+    assert [(s.matched, s.level, s.main) for s in found] == [
+        ('Galise', CHECK, False),
+        ('Pointe de la Galise', HIGH, True),
+    ]
 
 
 def test_feedback_per_name():
@@ -280,6 +303,36 @@ def test_generic_word_follows_the_level_of_its_name():
     assert [s.level for s in checked if s.rule.startswith('generic')] == [CHECK]
 
 
+def test_generic_word_at_every_mention():
+    index = route_index(waypoint('Les Bossons', 'access'))
+
+    def found(text):
+        return [
+            (s.matched, s.linked, s.main)
+            for s in suggest(index, text)
+            if s.rule.startswith('generic')
+        ]
+
+    assert found('Du parking, monter. Revenir au parking.') == [
+        ('parking', False, True),
+        ('parking', False, False),
+    ]
+    # the others still once one is linked
+    text = 'Du [[waypoints/10|parking]], monter. Revenir au parking.'
+    assert found(text) == [('parking', True, True)]
+    # its words with their article too
+    text = '[[waypoints/10|Le parking]] : monter. Revenir au parking.'
+    assert found(text) == [('parking', True, True)]
+    # not when the text names the place, linked or not
+    for name in (
+        'Les Bossons',
+        '[[waypoints/10|Les Bossons]]',
+        '[[waypoints/10|Parking de la gare]]',
+        '[ici](https://www.camptocamp.org/waypoints/10)',
+    ):
+        assert found(f'Se garer : {name}. Revenir au parking.') == []
+
+
 def test_generic_word_needs_a_single_waypoint_of_its_kind():
     index = route_index(
         waypoint('Les Bossons', 'access'), waypoint('Le Tour', 'access')
@@ -308,30 +361,14 @@ def test_generic_summit_not_in_routes():
     ]
 
 
-def test_duplicate_links_in_plain_text():
+def test_links_written_several_times_stay():
     index = route_index(summit('Aiguille du Midi'))
-    text = (
-        "Monter à l'[[waypoints/10|Aiguille du Midi]]. Plus loin, "
-        "redescendre de l'[[waypoints/10|Aiguille du Midi]]."
-    )
-    (s,) = [s for s in suggest(index, text) if s.action == REMOVE]
-    assert (s.target_id, s.rule, s.level) == (10, 'duplicate', HIGH)
-    assert s.start == text.rindex('[[')
-    assert s.mentions == [['description', s.start, s.end]]
-
-
-def test_duplicate_links_in_tables_and_lists_stay():
-    index = route_index(summit('Aiguille du Midi'))
-    text = (
-        '| [[waypoints/10|Aiguille du Midi]] | 3842 |\n'
-        '| [[waypoints/10|Aiguille du Midi]] | 3842 |\n'
-        '- [[waypoints/10|Aiguille du Midi]]\n'
-    )
-    assert [s for s in suggest(index, text) if s.action == REMOVE] == []
+    link = '[[waypoints/10|Aiguille du Midi]]'
+    assert suggest(index, f"Monter à l'{link}. Redescendre de l'{link}.") == []
 
 
 def test_links_to_other_documents_not_retargeted():
-    """A link to an image or an outing named as a waypoint: removed if twice only."""
+    """A link to an image or an outing named as a waypoint: left alone."""
     index = make_index(
         {11: (waypoint('Col des Écrins', 'pass'), at(1), [1])},
         {1: ('r', at(0), [])},
@@ -342,7 +379,7 @@ def test_links_to_other_documents_not_retargeted():
             f'puis [[{link}/20|la photo]].'
         )
         found = [s for s in suggest(index, text) if s.action != 'add']
-        assert [(s.action, s.target_id) for s in found] == [(REMOVE, 20)]
+        assert found == []
 
 
 def test_retarget_by_the_type_of_each_link():
@@ -398,7 +435,6 @@ def test_retarget():
     text = 'Par le [[routes/10|Versant W]], puis le [[routes/10|Col des Écrins]].'
     (s,) = [s for s in suggest(index, text) if s.action == RETARGET]
     assert (s.target_id, s.current_target_id, s.matched) == (11, 10, 'Col des Écrins')
-    assert [s for s in suggest(index, text) if s.action == REMOVE] == []
 
 
 @pytest.mark.parametrize(
@@ -517,7 +553,7 @@ def test_no_suggestion_in_quotes_and_code(block):
     text = f'{quoted}\n\nMonter à {name}.'
     found = suggest(index, text)
     assert found
-    assert all(s.start > len(quoted) and not s.mentions for s in found)
+    assert all(s.start > len(quoted) for s in found)
 
 
 def test_a_tag_in_an_attribute_opens_no_block():

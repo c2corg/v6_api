@@ -21,7 +21,9 @@ routes 124 000, waypoints 26 000, articles 5 500, books 2 800. Decided with the 
 - a name written in lower case more often than not in all the texts is a word of every day (`neige`, `chemin`): not
   suggested, unless the mention itself is capitalized within a sentence, the name has two significant words or more and
   its document is associated or within 10 km (`l'Escalier croulant`, which most outings write `l'escalier croulant`);
-- one suggestion per locale and target, on the mention chosen as in [Which mention](#which-mention-gets-the-link).
+- every mention of the name, one suggestion each, even when its document is linked elsewhere in the text; the one to
+  link when only one is (`main`) chosen as in [Which mention](#which-mention-gets-the-link). The figures of this page
+  were measured before, with one suggestion per locale and target: there are more now.
 
 Two levels of confidence, from the precision measured by hand:
 
@@ -44,11 +46,12 @@ document has **exactly one associated waypoint of that kind**, the word most lik
   `vom`, `the`...), in the language of the text: parking, refuge or cabane, sommet, col, lac, abri or bivouac (and
   their Italian, Spanish, Catalan, German and English words).
 - Not when another one follows (`du parking de la gare`, `le col suivant`, `du refuge Elisabetta`), when a place of
-  the same kind is named in the 250 characters before (`le lac de Ciomfu. Traverser l'exutoire du lac`), when the
-  waypoint is already linked, or when its name is written in the text (the name is suggested instead).
+  the same kind is named in the 250 characters before (`le lac de Ciomfu. Traverser l'exutoire du lac`), or when the
+  text names the waypoint: its name written without a link (the name is suggested instead) or as the words of a link.
+  A waypoint linked by its generic word only (`[[waypoints/ID|parking]]`) is still suggested at the others.
 - Not `sommet` in a route: it is the route's own summit, which its title already shows (decided with the
   moderators); kept in the other documents.
-- The first mention per locale and kind.
+- Every mention, as the names.
 
 On production (precision by hand, 12 per kind, before the rule of the place named before: its 4 errors were all of
 that kind and are gone, as are 4 of the 53 right ones):
@@ -67,7 +70,9 @@ the moderators.
 
 ## Duplicate links and the choice of the mention
 
-Measured on the production copy with [mentions.py](../scripts/link-suggestions/mentions.py).
+Measured on the production copy with [mentions.py](../scripts/link-suggestions/mentions.py). The first rule taken from
+these measures was one link per document, the others removed as duplicates; it is gone (see "Decided" below): a
+document can be linked at each of its mentions, and no link is suggested for removal.
 
 ### The same document linked several times
 
@@ -78,8 +83,8 @@ mistakes:
 | Kind | Cases | Links too many | Documents | What to do |
 | --- | ---: | ---: | ---: | --- |
 | In pitch lines (`L#`), lists, tables: each row read alone (the routes of a sector, the pitch crossing a route) | 1 370 | 1 950 | 830 | nothing: not reported |
-| Same words, same field, plain text (median 700 characters apart) | 1 120 | 1 300 | 610 | **remove** the links after the one kept |
-| Same words, in different fields (description and remarks...) | 330 | 390 | 240 | **remove**, as above (one link per document) |
+| Same words, same field, plain text (median 700 characters apart) | 1 120 | 1 300 | 610 | nothing |
+| Same words, in different fields (description and remarks...) | 330 | 390 | 240 | nothing |
 | Different words (`Moskito`, `Moskitos`; `Refuge de Vens`, `Refuge de Rabuons`) | 1 000 | 1 330 | 650 | **check**: a variant of the name, or a wrong link |
 
 Tables are rare (25 route and waypoint descriptions have one): a line with two links, whose `|` look like columns, is
@@ -87,15 +92,12 @@ not one. A first count took them for tables; the numbers above are corrected.
 
 Among the different words to a waypoint or route, 51 of 790 are the name of another document associated or within
 10 km: probably a wrong link (`Versant W` and `Col des Écrins`, both to the route, the second meant the col). Those
-are suggested to **retarget** to that document; the others are treated as the same words. Only the links to a
-waypoint or a route are retargeted: a link to an image, an outing or a personal article named as a waypoint is the
-contributor's choice (written twice in plain text, its second link is still suggested for removal).
+are suggested to **retarget** to that document. Only the links to a waypoint or a route are retargeted: a link to an
+image, an outing or a personal article named as a waypoint is the contributor's choice.
 
-The fix: the link kept is chosen as below; the others become their plain words (`[[routes/123|Tout va mal]]` ->
-`Tout va mal`), a new version by the moderator, as an apply. The same job finds them (a scan of the links of the
-locales it analyses, no matching): `link_suggestions` gets an `action`, `add` (the missing links), `remove` (a link
-too many) or `retarget` (a link to another document), and the same apply, dismiss, decisions and measures. On the
-list: a filter by action.
+The same job finds them (a scan of the links of the locales it analyses): `link_suggestions` has an `action`, `add`
+(the missing links) or `retarget` (a link to another document), with the same apply, dismiss, decisions and measures.
+On the list: a filter by action.
 
 ### Which mention gets the link
 
@@ -137,20 +139,20 @@ documents named twice or more:
 
 Routes are linked again more often than waypoints (their pitch lines and lists name the routes they cross), but half
 of the time once only: a link at each mention of a route would add as many links that contributors did not write
-(64 % of them written, against 82 % for one link). Not consistent enough: one link for routes too.
+(64 % of them written, against 82 % for one link). Not consistent enough to choose for the writer.
 
 Decided:
 
-- **One link per document** (per locale and target), routes included.
-- **Not in a heading nor in the summary when possible**: on the first mention outside them; on the first mention in
-  them only when the name is nowhere else.
+- **Every mention is suggested**, routes and waypoints, to the moderators and in the editor: the one who edits chooses
+  how many to link. A mention is suggested too when its document is already linked in the text.
+- **One of them is the main one** (`main`), for a single link: the first outside the headings and the summary, one of
+  level `high` first; in them only when the name is nowhere else.
 - **Never in a quote nor in code** (inline, an indented block, or the HTML tags `blockquote`, `pre` and `code`): these
   words are quoted, or shown as they are written. The alert banners (`!!`) are read as the rest of the text.
-- **The moderator sees every mention** of the target in the line of the suggestion and can move the link to another
-  one in a click (`corrected`, with the position): the decisions then measure which mention moderators prefer, and
-  the rule is adjusted on that.
-- The duplicate links in plain text, in the same field or not, are suggested for removal; those of the tables, pitch
-  lines and lists are left alone: each row is read alone, and contributors write them on purpose.
+- **The moderator is told** when the document is already linked before the mention, or further on, or when the line is
+  another mention of the same document; two buttons choose the `high` links of a text: one per document (the main
+  mention, of the documents not linked anywhere in the text), or all of them.
+- **No duplicate link is suggested for removal** any more.
 
 ## Plan
 
@@ -216,7 +218,7 @@ Two kinds of waypoints are set apart:
 
 - **Never a target**: the virtual waypoints (rarely the place a text means) and the local products. Their names are not
   linked, nor given to a namesake ranked after them, nor used to move a link: a link whose words name one is left as it
-  is, neither moved nor removed as a duplicate (`NOT_TARGETS`, `c2corg_api/linksuggest/matching.py`).
+  is (`NOT_TARGETS`, `c2corg_api/linksuggest/matching.py`).
 - **The climbing sites** (outdoor and indoor) get a rule of their own, `climbing_site`, always `check`: a site is often
   named after the village or the place near it, which a text mostly means.
 
@@ -324,8 +326,8 @@ only (the process, its 165 MB of imports included).
 
 ### Tables
 
-`guidebook.link_suggestions`: the open suggestions, one per locale and target (166 600 on production, generic words
-included): **40 MB** (22 MB of data, 18 MB of indexes).
+`guidebook.link_suggestions`: the open suggestions, one per mention (166 600 when they were one per locale and target,
+on production, generic words included: **40 MB**, 22 MB of data, 18 MB of indexes).
 
 | Column | |
 | --- | --- |
@@ -333,14 +335,16 @@ included): **40 MB** (22 MB of data, 18 MB of indexes).
 | `document_id`, `lang`, `locale_version` | the locale and its version analysed |
 | `field`, `start_pos`, `end_pos`, `matched` | where the name is written, as written |
 | `key` | the folded name: the per-name feedback |
-| `action` | `add` (a missing link), `remove` (a link too many), `retarget` (a link to another document) |
+| `action` | `add` (a missing link), `retarget` (a link to another document) |
 | `target_id` | the document to link (its type from `documents`) |
-| `mentions` | the other positions of the same name, to move the link to one of them |
+| `main` | the mention to link when only one of its document is |
+| `linked` | the document was linked in the text already: a contributor's link is counted once, the first |
 | `rule`, `level` | the group, `high` or `check` |
 | `associated`, `distance_km`, `capitalized` | why, shown to the moderator |
 | `created_at` | |
 
-Unique on (`document_id`, `lang`, `target_id`); indexes on (`level`, `document_id`), `target_id`, `key`.
+Indexes on (`document_id`, `lang`), (`level`, `document_id`), `target_id`, `key`. The column `mentions` (the other
+positions, when a target had one suggestion) is not read any more: to drop once no earlier version runs.
 
 `guidebook.link_suggestion_decisions`: what became of each suggestion, **kept forever**: the feedback and the
 quality measures. 51 MB if all the 166 600 suggestions were decided.
@@ -354,7 +358,7 @@ quality measures. 51 MB if all the 166 600 suggestions were decided.
 | `reason` | `dismissed`: `wrong_target`, `not_a_name`, `not_useful` (optional, one click) |
 | `user_id`, `decided_at` | null user for `linked_by_contributor` |
 | `version_id` | the version written by an apply |
-| `reverted_at` | the edit was undone afterwards: the link removed again, or the duplicate removed back |
+| `reverted_at` | the edit was undone afterwards: the document linked nowhere in the text again |
 
 A partial unique index on (`document_id`, `lang`, `action`, `target_id`) where `outcome = 'dismissed'`: a dismissed
 pair is never suggested again, whatever the text becomes. Indexes on `key` and (`rule`, `decided_at`).
@@ -380,16 +384,17 @@ Every decision is a row of `link_suggestion_decisions`, explicit (a moderator) o
 | `applied` | Apply in the moderators' tab |
 | `corrected` | Apply after changing the target or the linked words |
 | `dismissed` | Dismiss, with an optional reason |
-| `linked_by_contributor` | the job: the suggestion disappeared because a link to its target is now in the text |
-| reverted | the job: a pair `applied` is suggested again in a later version, an `add` unlinked again or a `remove` whose duplicate is back (`reverted_at` set; not suggested again); a `corrected` one when the document suggested comes back and the one linked instead is no more linked |
+| `linked_by_contributor` | the job: a link to its target is now in the text, which had none (counted once) |
+| reverted | the job: a pair `applied` is suggested again in a later version, an `add` whose document is linked nowhere any more (`reverted_at` set; not suggested again); a `corrected` one when the document suggested comes back and the one linked instead is no more linked |
 
 What the job does with them, at each run:
 
-1. **Per pair** (document, language, action, target): `dismissed` or reverted, never suggested again; `corrected` to
-   another document: the one suggested is not suggested again in that text.
-2. **Per name** (`key`): with 5 decisions or more on a name, more than half of them dismissed: the name goes down to
-   `check`; with 10 or more, 80 % dismissed: it is no longer suggested. Shown in the tab (list of the names set aside,
-   with their counts), and a moderator can put one back, or set one aside (`link_suggestion_key_overrides`).
+1. **Per pair** (document, language, action, target), all its mentions: `dismissed` or reverted, never suggested again;
+   `corrected` to another document: the one suggested is not suggested again in that text.
+2. **Per name** (`key`), each text and document counted once: with 5 decisions or more on a name, more than half of them
+   dismissed: the name goes down to `check`; with 10 or more, 80 % dismissed: it is no longer suggested. Shown in the
+   tab (list of the names set aside, with their counts), and a moderator can put one back, or set one aside
+   (`link_suggestion_key_overrides`).
 3. **Per rule**: the measures of quality below; a rule is changed by a developer, in the package, with the hand
    labels and the probe, and `RULES_VERSION` raised: the next run is a full one, which applies it.
 
@@ -425,7 +430,7 @@ Each step is usable alone; the next one starts when the moderators have used the
 | --- | --- | --- | --- |
 | 2.0 | **Mock-ups** | An artifact page with real suggestions of the production copy (as the validation page): the list, a box, the correct and inline edit dialogs; tried by two or three moderators | none |
 | 2.1 | **Read and dismiss** | The tab, the list and its filters, Dismiss with its reason | `area` filter, the areas of the targets |
-| 2.2 | **Apply, correct, move** | The buttons of a line, Apply all of a box | `POST .../apply` |
+| 2.2 | **Apply, correct** | The buttons of a line, and of a box | `POST .../apply` |
 | 2.3 | **Inline edit** | A field in a text area, the suggestions highlighted | `POST .../save` |
 | 2.4 | **Quality panel** | Measures per rule, names set aside, runs | none (`/stats`, `/name`) |
 
@@ -441,24 +446,24 @@ suggestions first, with an excerpt per suggestion.
   page, as the other tabs.
 - **A box per locale**: the document (icon, title, link to it), the language, its version; one line per suggestion,
   its excerpt with a **more context** link (the whole paragraph);
-  at the bottom **Apply all** (the `high` lines only), **Edit inline** (2.3), **Open the editor**.
+  at the bottom **Choose one high link per document** and **Choose all the high links** (the first only for the
+  documents not linked anywhere in the text, on their main mention), **Edit inline** (2.3), **Open the editor**.
 - **A line** by action:
 
 | Action | Shows | Buttons |
 | --- | --- | --- |
-| `add` | The excerpt, the name highlighted; the target (icon, title, link, its area); why: `associated`, `3.2 km`, `short name`, `generic: parking`; the other mentions, if any | Apply, Correct, Dismiss |
-| `remove` | The excerpt with the second link; the target linked twice, where the link kept is | Remove, Dismiss |
+| `add` | The excerpt, the name highlighted; the target (icon, title, link, its area); why: `associated`, `3.2 km`, `short name`, `generic: parking`; already linked before or further on, or another mention | Apply, Correct, Dismiss |
 | `retarget` | The link, the document linked now and the one its words name | Retarget, Dismiss |
 
 - **Dismiss** opens a menu of the reasons (`wrong_target`, `not_a_name`, `not_useful`) or none; the line goes away.
-  A pair dismissed is not suggested again; a name dismissed often goes down, then is set aside (the feedback loop of
-  step 1).
+  A pair dismissed is not suggested again, and its other mentions go with it; a name dismissed often goes down, then is
+  set aside (the feedback loop of step 1).
 - **A stale line** (`stale`: the text changed since the analysis, the next run updates it within 10 minutes) is
   greyed out, its buttons disabled.
 - Paging: **More** at the bottom (`offset`, `limit`), as "Broken links". A box disappears when its last line is
   done.
 
-### Apply, correct, move: the endpoint
+### Apply, correct: the endpoint
 
 `POST /documents/link-suggestions/apply`, moderators only:
 
@@ -474,9 +479,9 @@ suggestions first, with an excerpt per suggestion.
 ```
 
 - **An `id` alone**: as suggested; outcome `applied`. `add` writes `[[waypoints/ID|words]]` around the words,
-  `remove` keeps the words of the second link without the link, `retarget` changes the document of the link.
-- **With `target_id`** (another document) **or `field`, `start`, `end`** (other words: more, fewer, or another
-  mention of the name): outcome `corrected`; the decision keeps both, what was suggested and what was written: the
+  `retarget` changes the document of the link. Several mentions of a document can be in one call.
+- **With `target_id`** (another document: its other mentions go too) **or `field`, `start`, `end`** (other words: more
+  or fewer): outcome `corrected`; the decision keeps both, what was suggested and what was written: the
   measures need it.
 - **Checks**, any failing refuses the whole call: the locale is at `version` (else 409: the UI reloads the box), each
   suggestion belongs to that locale, the words at its positions are still the ones suggested, no position inside an
@@ -489,7 +494,7 @@ suggestions first, with an excerpt per suggestion.
 - **The rest of the box stays usable**: the endpoint knows what it inserted, so it shifts the positions of the other
   suggestions of the locale and sets their version to the new one; it returns them, with the new version and the
   versions to compare (a link "See the change" to the diff page of the UI, `/{type}/diff/{id}/{lang}/{from}/{to}`).
-- **Apply all** of a box is the same call with all its `high` lines: one version for all of them. A document with
+- **The two buttons** of a box only mark its lines, saved by the same call: one version for all of them. A document with
   suggestions in two languages gets two versions, one per language, each commented in its language.
 
 ### Drafts and undo
@@ -499,40 +504,39 @@ links, then a dismissal per line dismissed), and a mark is cancelled before that
 **Undo**, `POST /documents/link-suggestions/undo` `{"decision": 12, "version": 46}`, for the moderator's own
 decisions (the ids are in the answers of apply and dismiss):
 
-- **A dismissal**: the decision is deleted, no version; the suggestion is back, at its place if the text (the same
-  locale) did not change since, else (its other mentions left to the next run): an `add` at the same words in plain text
-  (not in a link, a URL, code or a quote), the nearest; a `retarget` on the nearest link to the document linked then with the
-  same label (not in code); a `remove`, nothing (its places are for the next run). Words gone from the text, the pair
-  suggested meanwhile, an `add` whose target is linked meanwhile, a target merged since (applied as suggested, it would
-  link the retired id), or an `add` whose name a moderator (or the feedback) set aside since: the answer has `restored:
-  null`, nothing back until a run analyses the text again (its next edit, a change of the level of its names, or the
-  full run: the undo itself does not queue it). A name lowered to check since puts the suggestion back at `check`. A run
-  that read the decisions before the undo reads them again under the lock before it writes, so it does not drop the
-  suggestion back; and it leaves the suggestions of a text written since it read it (an edit, an apply, an undo),
-  analysed again by the next run. Such a run may still write the same suggestion again under a new id: an apply of the
-  id the undo returned then answers 400 (not a suggestion of this text), to reload. A target merged since is checked for
-  an `add` or a `retarget`, and for a `remove` too (a duplicate of any type: an article, an image...): gone or a
-  redirect, nothing back.
+- **A dismissal**: the decision is deleted, no version; the suggestion is back with the other mentions dismissed
+  with it, each at its place if the text (the same locale) did not change since, else: an `add` at the same words in
+  plain text (not in a link, a URL, code or a quote), the nearest; a `retarget` on the nearest link to the document
+  linked then with the same label (not in code). Words gone from the text, the mention suggested meanwhile, a target
+  merged since (applied as suggested, it would link the retired id), or an `add` whose name a moderator (or the
+  feedback) set aside since: the answer has `restored: null`, nothing back until a run analyses the text again (its next
+  edit, a change of the level of its names, or the full run: the undo itself does not queue it). A name lowered to check
+  since puts the suggestion back at `check`. A run that read the decisions before the undo reads them again under the
+  lock before it writes, so it does not drop the suggestion back; and it leaves the suggestions of a text written since
+  it read it (an edit, an apply, an undo), analysed again by the next run. Such a run may still write the same
+  suggestion again under a new id: an apply of the id the undo returned then answers 400 (not a suggestion of this
+  text), to reload. A target merged since is checked for both actions: gone or a redirect, nothing back.
 - **A link applied**: refused (409) unless the locale is at `version`, the version the moderator saw, and has not been
   edited since the apply but by other applies or undos (`restore.after`, the version the apply wrote, and
   `restore.locale`, its locale: a locale deleted and written again starts at version 1; carried along by an apply or an
-  undo unless it touched a link to that document with those words, e.g. a duplicate removed): edited by someone else
+  undo unless it touched that link): edited by someone else
   since, the link found could be theirs, at the same words; it is reverted from the history, as any other (the job sees
   the pair unlinked again and records the revert). Else a new version without the link (an `add`: its words; a
   `retarget`: the link replaced, as it was, with its language and section), commented `Liens internes annulés : 1`; the
   other suggestions follow the new text (after a `retarget` undone, an `add` of the document linked again is deleted, as
   after an apply), the decision is deleted (no revert: the measures count nothing) and the suggestion is back at its
   words, as for a dismissal (`restored: null` when the words of the suggestion are not in plain text any more, e.g.
-  after a correction to other words). The link undone is the only one to that document with those words in the field of
-  the decision, a link in code not counted: several, or none, is a 409.
+  after a correction to other words). The link undone is found by its position (`restore.at`, moved by the applies and
+  undos after it); a decision recorded before it was kept needs a single link to that document with those words in its
+  field (a link in code not counted): several, or none, is a 409.
 - **Either** is refused (409) on a document merged or made personal since: its row is locked first, so a merge waits
   for the undo, or is seen by it.
-- A duplicate removed is not undone (its links are back from the history); nor the decisions recorded before
+- A duplicate removed, when they were suggested, is not undone (from the history); nor the decisions recorded before
   `link_suggestion_decisions.restore`, which keeps what a decision needs to be undone: the suggestion as it was, and
   the link written.
 
 **The comment**, in the language of the locale (`c2corg_api/linksuggest/comments.py`, the 9 languages of the site),
-with the counts: `Liens internes ajoutés : 3`, `Internal links added: 3`, `Lien interne en double retiré`... A fixed
+with the counts: `Liens internes ajoutés : 3`, `Internal links added: 3`... A fixed
 text, recognizable in the recent changes (see [Open questions](#open-questions)).
 
 ### Correct
@@ -544,9 +548,8 @@ The dialog of **Correct** on an `add` line:
   the search is enough.
 - **Other words**: the excerpt with its words clickable, to widen or narrow the selection
   (`l'[[...|Aiguille du Midi]]` instead of `Midi`), on word boundaries.
-- **Another mention**: the other mentions of the name (`mentions`), with their excerpts; one link per document, so
-  moving it is choosing another one. Also on the line itself: under "Also mentioned", each mention has **Link here
-  instead** (outcome `corrected`), without opening the dialog.
+
+Another mention of the document is a line of its own.
 
 ### Inline edit
 
@@ -598,7 +601,7 @@ suggestions, 50/50 on the validation page) is the likely first one.
   filtered out of them.
 - The same code as the apply endpoint (its checks, one version per locale, the comment in the language of the
   locale), the decisions recorded with outcome `automatic`.
-- `add` suggestions of level `high` only: no removal and no retarget.
+- `add` suggestions of level `high` only, no retarget.
 - It leaves out a text changed since its analysis, a document edited in the last 24 hours (someone may be editing
   it), and the protected documents.
 - A limit per day.
@@ -629,10 +632,9 @@ Decided: **one box per document locale** (as the list returns them); the comment
 
 The moderators' feedback is gathered on the forum. To discuss there:
 
-- Apply all: the `high` lines only, all with the `check` ones unticked first, or none?
 - Is the area filter enough to share the work, or should a moderator "take" an area?
 - Are the excerpts long enough to decide ("more context" shows the whole paragraph)?
-- Duplicates and retargets in the same list, apart, or later?
+- Retargets in the same list, apart, or later?
 
 ## Step 3: help in the editor
 
@@ -647,13 +649,13 @@ are not handled like the moderators' ones.
 
 The principle: **what is offered is pertinent enough to be linked as it is.** So:
 
-- **Links to add only**: no duplicate to remove, no link to retarget (they stay in the moderators' list).
+- **Links to add only**, at every mention, linked elsewhere or not: no link to retarget (they stay in the moderators'
+  list).
 - **No rule, no level, no reason shown**: the contributor sees the words and the document (its type, elevation and
   range). The `check` suggestions are shown like the `high` ones, without a mark.
 - **Left out**: the names the moderators set aside, and the pairs (document, language, target) they dismissed.
-- **Two actions**: **Link** (as suggested), and **Change…**: another document, other words, or another place (another
-  mention of the name, one link per document). No dismissal, no **Link all**: each link is written by the
-  contributor, one at a time.
+- **Two actions**: **Link** (as suggested), and **Change…**: another document or other words. No dismissal, no **Link
+  all**: each link is written by the contributor, one at a time.
 - **Nothing recorded**: the editor calls no moderation route (no apply, no dismiss, no decision); a link written is an
   ordinary version of the document. The job counts it as `linked_by_contributor`, as for any edit.
 
@@ -672,7 +674,7 @@ The principle: **what is offered is pertinent enough to be linked as it is.** So
   welcome tour seen...).
 - **Change…** opens the link dialog (below) on the suggestion: the document (the suggested one marked, the others of
   the name, the documents associated, a search), the words (a tap widens or narrows them, as the moderators' Correct
-  dialog) and the place (the other mentions of the name, when there are some).
+  dialog).
 - **Never in the way**: the API is called when the editor opens, then 2 s after the last keystroke (one call for all
   the fields of the language, at most one in flight, a keystroke cancels it, at most one per 5 s; not while the tab is
   hidden nor in preview). The underlines move with the text being typed (an edit inside one removes it until the next
@@ -716,9 +718,9 @@ inline edit of the moderators (step 2) can use it too.
 - `document_id` null for a document being created; `associations` and `point` (EPSG:3857) are the editor's, saved or
   not: a waypoint just associated already counts.
 - Returns `{"analysed": true, "suggestions": [...]}` (`analysed` false for a type the job skips); each suggestion:
-  `field`, `start`, `end` (code points, as the moderators' routes), `matched`, `mentions` (the other places of the
-  name), and `target` (`document_id`, `document_type`, `waypoint_type`, `title`, `title_prefix`, `elevation`, the
-  range): what the card shows, without another call. No `action`, `rule`, `level` nor reason.
+  `field`, `start`, `end` (code points, as the moderators' routes), `matched`, and `target` (`document_id`,
+  `document_type`, `waypoint_type`, `title`, `title_prefix`, `elevation`, the range): what the card shows, without
+  another call. No `action`, `rule`, `level` nor reason.
 - Writes nothing. Limits: 200 000 characters of text and 500 associations (400); a rate limit of its own, 200 calls
   in 15 minutes per account by default (`rate_limiting.link_suggestions_match_limit`, a 429 the UI treats as
   silence), not the write quota of the account, which a call after each pause in typing would use up.
@@ -779,10 +781,10 @@ The tab of the moderators serves both: their decisions are the measures.
   suggestions (routes 52 300, waypoints 3 200, books 600, articles 200), 50/50 correct on the validation page.
 - **In the editor, for every contributor: yes**, last ([Step 3](#step-3-help-in-the-editor)): everything by an
   endpoint of the API, generic words included; about 150 ms a call. Links to add only, without rule nor reason,
-  Link or Change… (another document, other words, another place), the moderators' dismissals left out, nothing
+  Link or Change… (another document, other words), the moderators' dismissals left out, nothing
   recorded.
-- **One link per document, routes included**, on the first mention outside the headings and the summary when there
-  is one ([Which mention](#which-mention-gets-the-link)); the other mentions shown to the moderator, who can move it.
+- **Every mention suggested**, no more one link per document nor duplicates to remove; the moderator is told what is
+  linked already, and chooses one link per document or all ([Which mention](#which-mention-gets-the-link)).
 - **The validation of the automatic group:** a private page where the moderators judge the 50 examples (correct,
   wrong, not sure, with a comment); each one's verdicts are saved for all to see, and only they can change them.
   Result: 50/50 correct (one reviewer).

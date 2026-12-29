@@ -1,11 +1,9 @@
-"""The suggestions of one locale: the links to add, remove or retarget.
+"""The suggestions of one locale: the links to add or retarget.
 
-- `add`: a waypoint or route named in the text and not linked, one per target,
-  on the mention chosen (see `choose`); or a generic word ("du parking") naming
-  the only associated waypoint of its kind;
-- `remove`: a document linked several times in plain text (not in the tables,
-  pitch lines and lists, where each row is read alone): the links after the
-  one kept;
+- `add`: a mention of a waypoint or route without a link, each mention of the
+  text (its document may be linked elsewhere in it: `linked`), the one to link
+  if only one is marked `main` (see `choose`); or a generic word ("du parking")
+  naming the only associated waypoint of its kind;
 - `retarget`: among the links of a waypoint or route linked several times with
   different words, one whose words are the name of another document associated
   or near: probably meant that one.
@@ -15,7 +13,7 @@ Each suggestion has a rule (the group whose quality is measured) and a level,
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from c2corg_api.linksuggest.index import distance_km
 from c2corg_api.linksuggest.matching import NEAR_KM, NOT_TARGETS, match
@@ -23,6 +21,7 @@ from c2corg_api.linksuggest.names import (
     BLANK,
     LINK_TYPE_LETTERS,
     PROFILE_TYPE,
+    SITE_URL_RE,
     TARGET_TYPES,
     WIKILINK_RE,
     fold_word,
@@ -41,12 +40,13 @@ from c2corg_api.linksuggest.names import (
 # 6: a name mostly written in lower case is suggested where it is capitalized within
 #    a sentence, with two significant words, for a target associated or near
 # 7: no name suggested in a quote nor in a block of code
-RULES_VERSION = 7
+# 8: every mention suggested, of the documents linked already too; no more
+#    duplicate link to remove
+RULES_VERSION = 8
 
 HIGH = 'high'
 CHECK = 'check'
 ADD = 'add'
-REMOVE = 'remove'
 RETARGET = 'retarget'
 
 # what the feedback does with the suggestions of a name (see job)
@@ -136,6 +136,9 @@ ARTICLES = {
     'de': r'der|die|das|dem|den|des|vom|zum|zur|am|beim|im',
     'en': r'the',
 }
+_ARTICLE_WORDS = frozenset(
+    word for words in ARTICLES.values() for word in re.split(r'[| ]', words)
+)
 # words right after it that make it another one ("le col suivant", "du
 # parking de la gare", "du refuge Elisabetta")
 NOT_AFTER = (
@@ -164,7 +167,7 @@ _LINK_RE = re.compile(r'\[\[[^\]]*\]\]')
 
 @dataclass
 class Suggestion:
-    """A link to add, remove or retarget in a locale."""
+    """A link to add or retarget in a locale."""
 
     action: str
     field: str
@@ -180,9 +183,10 @@ class Suggestion:
     capitalized: bool = False
     # the link changed (retarget)
     current_target_id: int | None = None
-    # add: the other mentions of the name, where the link may be moved;
-    # remove: all the links to remove. [[field, start, end]]
-    mentions: list = field(default_factory=list)
+    # add: its document is linked already, somewhere in the locale
+    linked: bool = False
+    # add: the mention of its document to link if only one is
+    main: bool = True
 
 
 def context(text, pos):
@@ -204,7 +208,7 @@ def context(text, pos):
 
 
 def choose(mentions):
-    """Return the mention to link.
+    """Return the mention to link when a document is linked once.
 
     The first not in a heading nor in the summary, else the first.
 
@@ -248,57 +252,70 @@ def analyse_locale(
     points = index.references(doc_id, neighbours)
 
     suggestions = []
-    by_target = {}
+    named = set()
     for name, text in fields.items():
         for m in match(index, doc_id, text, cap_rates, lang, neighbours, points):
-            if m['target_id'] in linked:
+            target_id = m['target_id']
+            if key_levels.get(m['key']) == BLOCK:
                 continue
-            by_target.setdefault(m['target_id'], []).append(
-                (name, m['start'], m['end'], text, m)
+            named.add(target_id)
+            rule, level = rule_of(
+                m['mode'], m['variant'], index.targets[target_id].waypoint_type
             )
-    named = set()
-    for target_id, mentions in by_target.items():
-        name, start, end, _, m = choose(mentions)
-        rule, level = rule_of(
-            m['mode'], m['variant'], index.targets[target_id].waypoint_type
-        )
-        override = key_levels.get(m['key'])
-        if override == BLOCK:
-            continue
-        if override == CHECK:
-            level = CHECK
-        named.add(target_id)
-        suggestions.append(
-            Suggestion(
-                action=ADD,
-                field=name,
-                start=start,
-                end=end,
-                matched=m['matched'],
-                key=m['key'],
-                target_id=target_id,
-                rule=rule,
-                level=level,
-                associated=m['associated'],
-                distance_km=m['distance_km'],
-                capitalized=m['capitalized'],
-                mentions=[
-                    [f, s, e] for f, s, e, _, _ in mentions if (f, s) != (name, start)
-                ],
+            suggestions.append(
+                Suggestion(
+                    action=ADD,
+                    field=name,
+                    start=m['start'],
+                    end=m['end'],
+                    matched=m['matched'],
+                    key=m['key'],
+                    target_id=target_id,
+                    rule=rule,
+                    level=level,
+                    associated=m['associated'],
+                    distance_km=m['distance_km'],
+                    capitalized=m['capitalized'],
+                )
             )
-        )
-    # the generic words follow the moderators' levels of their names too
-    for s in generic_words(
-        index, doc_id, doc_type, lang, fields, linked | named, neighbours
-    ):
-        override = key_levels.get(s.key)
-        if override == BLOCK:
-            continue
-        if override == CHECK:
+    # the generic words follow the moderators' levels of their names too, and
+    # leave the words of a name to it
+    taken = {(s.field, i) for s in suggestions for i in range(s.start, s.end)}
+    suggestions += [
+        s
+        for s in generic_words(index, doc_id, doc_type, lang, fields, named, neighbours)
+        if key_levels.get(s.key) != BLOCK
+        and not any((s.field, i) in taken for i in range(s.start, s.end))
+    ]
+    for s in suggestions:
+        if key_levels.get(s.key) == CHECK:
             s.level = CHECK
-        suggestions.append(s)
-    suggestions += duplicate_links(index, fields, neighbours, points)
-    return suggestions
+    _mark(suggestions, fields, linked)
+    return suggestions + retargets(index, fields, neighbours, points)
+
+
+def _mark(suggestions, fields, linked):
+    """Set `linked` and `main` of the links to add.
+
+    `main`: one mention per document, a `high` one if any.
+    """
+    by_target = {}
+    for s in suggestions:
+        s.linked = s.target_id in linked
+        s.main = False
+        by_target.setdefault(s.target_id, []).append(s)
+    for found in by_target.values():
+        choose_main(
+            [(s.field, s.start, s.end, fields[s.field], s) for s in found]
+        ).main = True
+
+
+def choose_main(mentions):
+    """Return the main suggestion of a document: a `high` one if any.
+
+    mentions: [(field, start, end, text, suggestion)] in the order of the page.
+    """
+    return choose([m for m in mentions if m[4].level == HIGH] or mentions)[4]
 
 
 def _fold_text(text):
@@ -321,16 +338,37 @@ def _named_before(masked, start, kind, names):
         rf"|(?P<name2>[A-Z][\w’'-]+)\s+(?i:{words})\b",
         window,
     ):
+        # an article at the start of a sentence is no name ("Du parking, ...")
+        if fold_word(m.group('name2') or '') in _ARTICLE_WORDS:
+            continue
         name = name_key(m.group('name') or m.group('name2'))
         if name and not any(name in t or t.endswith(name) for t in names):
             return True
     return False
 
 
-def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
+def _linked_by_name(fields, target, lang, generic):
+    """Tell whether a document is linked with other words than the generic ones.
+
+    Or by its address, whatever its words. generic: the pattern of these words,
+    an article before them or not ("le parking").
+    """
+    pattern = rf"(?:(?:{ARTICLES[lang]})(?:\s+|['’]))?(?:{generic})"
+    for text in fields.values():
+        if any(int(m.group('id')) == target for m in SITE_URL_RE.finditer(text)):
+            return True
+        for m in WIKILINK_RE.finditer(text):
+            words = _fold_text(m.group('label')).strip().lower()
+            if int(m.group('id')) == target and not re.fullmatch(pattern, words):
+                return True
+    return False
+
+
+def generic_words(index, doc_id, doc_type, lang, fields, named, neighbours):
     """Return the suggestions of generic words.
 
-    Generic words name the only associated waypoint of a kind.
+    Generic words name the only associated waypoint of a kind, unless the text
+    names it (`named`: without a link), with a link or not.
     """
     if lang not in ARTICLES:
         return []
@@ -347,9 +385,11 @@ def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
         targets = [
             n for n in associated if index.targets[n].waypoint_type in spec['types']
         ]
-        if len(targets) != 1 or targets[0] in linked:
+        if len(targets) != 1 or targets[0] in named:
             continue
         target = targets[0]
+        if _linked_by_name(fields, target, lang, spec['words'][lang]):
+            continue
         names = {name_key(t) for t in index.targets[target].titles.values()}
         pattern = GENERIC_PATTERNS[(kind, lang)]
         mentions = []
@@ -374,10 +414,7 @@ def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
                 mentions.append((name, start, end, text))
             if stop:
                 break
-        if not mentions:
-            continue
-        name, start, end, text = choose(mentions)
-        result.append(
+        result += [
             Suggestion(
                 action=ADD,
                 field=name,
@@ -389,17 +426,15 @@ def generic_words(index, doc_id, doc_type, lang, fields, linked, neighbours):
                 rule=f'generic_{kind}',
                 level=GENERIC_LEVELS.get(kind, CHECK),
                 associated=True,
-                mentions=[
-                    [f, s, e] for f, s, e, _ in mentions if (f, s) != (name, start)
-                ],
             )
-        )
+            for name, start, end, text in mentions
+        ]
     return result
 
 
-def duplicate_links(index, fields, neighbours, points):
-    """Return the links to remove (a document linked twice) or retarget."""
-    links = {}  # {target: [(field, start, end, label, text)]}
+def retargets(index, fields, neighbours, points):
+    """Return the links to retarget, of the documents linked with several words."""
+    links = {}  # {target: [(field, start, end, label)]}
     types = {}  # {(field, start): type letter} of each link
     for name, text in fields.items():
         for m in WIKILINK_RE.finditer(text):
@@ -408,70 +443,37 @@ def duplicate_links(index, fields, neighbours, points):
                 continue
             types[(name, m.start())] = letter
             links.setdefault(int(m.group('id')), []).append(
-                (name, m.start(), m.end(), m.group('label'), text)
+                (name, m.start(), m.end(), m.group('label'))
             )
     result = []
     for target_id, found in links.items():
-        if len(found) < 2:
+        if len({name_key(label) for *_, label in found}) < 2:
             continue
-        retargeted = set()
-        # only the links to a waypoint or a route: one to an image, an outing...
-        # named as a waypoint is the contributor's choice
-        if len({name_key(label) for _, _, _, label, _ in found}) > 1:
-            for name, start, end, label, _ in found:
-                if types[(name, start)] not in TARGET_TYPES:
-                    continue
-                other = _named_other(index, label, target_id, neighbours, points)
-                if other is None:
-                    continue
-                retargeted.add((name, start))
-                # the words name first a waypoint never linked (`NOT_TARGETS`):
-                # the link is neither moved (nor to a namesake ranked after it)
-                # nor removed as a duplicate, it is left as it is
-                if index.targets[other].waypoint_type in NOT_TARGETS:
-                    continue
-                result.append(
-                    Suggestion(
-                        action=RETARGET,
-                        field=name,
-                        start=start,
-                        end=end,
-                        matched=label,
-                        key=name_key(label),
-                        target_id=other,
-                        rule='retarget',
-                        level=CHECK,
-                        associated=other in neighbours,
-                        current_target_id=target_id,
-                    )
+        for name, start, end, label in found:
+            # only the links to a waypoint or a route: one to an image, an
+            # outing... named as a waypoint is the contributor's choice
+            if types[(name, start)] not in TARGET_TYPES:
+                continue
+            other = _named_other(index, label, target_id, neighbours, points)
+            # the words name first a waypoint never linked (`NOT_TARGETS`): the
+            # link is not moved, nor to a namesake ranked after it
+            if other is None or index.targets[other].waypoint_type in NOT_TARGETS:
+                continue
+            result.append(
+                Suggestion(
+                    action=RETARGET,
+                    field=name,
+                    start=start,
+                    end=end,
+                    matched=label,
+                    key=name_key(label),
+                    target_id=other,
+                    rule='retarget',
+                    level=CHECK,
+                    associated=other in neighbours,
+                    current_target_id=target_id,
                 )
-        # in plain text (or a heading): the tables, pitch lines and lists
-        # are read row by row
-        free = [
-            link
-            for link in found
-            if (link[0], link[1]) not in retargeted
-            and context(link[4], link[1]) in ('text', 'heading')
-        ]
-        if len(free) < 2:
-            continue
-        kept = choose(free)
-        removed = [link for link in free if link is not kept]
-        first = removed[0]
-        result.append(
-            Suggestion(
-                action=REMOVE,
-                field=first[0],
-                start=first[1],
-                end=first[2],
-                matched=first[3],
-                key=name_key(first[3]),
-                target_id=target_id,
-                rule='duplicate',
-                level=HIGH,
-                mentions=[[f, s, e] for f, s, e, _, _ in removed],
             )
-        )
     return result
 
 

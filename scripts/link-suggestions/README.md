@@ -14,7 +14,7 @@ python scripts/link-suggestions/mentions.py --cap-rates /tmp/ls/cap_rates.csv --
 
 `probe.py` writes:
 
-- `suggestions.csv`: one row per suggestion (source document, language, field, action `add` / `remove` /
+- `suggestions.csv`: one row per suggestion (source document, language, field, action `add` /
   `retarget`, rule, level, target, excerpt);
 - `recall.csv`: the links already written, turned back into plain text: found again or not;
 - `cap_rates.csv`: how often each name is written with a capital letter (`--cap-rates` reads it back instead of
