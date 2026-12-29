@@ -1,4 +1,4 @@
-# of the image of the generator only (Dockerfile); shapely, psycopg2 and pytest as in ../pyproject.toml
+# of the image of the generator only; shapely, psycopg2, pytest as in ../pyproject.toml
 boto3==1.45.9
 numpy==2.6.0
 osmium==4.4.0

@@ -55,9 +55,10 @@ def final_url(url):
 
     A site that is slow, down, or that refuses robots, proves nothing.
     """
+    # http(s) only: see site_of
     request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # nosec B310
             return response.geturl()
     except urllib.error.HTTPError as error:
         return None if error.code in GONE else url
