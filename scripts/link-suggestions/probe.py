@@ -194,7 +194,8 @@ def main():
                     'waypoint_type',
                     'target_title',
                     'current_target_id',
-                    'other_mentions',
+                    'linked',
+                    'main',
                     'excerpt',
                 ]
             )
@@ -242,7 +243,8 @@ def main():
                             (target.waypoint_type or '') if target else '',
                             title_of(index, s.target_id),
                             s.current_target_id or '',
-                            len(s.mentions),
+                            s.linked,
+                            s.main,
                             excerpt(fields[s.field], s.start, s.end),
                         ]
                     )

@@ -609,12 +609,12 @@ def link_suggestions(
         str | None,
         Query(
             max_length=30,
-            description='One rule, e.g. `assoc_full`, `generic_parking`, `duplicate`.',
+            description='One rule, e.g. `assoc_full`, `generic_parking`.',
         ),
     ] = None,
     action: Annotated[
-        Literal['add', 'remove', 'retarget'] | None,
-        Query(description='A link to add, to remove or to retarget.'),
+        Literal['add', 'retarget'] | None,
+        Query(description='A link to add or to retarget.'),
     ] = None,
     doc_type: Annotated[
         DocType | None, Query(description='The texts of one document type.')

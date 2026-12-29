@@ -64,7 +64,6 @@ def test_match(client, session, data):  # noqa: F811
         'start': TEXT.index('Refuge du Carro'),
         'end': TEXT.index('Refuge du Carro') + len('Refuge du Carro'),
         'matched': 'Refuge du Carro',
-        'mentions': [],
         'target': {
             'document_id': data['carro'],
             'document_type': 'w',
@@ -146,15 +145,17 @@ def test_match_leaves_the_linked_ones(client, session, data):  # noqa: F811
     assert set(by_target(body)) == {data['galise']}
 
 
-def test_match_gives_the_other_mentions(client, session, data):  # noqa: F811
-    text = 'Gagner le Refuge du Carro.\n\nDescendre au Refuge du Carro.'
-    body = match(client, route_body(data, fields={'description': text})).json
-    carro = by_target(body)[data['carro']]
-    second = text.rindex('Refuge du Carro')
-    assert carro['start'] == text.index('Refuge du Carro')
-    assert carro['mentions'] == [
-        ['description', second, second + len('Refuge du Carro')]
-    ]
+def test_match_gives_every_mention(client, session, data):  # noqa: F811
+    words = 'Refuge du Carro'
+    link = f'[[waypoints/{data["carro"]}|{words}]]'
+    for first in (words, link):
+        text = f'Gagner le {words}.\n\nDormir au {first}.\n\nDescendre au {words}.'
+        body = match(client, route_body(data, fields={'description': text})).json
+        assert [s['target']['document_id'] for s in body['suggestions']] == (
+            [data['carro']] * (3 if first == words else 2)
+        )
+        for s in body['suggestions']:
+            assert text[s['start'] : s['end']] == words
 
 
 def test_match_leaves_out_the_moderators_dismissals(client, session, data):  # noqa: F811

@@ -19,9 +19,11 @@ The functions take a SQLAlchemy session; each batch of locales is committed.
 Each locale analysed has its suggestions replaced; what became of the old ones
 is recorded as decisions:
 
-- a link to add now written by a contributor: `linked_by_contributor`;
-- a link applied by a moderator, then removed (the job suggests it again):
-  the decision gets `reverted_at`, and the pair is not suggested again.
+- a document to link, linked nowhere before, now linked by a contributor:
+  `linked_by_contributor`;
+- a link applied by a moderator, then removed (the job suggests it again, and
+  its document is linked nowhere any more): the decision gets `reverted_at`,
+  and the pair is not suggested again.
 
 The feedback, read at each run: a pair dismissed or reverted is never
 suggested again; a name often dismissed goes down to `check`, then is set
@@ -37,7 +39,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import bindparam, delete, func, insert, select, text, tuple_, update
+from sqlalchemy import (
+    bindparam,
+    delete,
+    distinct,
+    func,
+    insert,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from c2corg_api.linksuggest import load
@@ -161,7 +173,8 @@ class Feedback:
     key_levels: dict = field(default_factory=dict)  # {key: BLOCK or CHECK}
     # (document_id, lang, action, target_id) never suggested again
     excluded: set = field(default_factory=set)
-    # the same pairs, applied by a moderator, still linked: {pair: decision id}
+    # the same pairs, applied by a moderator, still linked: {pair: decision ids}
+    # (one per mention linked)
     applied: dict = field(default_factory=dict)
     # the pairs a moderator corrected (linked to another document instead):
     # {pair suggested: pair linked}
@@ -193,6 +206,16 @@ class Counts:
     removed: int = 0
 
 
+def decided_texts(d):
+    """Return the counts of the decisions and dismissals of a name, for a select.
+
+    Each text and document once: several mentions linked there are one opinion
+    on the name, as a dismissal, which is about all of them.
+    """
+    texts = func.count(distinct(tuple_(d.document_id, d.lang, d.target_id)))
+    return texts, texts.filter(d.outcome == DISMISSED)
+
+
 def name_levels(session, keys=None):
     """Return {key: BLOCK or CHECK}: the names the decisions or the moderators lowered.
 
@@ -202,9 +225,9 @@ def name_levels(session, keys=None):
     levels = {}
     if keys is not None and not keys:
         return levels
-    dismissed = func.count().filter(decisions.outcome == DISMISSED)
+    total, dismissed = decided_texts(decisions)
     query = (
-        select(decisions.key, func.count(), dismissed)
+        select(decisions.key, total, dismissed)
         .where(decisions.action == ADD)
         .group_by(decisions.key)
     )
@@ -261,7 +284,7 @@ def read_feedback(session, document_id=None, lang=None, with_levels=True):
             # linked to another document: reverted when that link goes
             feedback.corrections[pair] = (doc_id, lang, action, corrected)
             pair = (doc_id, lang, action, corrected)
-        feedback.applied[pair] = id_
+        feedback.applied.setdefault(pair, []).append(id_)
     return feedback
 
 
@@ -283,7 +306,8 @@ def _row(doc_id, lang, version, s):
         'associated': s.associated,
         'distance_km': s.distance_km,
         'capitalized': s.capitalized,
-        'mentions': s.mentions,
+        'linked': s.linked,
+        'main': s.main,
     }
 
 
@@ -326,22 +350,24 @@ def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
             # suggested again as before its correction, the document linked
             # instead no more: the correction reverted (its words may not
             # name that document)
-            reverted.append(feedback.applied.pop(instead))
+            reverted += feedback.applied.pop(instead)
             feedback.excluded.add(instead)
-        if pair in seen:
+        place = (s.action, s.field, s.start)
+        if place in seen:
             continue
-        seen.add(pair)
+        seen.add(place)
         if pair in feedback.excluded:
             # kept for the decisions read again under the lock: one undone
             # since the feedback was read is suggested again (_decided_since)
             rows.append(_row(doc_id, lang, version, s))
             continue
-        if pair in feedback.applied:
-            # applied, and no more linked: reverted, not suggested again. Kept
+        if pair in feedback.applied and s.target_id not in linked:
+            # applied, and no more linked (another mention is suggested as the
+            # others while it is): reverted, not suggested again. Kept
             # for the decisions read again under the lock: marked reverted
             # there, it is dropped; undone since (the decision deleted, its
             # link removed by the undo), it is suggested again (_decided_since)
-            reverted.append(feedback.applied.pop(pair))
+            reverted += feedback.applied.pop(pair)
             feedback.excluded.add(pair)
         rows.append(_row(doc_id, lang, version, s))
     return doc_id, lang, version, rows, linked, reverted
@@ -353,7 +379,7 @@ _FIELD_ORDER = [f for fields in TEXT_FIELDS.values() for f in fields]
 def write(session, analysed, now, counts):
     """Replace the suggestions of the locales analysed, in batches.
 
-    The links to add that a contributor wrote since are recorded as such.
+    The documents to link that a contributor linked since are recorded as such.
     """
     batch = []
     for item in analysed:
@@ -406,6 +432,8 @@ def _write_batch(session, batch, now, counts):
                 s.rule,
                 s.level,
                 s.matched,
+                s.linked,
+                s.main,
             ).where(tuple_(s.document_id, s.lang).in_(keys))
         ).all()
         outcomes = [
@@ -422,10 +450,24 @@ def _write_batch(session, batch, now, counts):
                 'outcome': LINKED_BY_CONTRIBUTOR,
                 'decided_at': now,
             }
-            for doc_id, lang, action, target_id, current, key, rule, level, matched in (
-                old
-            )
-            if action == ADD and target_id in linked[(doc_id, lang)]
+            for (
+                doc_id,
+                lang,
+                action,
+                target_id,
+                current,
+                key,
+                rule,
+                level,
+                matched,
+                was_linked,
+                main,
+            ) in old
+            # its first link: once per document, whatever its mentions
+            if action == ADD
+            and main
+            and not was_linked
+            and target_id in linked[(doc_id, lang)]
         ]
         if outcomes:
             session.execute(insert(_TABLES['decisions']), outcomes)

@@ -132,12 +132,21 @@ def data(session, user_ids):
 
 
 def suggestions(session, doc_id):
-    return {
-        (s.action, s.target_id): s
-        for s in session.execute(
-            select(LinkSuggestion).where(LinkSuggestion.document_id == doc_id)
-        ).scalars()
-    }
+    """The suggestions by action and target: the main one of each."""
+    return {(s.action, s.target_id): s for s in mentions(session, doc_id) if s.main}
+
+
+def mentions(session, doc_id):
+    """All the suggestions, in the order of the text."""
+    return (
+        session.execute(
+            select(LinkSuggestion)
+            .where(LinkSuggestion.document_id == doc_id)
+            .order_by(LinkSuggestion.field, LinkSuggestion.start_pos)
+        )
+        .scalars()
+        .all()
+    )
 
 
 def decisions(session, doc_id):
@@ -232,7 +241,7 @@ def test_link_not_moved_past_waypoint_never_targeted(session, data, waypoint_typ
     summit = waypoint(session, data['user_id'], 'Aiguille Percée', 'summit', 3)
     link = f'waypoints/{data["galise"]}'
     # the words name first the waypoint never linked: not moved to its
-    # namesake, farther, nor removed as a duplicate
+    # namesake, farther
     edit_route(
         session,
         data,
@@ -241,7 +250,6 @@ def test_link_not_moved_past_waypoint_never_targeted(session, data, waypoint_typ
     runs.full_run(session, runs.State(), T0)
     found = suggestions(session, data['route'])
     assert ('retarget', summit.document_id) not in found
-    assert ('remove', data['galise']) not in found
 
 
 def test_incremental_linked_by_contributor(session, data):
@@ -260,6 +268,66 @@ def test_incremental_linked_by_contributor(session, data):
     assert set(found) == {('add', data['galise'])}
     assert found[('add', data['galise'])].locale_version == version
     assert decisions(session, data['route']) == [(data['carro'], LINKED_BY_CONTRIBUTOR)]
+
+
+def test_mentions_of_a_document_linked(session, data):
+    state = runs.State()
+    edit_route(session, data, 'Monter au Refuge du Carro. Dormir au Refuge du Carro.')
+    runs.full_run(session, state, T0)
+    found = mentions(session, data['route'])
+    assert [(s.target_id, s.linked, s.main) for s in found] == [
+        (data['carro'], False, True),
+        (data['carro'], False, False),
+    ]
+    link = f'[[waypoints/{data["carro"]}|Refuge du Carro]]'
+    edit_route(session, data, f'Monter au {link}. Dormir au Refuge du Carro.')
+    runs.incremental_run(session, state, T1)
+    # linked by a contributor: once, whatever its mentions; the other is left
+    linked = (data['carro'], LINKED_BY_CONTRIBUTOR)
+    assert decisions(session, data['route']).count(linked) == 1
+    (left,) = mentions(session, data['route'])
+    assert left.linked and left.main
+
+    # another edit: linked already, nothing new
+    edit_route(session, data, f'Aller au {link}. Dormir au Refuge du Carro.')
+    runs.incremental_run(session, state, T1 + timedelta(minutes=10))
+    assert decisions(session, data['route']).count(linked) == 1
+
+
+def test_applied_at_a_mention_the_others_left(session, data):
+    """A link applied still there: the other mentions are no revert of it."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    applied = [
+        LinkSuggestionDecision(
+            document_id=data['route'],
+            lang='fr',
+            action='add',
+            target_id=data['carro'],
+            key='refuge du carro',
+            rule='assoc_full',
+            level='high',
+            matched='Refuge du Carro',
+            outcome=APPLIED,
+        )
+        for _ in range(2)
+    ]
+    session.add_all(applied)
+    session.commit()
+    link = f'[[waypoints/{data["carro"]}|Refuge du Carro]]'
+    edit_route(session, data, f'Monter au {link}. Dormir au Refuge du Carro.')
+    runs.incremental_run(session, state, T1)
+    assert len(mentions(session, data['route'])) == 1
+    assert [d.reverted_at for d in applied] == [None, None]
+
+    # linked nowhere any more: both reverted
+    edit_route(session, data, 'Monter au Refuge du Carro.')
+    later = T1 + timedelta(minutes=10)
+    runs.incremental_run(session, state, later)
+    assert mentions(session, data['route']) == []
+    for decision in applied:
+        session.refresh(decision)
+        assert decision.reverted_at == later
 
 
 def test_dismissed_not_suggested_again(session, data):
@@ -386,6 +454,12 @@ def test_feedback_per_name(session, data):
 
     runs.full_run(session, runs.State(), T0)
     assert suggestions(session, data['route'])[('add', data['carro'])].level == 'check'
+
+    # several mentions linked in a text: one opinion on the name
+    for _ in range(5):
+        session.add(decision(data['galise'], data['carro'], APPLIED))
+    session.flush()
+    assert runs.read_feedback(session).key_levels == {'refuge du carro': 'check'}
 
 
 def test_new_target_found_in_the_texts(session, data):

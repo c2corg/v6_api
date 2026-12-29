@@ -12,7 +12,7 @@ quality of each rule. See docs/link-suggestions.md.
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql.functions import func
-from sqlalchemy.sql.schema import Column, ForeignKey, Index, UniqueConstraint
+from sqlalchemy.sql.schema import Column, ForeignKey, Index
 from sqlalchemy.sql.sqltypes import (
     BigInteger,
     Boolean,
@@ -62,9 +62,9 @@ def _now(**kwargs):
 
 
 class LinkSuggestion(Base):
-    """An open suggestion: a link to add, remove or retarget in a locale."""
+    """An open suggestion: a link to add or retarget in a locale."""
 
-    # One per locale, action and target. Replaced by the job when the locale,
+    # One per mention (add) or link (retarget). Replaced by the job when the locale,
     # or a target near it, changes: the ids change then.
 
     __tablename__ = 'link_suggestions'
@@ -77,11 +77,11 @@ class LinkSuggestion(Base):
     # change since
     locale_version = Column(Integer, nullable=False)
 
-    # add, remove or retarget (linksuggest.analyse)
+    # add or retarget (linksuggest.analyse)
     action = Column(String(10), nullable=False)
 
     # where: the field of the locale, the offsets of the name (add) or of the
-    # link (remove, retarget) in its text, the words as written
+    # link (retarget) in its text, the words as written
     field = Column(String(30), nullable=False)
     start_pos = Column(Integer, nullable=False)
     end_pos = Column(Integer, nullable=False)
@@ -89,7 +89,7 @@ class LinkSuggestion(Base):
     # the folded name (linksuggest.names.name_key): the feedback per name
     key = Column(String(250), nullable=False)
 
-    # the document to link (add, retarget), or linked twice (remove)
+    # the document to link
     target_id = _document_id(nullable=False)
     # retarget: the document the link points to now
     current_target_id = _document_id()
@@ -104,20 +104,15 @@ class LinkSuggestion(Base):
     distance_km = Column(Float)
     capitalized = Column(Boolean, nullable=False, default=False)
 
-    # add: the other mentions of the name, where the link may be moved;
-    # remove: the links to remove. [[field, start, end], ...]
-    mentions = Column(JSONB, nullable=False, default=list, server_default='[]')
+    # add: its document is linked already, somewhere in the locale
+    linked = Column(Boolean, nullable=False, default=False, server_default='false')
+    # add: the mention to link if its document is linked once
+    main = Column(Boolean, nullable=False, default=True, server_default='true')
 
     created_at = _now()
 
     __table_args__ = (
-        UniqueConstraint(
-            'document_id',
-            'lang',
-            'action',
-            'target_id',
-            name='uq_link_suggestions_locale_action_target',
-        ),
+        Index('ix_guidebook_link_suggestions_document_id_lang', 'document_id', 'lang'),
         Index(
             'ix_guidebook_link_suggestions_level_document_id', 'level', 'document_id'
         ),
@@ -163,8 +158,9 @@ class LinkSuggestionDecision(Base):
     # the pair unlinked again): a negative signal, not suggested again
     reverted_at = Column(DateTime(timezone=True))
     # what a moderator's decision needs to be undone: the suggestion as it
-    # was (field, start, end, associated, distance_km, capitalized, mentions,
-    # locale_version), and an apply's link written ('link': [field, words])
+    # was (field, start, end, associated, distance_km, capitalized, main,
+    # locale_version; a dismissal: the 'others' of its document in the locale),
+    # and an apply's link written ('link': [field, words], 'at': its place)
     restore = Column(JSONB)
 
     __table_args__ = (

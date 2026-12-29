@@ -8,7 +8,7 @@ from pydantic import Field
 from c2corg_api.web.responses import Inline, JsonObject, ResponseModel
 
 Level = Literal['high', 'check']
-Action = Literal['add', 'remove', 'retarget']
+Action = Literal['add', 'retarget']
 NameAction = Literal['block', 'check', 'allow']
 
 
@@ -45,13 +45,12 @@ class SuggestedDocument(Inline):
 
 
 class Suggestion(Inline):
-    """A link to add, remove or retarget in a text."""
+    """A link to add or retarget in a text."""
 
     id: int
     action: Action = Field(
-        description='add: a name without a link; remove: a document linked '
-        'again (the link after the one kept); retarget: a link whose words name '
-        'another document.'
+        description='add: a mention without a link, each one of the text; '
+        'retarget: a link whose words name another document.'
     )
     field: str = Field(description='The field of the locale, e.g. `description`.')
     start: int = Field(description='The offset of the name, or of the link.')
@@ -63,13 +62,15 @@ class Suggestion(Inline):
     associated: bool = Field(description='The target is associated with it.')
     distance_km: float | None = None
     capitalized: bool
-    mentions: list[list[str | int]] = Field(
-        description='add: the other mentions of the name, where the link may '
-        'go; remove: all the links to remove. [field, start, end]'
+    main: bool = Field(
+        description='The mention to link if its document is linked only once: '
+        'the first out of the summary and the headings.'
     )
-    target: SuggestedDocument = Field(
-        description='The document to link (add, retarget), or linked twice.'
+    links: list[list[str | int]] = Field(
+        description='Where the document to link is linked already in the text. '
+        '[field, start, end]'
     )
+    target: SuggestedDocument = Field(description='The document to link.')
     current_target: SuggestedDocument | None = Field(
         description='retarget: the document linked now.'
     )
@@ -259,16 +260,12 @@ class MatchedDocument(Inline):
 
 
 class MatchedSuggestion(Inline):
-    """A name without a link in a text being edited."""
+    """A mention without a link in a text being edited (each one of the text)."""
 
     field: str = Field(description='The field of the locale, e.g. `description`.')
     start: int = Field(description='The offset of the name, in characters.')
     end: int
     matched: str = Field(description='The words, as written.')
-    mentions: list[list[str | int]] = Field(
-        description='The other mentions of the name, where the link may go '
-        'instead (one link per document). [field, start, end]'
-    )
     target: MatchedDocument = Field(description='The document to link.')
 
 
