@@ -13,6 +13,7 @@ from bisect import bisect_left
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, tuple_
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from c2corg_api.httpexceptions import HTTPConflict
@@ -554,6 +555,11 @@ def set_link_suggestion_name(request):
         override.action = action
         override.user_id = request.authenticated_userid
         override.set_at = datetime.now(UTC)
+    # the documents this name suggests, by text: another name of one of them may
+    # be its main mention now
+    pairs = set()
+    if action in (BLOCK, CHECK):
+        pairs = _pairs_of_name(key)
     if action == BLOCK:
         # set aside at once (the job does not suggest it again)
         DBSession.execute(
@@ -570,7 +576,32 @@ def set_link_suggestion_name(request):
         )
         mark_level(DBSession, key, CHECK)
     DBSession.flush()
+    _set_mains(pairs)
     return {'key': key, 'action': action}
+
+
+def _pairs_of_name(key):
+    """Return the pairs (document_id, lang, target_id) a name is suggested for.
+
+    Those suggested under another name too: the others have no other mention left
+    to choose.
+    """
+    s, other = LinkSuggestion, aliased(LinkSuggestion)
+    return {
+        tuple(row)
+        for row in DBSession.execute(
+            select(s.document_id, s.lang, s.target_id)
+            .join(
+                other,
+                (other.document_id == s.document_id)
+                & (other.lang == s.lang)
+                & (other.target_id == s.target_id)
+                & (other.action == s.action),
+            )
+            .where(s.key == key, s.action == 'add', other.key != key)
+            .distinct()
+        )
+    }
 
 
 # the path of a link to a document type, in the texts
@@ -1159,33 +1190,41 @@ def _put_back(decision, locale, near=None):
         for other in restore.get('others', ()):
             _put_one_back(decision, other, locale, None, same_text)
     if decision.action == 'add':
-        _set_main(decision.target_id, locale)
+        _set_mains({(locale.document_id, locale.lang, decision.target_id)})
     return result
 
 
-def _set_main(target_id, locale):
-    """Choose the main mention of a document again, as the job does.
+def _set_mains(pairs):
+    """Choose the main mention of documents again, as the job does.
 
-    A run may have chosen another one while a suggestion was decided.
+    pairs: {(document_id, lang, target_id)}. The mentions left are not those the
+    job chose among: one put back by an undo, or a name set aside or lowered.
     """
-    found = sorted(
-        (
-            s
-            for s in _others(locale.document_id, locale.lang)
-            if s.action == 'add' and s.target_id == target_id
-        ),
-        key=lambda s: (_FIELD_ORDER.index(s.field), s.start_pos),
-    )
-    if not found:
+    if not pairs:
         return
-    main = choose_main(
-        [
-            (s.field, s.start_pos, s.end_pos, getattr(locale, s.field) or '', s)
-            for s in found
-        ]
-    )
-    for s in found:
-        s.main = s is main
+    DBSession.flush()
+    s = LinkSuggestion
+    mentions = {}
+    for suggestion in DBSession.execute(
+        select(s).where(
+            tuple_(s.document_id, s.lang, s.target_id).in_(pairs), s.action == 'add'
+        ),
+        execution_options={'populate_existing': True},
+    ).scalars():
+        pair = (suggestion.document_id, suggestion.lang, suggestion.target_id)
+        mentions.setdefault(pair, []).append(suggestion)
+    texts = _texts({(document_id, lang) for document_id, lang, _ in mentions})
+    for (document_id, lang, _), found in mentions.items():
+        _, fields = texts.get((document_id, lang), (None, {}))
+        found.sort(key=lambda m: (_FIELD_ORDER.index(m.field), m.start_pos))
+        main = choose_main(
+            [
+                (m.field, m.start_pos, m.end_pos, fields.get(m.field) or '', m)
+                for m in found
+            ]
+        )
+        for m in found:
+            m.main = m is main
     DBSession.flush()
 
 

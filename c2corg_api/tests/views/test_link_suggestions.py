@@ -3,6 +3,7 @@
 import time
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy import select, update
 
 from c2corg_api.linksuggest import runs
@@ -1086,6 +1087,20 @@ def test_name(client, session, data):  # noqa: F811
         headers=moderator(),
         status=422,
     )
+
+
+@pytest.mark.parametrize('action', ['block', 'check'])
+def test_name_moves_the_main_mention(client, session, data, action):  # noqa: F811
+    first, second = carro_twice(session, data)
+    # the second under another name of the hut
+    second.key, second.matched = 'rifugio carro', 'Rifugio Carro'
+    session.commit()
+    second_id = second.id
+
+    set_name(client, first.key, action)
+
+    left = carro_left(session, data)
+    assert [s.id for s in left if s.main] == [second_id]
 
 
 def test_stats(client, session, data):  # noqa: F811
