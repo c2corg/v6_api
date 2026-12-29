@@ -50,6 +50,8 @@ step_osm() {
 
     echo "== borders"
     python3 reconcile.py "$new/lines.geojsonl" "$new/stops.geojsonl"
+    echo "== links"
+    python3 links.py "$new/lines.geojsonl"
     rm -rf "$WORK_DIR/osm"
     mv "$new" "$WORK_DIR/osm"
 }

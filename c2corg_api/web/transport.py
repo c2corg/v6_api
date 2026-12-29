@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 # the planned timetable changes slowly: browsers may keep it for a while too
 CACHE_CONTROL = 'public, max-age=3600'
-# a timetable of a day can be asked for from yesterday to about a year ahead
+# a timetable can be asked for from yesterday to about a year ahead
 MAX_DAYS_AHEAD = 400
 DEFAULT_TIMETABLE_SECONDS = 7 * 86400
 # lower than the budget of all the Navitia calls (NAVITIA_DAILY_BUDGET), so that
@@ -46,7 +46,7 @@ DEFAULT_REQUESTS_PER_DAY = 1000
 # window depends on today
 Day = Annotated[
     str | None,
-    Query(description='The day of the timetable (YYYY-MM-DD), today by default.'),
+    Query(description='A day of the week asked for (YYYY-MM-DD), today by default.'),
 ]
 NavitiaId = Annotated[
     str,
@@ -55,7 +55,7 @@ NavitiaId = Annotated[
 SearchNext = Annotated[
     bool,
     Query(
-        description='When nothing runs that day, whether to search the next day '
+        description='When nothing runs that week, whether to search the next day '
         'of service (`next_date`), within 30 days.'
     ),
 ]
@@ -166,10 +166,10 @@ def transport_stop_schedules(
     search_next: SearchNext = False,
     lang: TitleLang = None,
 ):
-    """Return the departures of a stop on a day, and what the stop leads to.
+    """Return the departures of a stop in a week, and what the stop leads to.
 
-    The lines of the stop with their departures, the trips that run on demand,
-    the next day of service when asked for, and the waypoints, routes and
+    The lines of the stop with their departures and the days of each, the next
+    day of service when asked for, and the waypoints, routes and
     outings near the stop.
     """
     return _schedules(
@@ -195,11 +195,11 @@ def transport_line_schedules(
     search_next: SearchNext = False,
     lang: TitleLang = None,
 ):
-    """Return the timetable of a line on a day, and what its stops lead to.
+    """Return the timetable of a line in a week, and what its stops lead to.
 
-    One table per direction, with its stops and trips, the next day of service
-    when asked for, and the waypoints, routes and outings near the stops of the
-    line.
+    One table per direction, with its stops, its trips and the days of each, the
+    next day of service when asked for, and the waypoints, routes and outings near
+    the stops of the line.
     """
     return _schedules(
         request,

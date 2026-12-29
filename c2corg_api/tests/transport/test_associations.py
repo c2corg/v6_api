@@ -102,6 +102,7 @@ class TestLinkedDocuments:
         assert linked['waypoint_ids'] == [self.near.document_id]
         assert linked['waypoints'][0]['title'] == 'Parking proche'
         assert linked['waypoints'][0]['distance'] == 0.4
+        assert linked['waypoints'][0]['waypoint_type'] == 'summit'
         assert [r['document_id'] for r in linked['routes']] == [
             self.popular.document_id
         ]

@@ -8,7 +8,7 @@ them shows its timetable.
   kept 7 days.
 - This job links the two: it looks for the Navitia id of each line and stop of OpenStreetMap, and
   writes it in the tiles. A click then costs **one** call to Navitia, none if someone looked at the
-  same line or stop, for the same day, in the last 7 days. What has no id shows "Unknown timetable", and
+  same line or stop, for the same week, in the last 7 days. What has no id shows "Unknown timetable", and
   costs nothing: better no timetable than the one of another line.
 
 ## The steps
@@ -45,8 +45,9 @@ stops matched than the last one: an incomplete import must not remove the timeta
 ## What is in the tiles
 
 - `lines`: one feature per line, both directions together: `ref`, `name`, `network`, `operator`,
-  `colour`, `website`, `from`, `to`, `mode`, `rels` (OSM relations), and `opening_hours`, `seasonal`,
-  `interval`, `service` when OSM has them.
+  `colour`, `website`, `network_website`, `from`, `to`, `mode`, `rels` (OSM relations), and
+  `opening_hours`, `seasonal`, `interval`, `service` when OSM has them. `website` is the page of the line,
+  left out when it does not exist any more ([links.py](links.py)): to be corrected in OpenStreetMap.
 - `stops`: `name`, and the `lines` and `modes` that serve them. The stops of Navitia near an access
   waypoint that OSM does not have are added (`source=navitia`).
 - both: `navitia_id`, when they have a timetable.

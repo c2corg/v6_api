@@ -1,3 +1,4 @@
+from datetime import timedelta
 from unittest import mock
 
 import pytest
@@ -58,6 +59,7 @@ def route_schedule(direction, stops, trips):
             'stop_point': {
                 'id': 'stop_point:' + stop_id,
                 'name': name,
+                'label': f'{name} (Annecy)',
                 'stop_area': {'id': 'stop_area:' + stop_id},
             },
             'date_times': [
@@ -175,10 +177,14 @@ class TestTransportSchedules:
         )
 
         body = response.json
-        assert body['date'] == TODAY_ISO
+        assert body['first_day'] == TODAY_ISO
+        assert body['last_day'] == (TODAY + timedelta(days=6)).isoformat()
         assert body['stop_area']['id'] == 'stop_area:TEST:9101'
         assert [line['code'] for line in body['lines']] == ['A', 'B']
-        assert body['lines'][0]['departures'] == ['06:05', '17:00']
+        assert body['lines'][0]['departures'] == [
+            {'time': time, 'days': [TODAY.isoweekday()], 'on_demand': False}
+            for time in ('06:05', '17:00')
+        ]
         assert body['next_date'] is None
         assert body['published'] is True
         assert response.headers['Cache-Control'] == 'public, max-age=3600'
@@ -195,6 +201,7 @@ class TestTransportSchedules:
             {
                 'document_id': self.waypoint_id,
                 'title': 'Parking du lac',
+                'waypoint_type': 'summit',
                 'distance': 0.7,
             }
         ]
@@ -260,7 +267,8 @@ class TestTransportSchedules:
                 'published': True,
                 'directions': [],
                 'stop_area_ids': [],
-                'date': TODAY_ISO,
+                'first_day': TODAY_ISO,
+                'last_day': TODAY_ISO,
                 'next_date': None,
             }
             with mock.patch.object(
@@ -300,6 +308,7 @@ class TestTransportSchedules:
         assert body['line']['line_id'] == 'line:A'
         assert body['line']['network'] == 'Network'
         assert body['directions'][0]['direction'] == 'Annemasse'
+        assert body['directions'][0]['stops'][0]['label'] == 'Gare du lac (Annecy)'
         assert [trip['times'] for trip in body['directions'][0]['trips']] == [
             ['06:05', '06:15'],
             ['17:00', None],

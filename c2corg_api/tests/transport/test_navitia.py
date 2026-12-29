@@ -12,10 +12,22 @@ from c2corg_api.transport import navitia
 from c2corg_api.transport.navitia import DailyBudget, NavitiaError
 from c2corg_api.transport.network import KnownLine, KnownStop
 
+# a Monday
 DAY = datetime.date(2026, 10, 26)
+SUNDAY = datetime.date(2026, 11, 1)
 LON, LAT = 6.7738, 46.0538
 STOP = KnownStop('stop_area:KNOWN', 'Gare', 'fr-se', LON, LAT)
 LINE = KnownLine('line:Y02', 'Y02', 'Annemasse - Sixt', 'Cars', 'Coach', 'fr-se')
+
+
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    monkeypatch.setattr(navitia, 'paris_today', lambda: DAY)
+
+
+@pytest.fixture
+def week():
+    return navitia.Week(DAY)
 
 
 def direct(kind, key, creator):
@@ -67,7 +79,7 @@ class FakeNavitia:
         if path.startswith('/coord/'):
             return {'regions': ['fr-se']}
         if path.endswith('/stop_schedules'):
-            wide = params['duration'] > 86400
+            wide = params['duration'] > 7 * 86400
             return {'stop_schedules': self.stop_schedules if not wide else self.wide}
         if path.endswith('/route_schedules'):
             return {'route_schedules': self.route_schedules}
@@ -99,7 +111,22 @@ def test_date_times_are_read():
     assert navitia.parse_date_time(None) is None
 
 
-def test_departures_of_the_day_only():
+def test_a_week_starts_on_monday_but_not_before_today(monkeypatch):
+    thursday = DAY + datetime.timedelta(days=3)
+    monkeypatch.setattr(navitia, 'paris_today', lambda: thursday)
+
+    # seven days from today, kept with the week of today
+    for day in (thursday, SUNDAY, DAY):
+        current = navitia.Week(day)
+        assert (current.monday, current.first) == (DAY, thursday)
+        assert current.last == thursday + datetime.timedelta(days=6)
+
+    following = navitia.Week(thursday + datetime.timedelta(days=7))
+    assert following.first == following.monday == DAY + datetime.timedelta(days=7)
+    assert following.last == SUNDAY + datetime.timedelta(days=7)
+
+
+def test_departures_with_the_days_of_each(week):
     data = {
         'stop_schedules': [
             stop_schedule('B', 'line:B', []),
@@ -111,16 +138,24 @@ def test_departures_of_the_day_only():
                     '20261026T060500',
                     '20261026T060500',
                     '20261027T060500',
+                    '20261031T090000',
+                    '20261102T080000',
                 ],
             ),
         ]
     }
 
-    lines = navitia.parse_stop_schedules(data, DAY)
+    lines, last = navitia.parse_stop_schedules(data, week)
 
+    assert last == SUNDAY
     # lines that run come first
     assert [line['code'] for line in lines] == ['A', 'B']
-    assert lines[0]['departures'] == ['06:05', '17:00']
+    # the one of the next week is left out
+    assert lines[0]['departures'] == [
+        {'time': '06:05', 'days': [1, 2], 'on_demand': False},
+        {'time': '09:00', 'days': [6], 'on_demand': False},
+        {'time': '17:00', 'days': [1], 'on_demand': False},
+    ]
     assert lines[0]['line_id'] == 'line:A'
     assert lines[0]['color'] == 'AFCA0B'
     assert lines[0]['mode'] == 'Coach'
@@ -159,12 +194,43 @@ def test_stop_timetable_makes_one_request_then_none(fake):
         'lat': LAT,
     }
     assert first['published'] is True
-    assert first['lines'][0]['departures'] == ['06:05']
+    assert [d['time'] for d in first['lines'][0]['departures']] == ['06:05']
+    assert (first['first_day'], first['last_day']) == ('2026-10-26', '2026-11-01')
     assert first['next_date'] is None
     ((path, params),) = fake.calls
     assert path == '/coverage/fr-se/stop_areas/stop_area%3AKNOWN/stop_schedules'
     assert params['data_freshness'] == 'base_schedule'
     assert params['from_datetime'] == '20261026T000000'
+    assert params['duration'] == 7 * 86400
+
+
+def test_the_days_of_a_week_share_one_request(fake):
+    cache = MemoryCache()
+
+    for day in (DAY, DAY + datetime.timedelta(days=2), SUNDAY):
+        navitia.stop_timetable(STOP, day, cache)
+        navitia.line_timetable(LINE, day, cache)
+
+    assert fake.paths() == ['stop_schedules', 'route_schedules']
+
+
+def test_a_week_with_too_many_departures_stops_at_the_last_whole_day(monkeypatch, week):
+    monkeypatch.setattr(navitia, 'MAX_ITEMS', 3)
+    times = ['20261026T060500', '20261027T060500', '20261028T060500']
+    data = {'stop_schedules': [stop_schedule('A', 'line:A', times)]}
+
+    # Wednesday may have other departures, that Navitia cut
+    lines, last = navitia.parse_stop_schedules(data, week)
+    assert last == DAY + datetime.timedelta(days=1)
+    assert [d['days'] for d in lines[0]['departures']] == [[1, 2]]
+
+    stops = [('A', 'Annemasse')]
+    table = route_schedule('Sixt', stops, [[time] for time in times])
+    directions, _, last = navitia.parse_route_schedules(
+        {'route_schedules': [table]}, week
+    )
+    assert last == DAY + datetime.timedelta(days=1)
+    assert [trip['days'] for trip in directions[0]['trips']] == [[1, 2]]
 
 
 def test_a_stop_without_region_asks_for_it(fake):
@@ -223,7 +289,7 @@ def too_far(monkeypatch):
     return calls
 
 
-def test_a_day_not_published_yet_is_not_a_day_without_service(too_far):
+def test_a_week_not_published_yet_is_not_a_week_without_service(too_far):
     stop = stop_timetable(direct, search_next=True)
     line = line_timetable(direct, search_next=True)
 
@@ -260,6 +326,7 @@ def route_schedule(direction, stops, columns):
                 'stop_point': {
                     'id': 'stop_point:' + stop_id,
                     'name': name,
+                    'label': f'{name} (Annecy)',
                     'stop_area': {'id': 'stop_area:' + stop_id},
                 },
                 'date_times': [
@@ -273,7 +340,7 @@ def route_schedule(direction, stops, columns):
     }
 
 
-def test_route_schedules_are_read_trip_by_trip():
+def test_route_schedules_are_read_trip_by_trip(week):
     data = {
         'route_schedules': [
             route_schedule(
@@ -283,13 +350,16 @@ def test_route_schedules_are_read_trip_by_trip():
                     ['20261026T060500', '20261026T070500', '20261026T074500'],
                     ['20261027T060500', '20261027T070500', '20261027T074500'],
                     ['20261026T170500', None, '20261026T182000'],
+                    ['20261031T080000', None, '20261031T092000'],
+                    ['20261102T060500', '20261102T070500', '20261102T074500'],
                 ],
             )
         ]
     }
 
-    directions, stop_area_ids = navitia.parse_route_schedules(data, DAY)
+    directions, stop_area_ids, last = navitia.parse_route_schedules(data, week)
 
+    assert last == SUNDAY
     assert stop_area_ids == ['stop_area:A', 'stop_area:B', 'stop_area:C']
     assert len(directions) == 1
     assert directions[0]['direction'] == 'Sixt'
@@ -298,14 +368,15 @@ def test_route_schedules_are_read_trip_by_trip():
         'Cluses',
         'Sixt',
     ]
-    # the trip of another day is left out
+    # the same trip on two days is one trip; the one of the next week is left out
     assert directions[0]['trips'] == [
-        {'times': ['06:05', '07:05', '07:45'], 'on_demand': False},
-        {'times': ['17:05', None, '18:20'], 'on_demand': False},
+        {'times': ['06:05', '07:05', '07:45'], 'days': [1, 2], 'on_demand': False},
+        {'times': ['08:00', None, '09:20'], 'days': [6], 'on_demand': False},
+        {'times': ['17:05', None, '18:20'], 'days': [1], 'on_demand': False},
     ]
 
 
-def test_a_trip_that_ends_after_midnight_belongs_to_the_day_it_starts():
+def test_a_trip_that_ends_after_midnight_belongs_to_the_day_it_starts(week):
     data = {
         'route_schedules': [
             route_schedule(
@@ -313,16 +384,18 @@ def test_a_trip_that_ends_after_midnight_belongs_to_the_day_it_starts():
                 [('A', 'Annemasse'), ('C', 'Sixt')],
                 [
                     ['20261025T233000', '20261026T001500'],
-                    ['20261026T233000', '20261027T001500'],
-                    ['20261027T001000', '20261027T005500'],
+                    ['20261101T233000', '20261102T001500'],
+                    ['20261102T001000', '20261102T005500'],
                 ],
             )
         ]
     }
 
-    directions, _ = navitia.parse_route_schedules(data, DAY)
+    directions, _, _ = navitia.parse_route_schedules(data, week)
 
-    assert [trip['times'] for trip in directions[0]['trips']] == [['23:30', '00:15']]
+    assert directions[0]['trips'] == [
+        {'times': ['23:30', '00:15'], 'days': [7], 'on_demand': False}
+    ]
 
 
 def test_line_timetable_makes_one_request_then_none(fake):
@@ -353,11 +426,11 @@ def test_line_timetable_makes_one_request_then_none(fake):
     ]
 
 
-def test_line_without_trips_that_day_gives_the_next_day(fake):
+def test_line_without_trips_that_week_gives_the_next_day(fake):
     fake.route_schedules = [route_schedule('Sixt', [('A', 'Annemasse')], [[None]])]
 
     def wide_route_schedules(path, params=None):
-        if path.endswith('/route_schedules') and params['duration'] > 86400:
+        if path.endswith('/route_schedules') and params['duration'] > 7 * 86400:
             return {
                 'route_schedules': [
                     route_schedule('Sixt', [('A', 'Annemasse')], [['20261102T060500']])
@@ -468,17 +541,19 @@ def test_a_point_without_coverage(monkeypatch):
     assert error.value.status == 404
 
 
-def test_on_demand_departures_of_a_stop_are_flagged():
+def test_on_demand_departures_of_a_stop_are_flagged(week):
     schedule = stop_schedule('Y02', 'line:Y02', ['20261026T060500', '20261026T170000'])
     schedule['date_times'][1]['additional_informations'] = ['on_demand_transport']
 
-    lines = navitia.parse_stop_schedules({'stop_schedules': [schedule]}, DAY)
+    lines, _ = navitia.parse_stop_schedules({'stop_schedules': [schedule]}, week)
 
-    assert lines[0]['departures'] == ['06:05', '17:00']
-    assert lines[0]['on_demand'] == ['17:00']
+    assert [(d['time'], d['on_demand']) for d in lines[0]['departures']] == [
+        ('06:05', False),
+        ('17:00', True),
+    ]
 
 
-def test_on_demand_trips_of_a_line_are_flagged():
+def test_on_demand_trips_of_a_line_are_flagged(week):
     data = {
         'route_schedules': [
             route_schedule(
@@ -497,21 +572,21 @@ def test_on_demand_trips_of_a_line_are_flagged():
         'on_demand_transport'
     ]
 
-    directions, _ = navitia.parse_route_schedules(data, DAY)
+    directions, _, _ = navitia.parse_route_schedules(data, week)
 
     assert [trip['on_demand'] for trip in directions[0]['trips']] == [True, True]
     del table['headers'][0]['additional_informations']
-    directions, _ = navitia.parse_route_schedules(data, DAY)
+    directions, _, _ = navitia.parse_route_schedules(data, week)
     assert [trip['on_demand'] for trip in directions[0]['trips']] == [False, True]
 
 
-def test_a_real_route_schedules_answer_of_navitia():
+def test_a_real_route_schedules_answer_of_navitia(week):
     """Shortened answer of Navitia for the line Y02 of Haute-Savoie, a Monday."""
     path = os.path.join(os.path.dirname(__file__), 'navitia_route_schedules.json')
     with open(path, encoding='utf-8') as answer:
         data = json.load(answer)
 
-    directions, stop_area_ids = navitia.parse_route_schedules(data, DAY)
+    directions, stop_area_ids, _ = navitia.parse_route_schedules(data, week)
 
     assert len(directions) == 2
     assert len(stop_area_ids) == 6
@@ -525,13 +600,13 @@ def test_a_real_route_schedules_answer_of_navitia():
     assert all(len(trip['times']) == 3 for trip in towards_annemasse['trips'])
 
 
-def test_a_real_stop_schedules_answer_of_navitia():
+def test_a_real_stop_schedules_answer_of_navitia(week):
     """Answer of Navitia for the stop of Sixt-Fer-à-Cheval, a Monday."""
     path = os.path.join(os.path.dirname(__file__), 'navitia_stop_schedules.json')
     with open(path, encoding='utf-8') as answer:
         data = json.load(answer)
 
-    lines = navitia.parse_stop_schedules(data, DAY)
+    lines, _ = navitia.parse_stop_schedules(data, week)
 
     # the lines that run come first
     assert [(line['code'], bool(line['departures'])) for line in lines] == [
@@ -540,8 +615,9 @@ def test_a_real_stop_schedules_answer_of_navitia():
         ('Y02', False),
         ('Y94', False),
     ]
-    assert lines[0]['departures'] == ['06:05', '06:55', '09:40', '12:30', '15:30']
-    assert lines[0]['on_demand'] == ['09:40']
+    departures = {d['time']: d['on_demand'] for d in lines[0]['departures']}
+    assert list(departures) == ['06:05', '06:55', '09:40', '12:30', '15:30']
+    assert [time for time, on_demand in departures.items() if on_demand] == ['09:40']
     assert lines[0]['line_id'] == 'line:R74:HAUTExSAVOIE:Line:1007006:LOC'
-    assert lines[1]['departures'] == ['06:45', '10:15', '19:15']
+    assert [d['time'] for d in lines[1]['departures']] == ['06:45', '10:15', '19:15']
     assert lines[0]['color'] == 'AFCA0B'

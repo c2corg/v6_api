@@ -6,19 +6,22 @@
       "waypoint_ids": [],
       "waypoints": []
     },
-    "date": "str",
     "directions": [
       {
         "direction": "str",
         "stops": [
           {
             "id": "str",
+            "label": "str",
             "name": "str",
             "stop_area_id": "str"
           }
         ],
         "trips": [
           {
+            "days": [
+              "int"
+            ],
             "on_demand": "bool",
             "times": [
               "str"
@@ -27,6 +30,8 @@
         ]
       }
     ],
+    "first_day": "str",
+    "last_day": "str",
     "line": {
       "code": "str",
       "line_id": "str",

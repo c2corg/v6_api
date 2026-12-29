@@ -8,7 +8,9 @@ one request. The requests count in the daily budget of the API (see
 views/navitia.py), and in a lower one of the timetables (``budget``).
 
 Only the planned timetables are asked for (``data_freshness=base_schedule``):
-real time is not needed to know whether a line runs.
+real time is not needed to know whether a line runs. They are asked a week at a
+time, and given as the operators print them: each trip once, with the days of
+the week it runs.
 """
 
 import datetime
@@ -30,7 +32,11 @@ BASE_URL = navitia_views.BASE_URL
 # caching.LOCK_TIMEOUT), or a second click would pay the same request again
 TIMEOUT = (5, 15)
 
+WEEK_DAYS = 7
 SEARCH_DAYS = 30
+# the trips of a direction, or the departures of a line at a stop, in one answer:
+# 100 a day over a week. Beyond, the answer stops at an earlier day
+MAX_ITEMS = 700
 
 # Navitia marks the trips that run on demand (to book beforehand) with these
 ON_DEMAND_STOP_TIME = 'on_demand_transport'
@@ -154,7 +160,40 @@ def region_of(lon, lat, cached):
     return cached('region', key, create)
 
 
-def stop_schedules(region, stop_area_id, date, days=1, per_schedule=300):
+class Week:
+    """The days of a timetable: seven, so each day of the week once.
+
+    The week of ``date`` from its Monday, or from today: Navitia may not have
+    the days gone any more. ``monday`` is what the timetable is kept under, so
+    that a line or a stop is asked for once a week.
+    """
+
+    def __init__(self, date):
+        date = max(date, paris_today())
+        self.monday = date - datetime.timedelta(days=date.weekday())
+        self.first = max(self.monday, paris_today())
+        self.last = self.first + datetime.timedelta(days=WEEK_DAYS - 1)
+
+
+def last_whole_day(week, schedules):
+    """Return the last day that all the schedules have whole.
+
+    ``schedules``: the dates of the items of each of them. One that has as many
+    items as asked for was cut, somewhere in its last day.
+    """
+    last = week.last
+    for dates in schedules:
+        if len(dates) >= MAX_ITEMS:
+            last = min(last, max(dates) - datetime.timedelta(days=1))
+    return max(last, week.first)
+
+
+def weekdays(dates):
+    """Return the days of the week of dates: 1 for Monday, 7 for Sunday."""
+    return sorted({date.isoweekday() for date in dates})
+
+
+def stop_schedules(region, stop_area_id, date, days=1, per_schedule=MAX_ITEMS):
     return get_json(
         f'/coverage/{region}/stop_areas/{quote(stop_area_id, safe="")}/stop_schedules',
         {
@@ -167,23 +206,35 @@ def stop_schedules(region, stop_area_id, date, days=1, per_schedule=300):
     )
 
 
-def parse_stop_schedules(data, date):
-    """Read the lines of a stop with their departures of the day, as 'HH:MM'."""
-    lines = []
+def parse_stop_schedules(data, week):
+    """Read the lines of a stop: their departures, and the days of each.
+
+    Also returns the last day they are known for.
+    """
+    schedules = []
     for schedule in data.get('stop_schedules', []):
+        departures = []
+        for date_time in schedule.get('date_times', []):
+            parsed = parse_date_time(date_time.get('date_time'))
+            if parsed:
+                on_demand = ON_DEMAND_STOP_TIME in (
+                    date_time.get('additional_informations') or []
+                )
+                departures.append((*parsed, on_demand))
+        schedules.append((schedule, departures))
+    last = last_whole_day(
+        week, [[date for date, _, _ in departures] for _, departures in schedules]
+    )
+
+    lines = []
+    for schedule, departures in schedules:
         info = schedule.get('display_informations') or {}
         route = schedule.get('route') or {}
         line = route.get('line') or {}
-        times = []
-        on_demand = []
-        for date_time in schedule.get('date_times', []):
-            parsed = parse_date_time(date_time.get('date_time'))
-            if parsed and parsed[0] == date:
-                times.append(parsed[1])
-                if ON_DEMAND_STOP_TIME in (
-                    date_time.get('additional_informations') or []
-                ):
-                    on_demand.append(parsed[1])
+        dates = {}
+        for date, time, on_demand in departures:
+            if week.first <= date <= last:
+                dates.setdefault((time, on_demand), []).append(date)
         lines.append(
             {
                 'line_id': line.get('id'),
@@ -195,12 +246,14 @@ def parse_stop_schedules(data, date):
                 'network': info.get('network'),
                 'mode': info.get('commercial_mode'),
                 'direction': info.get('direction'),
-                'departures': sorted(set(times)),
-                'on_demand': sorted(set(on_demand)),
+                'departures': [
+                    {'time': time, 'days': weekdays(days), 'on_demand': on_demand}
+                    for (time, on_demand), days in sorted(dates.items())
+                ],
             }
         )
     lines.sort(key=lambda line: (not line['departures'], line['code'] or ''))
-    return lines
+    return lines, last
 
 
 def next_running_date(data, after):
@@ -217,7 +270,7 @@ def next_running_date(data, after):
 def timetable_of(kind, key, cached, read):
     """Return a timetable, ``read`` from Navitia by one request and then kept.
 
-    None when Navitia does not have the line or the stop any more. A day that
+    None when Navitia does not have the line or the stop any more. A week that
     Navitia has no timetable for yet gives ``published: False``: asked again the
     next day, as the timetables may have come out since.
     """
@@ -242,29 +295,26 @@ def timetable_of(kind, key, cached, read):
 
 
 def stop_timetable(stop, date, cached, search_next=False):
-    """Return the departures of a stop (network.KnownStop) on a day.
+    """Return the departures of a stop (network.KnownStop) in the week of a day.
 
-    None if Navitia lost the stop. ``search_next``: when nothing runs that day,
+    None if Navitia lost the stop. ``search_next``: when nothing runs that week,
     search the next day of service (one more request).
     """
     stop_area_id = stop.navitia_id
     region = stop.region or region_of(stop.lon, stop.lat, cached)
-    key = f'{region}|{stop_area_id}|{date}'
+    week = Week(date)
+    key = f'{region}|{stop_area_id}|{week.monday}'
 
     def read(data=None):
         if data is None:
-            data = stop_schedules(region, stop_area_id, date)
+            data = stop_schedules(region, stop_area_id, week.first, days=WEEK_DAYS)
+        lines, last = parse_stop_schedules(data, week)
         return {
-            'date': date.isoformat(),
-            'lines': parse_stop_schedules(data, date),
+            'first_day': week.first.isoformat(),
+            'last_day': last.isoformat(),
+            'lines': lines,
             'next_date': None,
         }
-
-    def next_date():
-        wide = stop_schedules(
-            region, stop_area_id, date, days=SEARCH_DAYS, per_schedule=1
-        )
-        return next_running_date(wide, date)
 
     timetable = timetable_of('stop', key, cached, read)
     if timetable is None:
@@ -274,6 +324,14 @@ def stop_timetable(stop, date, cached, search_next=False):
         and timetable['published']
         and not any(line['departures'] for line in timetable['lines'])
     ):
+        after = datetime.date.fromisoformat(timetable['last_day'])
+
+        def next_date():
+            wide = stop_schedules(
+                region, stop_area_id, after, days=SEARCH_DAYS, per_schedule=1
+            )
+            return next_running_date(wide, after)
+
         timetable['next_date'] = cached('stop_next', key, next_date)
     return {
         'stop_area': {
@@ -286,71 +344,93 @@ def stop_timetable(stop, date, cached, search_next=False):
     }
 
 
-def parse_route_schedules(data, date):
-    """Each direction of a line: its stops and, per trip, the times of the day.
+def read_trips(table):
+    """Read the trips of a table of route_schedules: (day, times, on demand)."""
+    rows = table.get('rows') or []
+    headers = table.get('headers') or []
+    trip_count = max(
+        [len(headers)] + [len(row.get('date_times') or []) for row in rows]
+    )
+    trips = []
+    for index in range(trip_count):
+        header = headers[index] if index < len(headers) else {}
+        on_demand = any(
+            info.startswith(ON_DEMAND_TRIP_PREFIX)
+            for info in header.get('additional_informations') or []
+        )
+        times = []
+        days = []
+        for row in rows:
+            date_times = row.get('date_times') or []
+            date_time = date_times[index] if index < len(date_times) else {}
+            parsed = parse_date_time(date_time.get('date_time'))
+            times.append(parsed[1] if parsed else None)
+            if parsed:
+                days.append(parsed[0])
+            if ON_DEMAND_STOP_TIME in (date_time.get('additional_informations') or []):
+                on_demand = True
+        if days:
+            # a trip belongs to the day it starts: one that ends after midnight
+            # is whole, and is not among the trips of the next day
+            trips.append((min(days), tuple(times), on_demand))
+    return trips
 
-    A trip belongs to the day it starts: one that ends after midnight is whole,
-    and is not among the trips of the next day.
+
+def parse_route_schedules(data, week):
+    """Read each direction of a line: its stops, its trips and the days of each.
+
+    Also returns the stop areas, and the last day the trips are known for.
     """
+    tables = [
+        (schedule, read_trips(schedule.get('table') or {}))
+        for schedule in data.get('route_schedules', [])
+    ]
+    last = last_whole_day(week, [[date for date, _, _ in trips] for _, trips in tables])
+
     directions = []
     stop_area_ids = []
-    for schedule in data.get('route_schedules', []):
-        table = schedule.get('table') or {}
-        rows = table.get('rows') or []
+    for schedule, trips in tables:
         stops = []
-        for row in rows:
+        for row in (schedule.get('table') or {}).get('rows') or []:
             stop_point = row.get('stop_point') or {}
             stop_area = (stop_point.get('stop_area') or {}).get('id')
             stops.append(
                 {
                     'id': stop_point.get('id'),
                     'name': stop_point.get('name'),
+                    'label': stop_point.get('label'),
                     'stop_area_id': stop_area,
                 }
             )
             if stop_area and stop_area not in stop_area_ids:
                 stop_area_ids.append(stop_area)
-        trip_count = max(
-            [len(table.get('headers') or [])]
-            + [len(row.get('date_times') or []) for row in rows]
-        )
-        headers = table.get('headers') or []
-        trips = []
-        for index in range(trip_count):
-            times = []
-            days = []
-            on_demand = False
-            for row in rows:
-                date_times = row.get('date_times') or []
-                date_time = date_times[index] if index < len(date_times) else {}
-                parsed = parse_date_time(date_time.get('date_time'))
-                times.append(parsed[1] if parsed else None)
-                if parsed:
-                    days.append(parsed[0])
-                if ON_DEMAND_STOP_TIME in (
-                    date_time.get('additional_informations') or []
-                ):
-                    on_demand = True
-            header = headers[index] if index < len(headers) else {}
-            if any(
-                info.startswith(ON_DEMAND_TRIP_PREFIX)
-                for info in header.get('additional_informations') or []
-            ):
-                on_demand = True
-            if days and min(days) == date:
-                trips.append({'times': times, 'on_demand': on_demand})
+        dates = {}
+        for date, times, on_demand in trips:
+            if week.first <= date <= last:
+                dates.setdefault((times, on_demand), []).append(date)
         info = schedule.get('display_informations') or {}
         directions.append(
             {
                 'direction': info.get('direction'),
                 'stops': stops,
-                'trips': trips,
+                'trips': [
+                    {
+                        'times': list(times),
+                        'days': weekdays(days),
+                        'on_demand': on_demand,
+                    }
+                    for (times, on_demand), days in sorted(
+                        dates.items(),
+                        # by the time they start
+                        key=lambda trip: next(time for time in trip[0][0] if time),
+                    )
+                ],
             }
         )
-    return directions, stop_area_ids
+    return directions, stop_area_ids, last
 
 
-def route_schedules(region, line_id, date, days=1, per_schedule=300):
+def route_schedules(region, line_id, date, days=1, per_schedule=MAX_ITEMS):
     return get_json(
         f'/coverage/{region}/lines/{quote(line_id, safe="")}/route_schedules',
         {
@@ -363,27 +443,25 @@ def route_schedules(region, line_id, date, days=1, per_schedule=300):
 
 
 def line_timetable(line, date, cached, search_next=False):
-    """Return the timetable of a line (network.KnownLine) on a day.
+    """Return the timetable of a line (network.KnownLine) in the week of a day.
 
     None if Navitia lost the line. ``search_next``: as for a stop.
     """
     line_id, region = line.navitia_id, line.region
-    key = f'{region}|{line_id}|{date}'
+    week = Week(date)
+    key = f'{region}|{line_id}|{week.monday}'
 
     def read(data=None):
         if data is None:
-            data = route_schedules(region, line_id, date)
-        directions, stop_area_ids = parse_route_schedules(data, date)
+            data = route_schedules(region, line_id, week.first, days=WEEK_DAYS)
+        directions, stop_area_ids, last = parse_route_schedules(data, week)
         return {
-            'date': date.isoformat(),
+            'first_day': week.first.isoformat(),
+            'last_day': last.isoformat(),
             'directions': directions,
             'stop_area_ids': stop_area_ids,
             'next_date': None,
         }
-
-    def next_date():
-        wide = route_schedules(region, line_id, date, days=SEARCH_DAYS, per_schedule=1)
-        return next_route_date(wide, date)
 
     timetable = timetable_of('line', key, cached, read)
     if timetable is None:
@@ -393,6 +471,14 @@ def line_timetable(line, date, cached, search_next=False):
         and timetable['published']
         and not any(direction['trips'] for direction in timetable['directions'])
     ):
+        after = datetime.date.fromisoformat(timetable['last_day'])
+
+        def next_date():
+            wide = route_schedules(
+                region, line_id, after, days=SEARCH_DAYS, per_schedule=1
+            )
+            return next_route_date(wide, after)
+
         timetable['next_date'] = cached('line_next', key, next_date)
     return {
         'line': {

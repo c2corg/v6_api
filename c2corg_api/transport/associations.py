@@ -12,6 +12,7 @@ from c2corg_api.models.document import DocumentLocale
 from c2corg_api.models.outing import OUTING_TYPE, Outing
 from c2corg_api.models.route import ROUTE_TYPE
 from c2corg_api.models.stoparea import Stoparea
+from c2corg_api.models.waypoint import Waypoint
 from c2corg_api.models.waypoint_stoparea import WaypointStoparea
 
 MAX_ITEMS = 10
@@ -48,17 +49,18 @@ def get_linked_documents(session, navitia_ids, lang, limit=MAX_ITEMS):
 
     distance = func.min(WaypointStoparea.distance)
     waypoints = (
-        session.query(WaypointStoparea.waypoint_id, distance)
+        session.query(WaypointStoparea.waypoint_id, distance, Waypoint.waypoint_type)
+        .join(Waypoint, Waypoint.document_id == WaypointStoparea.waypoint_id)
         .join(Stoparea, Stoparea.stoparea_id == WaypointStoparea.stoparea_id)
         .filter(Stoparea.navitia_id.in_(ids))
-        .group_by(WaypointStoparea.waypoint_id)
+        .group_by(WaypointStoparea.waypoint_id, Waypoint.waypoint_type)
         .order_by(distance, WaypointStoparea.waypoint_id)
         .limit(MAX_WAYPOINTS)
         .all()
     )
     if not waypoints:
         return result
-    waypoint_ids = [waypoint_id for waypoint_id, _ in waypoints]
+    waypoint_ids = [waypoint_id for waypoint_id, _, _ in waypoints]
 
     route_ids = [
         route_id
@@ -100,7 +102,7 @@ def get_linked_documents(session, navitia_ids, lang, limit=MAX_ITEMS):
 
     titles = get_titles(
         session,
-        [i for i, _ in shown_waypoints] + routes + [i for i, _ in outings],
+        [i for i, _, _ in shown_waypoints] + routes + [i for i, _ in outings],
         lang,
     )
     # all of them, nearest first: the lists of routes and outings filter on them
@@ -109,9 +111,10 @@ def get_linked_documents(session, navitia_ids, lang, limit=MAX_ITEMS):
         {
             'document_id': waypoint_id,
             'title': titles.get(waypoint_id),
+            'waypoint_type': waypoint_type,
             'distance': round(waypoint_distance, 2),
         }
-        for waypoint_id, waypoint_distance in shown_waypoints
+        for waypoint_id, waypoint_distance, waypoint_type in shown_waypoints
     ]
     result['routes'] = [
         {'document_id': route_id, 'title': titles.get(route_id)} for route_id in routes

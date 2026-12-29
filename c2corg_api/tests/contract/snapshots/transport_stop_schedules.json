@@ -6,20 +6,26 @@
       "waypoint_ids": [],
       "waypoints": []
     },
-    "date": "str",
+    "first_day": "str",
+    "last_day": "str",
     "lines": [
       {
         "code": "str",
         "color": "str",
         "departures": [
-          "str"
+          {
+            "days": [
+              "int"
+            ],
+            "on_demand": "bool",
+            "time": "str"
+          }
         ],
         "direction": "str",
         "line_id": "str",
         "mode": "str",
         "name": "str",
         "network": "str",
-        "on_demand": [],
         "route_id": "str",
         "text_color": "str"
       }
