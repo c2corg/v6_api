@@ -21,7 +21,7 @@ cache_status = None
 def create_region(name):
     return make_region(
         # prefix all keys (e.g. returns 'c2corg_main:detail:38575-1')
-        key_mangler=lambda key: f'{KEY_PREFIX}:{name}:{key}'
+        key_mangler=lambda key: f'{KEY_PREFIX}:{name}:{key}',
     )
 
 
@@ -50,6 +50,9 @@ cache_weather_stations = create_region('weather_stations')
 cache_image_duplicates = create_region('image_duplicates')
 # the listing of the partner outings (see views.partner_outings)
 cache_partner_outings = create_region('partner_outings')
+# planned timetables of the public transport, and the Navitia coverage of a
+# place (see views.transport): Navitia is paid per request
+cache_transport = create_region('transport')
 
 # how long the total of a listing is kept (seconds): counting all the
 # documents of a type reads the whole table (about 1 s for the images)
@@ -58,6 +61,12 @@ LISTING_TOTAL_EXPIRATION = 300
 # the regions whose keys change all day: Redis drops their values after these
 # seconds, not after redis.expiration_time (days: the old keys would pile up)
 REDIS_TTL = {cache_weather_stations: 3600}
+
+# how long a value being created is locked (seconds): longer than the slowest
+# creator, or a second request creates it too. A timetable waits for Navitia up
+# to transport.navitia.TIMEOUT (5 + 15 s), and is paid per request
+DEFAULT_LOCK_TIMEOUT = 15
+LOCK_TIMEOUT = {cache_transport: 30}
 
 caches = [
     cache_document_cooked,
@@ -76,6 +85,7 @@ caches = [
     cache_weather_stations,
     cache_image_duplicates,
     cache_partner_outings,
+    cache_transport,
 ]
 
 
@@ -112,7 +122,7 @@ def configure_caches(settings):
                 'connection_pool': redis_pool,
                 'thread_local_lock': False,
                 'distributed_lock': True,
-                'lock_timeout': 15,  # 15 seconds (dogpile lock)
+                'lock_timeout': LOCK_TIMEOUT.get(cache, DEFAULT_LOCK_TIMEOUT),
                 'redis_expiration_time': REDIS_TTL.get(
                     cache, int(settings['redis.expiration_time'])
                 ),

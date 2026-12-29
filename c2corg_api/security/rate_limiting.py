@@ -175,6 +175,18 @@ BUCKETS = {
         900,
         'The public transport search jobs started by the client address.',
     ),
+    # client_rate_limited: only the timetables asked to Navitia, not those kept
+    # by the API. A tenth of the daily budget of the timetables
+    # (web.transport.DEFAULT_REQUESTS_PER_DAY): one client cannot use it all
+    'timetable': Bucket(
+        'ip',
+        'rate_limiting.timetable_limit',
+        100,
+        ('rate_limiting.timetable_window_span',),
+        86400,
+        'The public transport timetables asked to Navitia for the client address '
+        '(those already known by the API do not count).',
+    ),
     # pwned_range_limited
     'pwned_range': Bucket(
         'ip',
@@ -450,17 +462,22 @@ def navitia_rate_limited(request, settings, bucket):
     return limited
 
 
+def client_rate_limited(settings, bucket, client):
+    """Count a request of a client address in a bucket: the seconds to wait, or 0."""
+    limit = BUCKETS[bucket].limit_value(settings)
+    window_span = BUCKETS[bucket].window_value(settings)
+    redis_client = _get_anonymous_rate_limit_redis_client()
+    key = _key(settings, 'anon', bucket, client or 'unknown')
+    limited = _retry_after(redis_client, key, window_span, limit)
+    if limited:
+        log.warning('%s RATE LIMIT REACHED from %s', bucket.upper(), client)
+    return limited
+
+
 def pwned_range_limited(settings, client):
     """Count a breached passwords range request: the seconds to wait, or 0."""
     # the UI asks one when a password typed changes: a few per form
-    limit = BUCKETS['pwned_range'].limit_value(settings)
-    window_span = BUCKETS['pwned_range'].window_value(settings)
-    redis_client = _get_anonymous_rate_limit_redis_client()
-    key = _key(settings, 'anon', 'pwned_range', client or 'unknown')
-    limited = _retry_after(redis_client, key, window_span, limit)
-    if limited:
-        log.warning('PWNED RANGE RATE LIMIT REACHED from %s', client)
-    return limited
+    return client_rate_limited(settings, 'pwned_range', client)
 
 
 # The writes of the favourites of a user (and their former /tags/ routes):

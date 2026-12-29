@@ -10,7 +10,10 @@ the "reachable by public transport" filter of the routes):
 - guidebook.stopareas: a row per line of a stop area (navitia_id, its name,
   "<mode> <code> - <line name>", the network as operator, the position);
 - guidebook.waypoints_stopareas: a waypoint linked to each row of a stop area,
-  with the walking distance in km (walking duration x WALKING_SPEED).
+  with the walking distance in km (walking duration x WALKING_SPEED);
+- guidebook.navitia_map_stops and navitia_map_lines: all the stop areas and
+  lines of MAP_COVERAGES, near a waypoint or not. The public transport map
+  (transport_tiles/) looks there for the Navitia ids of its stops and lines.
 
 The choice of the stop areas of a waypoint: the nearest first (Navitia sorts
 them), MAX_STOP_AREA_FOR_1_WAYPOINT x 3 read; a stop area is kept when it
@@ -38,9 +41,12 @@ calls failed keeps its stops; above --max-failures nothing is saved.
 
     update_navitia_stopareas production.ini --limit 20 --dry-run
     update_navitia_stopareas production.ini
+    update_navitia_stopareas production.ini --map-only
+    update_navitia_stopareas production.ini --map-only --map-coverages fr-se
 """
 
 import argparse
+import itertools
 import math
 import os
 import sys
@@ -52,12 +58,16 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import requests
-from sqlalchemy import engine_from_config, text
+from sqlalchemy import delete, engine_from_config, insert, text
 
 from c2corg_api.config import get_appsettings, setup_logging
+from c2corg_api.models.stoparea import NavitiaMapLine, NavitiaMapStop
 from c2corg_api.views.navitia import BASE_URL
 
 FRANCE_AREA_ID = 14274
+# the coverages of the regions of the public transport map
+# (transport_tiles/regions.json): always read whole
+MAP_COVERAGES = ('fr-se', 'fr-sw', 'ch')
 TIMEOUT = 30
 # the size of the pages of stop areas, as tried on 2026-12-21
 PAGE_SIZE = 200
@@ -70,6 +80,7 @@ PROGRESS_EVERY = 100
 RETRIES = 3
 RETRY_DELAY = 5
 MAX_RETRY_DELAY = 60
+SAVE_BATCH = 5000  # rows per statement
 
 
 @dataclass(frozen=True)
@@ -193,6 +204,70 @@ def lines_of(stop_area):
     )
 
 
+class MapStop(NamedTuple):
+    navitia_id: str
+    name: str
+    region: str
+    lon: float
+    lat: float
+    line_ids: tuple
+
+
+class MapLine(NamedTuple):
+    navitia_id: str
+    code: str
+    name: str
+    network: str
+    mode: str
+    region: str
+
+
+class MapNetwork:
+    """The stop areas and lines of the coverages of the map, by Navitia id."""
+
+    def __init__(self):
+        self.stops = {}
+        self.lines = {}
+
+    def add(self, region, stop_areas):
+        for area in stop_areas:
+            line_ids = []
+            for line, labels in zip(
+                area.get('lines') or [], lines_of(area), strict=True
+            ):
+                if line_id := line.get('id'):
+                    line_ids.append(line_id)
+                    self.lines.setdefault(
+                        line_id,
+                        MapLine(
+                            navitia_id=line_id,
+                            code=labels.code or '',
+                            name=labels.name or '',
+                            network=labels.network or '',
+                            mode=labels.mode or '',
+                            region=region,
+                        ),
+                    )
+            coord = area.get('coord') or {}
+            lon, lat = float(coord.get('lon') or 0), float(coord.get('lat') or 0)
+            if not lon and not lat:
+                # Navitia gives 0;0 to a stop area without position
+                continue
+            known = self.stops.get(area['id'])
+            if known:
+                # a stop area of several coverages (a station)
+                line_ids = [*known.line_ids, *line_ids]
+                region = known.region
+            self.stops[area['id']] = MapStop(
+                navitia_id=area['id'],
+                name=area.get('name') or '',
+                region=region,
+                lon=lon,
+                lat=lat,
+                line_ids=tuple(dict.fromkeys(line_ids)),
+            )
+
+
 class LineCatalog:
     """The lines of the stop areas, each stop area read once.
 
@@ -205,13 +280,19 @@ class LineCatalog:
         self._navitia = navitia
         self._page_size = page_size
         self._lines = {}
+        self._loaded = set()
         # stop area id: Future of the read in progress
         self._reading = {}
         self._lock = threading.Lock()
 
-    def load_coverage(self, coverage, max_pages):
-        """Read the stop areas of a coverage, unless it takes over max_pages calls."""
-        first = self._read_page(coverage, 0)
+    def load_coverage(self, coverage, max_pages, network=None):
+        """Read the stop areas of a coverage, unless it takes over max_pages calls.
+
+        They are added to the network (MapNetwork) when one is given.
+        """
+        if coverage in self._loaded:
+            return True
+        first = self._read_page(coverage, 0, network)
         total = first['pagination']['total_result']
         pages = math.ceil(total / self._page_size)
         if pages > max_pages:
@@ -221,11 +302,12 @@ class LineCatalog:
             )
             return False
         for page in range(1, pages):
-            self._read_page(coverage, page)
+            self._read_page(coverage, page, network)
+        self._loaded.add(coverage)
         print(f'{coverage}: {total} stop areas read in {pages} pages', flush=True)
         return True
 
-    def _read_page(self, coverage, page):
+    def _read_page(self, coverage, page, network=None):
         data = self._navitia.get(
             'stop_areas',
             f'/coverage/{coverage}/stop_areas',
@@ -238,7 +320,10 @@ class LineCatalog:
         )
         if data is None:
             raise NavitiaError(f'stop_areas: coverage {coverage} not found')
-        found = {area['id']: lines_of(area) for area in data.get('stop_areas', [])}
+        stop_areas = data.get('stop_areas', [])
+        if network is not None:
+            network.add(coverage, stop_areas)
+        found = {area['id']: lines_of(area) for area in stop_areas}
         with self._lock:
             for stop_id, lines in found.items():
                 # a stop area in several coverages (a station): the lines of all
@@ -392,6 +477,14 @@ def load_catalogs(catalog, waypoints, mode):
     for coverage, count in sorted(per_coverage.items()):
         max_pages = math.inf if mode == 'always' else count * CALLS_PER_WAYPOINT
         catalog.load_coverage(coverage, max_pages)
+
+
+def load_map(catalog, coverages=MAP_COVERAGES):
+    """Read the coverages of the map whole: their stop areas and lines."""
+    network = MapNetwork()
+    for coverage in coverages:
+        catalog.load_coverage(coverage, math.inf, network)
+    return network
 
 
 def search_all(navitia, catalog, params, waypoints, workers, max_failures):
@@ -610,6 +703,21 @@ def save(connection, results):
     }
 
 
+def save_map(connection, network):
+    """Replace the stop areas and lines of the map."""
+    # an answer without any stop or line is a failure: keep the former ones
+    if not network.stops or not network.lines:
+        raise NavitiaError('no stop area or line for the map')
+    for table, rows in (
+        (NavitiaMapStop, network.stops.values()),
+        (NavitiaMapLine, network.lines.values()),
+    ):
+        connection.execute(delete(table))
+        for batch in itertools.batched(rows, SAVE_BATCH, strict=False):
+            connection.execute(insert(table), [row._asdict() for row in batch])
+    return {'map stops': len(network.stops), 'map lines': len(network.lines)}
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         description='Refresh the public transport stops near the access '
@@ -650,7 +758,36 @@ def parse_args(argv):
     parser.add_argument(
         '--dry-run', action='store_true', help='search the stops, save nothing'
     )
+    parser.add_argument(
+        '--map-only',
+        action='store_true',
+        help='only the stop areas and lines of the public transport map '
+        f'({", ".join(MAP_COVERAGES)}): the stops of the waypoints are left as '
+        'they are',
+    )
+    parser.add_argument(
+        '--map-coverages',
+        nargs='+',
+        choices=MAP_COVERAGES,
+        default=MAP_COVERAGES,
+        metavar='COVERAGE',
+        help='only these coverages of the map, for a trial: the map then has '
+        'no timetable elsewhere',
+    )
     return parser.parse_args(argv[1:])
+
+
+def save_and_report(engine, dry_run, *saves):
+    """Save in one transaction, unless dry_run; print what was saved."""
+    if dry_run:
+        print('Dry run: nothing saved')
+        return 0
+    summary = {}
+    with engine.begin() as connection:
+        for function, data in saves:
+            summary |= function(connection, data)
+    print('Saved: ' + ', '.join(f'{n} {what}' for what, n in summary.items()))
+    return 0
 
 
 def main(argv=sys.argv):
@@ -666,13 +803,29 @@ def main(argv=sys.argv):
 
     settings = get_appsettings(args.config_uri)
     engine = engine_from_config(settings, 'sqlalchemy.')
+    navitia = Navitia(api_key)
+    catalog = LineCatalog(navitia, args.page_size)
+    network = None
+    # a trial (--limit) or a part of France must not read whole coverages
+    whole = args.area == FRANCE_AREA_ID and not args.limit
+    if args.map_only or (whole and args.catalog != 'never'):
+        try:
+            network = load_map(catalog, args.map_coverages)
+        except NavitiaError as e:
+            sys.exit(f'reading the stop areas failed, nothing saved: {e}')
+        print(
+            f'map: {len(network.stops)} stop areas, {len(network.lines)} lines',
+            flush=True,
+        )
+    if args.map_only:
+        print(f'Navitia calls: {sum(navitia.calls.values())}')
+        return save_and_report(engine, args.dry_run, (save_map, network))
+
     # no transaction held during the search
     with engine.connect() as connection:
         waypoints = read_waypoints(connection, args.area, args.limit)
     print(f'{len(waypoints)} access waypoints', flush=True)
 
-    navitia = Navitia(api_key)
-    catalog = LineCatalog(navitia, args.page_size)
     try:
         load_catalogs(catalog, waypoints, args.catalog)
     except NavitiaError as e:
@@ -687,13 +840,10 @@ def main(argv=sys.argv):
     if len(failed) > args.max_failures * len(waypoints):
         print('Too many failures: nothing saved')
         return 1
-    if args.dry_run:
-        print('Dry run: nothing saved')
-        return 0
-    with engine.begin() as connection:
-        summary = save(connection, results)
-    print('Saved: ' + ', '.join(f'{n} {what}' for what, n in summary.items()))
-    return 0
+    saves = [(save, results)]
+    if network:
+        saves.append((save_map, network))
+    return save_and_report(engine, args.dry_run, *saves)
 
 
 if __name__ == '__main__':

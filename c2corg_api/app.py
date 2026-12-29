@@ -39,6 +39,7 @@ from c2corg_api.web import (
     search,
     sitemaps,
     stopareas,
+    transport,
     user_actions,
     users,
     videos,
@@ -149,6 +150,7 @@ def create_fastapi_app(settings, registry=None):
     videos.include(app)
     pwned_passwords.include(app)
     partner_outings.include(app)
+    transport.include(app)
     # TEMPORARY (backfill of the partner outings): delete with the backfill_* files
     backfill_partner_outings.include(app)
     user_actions.include(app)

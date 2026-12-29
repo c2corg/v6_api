@@ -361,3 +361,106 @@ def test_save_deletes_the_links_of_former_access_waypoints(session):
 
     assert stops_of(connection, former) == []
     assert summary['links of former access waypoints deleted'] == 1
+
+
+def map_area(stop_id, *line_ids, lon='6.1', lat='45.1'):
+    return {
+        'id': stop_id,
+        'name': f'Stop {stop_id}',
+        'coord': {'lon': lon, 'lat': lat},
+        'lines': [{'id': i, 'code': i.upper(), 'name': f'Line {i}'} for i in line_ids],
+    }
+
+
+def test_the_coverages_of_the_map_are_read_whole_with_the_ids_of_the_lines():
+    areas = {
+        'fr-se': [map_area('station', 'ter'), map_area('nowhere', lon='0', lat='0')],
+        'fr-sw': [map_area('station', 'ter', 'tgv')],
+        'ch': [map_area('bern', 's1')],
+    }
+
+    def pages(path, params):
+        found = areas[path.split('/')[2]]
+        return {'pagination': {'total_result': len(found)}, 'stop_areas': found}
+
+    navitia = FakeNavitia({'stop_areas': pages})
+    catalog = us.LineCatalog(navitia)
+    network = us.load_map(catalog)
+
+    assert navitia.calls['stop_areas'] == len(us.MAP_COVERAGES)
+    # without position, a stop area cannot be matched
+    assert sorted(network.stops) == ['bern', 'station']
+    station = network.stops['station']
+    assert (station.region, station.line_ids) == ('fr-se', ('ter', 'tgv'))
+    assert (station.lon, station.lat) == (6.1, 45.1)
+    assert network.lines['s1'].region == 'ch'
+    assert network.lines['s1'].code == 'S1'
+
+    # read once: the search of the waypoints does not pay for them again
+    us.load_catalogs(catalog, [WAYPOINT], 'auto')
+    assert navitia.calls['stop_areas'] == len(us.MAP_COVERAGES)
+
+
+def map_network(*stop_ids):
+    network = us.MapNetwork()
+    network.add('fr-se', [map_area(stop_id, 'a', 'b') for stop_id in stop_ids])
+    return network
+
+
+def test_save_map_replaces_the_former_stops_and_lines(session):
+    import pytest
+
+    connection = session.connection()
+    us.save_map(connection, map_network('old', 'kept'))
+    summary = us.save_map(connection, map_network('kept', 'new'))
+
+    rows = connection.execute(
+        text(
+            'SELECT navitia_id, region, line_ids FROM guidebook.navitia_map_stops '
+            'ORDER BY navitia_id'
+        )
+    ).all()
+    assert [tuple(row) for row in rows] == [
+        ('kept', 'fr-se', ['a', 'b']),
+        ('new', 'fr-se', ['a', 'b']),
+    ]
+    assert summary == {'map stops': 2, 'map lines': 2}
+
+    # an empty answer does not empty the map
+    with pytest.raises(us.NavitiaError):
+        us.save_map(connection, us.MapNetwork())
+
+
+def test_map_only_leaves_the_waypoints_alone(monkeypatch):
+    from unittest import mock
+
+    monkeypatch.setenv('NAVITIA_API_KEY', 'key')
+    monkeypatch.setenv('MAX_DISTANCE_WAYPOINT_TO_STOPAREA', '5000')
+    monkeypatch.setenv('WALKING_SPEED', '1.12')
+    monkeypatch.setenv('MAX_STOP_AREA_FOR_1_WAYPOINT', '5')
+    with (
+        mock.patch.object(us, 'setup_logging'),
+        mock.patch.object(us, 'get_appsettings', return_value={}),
+        mock.patch.object(us, 'engine_from_config'),
+        mock.patch.object(us, 'load_map', return_value=map_network('a')) as load_map,
+        mock.patch.object(us, 'read_waypoints') as read_waypoints,
+        mock.patch.object(us, 'save_map', return_value={}) as save_map,
+    ):
+        assert us.main(['x', 'test.ini', '--map-only', '--dry-run']) == 0
+        save_map.assert_not_called()
+        assert us.main(['x', 'test.ini', '--map-only']) == 0
+        save_map.assert_called_once()
+        assert load_map.call_args.args[1] == us.MAP_COVERAGES
+        # a trial on a region
+        argv = ['x', 'test.ini', '--map-only', '--map-coverages', 'fr-se']
+        assert us.main(argv) == 0
+        assert load_map.call_args.args[1] == ['fr-se']
+    read_waypoints.assert_not_called()
+
+
+def test_load_map_reads_only_the_coverages_given():
+    page = {'pagination': {'total_result': 1}, 'stop_areas': [map_area('a', 'l')]}
+    navitia = FakeNavitia({'stop_areas': lambda path, params: page})
+    network = us.load_map(us.LineCatalog(navitia), ['fr-se'])
+    assert navitia.calls['stop_areas'] == 1
+    assert network.stops['a'].region == 'fr-se'

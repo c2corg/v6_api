@@ -49,6 +49,19 @@ updates:
     # 3.11.4 made valid links quadratic (19 s on 50 KB of links)
     - dependency-name: "markdown"
       versions: ["3.11.4"]
+- package-ecosystem: pip
+  # the image that generates the public transport tiles
+  directory: "/transport_tiles"
+  schedule:
+    interval: "weekly"
+  cooldown:
+    default-days: 7
+- package-ecosystem: docker
+  directory: "/transport_tiles"
+  schedule:
+    interval: "weekly"
+  cooldown:
+    default-days: 7
 - package-ecosystem: docker
   # the Dockerfiles are in docker/, not at the root
   directory: "/docker"

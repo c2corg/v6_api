@@ -1,0 +1,49 @@
+{
+  "body": {
+    "associations": {
+      "outings": [],
+      "routes": [],
+      "waypoint_ids": [],
+      "waypoints": []
+    },
+    "first_day": "str",
+    "last_day": "str",
+    "lines": [
+      {
+        "code": "str",
+        "color": "str",
+        "departures": [
+          {
+            "days": [
+              "int"
+            ],
+            "on_demand": "bool",
+            "time": "str"
+          }
+        ],
+        "direction": "str",
+        "line_id": "str",
+        "mode": "str",
+        "name": "str",
+        "network": "str",
+        "route_id": "str",
+        "text_color": "str"
+      }
+    ],
+    "next_date": "null",
+    "published": "bool",
+    "stop_area": {
+      "id": "str",
+      "lat": "float",
+      "lon": "float",
+      "name": "str"
+    }
+  },
+  "headers": {
+    "Access-Control-Allow-Origin": "http://localhost:6553",
+    "Access-Control-Expose-Headers": "Content-Type",
+    "Cache-Control": "public, max-age=3600",
+    "Content-Type": "application/json"
+  },
+  "status": 200
+}
