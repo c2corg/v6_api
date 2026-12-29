@@ -280,14 +280,12 @@ def analyse_locale(
             )
     # the generic words follow the moderators' levels of their names too, and
     # leave the words of a name to it
+    taken = {(s.field, i) for s in suggestions for i in range(s.start, s.end)}
     suggestions += [
         s
         for s in generic_words(index, doc_id, doc_type, lang, fields, named, neighbours)
         if key_levels.get(s.key) != BLOCK
-        and not any(
-            s.field == n.field and s.start < n.end and n.start < s.end
-            for n in suggestions
-        )
+        and not any((s.field, i) in taken for i in range(s.start, s.end))
     ]
     for s in suggestions:
         if key_levels.get(s.key) == CHECK:
@@ -307,11 +305,17 @@ def _mark(suggestions, fields, linked):
         s.main = False
         by_target.setdefault(s.target_id, []).append(s)
     for found in by_target.values():
-        candidates = [s for s in found if s.level == HIGH] or found
-        *_, main = choose(
-            [(s.field, s.start, s.end, fields[s.field], s) for s in candidates]
-        )
-        main.main = True
+        choose_main(
+            [(s.field, s.start, s.end, fields[s.field], s) for s in found]
+        ).main = True
+
+
+def choose_main(mentions):
+    """Return the main suggestion of a document: a `high` one if any.
+
+    mentions: [(field, start, end, text, suggestion)] in the order of the page.
+    """
+    return choose([m for m in mentions if m[4].level == HIGH] or mentions)[4]
 
 
 def _fold_text(text):
@@ -343,11 +347,13 @@ def _named_before(masked, start, kind, names):
     return False
 
 
-def _linked_by_name(fields, target, pattern):
+def _linked_by_name(fields, target, lang, generic):
     """Tell whether a document is linked with other words than the generic ones.
 
-    Or by its address, whatever its words.
+    Or by its address, whatever its words. generic: the pattern of these words,
+    an article before them or not ("le parking").
     """
+    pattern = rf"(?:(?:{ARTICLES[lang]})(?:\s+|['’]))?(?:{generic})"
     for text in fields.values():
         if any(int(m.group('id')) == target for m in SITE_URL_RE.finditer(text)):
             return True
@@ -382,7 +388,7 @@ def generic_words(index, doc_id, doc_type, lang, fields, named, neighbours):
         if len(targets) != 1 or targets[0] in named:
             continue
         target = targets[0]
-        if _linked_by_name(fields, target, spec['words'][lang]):
+        if _linked_by_name(fields, target, lang, spec['words'][lang]):
             continue
         names = {name_key(t) for t in index.targets[target].titles.values()}
         pattern = GENERIC_PATTERNS[(kind, lang)]

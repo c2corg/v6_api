@@ -177,7 +177,7 @@ class Feedback:
     # (one per mention linked)
     applied: dict = field(default_factory=dict)
     # the pairs a moderator corrected (linked to another document instead):
-    # {pair suggested: pair linked}
+    # {pair suggested: pairs linked}, a mention each
     corrections: dict = field(default_factory=dict)
 
 
@@ -282,8 +282,9 @@ def read_feedback(session, document_id=None, lang=None, with_levels=True):
         pair = (doc_id, lang, action, target)
         if outcome == CORRECTED and corrected is not None:
             # linked to another document: reverted when that link goes
-            feedback.corrections[pair] = (doc_id, lang, action, corrected)
-            pair = (doc_id, lang, action, corrected)
+            instead = (doc_id, lang, action, corrected)
+            feedback.corrections.setdefault(pair, set()).add(instead)
+            pair = instead
         feedback.applied.setdefault(pair, []).append(id_)
     return feedback
 
@@ -345,30 +346,28 @@ def _analysed(index, rates, feedback, doc_id, doc_type, lang, version, fields):
     seen = set()
     for s in suggestions:
         pair = (doc_id, lang, s.action, s.target_id)
-        instead = feedback.corrections.get(pair)
-        if instead in feedback.applied and instead[3] not in linked:
-            # suggested again as before its correction, the document linked
-            # instead no more: the correction reverted (its words may not
-            # name that document)
-            reverted += feedback.applied.pop(instead)
-            feedback.excluded.add(instead)
+        for instead in feedback.corrections.get(pair, ()):
+            if instead in feedback.applied and instead[3] not in linked:
+                # suggested again as before its correction, the document linked
+                # instead no more: the correction reverted (its words may not
+                # name that document)
+                reverted += feedback.applied.pop(instead)
+                feedback.excluded.add(instead)
         place = (s.action, s.field, s.start)
         if place in seen:
             continue
         seen.add(place)
-        if pair in feedback.excluded:
-            # kept for the decisions read again under the lock: one undone
-            # since the feedback was read is suggested again (_decided_since)
-            rows.append(_row(doc_id, lang, version, s))
-            continue
         if pair in feedback.applied and s.target_id not in linked:
             # applied, and no more linked (another mention is suggested as the
             # others while it is): reverted, not suggested again. Kept
             # for the decisions read again under the lock: marked reverted
             # there, it is dropped; undone since (the decision deleted, its
-            # link removed by the undo), it is suggested again (_decided_since)
+            # link removed by the undo), it is suggested again (_decided_since).
+            # Reverted too when another mention was dismissed since
             reverted += feedback.applied.pop(pair)
             feedback.excluded.add(pair)
+        # the pairs excluded are kept too: one undone since the feedback was
+        # read is suggested again (_decided_since)
         rows.append(_row(doc_id, lang, version, s))
     return doc_id, lang, version, rows, linked, reverted
 

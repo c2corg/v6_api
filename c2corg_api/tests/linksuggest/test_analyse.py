@@ -320,10 +320,14 @@ def test_generic_word_at_every_mention():
     # the others still once one is linked
     text = 'Du [[waypoints/10|parking]], monter. Revenir au parking.'
     assert found(text) == [('parking', True, True)]
+    # its words with their article too
+    text = '[[waypoints/10|Le parking]] : monter. Revenir au parking.'
+    assert found(text) == [('parking', True, True)]
     # not when the text names the place, linked or not
     for name in (
         'Les Bossons',
         '[[waypoints/10|Les Bossons]]',
+        '[[waypoints/10|Parking de la gare]]',
         '[ici](https://www.camptocamp.org/waypoints/10)',
     ):
         assert found(f'Se garer : {name}. Revenir au parking.') == []

@@ -420,6 +420,44 @@ def test_corrected_then_undone_is_reverted(session, data):
     assert ('add', data['galise']) not in suggestions(session, data['route'])
 
 
+def test_corrected_to_two_documents_then_undone(session, data):
+    """Each correction of a pair is reverted, whatever the order read."""
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    first, second = correction(data), correction(data)
+    second.corrected_target_id = data['far']
+    session.add_all([first, second])
+    session.commit()
+
+    edit_route(session, data, 'Gagner la Pointe de la Galise.')
+    runs.incremental_run(session, state, T1)
+
+    for corrected in (first, second):
+        session.refresh(corrected)
+        assert corrected.reverted_at == T1
+
+
+def test_applied_then_another_mention_dismissed_is_reverted(session, data):
+    state = runs.State()
+    runs.full_run(session, state, T0)
+    found = {}
+    for outcome in ('applied', 'dismissed'):
+        found[outcome] = correction(data)
+        found[outcome].outcome = outcome
+        found[outcome].corrected_target_id = None
+    session.add_all(found.values())
+    session.commit()
+
+    # linked nowhere any more
+    edit_route(session, data, 'Gagner la Pointe de la Galise.')
+    runs.incremental_run(session, state, T1)
+
+    session.refresh(found['applied'])
+    assert found['applied'].reverted_at == T1
+    # still dismissed
+    assert ('add', data['galise']) not in suggestions(session, data['route'])
+
+
 def test_feedback_per_name(session, data):
     def decision(doc_id, target_id, outcome):
         return LinkSuggestionDecision(

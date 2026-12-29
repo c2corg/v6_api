@@ -17,7 +17,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from c2corg_api.httpexceptions import HTTPConflict
 from c2corg_api.linksuggest import load, matching
-from c2corg_api.linksuggest.analyse import ADD, BLOCK, CHECK, HIGH
+from c2corg_api.linksuggest.analyse import ADD, BLOCK, CHECK, HIGH, choose_main
 from c2corg_api.linksuggest.comments import UNDO, comment
 from c2corg_api.linksuggest.names import (
     NOT_TEXT_RE,
@@ -449,7 +449,6 @@ def restore_of(suggestion):
         'associated': suggestion.associated,
         'distance_km': suggestion.distance_km,
         'capitalized': suggestion.capitalized,
-        'main': suggestion.main,
         'locale_version': suggestion.locale_version,
         # its locale: one deleted and written again starts at version 1 again
         'locale': DBSession.execute(
@@ -1159,7 +1158,35 @@ def _put_back(decision, locale, near=None):
     if same_text:
         for other in restore.get('others', ()):
             _put_one_back(decision, other, locale, None, same_text)
+    if decision.action == 'add':
+        _set_main(decision.target_id, locale)
     return result
+
+
+def _set_main(target_id, locale):
+    """Choose the main mention of a document again, as the job does.
+
+    A run may have chosen another one while a suggestion was decided.
+    """
+    found = sorted(
+        (
+            s
+            for s in _others(locale.document_id, locale.lang)
+            if s.action == 'add' and s.target_id == target_id
+        ),
+        key=lambda s: (_FIELD_ORDER.index(s.field), s.start_pos),
+    )
+    if not found:
+        return
+    main = choose_main(
+        [
+            (s.field, s.start_pos, s.end_pos, getattr(locale, s.field) or '', s)
+            for s in found
+        ]
+    )
+    for s in found:
+        s.main = s is main
+    DBSession.flush()
 
 
 def _dismissed(decision):
@@ -1232,7 +1259,8 @@ def _put_one_back(decision, saved, locale, near, same_text):
         distance_km=saved['distance_km'],
         capitalized=saved['capitalized'],
         linked=decision.action == 'add' and decision.target_id in _linked_in(locale),
-        main=saved.get('main', True),
+        # chosen among all the mentions once they are back (_set_main)
+        main=decision.action != 'add',
     )
     DBSession.add(suggestion)
     DBSession.flush()

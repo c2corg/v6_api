@@ -369,6 +369,19 @@ def test_apply_a_mention_the_others_stay(client, session, data):  # noqa: F811
     assert outcomes == ['applied']
 
 
+def test_undo_leaves_one_main_mention(client, session, data):  # noqa: F811
+    places = [(s.start_pos, s.main) for s in carro_twice(session, data)]
+    version, _ = route_text(session, data)
+    body = apply(client, data, version, [{'id': carro_left(session, data)[0].id}]).json
+    # the mention left is the main one for the run
+    runs.full_run(session, runs.State(), T0)
+    assert [s.main for s in carro_left(session, data)] == [True]
+
+    undo(client, body['decisions'][0]['decision'], body['version'])
+
+    assert [(s.start_pos, s.main) for s in carro_left(session, data)] == places
+
+
 def test_dismiss_every_mention(client, session, data):  # noqa: F811
     places = [(s.start_pos, s.main) for s in carro_twice(session, data)]
 
