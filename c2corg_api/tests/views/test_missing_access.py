@@ -679,7 +679,7 @@ def test_suggest_from_a_position(client, docs):
 
 
 def test_suggest_nothing_near(client, docs):
-    assert _suggest(client, 'lon=-120&lat=-40') == {'accesses': []}
+    assert _suggest(client, 'lon=-120&lat=-40') == {'accesses': [], 'dismissed': False}
 
 
 def test_suggest_from_the_tracks_first(client, session, docs):
@@ -727,6 +727,26 @@ def test_suggest_from_the_tracks_first(client, session, docs):
             docs.access.document_id,
             0,
         )
+
+
+def test_suggest_tells_a_route_needs_no_access(client, docs):
+    body = {'document_id': docs.route.document_id}
+    route = f'{PLACE}&route={docs.route.document_id}'
+    assert _suggest(client, route)['dismissed'] is False
+
+    _post(client, 'dismiss', body)
+    dismissed = _suggest(client, route)
+    # suggested all the same
+    assert dismissed['dismissed'] is True
+    assert [a['document_id'] for a in dismissed['accesses']] == [
+        docs.access.document_id
+    ]
+    # not for another route, nor without one
+    assert _suggest(client, f'{PLACE}&route=99999999999')['dismissed'] is False
+    assert _suggest(client, PLACE)['dismissed'] is False
+
+    _post(client, 'restore', body)
+    assert _suggest(client, route)['dismissed'] is False
 
 
 def test_suggest_not_the_start_of_the_tracks(client, session, docs):
@@ -791,13 +811,14 @@ def test_suggest_not_the_linked_accesses(client, session, docs):
 def test_suggest_not_the_accesses_of_a_route(client, session, docs):
     """The id of a route is none of a waypoint."""
     _link(session, docs.far_access, docs.route)
-    assert _suggest(client, f'waypoints={docs.route.document_id}') == {'accesses': []}
+    suggested = _suggest(client, f'waypoints={docs.route.document_id}')
+    assert suggested == {'accesses': [], 'dismissed': False}
 
 
 def test_suggest_not_a_merged_access(client, session, docs):
     docs.access.redirects_to = docs.far_access.document_id
     session.flush()
-    assert _suggest(client, PLACE) == {'accesses': []}
+    assert _suggest(client, PLACE) == {'accesses': [], 'dismissed': False}
 
 
 @pytest.mark.parametrize(

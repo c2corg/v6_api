@@ -117,3 +117,7 @@ class AccessSuggestions(ResponseModel):
         'most outings first, then those of the waypoints given (three at most), '
         'then the others of the six nearest ones, within 20 km.'
     )
+    dismissed: bool = Field(
+        description='Whether a moderator told that the route given needs no access: '
+        'none is to be asked for.'
+    )

@@ -804,11 +804,21 @@ def read_access_suggestions(request):
     # `GET` `/documents/access-suggestions?lon=&lat=&waypoints=1,2&route=3`
     validated = request.validated
     position = (validated['lon'], validated['lat']) if 'lon' in validated else None
+    route_id = validated.get('route')
     return {
         'accesses': suggest_accesses(
-            position, validated.get('waypoints', ()), validated.get('route')
-        )
+            position, validated.get('waypoints', ()), route_id
+        ),
+        # still suggested: an editor may know better, but the UI does not ask for one
+        'dismissed': route_id is not None and _is_dismissed(route_id),
     }
+
+
+def _is_dismissed(document_id):
+    """Tell whether a moderator told that a document needs no access."""
+    return DBSession.execute(
+        select(exists().where(DismissedMissingAccess.document_id == document_id))
+    ).scalar()
 
 
 class DismissSchema(Schema):

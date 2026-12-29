@@ -1,6 +1,7 @@
 {
   "body": {
-    "accesses": []
+    "accesses": [],
+    "dismissed": "bool"
   },
   "headers": {
     "Access-Control-Allow-Origin": "http://localhost:6553",
