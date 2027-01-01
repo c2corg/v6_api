@@ -25,7 +25,7 @@ dependencies = [
     "geojson==3.3.0",
     "geomet==1.1.0",
     "kombu==5.7.0",
-    "markdown==3.11.3",
+    "markdown==3.11.5",
     "psycopg2-binary==2.9.13",
     "pyjwt==2.15.1",
     "pymdown-extensions==13.1.2",
@@ -42,11 +42,11 @@ dependencies = [
     # the ASGI server, run by gunicorn: -k uvicorn_worker.UvicornWorker
     "uvicorn==0.58.0",
     "uvicorn-worker==0.4.0",
-    "python-dotenv==1.2.4",
+    "python-dotenv==1.2.5",
     # Discourse API client
     "pydiscourse==1.7.0",
     "pydantic==2.14.4",
-    "fastapi==0.168.4",
+    "fastapi==0.168.5",
     # parses the XML of the Météo-France avalanche bulletins
     "defusedxml==0.7.1",
     "tldextract==5.4.0",
@@ -62,7 +62,7 @@ dev = [
     "ruff==0.17.8",
     "pre-commit==4.7.0",
     # the client of FastAPI's TestClient, for the tests
-    "httpx2==2.18.1",
+    "httpx2==2.18.4",
     "ipdb==0.13.13",
     "httmock==1.4.0",
     # checks that /openapi.json is a valid OpenAPI 3.1 document (test_openapi)
