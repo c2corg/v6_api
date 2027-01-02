@@ -65,10 +65,19 @@ class InvalidBulletin(ValueError):
 
 def bra_to_caaml(xml):
     """Return the CAAML bulletins of a BRA: an empty list without a bulletin."""
+    return from_root(parse_xml(xml))
+
+
+def parse_xml(xml):
+    """Return the root element of the XML of a BRA."""
     try:
-        root = fromstring(xml)
+        return fromstring(xml)
     except (ParseError, DefusedXmlException) as e:
         raise InvalidBulletin(str(e)) from e
+
+
+def from_root(root):
+    """Return the CAAML bulletins of a BRA already parsed (bra_to_caaml)."""
     # the massif of Andorra answers a <message> pointing to its own service
     if root.tag != 'BULLETINS_NEIGE_AVALANCHE':
         return {'bulletins': []}

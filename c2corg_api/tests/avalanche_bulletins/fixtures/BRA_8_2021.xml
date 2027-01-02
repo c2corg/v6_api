@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?xml-stylesheet href="bra.xslt" type="text/xsl"?>
+<Bulletins nombre="2">
+<BULLETINS_NEIGE_AVALANCHE xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" TYPEBULLETIN="BRA" ID="8" MASSIF="BELLEDONNE" PRODUCTEUR="CDM381" DATEBULLETIN="2021-02-10T16:00:00" DATEECHEANCE="2021-02-11T18:00:00" DATEVALIDITE="2021-02-11T18:00:00" DATEDIFFUSION="2021-02-10T14:30:03" AMENDEMENT="false">
+  <DateValidite>2021-02-11T18:00:00</DateValidite>
+  <CARTOUCHERISQUE>
+    <RISQUE RISQUE1="2" EVOLURISQUE1="" LOC1="&lt;2200" ALTITUDE="2200" RISQUE2="3" EVOLURISQUE2="" LOC2="&gt;2200" RISQUEMAXI="3" COMMENTAIRE="Au-dessus de 2200 m : Risque marqu&#233;. En-dessous : Risque limit&#233;."/>
+    <PENTE NE="true" E="false" SE="false" S="false" SW="false" W="true" NW="true" N="true" COMMENTAIRE=""/>
+    <ACCIDENTEL>plaques &#224; vent.</ACCIDENTEL>
+    <NATUREL>coul&#233;es et avalanches moyennes de neige r&#233;cente.</NATUREL>
+    <RESUME>D&#233;parts spontan&#233;s : coul&#233;es et avalanches moyennes de neige r&#233;cente.
+D&#233;clenchements skieurs : plaques &#224; vent.</RESUME>
+    <AVIS/>
+    <VIGILANCE/>
+  </CARTOUCHERISQUE>
+  <STABILITE>
+    <TEXTE>ACCUMULATIONS.
+Situation typique : neige fra&#238;che, neige vent&#233;e.
+
+D&#201;PARTS SPONTAN&#201;S :  des coul&#233;es et  avalanches moyennes de neige r&#233;cente peuvent se produire, principalement en altitude, en pentes raides. Un rare d&#233;part de fond en pente herbeuse d'altitude reste possible &#224; toute heure.  
+
+D&#201;CLENCHEMENTS PROVOQU&#201;S : au-dessus de 2200 m, des plaques &#224; vent dures ou friables se forment ou ont &#233;t&#233; form&#233;es par les vents de Sud-Ouest puis Nord-Ouest. Ces plaques peuvent &#234;tre facilement d&#233;clenchables au passage d'un skieur et  localement plus cons&#233;quentes dans les zones d'accumulations ou &#224; proximit&#233; de sous-couches fragiles. 
+Plus bas que 2200 m, ce risque est moindre avec de possibles coul&#233;es de neige humide sous les skis.</TEXTE>
+  </STABILITE>
+  <QUALITE>
+    <TEXTE>Enneigement correct en altitude, malgr&#233; la fonte et le tassement de la semaine derni&#232;re. Limite skiable vers 1300 m.
+Neige fra&#238;che l&#233;g&#232;re, humidification en surface l'apr&#232;s-midi en pentes ensoleill&#233;es.</TEXTE>
+  </QUALITE>
+  <ENNEIGEMENT DATE="2021-02-10T00:00:00" LimiteSud="1200" LimiteNord="1000">
+    <NIVEAU ALTI="1500" N="140" S="115"/>
+    <NIVEAU ALTI="2000" N="210" S="180"/>
+    <NIVEAU ALTI="2500" N="320" S="265"/>
+  </ENNEIGEMENT>
+  <NEIGEFRAICHE SECTEURSS1="massif" SECTEURSS2="" ALTITUDESS="1800">
+    <NEIGE24H DATE="2021-02-06T00:00:00" SS241="10" SS242="-1"/>
+    <NEIGE24H DATE="2021-02-07T00:00:00" SS241="10" SS242="-1"/>
+    <NEIGE24H DATE="2021-02-08T00:00:00" SS241="5" SS242="-1"/>
+    <NEIGE24H DATE="2021-02-09T00:00:00" SS241="10" SS242="-1"/>
+    <NEIGE24H DATE="2021-02-10T00:00:00" SS241="5" SS242="-1"/>
+    <NEIGE24H DATE="2021-02-11T00:00:00" SS241="0" SS242="-1"/>
+  </NEIGEFRAICHE>
+  <METEO ALTITUDEVENT1="2000" ALTITUDEVENT2="3000">
+    <COMMENTAIRE>2/3 cm possibles la nuit.</COMMENTAIRE>
+    <ECHEANCE DATE="2021-02-11T00:00:00" TEMPSSENSIBLE="10" MERNUAGES="-1" PLUIENEIGE="700" ISO0="1100" ISO-10="3100" DD1="_" FF1="0" DD2="NW" FF2="30"/>
+    <ECHEANCE DATE="2021-02-11T06:00:00" TEMPSSENSIBLE="3" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="1400" ISO-10="3400" DD1="E" FF1="10" DD2="NW" FF2="40"/>
+    <ECHEANCE DATE="2021-02-11T12:00:00" TEMPSSENSIBLE="4" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="1700" ISO-10="3800" DD1="E" FF1="10" DD2="NW" FF2="30"/>
+  </METEO>
+  <TENDANCES>
+    <TENDANCE DATE="2021-02-12T00:00:00" VALEUR="1"/>
+    <TENDANCE DATE="2021-02-13T00:00:00" VALEUR="0"/>
+  </TENDANCES>
+  <BSH>
+    
+    <ENNEIGEMENTS>
+      <ENNEIGEMENT DATE="2021-02-04T00:00:00" LimiteSud="1300" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="120" S="100"/>
+        <NIVEAU ALTI="2000" N="180" S="160"/>
+        <NIVEAU ALTI="2500" N="295" S="255"/>
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2021-02-05T00:00:00" LimiteSud="1300" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="115" S="95"/>
+        <NIVEAU ALTI="2000" N="175" S="155"/>
+        <NIVEAU ALTI="2500" N="290" S="250"/>
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2021-02-06T00:00:00" LimiteSud="1300" LimiteNord="1100">
+        <NIVEAU ALTI="1500" N="110" S="90"/>
+        <NIVEAU ALTI="2000" N="175" S="150"/>
+        <NIVEAU ALTI="2500" N="290" S="240"/>
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2021-02-07T00:00:00" LimiteSud="1300" LimiteNord="1100">
+        <NIVEAU ALTI="1500" N="115" S="95"/>
+        <NIVEAU ALTI="2000" N="185" S="160"/>
+        <NIVEAU ALTI="2500" N="300" S="250"/>
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2021-02-08T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="125" S="100"/>
+        <NIVEAU ALTI="2000" N="195" S="165"/>
+        <NIVEAU ALTI="2500" N="310" S="255"/>
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2021-02-09T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="130" S="105"/>
+        <NIVEAU ALTI="2000" N="200" S="170"/>
+        <NIVEAU ALTI="2500" N="315" S="260"/>
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2021-02-10T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="140" S="115"/>
+        <NIVEAU ALTI="2000" N="210" S="180"/>
+        <NIVEAU ALTI="2500" N="320" S="265"/>
+      </ENNEIGEMENT>
+    </ENNEIGEMENTS>
+    <NEIGEFRAICHE SECTEURSS1="massif" SECTEURSS2="" ALTITUDESS="1800">
+      <NEIGE24H DATE="2021-02-04T00:00:00" SS241="0" SS242="-1"/>
+      <NEIGE24H DATE="2021-02-05T00:00:00" SS241="0" SS242="-1"/>
+      <NEIGE24H DATE="2021-02-06T00:00:00" SS241="10" SS242="-1"/>
+      <NEIGE24H DATE="2021-02-07T00:00:00" SS241="10" SS242="-1"/>
+      <NEIGE24H DATE="2021-02-08T00:00:00" SS241="5" SS242="-1"/>
+      <NEIGE24H DATE="2021-02-09T00:00:00" SS241="10" SS242="-1"/>
+    </NEIGEFRAICHE>
+    <RISQUES>
+      <RISQUE DATE="2021-02-04T00:00:00" RISQUEMAXI="3"/>
+      <RISQUE DATE="2021-02-05T00:00:00" RISQUEMAXI="3"/>
+      <RISQUE DATE="2021-02-06T00:00:00" RISQUEMAXI="3"/>
+      <RISQUE DATE="2021-02-07T00:00:00" RISQUEMAXI="3"/>
+      <RISQUE DATE="2021-02-08T00:00:00" RISQUEMAXI="3"/>
+      <RISQUE DATE="2021-02-09T00:00:00" RISQUEMAXI="3"/>
+      <RISQUE DATE="2021-02-10T00:00:00" RISQUEMAXI="3"/>
+    </RISQUES>
+    <AVALANCHES>
+      <AVALANCHE DATE="2021-02-04T00:00:00" SPONTANE="0" PROVOQUER="0"/>
+      <AVALANCHE DATE="2021-02-05T00:00:00" SPONTANE="0" PROVOQUER="0"/>
+      <AVALANCHE DATE="2021-02-06T00:00:00" SPONTANE="-1" PROVOQUER="-1"/>
+      <AVALANCHE DATE="2021-02-07T00:00:00" SPONTANE="-1" PROVOQUER="-1"/>
+      <AVALANCHE DATE="2021-02-08T00:00:00" SPONTANE="1" PROVOQUER="0"/>
+      <AVALANCHE DATE="2021-02-09T00:00:00" SPONTANE="0" PROVOQUER="0"/>
+      <AVALANCHE DATE="2021-02-10T00:00:00" SPONTANE="0" PROVOQUER="0"/>
+    </AVALANCHES>
+  </BSH>
+</BULLETINS_NEIGE_AVALANCHE>
+
+
+</Bulletins>

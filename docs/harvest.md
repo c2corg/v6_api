@@ -199,6 +199,55 @@ In a deployment, run the script in the API container, with `production.ini`. The
 before (a file unchanged since is not stored again): until the backfill, `/avalanche/days` has no snow for it and a
 null `trend`.
 
+### Past bulletins
+
+The harvest only reads the latest bulletins. What the services keep of the past (checked on 2026-12-31 on a few days of
+each season: "from" is the first day found):
+
+| Service | Past bulletins | Imported |
+| --- | --- | --- |
+| Météo-France | XML and PDF from 2016-03-10, `files.data.gouv.fr/meteofrance/data/BULLETIN/BRA/`, Licence Ouverte 2.0 (none from the end of March to May 2020) | below |
+| `CH` (SLF) | CAAML from October 2023 (`?activeAt=<time>`), CC BY 4.0; PDF from 1998 (slf.ch, "Archive") | no |
+| `AT-07`, `IT-32-BZ`, `IT-32-TN` | CAAML v6 from 2018-12-04, by day, CC BY 4.0 | no |
+| `AT-02` | the same address, in January 2025 and after | no |
+| `IT-21`, `IT-23`, `IT-25`, `IT-34`, `IT-36`, `IT-57` (AINEVA) | CAAML v6 from 2024-11-26, by day, CC BY 4.0 | no |
+| `AT-06`, `AT-08`, `DE-BY` | CAAML v6 in February 2025, not in February 2024 | no |
+| `ES-CT-L` | CAAML v6 in February 2023, not in February 2022 | no |
+| `NO`, `ES-CT` | their API answers past days: December 2017 and February 2019 at least | no |
+
+### Import of the past bulletins of Météo-France
+
+First deploy a UI which finds the regions of an outing with the polygons of its day
+([c2c_ui#6021](https://github.com/c2corg/c2c_ui/pull/6021)): the bulletins show on the pages of the past outings as soon
+as they are imported, and with the polygons of today some would be those of another massif.
+
+```sh
+# the days of the French xreports about snow and ice, then everything
+python c2corg_api/scripts/jobs/import_meteofrance_archive.py production.ini --xreports
+python c2corg_api/scripts/jobs/import_meteofrance_archive.py production.ini --from 2016-03-11
+# development: make import-meteofrance-archive ARGS="--day 2021-02-11"
+```
+
+(`jobs/import_meteofrance_archive.py`, `avalanche_bulletins/bra_archive.py`.) A transaction by day the bulletins are
+valid for, the latest first. For each massif: the last publication of the day before (of the four days before without
+one: a note of several days may still be valid), and its amendments of the morning. Stored by `store.save_past`, with
+the rules of the harvest, then compacted when older than 18 months.
+
+- **Safe while the harvest runs**: a region that has a danger not from the archive on a day is never written. What was
+  imported has `customData.MeteoFrance.archive` (`xml`, `pdf`: the addresses of its files).
+- **Idempotent**: the days imported are skipped, without a request; `--replace` reads them again after a change of
+  the parser. It exits 1 and names the days that failed (a file not read, or the archive not answering). For those
+  partly imported, run it again with `--replace --day`.
+- **Cost of everything**: about 2,200 days, 80,000 files and 14 GB to download (the files had images until spring
+  2023), about 300 MB in the database. Not between 15:30 and 19:00, when the bulletins are published.
+- **What the former files lack**: the avalanche problems until spring 2023. Their new snow is the range of the one or
+  two sectors of the massif, their trend the arrow drawn in the PDF. The first and last bulletins of a season often
+  have no danger.
+- **Notes of several days**: the last ones of spring ("Information neige et avalanche", without danger) are often valid
+  two or three days, and stored on the day imported only (`store.save_past`). As for any bulletin of several days,
+  `/avalanche/days` has each day, `/avalanche/bulletins` the last one only.
+- The bulletins of a past day are `immutable` for a week in the browsers: check some before importing more.
+
 ### Rebuild of the Norwegian bulletins (temporary)
 
 The unrated days of NVE (see `NO` in "Services read through pyAvaCore") were first stored as bulletins, hiding the

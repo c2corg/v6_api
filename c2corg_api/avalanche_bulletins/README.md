@@ -39,9 +39,11 @@ from bulletins the API harvests and stores. Tracking:
     YETI ([c2c_ui#5217](https://github.com/c2corg/c2c_ui/pull/5217));
   - an **outing**: the bulletins of its `date_start`; the box is shown only once one is there; no official/YETI
     links (they show the latest bulletin) ([c2c_ui#5249](https://github.com/c2corg/c2c_ui/pull/5249)).
-- **Regions** (`src/components/yeti/bulletin-regions.ts`, `findBulletinRegions`): the EAWS micro-regions of today
+- **Regions** (`src/components/yeti/bulletin-regions.ts`, `findBulletinRegions`): the EAWS micro-regions
   (`/avalanche/regions/polygons`, fetched by `src/js/apis/avalanche-regions.ts`) which the document's geometry (an
-  outing without one: its routes') crosses, with a small buffer.
+  outing without one: its routes') crosses, with a small buffer: those of today for a route, those of its day
+  (`date=`) for an outing. Regions are re-cut between seasons, sometimes under the same ids (the French massifs on
+  2026-11-01).
 - **API client** (`src/js/apis/avalanche-bulletin-service.ts`): `getBulletins`, `pdfUrl`, `getLatestDays`,
   `getSnowDays`, `getRegions`, `getRegionPolygons`; the types of the answers, CAAML v6 included.
 - **Conditions page** (`/conditions`, `src/views/portals/conditions/`): the latest danger, its trend and the snow of
@@ -60,5 +62,8 @@ from bulletins the API harvests and stores. Tracking:
   Without it, the Météo-France sources are disabled.
 - Check: `GET /health` → `harvest["avalanche.meteofrance"]`, `harvest["avalanche.caaml"]` (sources, failing,
   last run).
-- History starts when the harvest is switched on: the services only publish the latest bulletin, so a day not
-  harvested can't be fetched later (except by copying the rows of another environment that harvested it).
+- History starts when the harvest is switched on, as it only reads the latest bulletins. Many services keep an archive
+  the past days can be imported from: see
+  ["Past bulletins"](../../docs/harvest.md#past-bulletins) in `docs/harvest.md`. Météo-France has an import
+  (`bra_archive.py`, `../jobs/import_meteofrance_archive.py`), back to March 2016. For a service not listed there,
+  assume that a day not harvested is lost.

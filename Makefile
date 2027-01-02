@@ -37,6 +37,7 @@ help:
 	@echo "  backfill-partners    Backfill older partner outings (temporary; ARGS=\"--sources all --steps 3\")"
 	@echo "  fill-partner-routes  Write the partner routes the stored outings name (once, after the migration)"
 	@echo "  backfill-avalanche-days  Fill the snow and trend of the stored avalanche bulletins (once, after the migration)"
+	@echo "  import-meteofrance-archive  Import the past bulletins of Météo-France (ARGS=\"--xreports\" or \"--from 2016-03-11\")"
 	@echo "  backfill-norway-bulletins  Rebuild the stored Norwegian avalanche bulletins (temporary; once, after deploying)"
 	@echo
 	@echo "  test                 Run the unit tests"
@@ -60,7 +61,7 @@ help:
 	@echo "                       (make CONFIG=<env file> load-env adds an env file)"
 
 .PHONY: bootstrap start stop serve lint test init-database init-test-database \
-		init-elastic install run-syncer run-background-jobs harvest-partners backfill-partners fill-partner-routes backfill-avalanche-days backfill-norway-bulletins \
+		init-elastic install run-syncer run-background-jobs harvest-partners backfill-partners fill-partner-routes backfill-avalanche-days import-meteofrance-archive backfill-norway-bulletins \
 		flush-redis load-env
 
 bootstrap:
@@ -168,6 +169,9 @@ fill-partner-routes:
 
 backfill-avalanche-days:
 		$(UV_RUN) python c2corg_api/scripts/jobs/backfill_avalanche_days.py development.ini $(ARGS)
+
+import-meteofrance-archive:
+		$(UV_RUN) python c2corg_api/scripts/jobs/import_meteofrance_archive.py development.ini $(ARGS)
 
 # TEMPORARY: delete with the backfill_norway_bulletins.py files
 backfill-norway-bulletins:

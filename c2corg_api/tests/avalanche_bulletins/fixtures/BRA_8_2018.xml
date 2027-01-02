@@ -1,0 +1,115 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml-stylesheet type="text/xsl" href="../webbra.xslt"?>
+<BULLETINS_NEIGE_AVALANCHE xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" TYPEBULLETIN="BRA" ID="8" MASSIF="BELLEDONNE" PRODUCTEUR="CDM381" DATEBULLETIN="2018-01-10T16:00:00" DATEECHEANCE="2018-01-11T18:00:00" DATEVALIDITE="2018-01-11T18:00:00" DATEDIFFUSION="2018-01-10T14:37:08" AMENDEMENT="false">
+  <CARTOUCHERISQUE>
+    <RISQUE RISQUE1="2" EVOLURISQUE1="" LOC1="&lt;2000" ALTITUDE="2000" RISQUE2="3" EVOLURISQUE2="" LOC2="&gt;2000" RISQUEMAXI="3" COMMENTAIRE="Au-dessus de 2000 m : Risque marqué. En-dessous : Risque limité." />
+    <PENTE NE="true" E="false" SE="false" S="false" SW="false" W="true" NW="true" N="true" COMMENTAIRE="" />
+    <ACCIDENTEL>plaques fragiles en altitude</ACCIDENTEL>
+    <NATUREL>rare plaque de fond (fissure de reptation)</NATUREL>
+    <RESUME>Départs spontanés : rare plaque de fond (fissure de reptation)
+Déclenchements skieurs : plaques fragiles en altitude</RESUME>
+    <AVIS />
+    <VIGILANCE />
+  </CARTOUCHERISQUE>
+  <STABILITE>
+    <TEXTE>PLAQUES FRAGILES  EN ALTITUDE   
+Risque de déclenchement par skieur : 
+Dans la nuit de lundi à mardi il est tombé 15 à 20 centimètres. Le vent d'est à sud-est a soufflé fort et formé des plaques  en altitude  dans de nombreuses expositions, surtout dans un large secteur nord-ouest à ouest. Un skieur pourrait facilement déclencher une plaque, entraînant parfois un volume de neige suffisant pour un enfouissement. 
+A moyenne altitude (entre 2100 et 2400m),ces plaques peuvent reposer sur une couche fragile formée récemment la nuit au dessus de la neige humidifiée par la pluie de jeudi dernier.  
+Risque de départ spontané:
+Les pentes raides se sont purgées mais à basse et moyenne altitude le manteau neigeux garde des sous-couches humides non regelées. Très localement un départ de fond reste possible  dans une pente herbeuse raide (par fissures de reptation).</TEXTE>
+  </STABILITE>
+  <QUALITE>
+    <TEXTE>L'enneigement a bien régressé à basse altitude, mais il reste bon au dessus de 1300 à 1500 m, plus d'1,50 m dans les combes d'altitude.
+Qualité de la neige : les 10 à 15 cm tombés dans la nuit de lundi à mardi reposent sur un manteau neigeux qui avait pris un peu une allure printanière avec un décaillage limité en journée. Vers le sommets la neige a été très ventée avec des accumulations locales et des surfaces dures qui ressortent.</TEXTE>
+  </QUALITE>
+  <ENNEIGEMENT DATE="2018-01-10T00:00:00" LimiteSud="1200" LimiteNord="1000">
+    <NIVEAU ALTI="1500" N="95" S="65" />
+    <NIVEAU ALTI="2000" N="205" S="155" />
+    <NIVEAU ALTI="2500" N="305" S="265" />
+  </ENNEIGEMENT>
+  <NEIGEFRAICHE SECTEURSS1="massif" SECTEURSS2="" ALTITUDESS="1800">
+    <NEIGE24H DATE="2018-01-06T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2018-01-07T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2018-01-08T00:00:00" SS241="15" SS242="-1" />
+    <NEIGE24H DATE="2018-01-09T00:00:00" SS241="2" SS242="-1" />
+    <NEIGE24H DATE="2018-01-10T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2018-01-11T00:00:00" SS241="0" SS242="-1" />
+  </NEIGEFRAICHE>
+  <METEO ALTITUDEVENT1="2000" ALTITUDEVENT2="3000">
+    <COMMENTAIRE />
+    <ECHEANCE DATE="2018-01-11T00:00:00" TEMPSSENSIBLE="3" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="1400" ISO-10="2900" DD1="S" FF1="10" DD2="SW" FF2="20" />
+    <ECHEANCE DATE="2018-01-11T06:00:00" TEMPSSENSIBLE="2" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="1400" ISO-10="3000" DD1="NE" FF1="10" DD2="NE" FF2="10" />
+    <ECHEANCE DATE="2018-01-11T12:00:00" TEMPSSENSIBLE="2" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="1400" ISO-10="3000" DD1="NE" FF1="20" DD2="NE" FF2="20" />
+  </METEO>
+  <TENDANCES>
+    <TENDANCE DATE="2018-01-12T00:00:00" VALEUR="-1" />
+    <TENDANCE DATE="2018-01-13T00:00:00" VALEUR="0" />
+  </TENDANCES>
+  <BSH>
+    
+    <ENNEIGEMENTS>
+      <ENNEIGEMENT DATE="2018-01-04T00:00:00" LimiteSud="1000" LimiteNord="900">
+        <NIVEAU ALTI="1500" N="120" S="100" />
+        <NIVEAU ALTI="2000" N="200" S="160" />
+        <NIVEAU ALTI="2500" N="300" S="260" />
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2018-01-05T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="100" S="80" />
+        <NIVEAU ALTI="2000" N="190" S="150" />
+        <NIVEAU ALTI="2500" N="290" S="260" />
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2018-01-06T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="90" S="70" />
+        <NIVEAU ALTI="2000" N="190" S="150" />
+        <NIVEAU ALTI="2500" N="290" S="260" />
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2018-01-07T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="90" S="60" />
+        <NIVEAU ALTI="2000" N="190" S="145" />
+        <NIVEAU ALTI="2500" N="290" S="255" />
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2018-01-08T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="90" S="60" />
+        <NIVEAU ALTI="2000" N="190" S="145" />
+        <NIVEAU ALTI="2500" N="290" S="255" />
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2018-01-09T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="90" S="60" />
+        <NIVEAU ALTI="2000" N="200" S="150" />
+        <NIVEAU ALTI="2500" N="300" S="260" />
+      </ENNEIGEMENT>
+      <ENNEIGEMENT DATE="2018-01-10T00:00:00" LimiteSud="1200" LimiteNord="1000">
+        <NIVEAU ALTI="1500" N="95" S="65" />
+        <NIVEAU ALTI="2000" N="205" S="155" />
+        <NIVEAU ALTI="2500" N="305" S="265" />
+      </ENNEIGEMENT>
+    </ENNEIGEMENTS>
+    <NEIGEFRAICHE SECTEURSS1="massif" SECTEURSS2="" ALTITUDESS="1800">
+      <NEIGE24H DATE="2018-01-04T00:00:00" SS241="-2" SS242="-1" />
+      <NEIGE24H DATE="2018-01-05T00:00:00" SS241="0" SS242="-1" />
+      <NEIGE24H DATE="2018-01-06T00:00:00" SS241="0" SS242="-1" />
+      <NEIGE24H DATE="2018-01-07T00:00:00" SS241="0" SS242="-1" />
+      <NEIGE24H DATE="2018-01-08T00:00:00" SS241="15" SS242="-1" />
+      <NEIGE24H DATE="2018-01-09T00:00:00" SS241="2" SS242="-1" />
+    </NEIGEFRAICHE>
+    <RISQUES>
+      <RISQUE DATE="2018-01-04T00:00:00" RISQUEMAXI="4" />
+      <RISQUE DATE="2018-01-05T00:00:00" RISQUEMAXI="4" />
+      <RISQUE DATE="2018-01-06T00:00:00" RISQUEMAXI="2" />
+      <RISQUE DATE="2018-01-07T00:00:00" RISQUEMAXI="3" />
+      <RISQUE DATE="2018-01-08T00:00:00" RISQUEMAXI="3" />
+      <RISQUE DATE="2018-01-09T00:00:00" RISQUEMAXI="3" />
+      <RISQUE DATE="2018-01-10T00:00:00" RISQUEMAXI="3" />
+    </RISQUES>
+    <AVALANCHES>
+      <AVALANCHE DATE="2018-01-04T00:00:00" SPONTANE="-1" PROVOQUER="-1" />
+      <AVALANCHE DATE="2018-01-05T00:00:00" SPONTANE="1" PROVOQUER="1" />
+      <AVALANCHE DATE="2018-01-06T00:00:00" SPONTANE="-1" PROVOQUER="-1" />
+      <AVALANCHE DATE="2018-01-07T00:00:00" SPONTANE="-1" PROVOQUER="-1" />
+      <AVALANCHE DATE="2018-01-08T00:00:00" SPONTANE="0" PROVOQUER="0" />
+      <AVALANCHE DATE="2018-01-09T00:00:00" SPONTANE="0" PROVOQUER="0" />
+      <AVALANCHE DATE="2018-01-10T00:00:00" SPONTANE="-1" PROVOQUER="-1" />
+    </AVALANCHES>
+  </BSH>
+</BULLETINS_NEIGE_AVALANCHE>
