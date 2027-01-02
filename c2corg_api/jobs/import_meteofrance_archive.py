@@ -4,7 +4,8 @@
 # transaction each, the latest first, with the functions of the harvest
 # (store.save). Safe while the harvest runs: a day of a region that has a
 # danger not imported from the archive is never written. A day imported is not
-# asked again: stopped, or with days that failed, run it again.
+# asked again: stopped, run it again. So do the days that failed, unless a part
+# of their bulletins was stored: those need --replace.
 
 import logging
 import time
@@ -83,7 +84,7 @@ def _import(session, archive, day, replace, count, progress):
         return
     # no transaction open during the downloads
     session.commit()
-    files = bra_archive.of_valid_day(
+    files = bra_archive.candidates(
         archive.files(day - timedelta(days=1)), archive.files(day)
     )
     if not files:
@@ -98,16 +99,10 @@ def _import(session, archive, day, replace, count, progress):
             progress(f'{day}: {file.xml} not read: {e}')
             bad.append(file)
             continue
-        for bulletin in bulletins:
-            if bulletin['customData']['ALBINA'].get('mainDate') != day.isoformat():
-                # not seen so far: told, rather than stored on another day
-                progress(f'{day}: {file.xml} is valid for another day')
-                bad.append(file)
-            else:
-                found.append(bulletin)
+        # left out: a draft of the morning, for the day after
+        found += [b for b in bulletins if day in _days(b)]
     # read again: the downloads took a while
-    harvested, _ = _stored(session, day)
-    found = [b for b in found if b['regions'][0]['regionID'] not in harvested]
+    found = [b for b in found if not _is_harvested(session, b)]
     store.save(session, PROVIDER, 'fr', found)
     session.commit()
     regions = {b['regions'][0]['regionID'] for b in found}
@@ -118,18 +113,36 @@ def _import(session, archive, day, replace, count, progress):
     progress(f'{day}: {len(found)} bulletins of {len(regions)} massifs')
 
 
+def _days(bulletin):
+    """Return the days a bulletin is stored on (several: the notes of spring)."""
+    row = store._row(PROVIDER, 'fr', bulletin, None)
+    return store.main_dates(row['valid_start'], row['valid_end'], row['main_date'])
+
+
+def _is_harvested(session, bulletin):
+    region_id = bulletin['regions'][0]['regionID']
+    return any(region_id in _stored(session, day)[0] for day in _days(bulletin))
+
+
 def _stored(session, day):
     """Return the French regions harvested, and those imported, for a day."""
+    # not as imported: the note of several days of an earlier publication, which
+    # the one of the day before replaces
     region, bulletin = AvalancheBulletinRegion, AvalancheBulletin
     archive = bulletin.caaml[('customData', 'MeteoFrance', 'archive', 'xml')].astext
     rows = session.execute(
-        select(region.region_id, archive)
+        select(region.region_id, archive, region.publication_time)
         .outerjoin(bulletin, region.bulletin == bulletin.id)
         .where(region.main_date == day, region.region_id.in_(bra_archive.REGION_IDS))
     ).all()
     return (
-        {region_id for region_id, url in rows if url is None},
-        {region_id for region_id, url in rows if url is not None},
+        {region_id for region_id, url, _ in rows if url is None},
+        {
+            region_id
+            for region_id, url, published in rows
+            if url is not None
+            and published.astimezone(CET).date() >= day - timedelta(days=1)
+        },
     )
 
 

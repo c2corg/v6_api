@@ -217,6 +217,10 @@ each season: "from" is the first day found):
 
 ### Import of the past bulletins of Météo-France
 
+First deploy a UI which finds the regions of an outing with the polygons of its day
+([c2c_ui#6023](https://github.com/c2corg/c2c_ui/pull/6023)): the bulletins show on the pages of the past outings as soon
+as they are imported, and with the polygons of today some would be those of another massif.
+
 ```sh
 # the days of the French xreports about snow and ice, then everything
 python c2corg_api/scripts/jobs/import_meteofrance_archive.py production.ini --xreports
@@ -225,8 +229,8 @@ python c2corg_api/scripts/jobs/import_meteofrance_archive.py production.ini --fr
 ```
 
 (`jobs/import_meteofrance_archive.py`, `avalanche_bulletins/bra_archive.py`.) A transaction by day the bulletins are
-valid for, the latest first. For each massif: the last publication of the afternoon before, and the last one of the
-morning if it was amended. Stored by `store.save`, as the harvest does, then compacted when older than 18 months.
+valid for, the latest first. For each massif: the last publication of the day before, and its amendments of the
+morning. Stored by `store.save`, as the harvest does, then compacted when older than 18 months.
 
 - **Safe while the harvest runs**: a region that has a danger not from the archive on a day is never written. What was
   imported has `customData.MeteoFrance.archive` (`xml`, `pdf`: the addresses of its files).
@@ -238,7 +242,10 @@ morning if it was amended. Stored by `store.save`, as the harvest does, then com
 - **What the former files lack**: the avalanche problems until spring 2023. Their new snow is the range of the one or
   two sectors of the massif, their trend the arrow drawn in the PDF. The first and last bulletins of a season often
   have no danger.
-- The pages of the past outings show the bulletins at once, `immutable` for a week: check some before importing more.
+- **Notes of several days**: the last ones of spring ("Information neige et avalanche", without danger) are often valid
+  two or three days. As for any bulletin of several days, `/avalanche/days` has each day, `/avalanche/bulletins` the
+  last one only.
+- The bulletins of a past day are `immutable` for a week in the browsers: check some before importing more.
 
 ### Rebuild of the Norwegian bulletins (temporary)
 

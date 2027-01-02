@@ -56,26 +56,26 @@ def files(day, html):
     return sorted(found.values(), key=lambda f: (f.massif, f.published))
 
 
-def of_valid_day(eve, same_day):
-    """Return the publications to read for the bulletins valid on a day.
+def candidates(eve, same_day):
+    """Return the publications that may be valid on a day.
 
     `eve`, `same_day`: the publications of the day before and of the day. A
-    bulletin is published in the afternoon for the next day, and may be amended
-    the next morning. Of each massif, the last one of each half day: the ones
-    before it are corrected by it.
+    bulletin is published in the afternoon for the next day: the last one of
+    the massif, which corrects those before (one of the morning if it is the
+    only one). It may be amended the next morning. But some of the morning are
+    drafts for the day after: only their content tells (`covers`).
     """
     last = {}
-    for file in [f for f in eve if f.published.hour >= 12] + [
-        f for f in same_day if f.published.hour < 12
-    ]:
-        key = (file.massif, file.published.date())
-        if key not in last or last[key].published < file.published:
-            last[key] = file
-    return sorted(last.values(), key=lambda f: (f.published, f.massif))
+    for file in sorted(eve, key=lambda f: f.published):
+        last[file.massif] = file
+    morning = [f for f in same_day if f.published.hour < 12]
+    return sorted([*last.values(), *morning], key=lambda f: (f.published, f.massif))
 
 
 def bulletins(xml, file):
-    """Return the CAAML bulletins of a file of the archive ([] for Andorra).
+    """Return the CAAML bulletins of a file of the archive.
+
+    None for Andorra, and for a few files published empty.
 
     `customData.MeteoFrance.archive` holds its addresses: it tells an imported
     bulletin from a harvested one, and where its PDF is.
@@ -84,6 +84,9 @@ def bulletins(xml, file):
     # an envelope, from December 2018 to spring 2023
     if root.tag == 'Bulletins':
         root = root.find('BULLETINS_NEIGE_AVALANCHE')
+        if root is None:
+            # <Bulletins nombre="0">: published empty
+            return []
     # not an empty answer, as for the API: a file that is listed has a bulletin
     if root is None or root.tag != 'BULLETINS_NEIGE_AVALANCHE':
         raise InvalidBulletin('no BULLETINS_NEIGE_AVALANCHE')

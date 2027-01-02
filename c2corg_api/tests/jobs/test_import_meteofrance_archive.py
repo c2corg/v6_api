@@ -130,13 +130,37 @@ def test_failures(session, archive):
     assert sum('BELLEDONNE_20210211150000' in url for url in asked) == job.TRIES
 
 
-def test_valid_for_another_day(session, archive):
+def test_draft_of_the_morning(session, archive):
     served, _ = archive
+    # published the morning of the 11th, already for the 12th
+    served['BELLEDONNE_20210211082054'] = (
+        XML.replace(b'2021-02-10T14:30:03', b'2021-02-11T08:20:54')
+        .replace(b'2021-02-10T16:00:00', b'2021-02-11T16:00:00')
+        .replace(b'2021-02-11T18:00:00', b'2021-02-12T18:00:00')
+    )
+    count = run(session)
+    assert (count['bulletins'], count['failed']) == (1, [])
+    assert region(session, day=DAY + timedelta(days=1)) is None
+
+
+def test_note_of_several_days(session, archive):
+    served, _ = archive
+    next_day = DAY + timedelta(days=1)
     served['BELLEDONNE_20210210142814'] = XML.replace(
         b'DATEVALIDITE="2021-02-11', b'DATEVALIDITE="2021-02-12'
     )
-    count = run(session)
-    assert (count['bulletins'], count['failed']) == (0, [DAY])
+    assert run(session)['bulletins'] == 1
+    assert region(session).max_rating == region(session, day=next_day).max_rating == 3
+    # the next day has its own publication: not taken as imported
+    served['BELLEDONNE_20210211150000'] = (
+        XML.replace(b'2021-02-10T14:30:03', b'2021-02-11T15:00:00')
+        .replace(b'2021-02-10T16:00:00', b'2021-02-11T16:00:00')
+        .replace(b'2021-02-11T18:00:00', b'2021-02-12T18:00:00')
+        .replace(b'RISQUE2="3"', b'RISQUE2="4"')
+    )
+    assert run(session, next_day)['bulletins'] == 1
+    assert region(session).max_rating == 3
+    assert region(session, day=next_day).max_rating == 4
 
 
 def test_days_out_of_the_archive(session, archive):

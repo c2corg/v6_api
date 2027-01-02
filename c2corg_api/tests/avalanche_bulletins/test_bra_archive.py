@@ -39,7 +39,7 @@ def test_files():
     assert bra_archive.files(day, '') == []
 
 
-def test_publications_of_a_day():
+def test_candidates_of_a_day():
     eve = bra_archive.files(
         date(2021, 12, 28),
         page(
@@ -49,14 +49,17 @@ def test_publications_of_a_day():
             # corrected an hour later
             'COUSERANS_20211228160000',
             'ARAVIS_20211228150000',
+            # none in the afternoon
+            'VERCORS_20211228111615',
         ),
     )
     same_day = bra_archive.files(
         date(2021, 12, 29),
         page('COUSERANS_20211229074350', 'COUSERANS_20211229150000'),
     )
-    found = bra_archive.of_valid_day(eve, same_day)
+    found = bra_archive.candidates(eve, same_day)
     assert [(f.massif, f.published.day, f.published.hour) for f in found] == [
+        ('VERCORS', 28, 11),
         ('ARAVIS', 28, 15),
         ('COUSERANS', 28, 16),
         ('COUSERANS', 29, 7),
@@ -133,12 +136,19 @@ def test_without_danger():
     assert store.summary(b)['max_rating'] is None
 
 
+def test_published_empty():
+    xml = (
+        b'<?xml version="1.0" encoding="utf-8"?>\n<Bulletins nombre="0">\n</Bulletins>'
+    )
+    assert bra_archive.bulletins(xml, FILE) == []
+
+
 def test_andorra_left_out():
     xml = content('BRA_8_2021.xml').replace(b'ID="8"', b'ID="71"')
     assert bra_archive.bulletins(xml, FILE) == []
 
 
-@pytest.mark.parametrize('xml', [b'', b'<html/>', b'<Bulletins/>', b'not xml'])
+@pytest.mark.parametrize('xml', [b'', b'<html/>', b'not xml'])
 def test_not_a_bulletin(xml):
     # an error, never an empty answer: the file is listed
     with pytest.raises(InvalidBulletin):
