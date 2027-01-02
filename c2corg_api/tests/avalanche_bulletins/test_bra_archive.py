@@ -55,8 +55,12 @@ def test_pdf_of_another_name():
         [file] = bra_archive.files(day, page(xml), pdfs)
         assert file.pdf.endswith(f'/pdf/{pdf}.pdf')
         # none rather than a wrong one
-        [file] = bra_archive.files(day, page(xml), page(*others, kind='pdf'))
+        far = (f'{pdf[:-6]}080000', *others)
+        [file] = bra_archive.files(day, page(xml), page(*far, kind='pdf'))
         assert file.pdf is None
+        # the only one of the massif that day, whatever its time
+        [file] = bra_archive.files(day, page(xml), page(*others, kind='pdf'))
+        assert file.pdf.endswith(f'/pdf/{others[1]}.pdf')
 
 
 def test_candidates_of_a_day():

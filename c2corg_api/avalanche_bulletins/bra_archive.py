@@ -55,9 +55,10 @@ def directory(day, kind='xml'):
 def files(day, xml_page, pdf_page=''):
     """Return the publications listed by the pages of the directories of a day."""
     pdfs = _listed(pdf_page, 'pdf')
+    names = _listed(xml_page, 'xml')
     found = []
-    for name in _listed(xml_page, 'xml'):
-        pdf = _pdf_of(name, pdfs)
+    for name in names:
+        pdf = _pdf_of(name, names, pdfs)
         found.append(
             File(
                 massif=name.rpartition('_')[0],
@@ -79,17 +80,18 @@ def _stamp(name, zone=PARIS):
     return stamp.astimezone(PARIS).replace(tzinfo=None)
 
 
-def _pdf_of(name, pdfs):
+def _pdf_of(name, names, pdfs):
     # the same name until spring 2023. Since: the massif spelled otherwise, and
     # the time in UTC, a few minutes apart (Aspe%20Ossau_20231125151521:
     # ASPE-OSSAU_20231125141639)
     if name in pdfs:
         return name
-    near = [
-        (abs(_stamp(pdf, UTC) - _stamp(name)), pdf)
-        for pdf in pdfs
-        if _letters(pdf) == _letters(name)
-    ]
+    massif = _letters(name)
+    of_massif = [pdf for pdf in pdfs if _letters(pdf) == massif]
+    # one of each that day: a pair, though some times are an hour apart
+    if len(of_massif) == 1 and [_letters(n) for n in names].count(massif) == 1:
+        return of_massif[0]
+    near = [(abs(_stamp(pdf, UTC) - _stamp(name)), pdf) for pdf in of_massif]
     gap, pdf = min(near, default=(None, None))
     return pdf if near and gap <= PDF_GAP else None
 
