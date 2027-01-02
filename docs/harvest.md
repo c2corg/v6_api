@@ -229,8 +229,9 @@ python c2corg_api/scripts/jobs/import_meteofrance_archive.py production.ini --fr
 ```
 
 (`jobs/import_meteofrance_archive.py`, `avalanche_bulletins/bra_archive.py`.) A transaction by day the bulletins are
-valid for, the latest first. For each massif: the last publication of the day before, and its amendments of the
-morning. Stored by `store.save`, as the harvest does, then compacted when older than 18 months.
+valid for, the latest first. For each massif: the last publication of the day before (of the four days before without
+one: a note of several days may still be valid), and its amendments of the morning. Stored by `store.save_past`, with
+the rules of the harvest, then compacted when older than 18 months.
 
 - **Safe while the harvest runs**: a region that has a danger not from the archive on a day is never written. What was
   imported has `customData.MeteoFrance.archive` (`xml`, `pdf`: the addresses of its files).
@@ -243,8 +244,8 @@ morning. Stored by `store.save`, as the harvest does, then compacted when older 
   two sectors of the massif, their trend the arrow drawn in the PDF. The first and last bulletins of a season often
   have no danger.
 - **Notes of several days**: the last ones of spring ("Information neige et avalanche", without danger) are often valid
-  two or three days. As for any bulletin of several days, `/avalanche/days` has each day, `/avalanche/bulletins` the
-  last one only.
+  two or three days, and stored on the day imported only (`store.save_past`). As for any bulletin of several days,
+  `/avalanche/days` has each day, `/avalanche/bulletins` the last one only.
 - The bulletins of a past day are `immutable` for a week in the browsers: check some before importing more.
 
 ### Rebuild of the Norwegian bulletins (temporary)

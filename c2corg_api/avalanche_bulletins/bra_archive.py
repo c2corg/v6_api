@@ -21,6 +21,8 @@ from c2corg_api.avalanche_bulletins.meteofrance import MASSIFS
 URL = 'https://files.data.gouv.fr/meteofrance/data/BULLETIN/BRA'
 # the first day a bulletin of the archive is valid for
 FIRST_DAY = date(2016, 3, 11)
+# a note of spring is valid for three days at most, as far as seen
+NOTE_DAYS = 4
 
 FILE = re.compile(r'href="[^"]*?([^"/]+_\d{14})\.(xml|pdf)"')
 NOT_LETTERS = re.compile(r'[^A-Z]')
@@ -61,7 +63,7 @@ def files(day, xml_page, pdf_page=''):
         pdf = _pdf_of(name, names, pdfs)
         found.append(
             File(
-                massif=name.rpartition('_')[0],
+                massif=_massif(name),
                 published=_stamp(name),
                 xml=f'{directory(day)}{name}.xml',
                 pdf=f'{directory(day, "pdf")}{pdf}.pdf' if pdf else None,
@@ -86,34 +88,42 @@ def _pdf_of(name, names, pdfs):
     # ASPE-OSSAU_20231125141639)
     if name in pdfs:
         return name
-    massif = _letters(name)
-    of_massif = [pdf for pdf in pdfs if _letters(pdf) == massif]
+    massif = _letters(_massif(name))
+    of_massif = [pdf for pdf in pdfs if _letters(_massif(pdf)) == massif]
     # one of each that day: a pair, though some times are an hour apart
-    if len(of_massif) == 1 and [_letters(n) for n in names].count(massif) == 1:
+    if len(of_massif) == 1 and [_letters(_massif(n)) for n in names].count(massif) == 1:
         return of_massif[0]
     near = [(abs(_stamp(pdf, UTC) - _stamp(name)), pdf) for pdf in of_massif]
     gap, pdf = min(near, default=(None, None))
     return pdf if near and gap <= PDF_GAP else None
 
 
-def _letters(name):
+def _massif(name):
+    return name.rpartition('_')[0]
+
+
+def _letters(massif):
     # Embrunnais%20Parpaillon, EMBRUNAIS-PARPAILLON: EMBRUNAISPARPAILON
-    massif = unquote(name.rpartition('_')[0]).upper().replace('(MASSIF)', '')
+    massif = unquote(massif).upper().replace('(MASSIF)', '')
     return DOUBLED.sub(r'\1', NOT_LETTERS.sub('', massif))
 
 
-def candidates(eve, same_day):
+def candidates(before, same_day):
     """Return the publications that may be valid on a day.
 
-    `eve`, `same_day`: the publications of the day before and of the day. A
-    bulletin is published in the afternoon for the next day: the last one of
-    the massif, which corrects those before (one of the morning if it is the
-    only one). It may be amended the next morning. But some of the morning are
-    drafts for the day after: only their content tells (`covers`).
+    `before`: the publications of each of the days before, the nearest first
+    (NOTE_DAYS); `same_day`: those of the day. A bulletin is published in the
+    afternoon for the next day: the last one of the massif, which corrects those
+    before. Without any the day before, a note of several days may still be
+    valid: the last one. It may be amended the morning of the day. But some of
+    the morning are drafts for the day after: only their content tells.
     """
     last = {}
-    for file in sorted(eve, key=lambda f: f.published):
-        last[file.massif] = file
+    for files_of_day in before:
+        nearest = {}
+        for file in sorted(files_of_day, key=lambda f: f.published):
+            nearest[_letters(file.massif)] = file
+        last = {**nearest, **last}
     morning = [f for f in same_day if f.published.hour < 12]
     return sorted([*last.values(), *morning], key=lambda f: (f.published, f.massif))
 

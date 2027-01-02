@@ -2,7 +2,7 @@
 # scripts/jobs/import_meteofrance_archive.py, see "Import of the past bulletins
 # of Météo-France" in docs/harvest.md. By day the bulletins are valid for, a
 # transaction each, the latest first, with the functions of the harvest
-# (store.save). Safe while the harvest runs: a day of a region that has a
+# (store.save_past). Safe while the harvest runs: a day of a region that has a
 # danger not imported from the archive is never written. A day imported is not
 # asked again: stopped, run it again. So do the days that failed, unless a part
 # of their bulletins was stored: those need --replace.
@@ -31,6 +31,11 @@ PAUSE = 0.5
 TRIES = 3
 # the days between two compactions: the bulletins of more than 18 months
 COMPACT_EVERY = 30
+NOTE_DAYS = bra_archive.NOTE_DAYS
+# the address of an imported bulletin, null for a harvested one
+ARCHIVE = AvalancheBulletin.caaml[
+    ('customData', 'MeteoFrance', 'archive', 'xml')
+].astext
 
 
 def run(session, days, replace=False, pause=PAUSE, progress=log.info):
@@ -85,7 +90,8 @@ def _import(session, archive, day, replace, count, progress):
     # no transaction open during the downloads
     session.commit()
     files = bra_archive.candidates(
-        archive.files(day - timedelta(days=1)), archive.files(day)
+        [archive.files(day - timedelta(days=i + 1)) for i in range(NOTE_DAYS)],
+        archive.files(day),
     )
     if not files:
         count['empty'] += 1
@@ -102,8 +108,10 @@ def _import(session, archive, day, replace, count, progress):
         # left out: a draft of the morning, for the day after
         found += [b for b in bulletins if day in _days(b)]
     # read again: the downloads took a while
-    found = [b for b in found if not _is_harvested(session, b)]
-    store.save(session, PROVIDER, 'fr', found)
+    harvested, _ = _stored(session, day)
+    found = [b for b in found if b['regions'][0]['regionID'] not in harvested]
+    for bulletin in found:
+        store.save_past(session, PROVIDER, 'fr', bulletin, day, ARCHIVE.is_not(None))
     session.commit()
     regions = {b['regions'][0]['regionID'] for b in found}
     count['days'] += 1
@@ -119,30 +127,17 @@ def _days(bulletin):
     return store.main_dates(row['valid_start'], row['valid_end'], row['main_date'])
 
 
-def _is_harvested(session, bulletin):
-    region_id = bulletin['regions'][0]['regionID']
-    return any(region_id in _stored(session, day)[0] for day in _days(bulletin))
-
-
 def _stored(session, day):
     """Return the French regions harvested, and those imported, for a day."""
-    # not as imported: the note of several days of an earlier publication, which
-    # the one of the day before replaces
     region, bulletin = AvalancheBulletinRegion, AvalancheBulletin
-    archive = bulletin.caaml[('customData', 'MeteoFrance', 'archive', 'xml')].astext
     rows = session.execute(
-        select(region.region_id, archive, region.publication_time)
+        select(region.region_id, ARCHIVE)
         .outerjoin(bulletin, region.bulletin == bulletin.id)
         .where(region.main_date == day, region.region_id.in_(bra_archive.REGION_IDS))
     ).all()
     return (
-        {region_id for region_id, url, _ in rows if url is None},
-        {
-            region_id
-            for region_id, url, published in rows
-            if url is not None
-            and published.astimezone(CET).date() >= day - timedelta(days=1)
-        },
+        {region_id for region_id, url in rows if url is None},
+        {region_id for region_id, url in rows if url is not None},
     )
 
 
@@ -160,9 +155,9 @@ class _Archive:
                 self.get(bra_archive.directory(day, kind), missing=b'')
                 for kind in ('xml', 'pdf')
             ]
-            # two days are asked at a time
-            if len(self.listed) > 3:
-                self.listed.clear()
+            # a day and those before it are asked at a time
+            while len(self.listed) > NOTE_DAYS + 1:
+                self.listed.pop(next(iter(self.listed)))
             self.listed[day] = bra_archive.files(
                 day, *(page.decode('utf-8', 'replace') for page in pages)
             )

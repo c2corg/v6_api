@@ -62,23 +62,7 @@ def save(session, provider, lang, bulletins, source_id=None):
     for bulletin in bulletins:
         bulletin, region_weather = weather.extract(bulletin)
         row = _row(provider, lang, bulletin, source_id)
-        # clock_timestamp: changes within a transaction too (the tests)
-        insertion = insert(AvalancheBulletin).values(
-            **row, updated_at=func.clock_timestamp()
-        )
-        # a service may change a publication without changing its time
-        changed = {
-            name: insertion.excluded[name]
-            for name in (*row, 'updated_at')
-            if name not in ('provider', 'bulletin_id', 'lang', 'publication_time')
-        }
-        id = session.scalar(
-            insertion.on_conflict_do_update(
-                constraint='uq_avalanche_bulletins_publication',
-                set_=changed,
-                where=AvalancheBulletin.caaml != insertion.excluded.caaml,
-            ).returning(AvalancheBulletin.id)
-        )
+        id = _upsert(session, row)
         # the weather may be corrected alone
         if region_weather:
             weather.save(
@@ -126,6 +110,55 @@ def save(session, provider, lang, bulletins, source_id=None):
         for region_id, day in dropped:
             _restore_region(session, region_id, day, id)
     return new
+
+
+def save_past(session, provider, lang, bulletin, day, imported):
+    """Store a publication read from an archive, for one of the days it covers.
+
+    Its other days are left alone: they may have a later publication, not read.
+    `imported`: the condition on the stored publications it may change, those of
+    the archive. A harvested one is kept as it is.
+    """
+    row = _row(provider, lang, bulletin, None)
+    id = _upsert(session, row, imported)
+    if id is None:
+        # unchanged, or harvested
+        id = session.scalar(
+            select(AvalancheBulletin.id).where(
+                *(
+                    getattr(AvalancheBulletin, name) == row[name]
+                    for name in ('provider', 'bulletin_id', 'lang', 'publication_time')
+                )
+            )
+        )
+    save_snow(session, row, bulletin)
+    trend = day_trend(bulletin.get('tendency'), day, row['main_date'])
+    danger = {**summary(bulletin), 'trend': trend}
+    for region_id in row['region_ids']:
+        _save_region(session, region_id, {**row, 'main_date': day}, id, danger)
+
+
+def _upsert(session, row, *conditions):
+    """Write a publication: return its id, None when nothing changed."""
+    # clock_timestamp: changes within a transaction too (the tests)
+    insertion = insert(AvalancheBulletin).values(
+        **row, updated_at=func.clock_timestamp()
+    )
+    # a service may change a publication without changing its time
+    changed = {
+        name: insertion.excluded[name]
+        for name in (*row, 'updated_at')
+        if name not in ('provider', 'bulletin_id', 'lang', 'publication_time')
+    }
+    return session.scalar(
+        insertion.on_conflict_do_update(
+            constraint='uq_avalanche_bulletins_publication',
+            set_=changed,
+            where=and_(
+                AvalancheBulletin.caaml != insertion.excluded.caaml, *conditions
+            ),
+        ).returning(AvalancheBulletin.id)
+    )
 
 
 def save_snow(session, row, bulletin, region_weather=None):

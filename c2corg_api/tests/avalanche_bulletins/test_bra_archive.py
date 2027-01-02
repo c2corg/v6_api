@@ -81,8 +81,14 @@ def test_candidates_of_a_day():
         date(2021, 12, 29),
         page('COUSERANS_20211229074350', 'COUSERANS_20211229150000'),
     )
-    found = bra_archive.candidates(eve, same_day)
+    # two days before: only for the massif without publication since
+    older = bra_archive.files(
+        date(2021, 12, 27),
+        page('ARAVIS_20211227150000', 'THABOR_20211227140000', 'THABOR_20211227150000'),
+    )
+    found = bra_archive.candidates([eve, older], same_day)
     assert [(f.massif, f.published.day, f.published.hour) for f in found] == [
+        ('THABOR', 27, 15),
         ('VERCORS', 28, 11),
         ('ARAVIS', 28, 15),
         ('COUSERANS', 28, 16),

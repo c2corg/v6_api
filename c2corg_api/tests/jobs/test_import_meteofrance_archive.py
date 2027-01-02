@@ -144,24 +144,76 @@ def test_draft_of_the_morning(session, archive):
     assert region(session, day=DAY + timedelta(days=1)) is None
 
 
+NEXT_DAY = DAY + timedelta(days=1)
+# published the 10th for the 11th and the 12th
+NOTE = XML.replace(b'DATEVALIDITE="2021-02-11', b'DATEVALIDITE="2021-02-12')
+# published the 11th for the 12th
+AFTER = (
+    XML.replace(b'2021-02-10T14:30:03', b'2021-02-11T15:00:00')
+    .replace(b'2021-02-10T16:00:00', b'2021-02-11T16:00:00')
+    .replace(b'2021-02-11T18:00:00', b'2021-02-12T18:00:00')
+    .replace(b'RISQUE2="3"', b'RISQUE2="4"')
+)
+
+
+def other(xml):
+    """The same file for the Chartreuse."""
+    return xml.replace(b'ID="8"', b'ID="7"')
+
+
 def test_note_of_several_days(session, archive):
     served, _ = archive
-    next_day = DAY + timedelta(days=1)
-    served['BELLEDONNE_20210210142814'] = XML.replace(
-        b'DATEVALIDITE="2021-02-11', b'DATEVALIDITE="2021-02-12'
-    )
-    assert run(session)['bulletins'] == 1
-    assert region(session).max_rating == region(session, day=next_day).max_rating == 3
-    # the next day has its own publication: not taken as imported
-    served['BELLEDONNE_20210211150000'] = (
-        XML.replace(b'2021-02-10T14:30:03', b'2021-02-11T15:00:00')
-        .replace(b'2021-02-10T16:00:00', b'2021-02-11T16:00:00')
-        .replace(b'2021-02-11T18:00:00', b'2021-02-12T18:00:00')
-        .replace(b'RISQUE2="3"', b'RISQUE2="4"')
-    )
-    assert run(session, next_day)['bulletins'] == 1
+    served['BELLEDONNE_20210210142814'] = NOTE
+    # only the day asked: the other may have a later publication
+    run(session)
     assert region(session).max_rating == 3
-    assert region(session, day=next_day).max_rating == 4
+    assert region(session, day=NEXT_DAY) is None
+    # asked alone, two days after its publication
+    assert run(session, NEXT_DAY)['bulletins'] == 1
+    assert region(session, day=NEXT_DAY).max_rating == 3
+    # the same publication, on both days
+    assert region(session).bulletin == region(session, day=NEXT_DAY).bulletin
+    assert session.scalar(select(func.count(AvalancheBulletin.id))) == 1
+
+
+def test_note_not_compacted(session, archive):
+    # recent: unchanged when read again for its other day, which is stored
+    served, _ = archive
+    served['BELLEDONNE_20210210142814'] = NOTE
+    with patch.object(store, 'compact'):
+        run(session, DAY, NEXT_DAY)
+    assert region(session).max_rating == region(session, day=NEXT_DAY).max_rating == 3
+
+
+def test_note_and_bulletins_of_the_day(session, archive):
+    served, _ = archive
+    served['BELLEDONNE_20210210142814'] = NOTE
+    served['BELLEDONNE_20210211150000'] = AFTER
+    served['CHARTREUSE_20210210150000'] = other(XML)
+    run(session, DAY, NEXT_DAY)
+    assert region(session, day=NEXT_DAY).max_rating == 4
+    assert region(session).max_rating == 3
+    # not taken as imported because of the note
+    assert region(session, 'FR-07').max_rating == 3
+
+
+def test_note_of_a_harvested_day(session, archive):
+    served, _ = archive
+    served['BELLEDONNE_20210210142814'] = NOTE
+    # the same publication, harvested for its last day only
+    [live] = bra_archive.bulletins(NOTE, bra_archive.File('', None, '', ''))
+    del live['customData']['MeteoFrance']['archive']
+    live['dangerRatings'] = [{'mainValue': 'low'}]
+    store.save(session, 'meteofrance', 'fr', [live])
+    session.delete(region(session))
+    session.commit()
+    for replace in (False, True):
+        run(session, DAY, NEXT_DAY, replace=replace)
+        assert region(session, day=NEXT_DAY).max_rating == 1
+        # its first day is imported, its publication kept as harvested
+        assert region(session).max_rating == 3
+        [stored] = session.scalars(select(AvalancheBulletin))
+        assert stored.caaml['dangerRatings'] == [{'mainValue': 'low'}]
 
 
 def test_days_out_of_the_archive(session, archive):
