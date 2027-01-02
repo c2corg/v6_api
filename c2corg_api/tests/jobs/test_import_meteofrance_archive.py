@@ -196,6 +196,19 @@ def test_note_replaced_by_a_shorter_one(session, archive):
     assert region(session, 'FR-07', NEXT_DAY).max_rating == 4
 
 
+def test_replaced_without_the_list_of_the_day_before(session, archive):
+    served, _ = archive
+    run(session)
+    # the archive lists nothing for the 10th, and an amendment of another massif
+    del served['BELLEDONNE_20210210142814']
+    served['CHARTREUSE_20210211074350'] = other(
+        XML.replace(b'2021-02-10T14:30:03', b'2021-02-11T07:43:50')
+    )
+    run(session, replace=True)
+    assert region(session, 'FR-07').max_rating == 3
+    assert region(session).max_rating == 3
+
+
 def test_note_not_compacted(session, archive):
     # recent: unchanged when read again for its other day, which is stored
     served, _ = archive

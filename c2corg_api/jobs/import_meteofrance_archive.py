@@ -96,7 +96,7 @@ def _import(session, archive, day, replace, count, progress):
     if not files:
         count['empty'] += 1
         return
-    found, bad = [], []
+    found, bad, read = [], [], set()
     for file in files:
         content = archive.get(file.xml)
         try:
@@ -105,14 +105,16 @@ def _import(session, archive, day, replace, count, progress):
             progress(f'{day}: {file.xml} not read: {e}')
             bad.append(file)
             continue
+        read |= {b['regions'][0]['regionID'] for b in bulletins}
         # left out: a draft of the morning, for the day after
         found += [b for b in bulletins if day in _days(b)]
     # read again: the downloads took a while
     harvested, _ = _stored(session, day)
     found = [b for b in found if b['regions'][0]['regionID'] not in harvested]
     if replace and not bad:
-        # all read again: a bulletin may no longer be valid on this day
-        _remove_imported(session, day)
+        # a bulletin read again may no longer be valid on this day. Only the
+        # regions read: a list of the archive may be empty by accident
+        _remove_imported(session, day, read)
     for bulletin in found:
         store.save_past(session, PROVIDER, 'fr', bulletin, day, ARCHIVE.is_not(None))
     session.commit()
@@ -144,12 +146,12 @@ def _stored(session, day):
     )
 
 
-def _remove_imported(session, day):
+def _remove_imported(session, day, region_ids):
     region, bulletin = AvalancheBulletinRegion, AvalancheBulletin
     session.execute(
         delete(region).where(
             region.main_date == day,
-            region.region_id.in_(bra_archive.REGION_IDS),
+            region.region_id.in_(region_ids),
             region.bulletin.in_(select(bulletin.id).where(ARCHIVE.is_not(None))),
         )
     )
