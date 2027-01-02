@@ -246,8 +246,8 @@ def _of_known_regions(feed, found):
     return kept
 
 
-def _download(url, headers, opened):
-    with requests.get(
+def _download(url, headers, opened, http):
+    with http.get(
         url,
         headers={**headers, 'User-Agent': USER_AGENT},
         timeout=TIMEOUT,
@@ -273,8 +273,11 @@ def _download(url, headers, opened):
         )
 
 
-def download(url, headers):
-    """Return the Payload of a URL, downloaded in MAX_DOWNLOAD_SECONDS at most."""
+def download(url, headers, http=requests):
+    """Return the Payload of a URL, downloaded in MAX_DOWNLOAD_SECONDS at most.
+
+    `http`: a session of requests, to keep its connections between downloads.
+    """
     # The deadline must hold while a read is pending (a server sending a
     # byte per timeout never trips `timeout`): download in a thread, and
     # close the response from here when time is up.
@@ -283,7 +286,7 @@ def download(url, headers):
 
     def run():
         try:
-            outcome['payload'] = _download(url, headers, opened)
+            outcome['payload'] = _download(url, headers, opened, http)
         except BaseException as e:
             outcome['error'] = e
 

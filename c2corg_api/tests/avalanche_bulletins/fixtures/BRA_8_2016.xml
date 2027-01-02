@@ -1,0 +1,45 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml-stylesheet type="text/xsl" href="../webbra.xslt"?>
+<BULLETINS_NEIGE_AVALANCHE xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" ID="8" MASSIF="BELLEDONNE" PRODUCTEUR="CDM381" DATEBULLETIN="2016-03-25T16:00:00" DATEECHEANCE="2016-03-26T18:00:00" DATEDIFFUSION="2016-03-25T14:38:52.1190355Z" AMENDEMENT="false">
+  <CARTOUCHERISQUE>
+    <RISQUE RISQUE1="2" EVOLURISQUE1="" LOC1="" ALTITUDE="" RISQUE2="" EVOLURISQUE2="" LOC2="" RISQUEMAXI="2" COMMENTAIRE="Risque limité." />
+    <PENTE NE="false" E="true" SE="true" S="true" SW="true" W="true" NW="false" N="true" COMMENTAIRE="" />
+    <ACCIDENTEL>Quelques plaques près des crêtes.</ACCIDENTEL>
+    <NATUREL>Coulées, quelques avalanches plus volumineuses.</NATUREL>
+    <AVIS />
+    <VIGILANCE />
+  </CARTOUCHERISQUE>
+  <STABILITE>
+    <TEXTE>La neige est dans l'ensemble dense et stabilisée par le tassement ou le regel dans la plupart des pentes.
+Activité spontanée : La journée de samedi s'annonce très douce et largement ensoleillée. Une humidification plus importante et profonde du manteau neigeux se fera provoquant des coulées et parfois des avalanches plus volumineuses dans des pentes, qui ne se seraient pas encore purgées, notamment les orientations est le matin et les pentes ouest en fin d'après-midi.
+Activité provoquée :  Le vent du nord de cette fin de journée et nuit va favoriser la formation de minces plaques en altitude dans les secteurs abrités. Prudence samedi matin dans les pentes raides sommitales, la douceur de la journée va rapidement atténuer ce risque.</TEXTE>
+  </STABILITE>
+  <QUALITE>
+    <TEXTE>Enneigement correct pour la saison et skiable à partir de 1200  à 1700 m selon l'orientation. 
+Qualité de la neige : 
+En orientation nord, neige croûtée dure en dessous de 2200 m, s'humidifiant en journée, froide et meuble plus haut . Les sommets ont été soufflés par la bise. En pentes ensoleillées, la croûte de regel disparaît assez vite sous un grand soleil.</TEXTE>
+  </QUALITE>
+  <ENNEIGEMENT DATE="2016-03-25T00:00:00" LimiteSud="1500" LimiteNord="1100">
+    <NIVEAU ALTI="1500" N="80" S="10" />
+    <NIVEAU ALTI="2000" N="170" S="90" />
+    <NIVEAU ALTI="2500" N="310" S="190" />
+  </ENNEIGEMENT>
+  <NEIGEFRAICHE SECTEURSS1="massif" SECTEURSS2="" ALTITUDESS="1800">
+    <NEIGE24H DATE="2016-03-21T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2016-03-22T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2016-03-23T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2016-03-24T00:00:00" SS241="0" SS242="-1" />
+    <NEIGE24H DATE="2016-03-25T00:00:00" SS241="5" SS242="-1" />
+    <NEIGE24H DATE="2016-03-26T00:00:00" SS241="0" SS242="-1" />
+  </NEIGEFRAICHE>
+  <METEO ALTITUDEVENT1="2000" ALTITUDEVENT2="3000">
+    <COMMENTAIRE />
+    <ECHEANCE DATE="2016-03-26T00:00:00" TEMPSSENSIBLE="5" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="2100" DD1="NE" FF1="20" DD2="N" FF2="50" />
+    <ECHEANCE DATE="2016-03-26T06:00:00" TEMPSSENSIBLE="1" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="2900" DD1="NE" FF1="20" DD2="N" FF2="40" />
+    <ECHEANCE DATE="2016-03-26T12:00:00" TEMPSSENSIBLE="1" MERNUAGES="-1" PLUIENEIGE="-1" ISO0="3100" DD1="_" FF1="0" DD2="N" FF2="10" />
+  </METEO>
+  <TENDANCES>
+    <TENDANCE DATE="2016-03-27T00:00:00" VALEUR="1" />
+    <TENDANCE DATE="2016-03-28T00:00:00" VALEUR="0" />
+  </TENDANCES>
+</BULLETINS_NEIGE_AVALANCHE>
