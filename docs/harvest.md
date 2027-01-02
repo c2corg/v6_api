@@ -218,7 +218,7 @@ each season: "from" is the first day found):
 ### Import of the past bulletins of Météo-France
 
 First deploy a UI which finds the regions of an outing with the polygons of its day
-([c2c_ui#6023](https://github.com/c2corg/c2c_ui/pull/6023)): the bulletins show on the pages of the past outings as soon
+([c2c_ui#6021](https://github.com/c2corg/c2c_ui/pull/6021)): the bulletins show on the pages of the past outings as soon
 as they are imported, and with the polygons of today some would be those of another massif.
 
 ```sh
