@@ -31,15 +31,16 @@ def archive():
 
     def download(url, headers, http):
         asked.append(url)
-        if not url.endswith('/xml/'):
+        if not url.endswith(('/xml/', '/pdf/')):
             found = served[url.rpartition('/')[2].removesuffix('.xml')]
             if isinstance(found, Exception):
                 raise found
             return Payload(found)
         day = ''.join(url.split('/')[-5:-2])
+        kind = url.split('/')[-2]
         names = [n for n in served if n.rpartition('_')[2].startswith(day)]
         # a day without publication: 404
-        return Payload(''.join(f'<a href="/{n}.xml">' for n in names).encode())
+        return Payload(''.join(f'<a href="/{n}.{kind}">' for n in names).encode())
 
     with patch.object(job.pyavacore, 'download', download):
         yield served, asked

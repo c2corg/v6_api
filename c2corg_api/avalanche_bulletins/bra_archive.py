@@ -7,16 +7,26 @@
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
+from urllib.parse import unquote
 
-from c2corg_api.avalanche_bulletins.bra import InvalidBulletin, from_root, parse_xml
+from c2corg_api.avalanche_bulletins.bra import (
+    PARIS,
+    InvalidBulletin,
+    from_root,
+    parse_xml,
+)
 from c2corg_api.avalanche_bulletins.meteofrance import MASSIFS
 
 URL = 'https://files.data.gouv.fr/meteofrance/data/BULLETIN/BRA'
 # the first day a bulletin of the archive is valid for
 FIRST_DAY = date(2016, 3, 11)
 
-FILE = re.compile(r'href="[^"]*?([^"/]+_(\d{14}))\.xml"')
+FILE = re.compile(r'href="[^"]*?([^"/]+_\d{14})\.(xml|pdf)"')
+NOT_LETTERS = re.compile(r'[^A-Z]')
+DOUBLED = re.compile(r'(.)\1')
+# between an XML and its PDF, at most
+PDF_GAP = timedelta(minutes=30)
 # 2016-03-25T14:38:52.1190355Z, until spring 2016
 FRACTION = re.compile(r'(\.\d{6})\d*Z$')
 
@@ -33,27 +43,61 @@ class File:
     massif: str
     published: datetime
     xml: str
-    pdf: str
+    # none found in the archive
+    pdf: str | None
 
 
-def directory(day):
+def directory(day, kind='xml'):
     """Return the address of the publications of a day."""
-    return f'{URL}/{day:%Y/%m/%d}/xml/'
+    return f'{URL}/{day:%Y/%m/%d}/{kind}/'
 
 
-def files(day, html):
-    """Return the publications listed by the page of the directory of a day."""
-    found = {}
-    for name, stamp in FILE.findall(html):
-        base = f'{URL}/{day:%Y/%m/%d}'
-        found[name] = File(
-            massif=name.rpartition('_')[0],
-            # the local time of Paris, as the day of the directory
-            published=datetime.strptime(stamp, '%Y%m%d%H%M%S'),  # noqa: DTZ007
-            xml=f'{base}/xml/{name}.xml',
-            pdf=f'{base}/pdf/{name}.pdf',
+def files(day, xml_page, pdf_page=''):
+    """Return the publications listed by the pages of the directories of a day."""
+    pdfs = _listed(pdf_page, 'pdf')
+    found = []
+    for name in _listed(xml_page, 'xml'):
+        pdf = _pdf_of(name, pdfs)
+        found.append(
+            File(
+                massif=name.rpartition('_')[0],
+                published=_stamp(name),
+                xml=f'{directory(day)}{name}.xml',
+                pdf=f'{directory(day, "pdf")}{pdf}.pdf' if pdf else None,
+            )
         )
-    return sorted(found.values(), key=lambda f: (f.massif, f.published))
+    return sorted(found, key=lambda f: (f.massif, f.published))
+
+
+def _listed(page, kind):
+    return sorted({name for name, found in FILE.findall(page) if found == kind})
+
+
+def _stamp(name, zone=PARIS):
+    # the local time of Paris, as the day of the directory
+    stamp = datetime.strptime(name[-14:], '%Y%m%d%H%M%S').replace(tzinfo=zone)
+    return stamp.astimezone(PARIS).replace(tzinfo=None)
+
+
+def _pdf_of(name, pdfs):
+    # the same name until spring 2023. Since: the massif spelled otherwise, and
+    # the time in UTC, a few minutes apart (Aspe%20Ossau_20231125151521:
+    # ASPE-OSSAU_20231125141639)
+    if name in pdfs:
+        return name
+    near = [
+        (abs(_stamp(pdf, UTC) - _stamp(name)), pdf)
+        for pdf in pdfs
+        if _letters(pdf) == _letters(name)
+    ]
+    gap, pdf = min(near, default=(None, None))
+    return pdf if near and gap <= PDF_GAP else None
+
+
+def _letters(name):
+    # Embrunnais%20Parpaillon, EMBRUNAIS-PARPAILLON: EMBRUNAISPARPAILON
+    massif = unquote(name.rpartition('_')[0]).upper().replace('(MASSIF)', '')
+    return DOUBLED.sub(r'\1', NOT_LETTERS.sub('', massif))
 
 
 def candidates(eve, same_day):
@@ -95,10 +139,8 @@ def bulletins(xml, file):
     for bulletin in found:
         if not bulletin.get('tendency'):
             bulletin.update(_tendency(root))
-        bulletin['customData']['MeteoFrance']['archive'] = {
-            'xml': file.xml,
-            'pdf': file.pdf,
-        }
+        archive = {'xml': file.xml, **({'pdf': file.pdf} if file.pdf else {})}
+        bulletin['customData']['MeteoFrance']['archive'] = archive
     return [b for b in found if b['regions'][0]['regionID'] in REGION_IDS]
 
 

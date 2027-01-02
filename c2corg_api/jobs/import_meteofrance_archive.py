@@ -156,11 +156,16 @@ class _Archive:
 
     def files(self, day):
         if day not in self.listed:
-            html = self.get(bra_archive.directory(day), missing=b'')
+            pages = [
+                self.get(bra_archive.directory(day, kind), missing=b'')
+                for kind in ('xml', 'pdf')
+            ]
             # two days are asked at a time
             if len(self.listed) > 3:
                 self.listed.clear()
-            self.listed[day] = bra_archive.files(day, html.decode('utf-8', 'replace'))
+            self.listed[day] = bra_archive.files(
+                day, *(page.decode('utf-8', 'replace') for page in pages)
+            )
         return self.listed[day]
 
     def get(self, url, missing=None):

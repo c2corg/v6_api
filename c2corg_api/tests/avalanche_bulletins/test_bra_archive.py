@@ -16,18 +16,18 @@ def bulletin(name):
     return found
 
 
-def page(*names):
+def page(*names, kind='xml'):
     """The page of a directory, as files.data.gouv.fr answers it."""
     return '<a href="../">..</a>' + ''.join(
-        f'<a href="/meteofrance/data/BULLETIN/BRA/2021/12/29/xml/{n}.xml">{n}.xml</a>'
+        f'<a href="/data/BULLETIN/BRA/2021/12/29/{kind}/{n}.{kind}">{n}.{kind}</a>'
         for n in names
     )
 
 
 def test_files():
     day = date(2021, 12, 29)
-    html = page('Aspe%20Ossau_20211229153643', 'ARAVIS_20211229151152') + page()
-    aravis, aspe = bra_archive.files(day, html)
+    names = ('Aspe%20Ossau_20211229153643', 'ARAVIS_20211229151152')
+    aravis, aspe = bra_archive.files(day, page(*names), page(*names, kind='pdf'))
     assert aravis.massif == 'ARAVIS'
     assert aravis.published == datetime(2021, 12, 29, 15, 11, 52)
     # the address as the page gives it
@@ -37,6 +37,26 @@ def test_files():
     )
     assert aspe.pdf == aspe.xml.replace('/xml/', '/pdf/').replace('.xml', '.pdf')
     assert bra_archive.files(day, '') == []
+
+
+def test_pdf_of_another_name():
+    # since autumn 2023: spelled otherwise, in UTC (an hour less, two in summer)
+    for day, xml, pdf in (
+        (date(2024, 1, 15), 'Aspe%20Ossau_20240115153643', 'ASPE-OSSAU_20240115143927'),
+        (
+            date(2026, 5, 30),
+            'Embrunnais%20Parpaillon_20260530160400',
+            'EMBRUNAIS-PARPAILLON_20260530140622',
+        ),
+    ):
+        # not the ones of another massif, nor of another time
+        others = (f'ARAVIS{pdf[-15:]}', f'{pdf[:-6]}090000')
+        pdfs = page(pdf, *others, kind='pdf')
+        [file] = bra_archive.files(day, page(xml), pdfs)
+        assert file.pdf.endswith(f'/pdf/{pdf}.pdf')
+        # none rather than a wrong one
+        [file] = bra_archive.files(day, page(xml), page(*others, kind='pdf'))
+        assert file.pdf is None
 
 
 def test_candidates_of_a_day():
