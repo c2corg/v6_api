@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timedelta
 
 import requests
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import OperationalError
 
 from c2corg_api.avalanche_bulletins import bra_archive, pyavacore, store
@@ -110,6 +110,9 @@ def _import(session, archive, day, replace, count, progress):
     # read again: the downloads took a while
     harvested, _ = _stored(session, day)
     found = [b for b in found if b['regions'][0]['regionID'] not in harvested]
+    if replace and not bad:
+        # all read again: a bulletin may no longer be valid on this day
+        _remove_imported(session, day)
     for bulletin in found:
         store.save_past(session, PROVIDER, 'fr', bulletin, day, ARCHIVE.is_not(None))
     session.commit()
@@ -138,6 +141,17 @@ def _stored(session, day):
     return (
         {region_id for region_id, url in rows if url is None},
         {region_id for region_id, url in rows if url is not None},
+    )
+
+
+def _remove_imported(session, day):
+    region, bulletin = AvalancheBulletinRegion, AvalancheBulletin
+    session.execute(
+        delete(region).where(
+            region.main_date == day,
+            region.region_id.in_(bra_archive.REGION_IDS),
+            region.bulletin.in_(select(bulletin.id).where(ARCHIVE.is_not(None))),
+        )
     )
 
 

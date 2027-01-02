@@ -176,6 +176,26 @@ def test_note_of_several_days(session, archive):
     assert session.scalar(select(func.count(AvalancheBulletin.id))) == 1
 
 
+def test_note_replaced_by_a_shorter_one(session, archive):
+    # as after a change of the parser
+    served, _ = archive
+    served['BELLEDONNE_20210210142814'] = NOTE
+    served['CHARTREUSE_20210211150000'] = other(AFTER)
+    run(session, DAY, NEXT_DAY)
+    assert region(session, day=NEXT_DAY).max_rating == 3
+    served['BELLEDONNE_20210210142814'] = XML
+    # a file not read: nothing is removed
+    served['CHARTREUSE_20210211150000'] = b'<html/>'
+    run(session, NEXT_DAY, replace=True)
+    assert region(session, day=NEXT_DAY).max_rating == 3
+    assert region(session, 'FR-07', NEXT_DAY).max_rating == 4
+    served['CHARTREUSE_20210211150000'] = other(AFTER)
+    run(session, DAY, NEXT_DAY, replace=True)
+    assert region(session).max_rating == 3
+    assert region(session, day=NEXT_DAY) is None
+    assert region(session, 'FR-07', NEXT_DAY).max_rating == 4
+
+
 def test_note_not_compacted(session, archive):
     # recent: unchanged when read again for its other day, which is stored
     served, _ = archive
